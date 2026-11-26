@@ -317,7 +317,7 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
                     )),
             );
             if s.settings.shortcuts {
-                body.child(detail("Edit studio layout", "⌘ E"))
+                body.child(detail("Edit studio layout", if cfg!(windows) { super::EDIT_DOCK_SHORTCUT } else { "⌘ E" }))
                     .child(detail("Dismiss a menu", "Esc"))
             } else {
                 body.child(detail("Workspace", name))

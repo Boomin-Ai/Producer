@@ -1,0 +1,572 @@
+//! Windows presentation over the shared Studio control and program clock.
+use super::{AudioConsumer, Draw, GraphSpec, InputShared, ScreenCaptureTarget, Shared, TextSpec};
+use anyhow::{bail, ensure, Context, Result};
+use producer_native_media::boundary::OutputSize;
+use std::{
+    ffi::CStr,
+    path::Path,
+    sync::{atomic::Ordering, Arc, Mutex, OnceLock},
+    time::Instant,
+};
+
+#[path = "capture.rs"]
+mod capture;
+#[path = "windows_graph.rs"]
+mod graph;
+#[path = "movie.rs"]
+mod movie;
+pub(super) use capture::Input;
+pub use movie::{Movie, MovieAudio};
+
+pub fn host_time() -> f64 {
+    static NOW: OnceLock<Instant> = OnceLock::new();
+    1. + NOW.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+pub fn cameras() -> serde_json::Value {
+    let devices = crate::camera_mf::list().unwrap_or_default();
+    let preferred = capture::default_camera(&devices);
+    serde_json::Value::Array(
+        devices
+            .iter()
+            .map(|d| {
+                serde_json::json!({
+                    "id": d.id,
+                    "name": d.label,
+                    "default": preferred.is_some_and(|current| current.id == d.id),
+                })
+            })
+            .collect(),
+    )
+}
+
+pub fn microphones() -> serde_json::Value {
+    capture::microphones()
+}
+
+pub fn camera_controls(_: &str, _: i32, _: i32) -> serde_json::Value {
+    serde_json::Value::Null
+}
+
+pub fn camera_effects() {}
+
+pub fn preview_clip(path: &Path) -> Result<()> {
+    crate::desktop_os::open(path)
+}
+
+pub struct Frame {
+    pub bgra: Box<[u8]>,
+    pub at: f64,
+    pub generation: u64,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Frame {
+    pub fn guest(bgra: &[u8], width: usize, height: usize) -> Option<Self> {
+        (width > 0
+            && height > 0
+            && width <= 640
+            && height <= 360
+            && bgra.len() == width * height * 4)
+            .then(|| Self::new(bgra.to_vec(), width, height, host_time(), 0))
+    }
+
+    fn new(bgra: Vec<u8>, width: usize, height: usize, at: f64, generation: u64) -> Self {
+        Self {
+            bgra: bgra.into_boxed_slice(),
+            width,
+            height,
+            at,
+            generation,
+        }
+    }
+
+    pub fn write_png(&self, path: &Path) -> Result<()> {
+        let mut rgba = self.bgra.to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        image::save_buffer(
+            path,
+            &rgba,
+            self.width as u32,
+            self.height as u32,
+            image::ColorType::Rgba8,
+        )?;
+        Ok(())
+    }
+}
+
+fn font(bold: bool) -> Result<&'static fontdue::Font> {
+    static REGULAR: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    static BOLD: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    let (cache, file) = if bold {
+        (&BOLD, "segoeuib.ttf")
+    } else {
+        (&REGULAR, "segoeui.ttf")
+    };
+    cache
+        .get_or_init(|| {
+            let root = std::path::PathBuf::from(std::env::var_os("WINDIR")?);
+            let bytes = std::fs::read(root.join("Fonts").join(file)).ok()?;
+            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
+        })
+        .as_ref()
+        .context("Segoe UI font is unavailable")
+}
+
+pub fn text_width(text: &str, size: f32) -> Result<f32> {
+    let font = font(true)?;
+    Ok(text
+        .chars()
+        .map(|c| font.metrics(c, size).advance_width)
+        .sum())
+}
+
+struct Texture {
+    bgra: Box<[u8]>,
+    width: usize,
+    height: usize,
+    gpu: OnceLock<graph::Surface>,
+}
+
+pub struct TextCache(Vec<Texture>, Option<graph::GraphBank>);
+
+impl TextCache {
+    pub fn dj_title(value: &str) -> Result<Self> {
+        let value = std::ffi::CString::new(value)?;
+        Self::with_graphs(
+            &[TextSpec {
+                rgba: std::ptr::null(),
+                value: value.as_ptr(),
+                width: 920,
+                height: 54,
+                font_size: 35.,
+                weight: 600,
+                align: 0,
+                single_line: 1,
+            }],
+            &[],
+        )
+    }
+
+    pub fn with_graphs(specs: &[TextSpec], graphs: &[GraphSpec]) -> Result<Self> {
+        let mut total = 0;
+        let mut images = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let (width, height) = (spec.width as usize, spec.height as usize);
+            ensure!(
+                (1..=4096).contains(&width) && (1..=4096).contains(&height),
+                "Invalid Set texture size"
+            );
+            total += width * height;
+            ensure!(total <= 8_388_608, "Set texture budget exceeded");
+            let bgra = if !spec.rgba.is_null() {
+                // VisualCache retains all matching RGBA buffers until preparation returns.
+                let mut pixels =
+                    unsafe { std::slice::from_raw_parts(spec.rgba, width * height * 4) }.to_vec();
+                for pixel in pixels.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+                pixels
+            } else {
+                raster_text(spec, width, height)?
+            };
+            images.push(Texture {
+                bgra: bgra.into_boxed_slice(),
+                width,
+                height,
+                gpu: OnceLock::new(),
+            });
+        }
+        let graph = graph::GraphBank::prepare(graphs, &images)?;
+        Ok(Self(images, graph))
+    }
+}
+
+fn raster_text(spec: &TextSpec, width: usize, height: usize) -> Result<Vec<u8>> {
+    ensure!(
+        !spec.value.is_null() && (6. ..=512.).contains(&spec.font_size),
+        "Invalid Set text"
+    );
+    // The caller retains the whole string until preparation returns.
+    let text = unsafe { CStr::from_ptr(spec.value) }.to_str()?;
+    let font = font(spec.weight >= 600)?;
+    let measure = |text: &str, size| -> f32 {
+        text.chars()
+            .map(|c| font.metrics(c, size).advance_width)
+            .sum()
+    };
+    let mut size = spec.font_size;
+    if spec.single_line != 0 {
+        let original = measure(text, size);
+        if original > width as f32 {
+            size *= (width as f32 / original).max(0.6);
+        }
+    }
+    let line = font
+        .horizontal_line_metrics(size)
+        .context("Missing font metrics")?;
+    let mut pixels = vec![0; width * height * 4];
+    let mut baseline = line.ascent;
+    for content in text.lines() {
+        if baseline - line.ascent >= height as f32 {
+            break;
+        }
+        let remaining = (width as f32 - measure(content, size)).max(0.);
+        let mut x = match spec.align {
+            1 => remaining / 2.,
+            2 => remaining,
+            _ => 0.,
+        };
+        for c in content.chars() {
+            let (m, glyph) = font.rasterize(c, size);
+            let start_y = baseline.round() as i32 - m.height as i32 - m.ymin;
+            let start_x = x.round() as i32 + m.xmin;
+            for (idx, alpha) in glyph.into_iter().enumerate() {
+                let dx = start_x + (idx % m.width) as i32;
+                let dy = start_y + (idx / m.width) as i32;
+                if (0..width as i32).contains(&dx) && (0..height as i32).contains(&dy) {
+                    let index = (dy as usize * width + dx as usize) * 4;
+                    pixels[index..index + 4].copy_from_slice(&[255, 255, 255, alpha]);
+                }
+            }
+            x += m.advance_width;
+        }
+        baseline += line.new_line_size;
+    }
+    Ok(pixels)
+}
+
+#[derive(Default)]
+struct Output {
+    last: f64,
+    graph: graph::Scratch,
+}
+
+#[derive(Clone)]
+pub struct RenderTarget(Arc<Shared>, Arc<[Mutex<Output>; 2]>);
+
+impl RenderTarget {
+    pub fn render(
+        &self,
+        output: usize,
+        w: u32,
+        h: u32,
+        draws: &[Draw],
+        frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache,
+        at: f64,
+        revision: u64,
+    ) -> bool {
+        self.render_with_dj(output, w, h, draws, frames, text, None, at, revision)
+    }
+
+    pub fn render_with_dj(
+        &self,
+        output: usize,
+        w: u32,
+        h: u32,
+        draws: &[Draw],
+        frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache,
+        dj: Option<&TextCache>,
+        at: f64,
+        revision: u64,
+    ) -> bool {
+        if output >= 2 || !valid_size(w, h) || draws.len() > 1024 {
+            return false;
+        }
+        // The shared clock can try relief rendering on a second worker. Only one
+        // worker should rasterize a given orientation at any instant.
+        let Ok(mut state) = self.1[output].try_lock() else {
+            return false;
+        };
+        if at <= state.last {
+            return false;
+        }
+        let title = dj.and_then(|t| t.0.first());
+        let buffer = match state
+            .graph
+            .render(w, h, draws, frames, &text.0, title, text.1.as_ref())
+        {
+            Ok(pixels) => pixels,
+            Err(error) if text.1.is_some() => {
+                self.0
+                    .set_status(9, format!("Windows Set renderer: {error}"));
+                return false;
+            }
+            Err(_) => {
+                // Flat scenes can still open on a system without a D3D12 device.
+                state.graph.clear();
+                software_frame(w as usize, h as usize, draws, frames, &text.0, title)
+            }
+        };
+        let (w, h) = (w as usize, h as usize);
+        let frame = Arc::new(Frame::new(buffer, w, h, at, revision));
+        let mut slot = self.0.frames[output + 3].lock().unwrap();
+        if slot.as_ref().map(|f| f.generation) != Some(revision) {
+            self.0.first_revision_at[output].store(host_time().to_bits(), Ordering::Relaxed);
+        }
+        *slot = Some(frame);
+        self.0.counts[output + 3].fetch_add(1, Ordering::Relaxed);
+        state.last = at;
+        true
+    }
+}
+
+fn valid_size(w: u32, h: u32) -> bool {
+    (64..=4096).contains(&w) && (64..=4096).contains(&h) && (w | h) % 2 == 0
+}
+
+fn software_frame(
+    w: usize,
+    h: usize,
+    draws: &[Draw],
+    frames: &[Option<Arc<Frame>>; 8],
+    images: &[Texture],
+    title: Option<&Texture>,
+) -> Vec<u8> {
+    let mut buffer = vec![0; w * h * 4];
+    for pixel in buffer.chunks_exact_mut(4) {
+        pixel[3] = 255;
+    }
+    for draw in draws {
+        let index = draw.source as usize;
+        let texture = match draw.kind {
+            0 => None,
+            1 => frames
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|f| (&f.bgra[..], f.width, f.height)),
+            2 | 3 => {
+                let resource = if draw.source == u32::MAX {
+                    title
+                } else {
+                    images.get(index)
+                };
+                resource.map(|f| (&f.bgra[..], f.width, f.height))
+            }
+            _ => continue,
+        };
+        if draw.kind == 0 || texture.is_some() {
+            paint(&mut buffer, w, h, *draw, texture);
+        }
+    }
+    buffer
+}
+
+fn paint(
+    buffer: &mut [u8],
+    w: usize,
+    h: usize,
+    draw: Draw,
+    texture: Option<(&[u8], usize, usize)>,
+) {
+    let [mut left, mut top, mut width, mut height] = draw.rect;
+    if draw.kind == 1 && draw.reserved == 1 {
+        let (_, sw, sh) = texture.unwrap();
+        let ratio = (width * w as f32 / sw as f32).min(height * h as f32 / sh as f32);
+        let fitted_width = sw as f32 * ratio / w as f32;
+        let fitted_height = sh as f32 * ratio / h as f32;
+        left += (width - fitted_width) / 2.;
+        top += (height - fitted_height) / 2.;
+        width = fitted_width;
+        height = fitted_height;
+    }
+    let (left, top, width, height) = (
+        left * w as f32,
+        top * h as f32,
+        width * w as f32,
+        height * h as f32,
+    );
+    if width <= 0. || height <= 0. {
+        return;
+    }
+    let xs = left.max(0.) as usize..((left + width).ceil() as usize).min(w);
+    let ys = top.max(0.) as usize..((top + height).ceil() as usize).min(h);
+    if xs.is_empty() || ys.is_empty() {
+        return;
+    }
+    let [r, g, b, a] = draw.color;
+    let (sin, cos) = draw.surface[0].sin_cos();
+    let gradient = draw.color != draw.color_to;
+    let border = draw.metrics[3] > 0. && draw.border[3] > 0.;
+    let radius = draw.metrics[0].clamp(0., width.min(height) * 0.5);
+    if texture.is_none() && !gradient && !border && radius == 0. && a * draw.opacity >= 1. {
+        let pixel = [channel(b), channel(g), channel(r), 255];
+        for y in ys {
+            for dst in buffer[(y * w + xs.start) * 4..(y * w + xs.end) * 4].chunks_exact_mut(4) {
+                dst.copy_from_slice(&pixel);
+            }
+        }
+        return;
+    }
+    for y in ys {
+        let dy = y as f32 + 0.5 - top;
+        let row = y * w;
+        for x in xs.clone() {
+            let dx = x as f32 + 0.5 - left;
+            let mut distance = 0.;
+            if radius > 0. || border {
+                let qx = (dx - width / 2.).abs() - width / 2. + radius;
+                let qy = (dy - height / 2.).abs() - height / 2. + radius;
+                distance = qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - radius;
+                if distance > 0. {
+                    continue;
+                }
+            }
+            let mut color = draw.color;
+            if let Some((pixels, sw, sh)) = texture {
+                let [u, v, du, dv] = if draw.kind == 2 {
+                    [0., 0., 1., 1.]
+                } else {
+                    draw.uv
+                };
+                let sx = ((u + dx / width * du).clamp(0., 1.) * sw as f32) as usize;
+                let sy = ((v + dy / height * dv).clamp(0., 1.) * sh as f32) as usize;
+                let s = (sy.min(sh - 1) * sw + sx.min(sw - 1)) * 4;
+                let src = &pixels[s..s + 4];
+                if draw.kind == 2 {
+                    color[3] *= src[3] as f32 / 255.;
+                } else {
+                    color = [
+                        src[2] as f32 / 255.,
+                        src[1] as f32 / 255.,
+                        src[0] as f32 / 255.,
+                        src[3] as f32 / 255.,
+                    ];
+                }
+            } else if gradient {
+                let ratio = (0.5
+                    + ((dx - width * 0.5) * cos + (dy - height * 0.5) * sin)
+                        / (width * cos.abs() + height * sin.abs()).max(1.))
+                .clamp(0., 1.);
+                for (out, to) in color.iter_mut().zip(draw.color_to) {
+                    *out += (to - *out) * ratio;
+                }
+            }
+            if border && distance > -draw.metrics[3] {
+                color = draw.border;
+            }
+            let opacity = (color[3] * draw.opacity).clamp(0., 1.);
+            let dst = &mut buffer[(row + x) * 4..][..4];
+            for (sample, line) in dst.iter_mut().zip([color[2], color[1], color[0]]) {
+                *sample = (*sample as f32 * (1. - opacity) + line.clamp(0., 1.) * 255. * opacity)
+                    .round() as u8;
+            }
+        }
+    }
+}
+
+fn channel(v: f32) -> u8 {
+    (v.clamp(0., 1.) * 255.).round() as u8
+}
+
+pub struct NativeRoom {
+    pub target: RenderTarget,
+    pub shared: Arc<Shared>,
+    pub audio: AudioConsumer,
+    capture: Mutex<capture::Primary>,
+}
+
+impl NativeRoom {
+    pub fn new() -> Result<Self> {
+        let (shared, audio) = Shared::new()?;
+        let shared = Arc::new(shared);
+        Ok(Self {
+            target: RenderTarget(shared.clone(), Arc::new(Default::default())),
+            capture: Mutex::new(capture::Primary::new(shared.clone())),
+            shared,
+            audio,
+        })
+    }
+
+    pub fn prepare(&self, sizes: [OutputSize; 2]) -> Result<()> {
+        ensure!(
+            sizes.into_iter().all(|s| valid_size(s.width, s.height)),
+            "Invalid Windows output size"
+        );
+        Ok(())
+    }
+
+    pub fn camera_device(&self, id: &str) -> Result<()> {
+        self.capture.lock().unwrap().device(false, id)
+    }
+
+    pub fn microphone_device(&self, id: &str) -> Result<()> {
+        self.capture.lock().unwrap().device(true, id)
+    }
+
+    pub fn stop_capture(&self, source: i32) {
+        self.capture.lock().unwrap().stop(source);
+    }
+
+    pub fn capture(&self, camera: bool, screen: bool, mic: bool) {
+        let mut capture = self.capture.lock().unwrap();
+        if camera {
+            capture.enable(false);
+        }
+        if mic {
+            capture.enable(true);
+        }
+        if screen {
+            self.screen_capture(ScreenCaptureTarget::Any);
+        }
+    }
+
+    pub fn screen_capture(&self, target: ScreenCaptureTarget) {
+        let status = match target {
+            ScreenCaptureTarget::Stop => "Screen capture stopped",
+            _ => "Screen and window capture require the Windows graphics capture adapter",
+        };
+        self.shared.set_status(1, status.into());
+    }
+
+    pub fn record(
+        &self,
+        _: u64,
+        _: &producer_native_media::recording::RecordingHeader,
+    ) -> Result<()> {
+        bail!("Recording requires the Windows program encoder")
+    }
+    pub fn start_broadcast(&self, _: u64, _: &[usize], _: [OutputSize; 2]) -> Result<()> {
+        bail!("Streaming requires the Windows program encoder")
+    }
+    pub fn stop_broadcast(&self) {}
+    pub fn start_clips(&self, _: u64, _: crate::clips::Settings, _: [OutputSize; 2]) -> Result<()> {
+        bail!("Rolling capture requires the Windows program encoder")
+    }
+    pub fn stop_clips(&self) {}
+    pub fn stop_record(&self) {}
+    pub fn audio(&self, _: &[f32], _: &[f32], _: f64) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_orientations_publish_real_frames_and_reject_stale_submissions() {
+        let native = NativeRoom::new().unwrap();
+        let draw = [Draw::solid([0., 0., 1., 1.], [1., 0.25, 0., 1.])];
+        let bank = TextCache::with_graphs(&[], &[]).unwrap();
+        let source = Default::default();
+        let sizes = [(128, 72), (72, 128)];
+        for (index, (w, h)) in sizes.into_iter().enumerate() {
+            assert!(native
+                .target
+                .render(index, w, h, &draw, &source, &bank, 1., 9));
+            assert!(!native
+                .target
+                .render(index, w, h, &draw, &source, &bank, 0.5, 8));
+            let frame = native.shared.frame(index + 3).unwrap();
+            assert_eq!(
+                (frame.width, frame.height, frame.generation),
+                (w as usize, h as usize, 9)
+            );
+            assert!(frame.bgra.chunks_exact(4).all(|px| px == [0, 64, 255, 255]));
+        }
+    }
+}

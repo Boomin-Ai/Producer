@@ -121,11 +121,15 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             tool(
                 "edit",
                 if s.editing_docks { "done" } else { "edit" },
-                if s.editing_docks { "Finish editing dock layout (⌘E)" } else { "Edit dock layout (⌘E)" },
+                if s.editing_docks {
+                    if cfg!(windows) { "Finish editing dock layout (Ctrl+E)" } else { "Finish editing dock layout (⌘E)" }
+                } else {
+                    if cfg!(windows) { "Edit dock layout (Ctrl+E)" } else { "Edit dock layout (⌘E)" }
+                },
                 s.editing_docks,
                 toggle_docks,
             )
-            .shortcut_hint("⌘E"),
+            .shortcut_hint(super::EDIT_DOCK_SHORTCUT),
         )
         .child(if s.editing_docks {
             tool("panels-menu", "panels", "Add or hide panels", false, |s| {
@@ -466,7 +470,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                 MUTED,
             ))
             .child(el().grow(1.))
-            .child(title("Metal · Rune · Rust runtime", 10., 450., MUTED)),
+            .child(title(if cfg!(windows) { "Windows · Rune · Rust runtime" } else { "Metal · Rune · Rust runtime" }, 10., 450., MUTED)),
     );
     let mut completed = completed;
     if !s.editing_docks {
@@ -843,10 +847,10 @@ fn source_popout(s: &Studio, source: &str, w: f32, h: f32) -> El {
         }
         pick = pick.child(button(
             "camera-effects",
-            "Open macOS Video Effects",
+            if cfg!(windows) { "Camera effects unavailable" } else { "Open macOS Video Effects" },
             false,
             |_| crate::platform::camera_effects(),
-        ));
+        ).disabled(cfg!(windows)));
     }
     if kind != "add" {
         let source = source.to_owned();
@@ -1926,7 +1930,7 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
                         for reveal in [false, true] {
                             let path = f.path.clone();
                             let label = if reveal {
-                                "Show in Finder".into()
+                                if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }.into()
                             } else {
                                 format!("Play {}", f.output.label())
                             };
@@ -1937,14 +1941,11 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
                                 move |s| {
                                     let path = path.clone();
                                     s.room_task(move |_| {
-                                        let mut cmd = std::process::Command::new("/usr/bin/open");
                                         if reveal {
-                                            cmd.arg("-R");
+                                            crate::desktop_os::reveal(&path)?;
+                                        } else {
+                                            crate::desktop_os::open(&path)?;
                                         }
-                                        anyhow::ensure!(
-                                            cmd.arg(path).status()?.success(),
-                                            "Could not open saved clip"
-                                        );
                                         Ok(String::new())
                                     });
                                 },

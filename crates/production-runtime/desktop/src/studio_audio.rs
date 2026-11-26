@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::{c_char, c_void, CString},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -13,8 +12,12 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
-    time::Duration,
 };
+
+#[cfg(target_os = "macos")]
+use std::ffi::{c_char, c_void, CString};
+#[cfg(any(target_os = "macos", test))]
+use std::time::Duration;
 
 const RATE: usize = 48_000;
 const MAX_PENDING: usize = 24;
@@ -1165,6 +1168,7 @@ fn library() -> Result<Vec<Asset>> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn studio_audio_open(path: *const c_char) -> *mut c_void;
     fn studio_audio_read(file: *mut c_void, out: *mut f32, frames: u32) -> i32;
@@ -1173,13 +1177,16 @@ extern "C" {
     fn studio_monitor_write(handle: *mut c_void, samples: *const f32) -> i32;
     fn studio_monitor_close(handle: *mut c_void);
 }
+#[cfg(target_os = "macos")]
 struct Decoder(*mut c_void);
+#[cfg(target_os = "macos")]
 impl Drop for Decoder {
     fn drop(&mut self) {
         unsafe { studio_audio_close(self.0) }
     }
 }
 
+#[cfg(target_os = "macos")]
 fn decode(asset: &Asset) -> Result<Arc<Clip>> {
     let path = CString::new(asset.path.as_os_str().as_encoded_bytes())?;
     let reader = unsafe { studio_audio_open(path.as_ptr()) };
@@ -1220,6 +1227,21 @@ fn decode(asset: &Asset) -> Result<Arc<Clip>> {
         pcm: pcm.into_boxed_slice(),
     }))
 }
+
+#[cfg(windows)]
+fn decode(asset: &Asset) -> Result<Arc<Clip>> {
+    let limit = if asset.item.kind == Kind::Music { MAX_TRACK_SAMPLES } else { MAX_EFFECT_SAMPLES };
+    let pcm = crate::audio_io::decode(&asset.path, limit)?;
+    ensure!(!pcm.is_empty(), "{} contains no audio", asset.item.name);
+    Ok(Arc::new(Clip {
+        id: asset.item.id.clone(),
+        name: Arc::from(asset.item.name.as_str()),
+        pcm,
+    }))
+}
+
+#[cfg(windows)]
+use crate::audio_io::monitor_worker;
 
 fn requested(p: &Playback, job: &Load) -> bool {
     match job.destination {
@@ -1303,6 +1325,7 @@ fn decode_worker(queue: Receiver<Load>, playback: &Mutex<Playback>) {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn monitor_worker(queue: Receiver<[f32; BLOCK_SAMPLES]>, failed: &AtomicBool, drops: &AtomicU64) {
     let mut player: *mut c_void = std::ptr::null_mut();
     loop {

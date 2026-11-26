@@ -3,11 +3,22 @@ use crate::{model::RoomProject, take_control::save};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs, io::Read, path::{Path,PathBuf}, time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
+use std::{fs, path::{Path,PathBuf}, time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 
-pub fn new_id()->Result<String>{
-    let mut bytes=[0u8;16];fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|v|format!("{v:02x}")).collect())
+pub fn new_id() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    }
+    #[cfg(windows)]
+    {
+        use ring::rand::{SecureRandom, SystemRandom};
+        SystemRandom::new().fill(&mut bytes)
+            .map_err(|_| anyhow::anyhow!("Windows random source unavailable"))?;
+    }
+    Ok(bytes.iter().map(|v| format!("{v:02x}")).collect())
 }
 pub fn participant(root:&Path)->Result<String>{
     let path=root.join("rtc-participant.json");
@@ -75,6 +86,7 @@ impl History {
         self.checkpoint(now,reason)?;
         let s=&self.active.as_ref().unwrap().0;
         fs::rename(self.dir.join("current.json"),self.dir.join(format!("{}.json",s.id)))?;
+        #[cfg(unix)]
         fs::File::open(&self.dir)?.sync_all()?;
         if s.on_stage{self.closed_stage_ms+=s.duration_ms;}
         self.active=None;Ok(())

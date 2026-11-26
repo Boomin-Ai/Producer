@@ -8,6 +8,8 @@ mod mixer;
 mod monitor;
 mod network;
 mod panels;
+
+const EDIT_DOCK_SHORTCUT: &str = if cfg!(windows) { "Ctrl+E" } else { "⌘E" };
 mod people;
 mod settings;
 mod set_library;
@@ -376,6 +378,8 @@ impl Studio {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 self.camera.stop();
                 self.editor = None;
+                #[cfg(windows)]
+                self.set_library.clear_import();
                 self.studio_settings = false;
                 self.mixer_scrub = None;
                 self.set_selection = None;

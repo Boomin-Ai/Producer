@@ -128,6 +128,11 @@ pub enum RoomCommand {
         size: Option<u16>,
         wrap: Option<crate::headline::Wrap>,
     },
+    #[cfg(windows)]
+    SetImport {
+        id: String,
+        set: producer_production_contract::Set,
+    },
     SetEditPreview {
         id: Option<String>,
         draft: Option<producer_production_contract::Set>,
@@ -400,7 +405,11 @@ impl Reader {
                     },
                     grant: None,
                 };
-                Ok((Self::File(movie, platform::MovieAudio::open(&path)), info))
+                #[cfg(windows)]
+                let audio = movie.audio();
+                #[cfg(target_os = "macos")]
+                let audio = platform::MovieAudio::open(&path);
+                Ok((Self::File(movie, audio), info))
             }
             ReaderInput::Take {
                 root,
@@ -928,8 +937,10 @@ pub fn camera_border_wave(root: &Path) -> Result<bool> {
     }
 }
 pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope>,Arc<Plan>)> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(&root)?;
+    #[cfg(unix)]
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
     let project_path = root.join("room.json");
     let project: RoomProject = if project_path.exists() {
@@ -1043,6 +1054,7 @@ pub(crate) fn persist(root: &Path, p: &RoomProject) -> Result<()> {
     file.write_all(&bytes)?;
     file.sync_all()?;
     fs::rename(pending, root.join("room.json"))?;
+    #[cfg(unix)]
     File::open(root)?.sync_all()?;
     Ok(())
 }
@@ -1175,6 +1187,8 @@ fn apply(
         RoomCommand::ClearError => {
             state.error = None;
         }
+        #[cfg(windows)]
+        RoomCommand::SetImport { .. } => unreachable!("Set import is routed before room mutations"),
         RoomCommand::Monitor { .. }
         | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. }
         | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. }
@@ -1553,6 +1567,7 @@ fn save_take_grant(root: &Path, g: &crate::take_playback::TakeGrant) -> Result<(
         .open(path)?;
     serde_json::to_writer(&mut f, g)?;
     f.sync_all()?;
+    #[cfg(unix)]
     File::open(root.join("assets"))?.sync_all()?;
     Ok(())
 }
@@ -1828,6 +1843,38 @@ fn control(
             if let RoomCommand::StageHistory{participant,before}=&envelope.command {
                 let reply=history.list(participant.as_deref(),before.as_deref()).unwrap_or_else(|e|serde_json::json!({"ok":false,"error":e.to_string()}));
                 if let Some(tx)=envelope.reply{let _=tx.try_send(reply);}continue;
+            }
+            #[cfg(windows)]
+            if let RoomCommand::SetImport { id, set } = &envelope.command {
+                let result = (|| -> Result<()> {
+                    let mut next = state.project.clone();
+                    next.command(commands::Command::Transaction {
+                        operations: vec![commands::Operation::AddSet {
+                            id: id.clone(),
+                            value: set.clone(),
+                        }],
+                    })?;
+                    let selection = next.default_set_selection(id);
+                    let mut draft = next.clone();
+                    draft.mount_set(Some(id.clone()), Some(selection))?;
+                    let draft = draft.live_set()?;
+                    let plan = draft.compile()?;
+                    set_edit_cache.prepare(&draft, &plan)?;
+                    let revision = state.revision.checked_add(1).context("Room revision exhausted")?;
+                    persist(&root, &next)?;
+                    state.project = next;
+                    state.revision = revision;
+                    state.assistant_context = state.project.assistant_context();
+                    *handle.snapshot.lock().unwrap() = state.clone();
+                    Ok(())
+                })();
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(match result {
+                        Ok(()) => serde_json::json!({"ok": true}),
+                        Err(error) => serde_json::json!({"ok": false, "error": error.to_string()}),
+                    });
+                }
+                continue;
             }
             if matches!(&envelope.command, RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. }) {
                 let result = (|| -> Result<SetSlotBounds> {

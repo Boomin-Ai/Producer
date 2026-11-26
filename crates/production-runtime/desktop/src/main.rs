@@ -1,4 +1,8 @@
 mod marquee;
+mod credentials;
+mod desktop_os;
+#[cfg(windows)]
+mod camera_mf;
 mod headline;
 mod glb;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -10,6 +14,7 @@ mod room_share;
 mod stage_history;
 mod take_control;
 mod p0_call;
+#[cfg_attr(windows, path = "producer_rtc_windows.rs")]
 mod producer_rtc;
 mod rtc_signaling;
 mod program_clock;
@@ -19,6 +24,8 @@ mod assistant_log;
 mod assistant_image;
 mod clips;
 mod studio_audio;
+#[cfg(windows)]
+mod audio_io;
 mod dj_visual;
 mod broadcast;
 mod starter_sets;
@@ -39,6 +46,8 @@ mod error {
 #[path = "../../../../src-tauri/src/clips_media.rs"]
 mod clips_media;
 mod engine;
+mod ipc_protocol;
+#[cfg_attr(windows, path = "ipc_windows.rs")]
 mod ipc;
 mod model;
 mod platform;
@@ -72,12 +81,26 @@ fn workspace_root() -> PathBuf {
             None
         })
         .unwrap_or_else(|| {
+            #[cfg(windows)]
+            return PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("User local application data"))
+                .join(if cfg!(debug_assertions) { "Producer Native Windows Dev" } else { "ai.boomin.producer/native" });
+            #[cfg(target_os = "macos")]
             PathBuf::from(std::env::var_os("HOME").expect("User home directory"))
                 .join(if cfg!(debug_assertions) { "Library/Application Support/Producer Native Dev" } else { "Library/Application Support/ai.boomin.producer/native" })
         })
 }
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("--camera-helper") {
+        let device = args.get(2).map_or("", String::as_str);
+        // Closing the owner's pipe also stops capture after an unexpected app exit.
+        std::thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            std::process::exit(0);
+        });
+        return Ok(camera_mf::run(device)?);
+    }
     match args.get(1).map(String::as_str) {
         #[cfg(debug_assertions)]
         Some("--assistant-sign-in") => return assistant::sign_in_check(),

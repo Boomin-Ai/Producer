@@ -17,6 +17,8 @@ struct Frame { info: vec4<f32>, params: vec4<f32>, controls: vec4<f32>, screenPa
 pub struct Program {
     pub source: CString,
     pub entry: CString,
+    #[cfg(windows)]
+    pub wgsl: CString,
 }
 
 /// Validate all authored passes, including those used by another layout.
@@ -145,7 +147,7 @@ fn translate(body: &str, input_count: usize) -> Result<Program> {
     options
         .per_entry_point_map
         .insert(ep.name.clone(), resources);
-    let (source, translation) = msl::write_string(&module, &info, &options, &Default::default())
+    let (metal, translation) = msl::write_string(&module, &info, &options, &Default::default())
         .context("translating WGSL to Metal")?;
     let entry = translation
         .entry_point_names
@@ -154,8 +156,10 @@ fn translate(body: &str, input_count: usize) -> Result<Program> {
         .context("missing fragment entry")?
         .map_err(|e| anyhow!("fragment binding: {e:?}"))?;
     Ok(Program {
-        source: CString::new(source)?,
+        source: CString::new(metal)?,
         entry: CString::new(entry)?,
+        #[cfg(windows)]
+        wgsl: CString::new(source)?,
     })
 }
 

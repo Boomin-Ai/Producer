@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -46,9 +47,10 @@ def check(binary, root):
         assert result[f"studio-{name}-material"]["rect"] == [0, y, 1150, height]
         assert result[f"studio-{name}-material"]["rect"] == result[f"studio-{name}"]["rect"]
 
+    titlebar_start = 72 if sys.platform == "darwin" else 0
     for key in ("studios", "edit", "studio-link", "channels", "canvas-mode", "virtual-camera", "record", "broadcast"):
         x, y, width, height = result[key]["rect"]
-        assert 72 <= x and 0 <= y and y + height <= 44
+        assert titlebar_start <= x and x + width <= 1150 and 0 <= y and y + height <= 44
     project = (seed / "room.json").read_text()
     shortcut = {"type": "key", "name": "e", "cmd": True}
     click = render(binary, seed, "1150x720", ["edit"])

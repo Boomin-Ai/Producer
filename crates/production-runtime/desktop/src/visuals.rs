@@ -419,7 +419,11 @@ impl Visuals {
                                     .map_err(|e|anyhow::anyhow!("{graph}/{id}: {e}"))?);
                             }
                             let program=&programs[&key];
-                            (id,std::ptr::null(),program.source.as_ptr(),program.entry.as_ptr(),params)
+                            #[cfg(windows)]
+                            let fragment = (program.wgsl.as_ptr(), c"render_fragment".as_ptr());
+                            #[cfg(not(windows))]
+                            let fragment = (program.source.as_ptr(), program.entry.as_ptr());
+                            (id,std::ptr::null(),fragment.0,fragment.1,params)
                         }
                     };
                     let mut reads = [-1; 2];

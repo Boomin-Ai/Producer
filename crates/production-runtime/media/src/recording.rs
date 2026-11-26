@@ -142,8 +142,15 @@ fn json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     }
     serde_json::from_reader(f.take(MAX_JSON + 1)).map_err(io)
 }
-fn sync_dir(root: &Path) -> Result<()> {
+#[cfg(unix)]
+pub(crate) fn sync_dir(root: &Path) -> Result<()> {
     File::open(root).map_err(io)?.sync_all().map_err(io)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn sync_dir(_: &Path) -> Result<()> {
+    // File data is synced before each metadata rename on this platform.
+    Ok(())
 }
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut f = OpenOptions::new()

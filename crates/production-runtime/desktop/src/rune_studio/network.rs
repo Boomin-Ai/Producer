@@ -367,7 +367,7 @@ pub(super) fn poll(s: &mut Studio) -> bool {
             }
             Ok(Outcome::Entry(url)) => {
                 s.network.notice =
-                    match std::process::Command::new("/usr/bin/open").arg(url).spawn() {
+                    match crate::desktop_os::open(url) {
                         Ok(_) => "Guest entry opened".into(),
                         Err(e) => e.to_string(),
                     };

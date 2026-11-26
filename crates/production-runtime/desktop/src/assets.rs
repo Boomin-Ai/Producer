@@ -3,7 +3,10 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -19,19 +22,24 @@ pub struct ImportedAsset {
     pub path: PathBuf,
 }
 pub fn import_worker(source: &Path, dest: &Path) -> Result<()> {
-    let mut f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(source)?;
+    let mut input = OpenOptions::new();
+    input.read(true);
+    #[cfg(unix)]
+    input.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    input.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    let mut f = input.open(source)?;
     let before = f.metadata()?;
+    #[cfg(windows)]
+    anyhow::ensure!(before.file_attributes() & 0x400 == 0, "Select a regular media file");
     if !before.is_file() || before.len() == 0 || before.len() > LIMIT {
         bail!("Select a local regular MOV up to 128 MiB");
     }
-    let mut out = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(dest)?;
+    let mut output = OpenOptions::new();
+    output.create_new(true).write(true);
+    #[cfg(unix)]
+    output.mode(0o600);
+    let mut out = output.open(dest)?;
     let mut hash = Sha256::new();
     let mut bytes = 0u64;
     let mut buffer = [0u8; 65536];
@@ -48,12 +56,12 @@ pub fn import_worker(source: &Path, dest: &Path) -> Result<()> {
         out.write_all(&buffer[..n])?;
     }
     let after = f.metadata()?;
-    if before.dev() != after.dev()
-        || before.ino() != after.ino()
-        || before.len() != bytes
-        || after.len() != bytes
-        || before.mtime() != after.mtime()
-        || before.mtime_nsec() != after.mtime_nsec()
+    #[cfg(unix)]
+    let changed = before.dev() != after.dev() || before.ino() != after.ino();
+    #[cfg(windows)]
+    let changed = before.file_attributes() != after.file_attributes();
+    if changed || before.len() != bytes || after.len() != bytes
+        || before.modified()? != after.modified()?
     {
         bail!("Asset changed while importing; select it again");
     }
@@ -70,6 +78,7 @@ pub fn import_worker(source: &Path, dest: &Path) -> Result<()> {
 }
 pub fn import(source: &Path, root: &Path) -> Result<ImportedAsset> {
     fs::create_dir_all(root)?;
+    #[cfg(unix)]
     fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
     let dest = root.join(format!(
         ".import-{}-{}.pending",
@@ -125,7 +134,8 @@ pub fn import(source: &Path, root: &Path) -> Result<ImportedAsset> {
         fs::remove_file(&dest)?;
     } else {
         fs::rename(&dest, &target)?;
-        File::open(root)?.sync_all()?;
+        #[cfg(unix)]
+    File::open(root)?.sync_all()?;
     }
     grant.path = target;
     Ok(grant)

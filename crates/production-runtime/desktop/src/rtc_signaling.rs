@@ -49,7 +49,7 @@ pub fn request(method:&str,url:&str,token:&str,body:Option<&Value>)->Result<Valu
     let quote=|s:&str| serde_json::to_string(s).unwrap();
     let mut config=format!("request = {}\nurl = {}\nheader = {}\n",method,quote(url),quote(&format!("Authorization: Bearer {token}")));
     if let Some(data)=body {config+=&format!("header = \"Content-Type: application/json\"\ndata-binary = {}\n",quote(&data.to_string()));}
-    let mut child=Command::new("/usr/bin/curl").args(["-q","--silent","--show-error","--max-time","5","--max-filesize","98304","--proto","=http,https","--config","-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut child=Command::new(crate::desktop_os::CURL).args(["-q","--silent","--show-error","--max-time","5","--max-filesize","98304","--proto","=http,https","--config","-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     child.stdin.take().unwrap().write_all(config.as_bytes())?;
     let output=child.wait_with_output()?;
     if !output.status.success(){bail!("Signaling service unreachable");}

@@ -1,17 +1,23 @@
 //! Native program fragments are encoded once per orientation and distributed on bounded queues.
+#[cfg(unix)]
+use std::{
+    io::{BufRead, BufReader, Seek, Write},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    sync::mpsc,
+};
+#[cfg(any(unix, test))]
+use std::process::{Command, Stdio};
 use anyhow::{ensure, Context, Result};
-use security_framework::passwords::{
+use crate::credentials::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{BufRead, BufReader, Seek, Write},
-    os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Child,
     sync::{
-        mpsc::{self, SyncSender},
+        mpsc::SyncSender,
         Arc, Mutex,
     },
     thread,
@@ -202,6 +208,11 @@ impl Sender {
         self.queue.take();
         let _ = self.child.kill();
     }
+    #[cfg(windows)]
+    fn spawn(_: &Path, _: &Destination, _: &[u8], _: usize) -> Result<Self> {
+        anyhow::bail!("RTMP destination publishing is unavailable in this Windows build")
+    }
+    #[cfg(target_os = "macos")]
     fn spawn(tool: &Path, row: &Destination, key: &[u8], track: usize) -> Result<Self> {
         // An unlinked descriptor carries the RTMP playpath. Neither argv nor logs contain the key.
         let mut preset = tempfile::tempfile()?;

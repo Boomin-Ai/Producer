@@ -10,12 +10,11 @@ build = "build.rs"
 [workspace]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754", default-features = false, features = ["metal-backend", "embedded-fonts"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754", default-features = false, features = ["embedded-fonts"] }
 thiserror = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 uuid = { version = "1", features = ["v4","serde"] }
 producer-assistant-runtime = { path = "../../assistant-runtime" }
-security-framework = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 naga = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", features = ["wgsl-in", "msl-out"] }
 producer-production-contract = { path = "../contract" }
@@ -33,8 +32,23 @@ image = { version = "=0.25.10", default-features = false, features = ["png","jpe
 gltf = { version = "1.4", default-features = false, features = ["utils"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754", default-features = false, features = ["metal-backend"] }
+security-framework = "3"
 objc2-core-foundation = "=0.3.2"
 objc2-core-video = { version = "=0.3.2", features = ["CVPixelBuffer"] }
+
+[target.'cfg(windows)'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754", default-features = false, features = ["tooling", "accessibility", "native-file-dialog"] }
+fs2 = "0.4"
+cpal = "=0.18.2"
+rtrb = "0.3"
+ring = "0.17"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Threading", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+fontdue = "0.9"
+wgpu = { version = "~30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+pollster = "1"
+arboard = { version = "3", default-features = false }
 
 [build-dependencies]
 cc = "1"

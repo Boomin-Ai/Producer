@@ -357,8 +357,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         }).disabled(e.draft != e.saved || e.saving))
         .child(el().grow(1.));
     let mounted = l.snapshot.program_kind == "set"
-        && p.mounted_set.as_ref() == Some(&e.id)
-        && p.output_layout_pair() == e.pair;
+        && l.handle.is_set_on_output(&e.id, &e.pair, &e.saved);
     if e.draft != e.saved {
         header = header.child(button("discard-set", "Discard edits", false, |s| {
             let e = s.editor.as_mut().unwrap();

@@ -262,7 +262,7 @@ impl TakePair {
         file.write_all(b"\n").map_err(io)?;
         file.sync_all().map_err(io)?;
         fs::rename(pending, self.root.join("manifest.json")).map_err(io)?;
-        File::open(&self.root).map_err(io)?.sync_all().map_err(io)?;
+        crate::recording::sync_dir(&self.root)?;
         self.last = next.clone();
         Ok(next)
     }

@@ -1097,24 +1097,38 @@ impl RoomProject {
             }
         }
         let default = SetLayoutPair::default();
-        if default.exists_in(set) || named.is_empty() {
+        if default.exists_in(set) {
             if let Some(index) = named.iter().position(|choice| choice.pair == default) {
                 let first = named.remove(index);
                 named.insert(0, first);
             } else {
-                named.insert(0, SetLayoutChoice { label: "Default".into(), pair: default });
+                named.insert(0, SetLayoutChoice { label: "Default".into(), pair: default.clone() });
             }
         }
+        let first = |orientation| set.layouts.iter()
+            .find(|(_, layout)| layout.orientation == orientation)
+            .map(|(id, _)| id.clone());
+        let fallback = if default.exists_in(set) {
+            default
+        } else {
+            SetLayoutPair {
+                landscape: first(Orientation::Landscape).unwrap_or_else(|| "landscape".into()),
+                vertical: first(Orientation::Vertical).unwrap_or_else(|| "vertical".into()),
+            }
+        };
         for (key,layout) in &set.layouts {
             if named.iter().any(|c|c.pair.ids().contains(&key.as_str())){continue}
             let suffix=match layout.orientation{Orientation::Landscape=>"landscape",Orientation::Vertical=>"vertical"};
             let stem=key.strip_suffix(&format!("-{suffix}")).unwrap_or(key);
-            let mut pair=SetLayoutPair::default();
+            let mut pair=fallback.clone();
             match layout.orientation{
                 Orientation::Landscape=>{pair.landscape=key.clone();let partner=format!("{stem}-vertical");if set.layouts.contains_key(&partner){pair.vertical=partner;}},
                 Orientation::Vertical=>{pair.vertical=key.clone();let partner=format!("{stem}-landscape");if set.layouts.contains_key(&partner){pair.landscape=partner;}}
             }
             if pair.exists_in(set){named.push(SetLayoutChoice{label:set_label(stem),pair});}
+        }
+        if named.is_empty() {
+            named.push(SetLayoutChoice { label: "Default".into(), pair: fallback });
         }
         named
     }

@@ -132,18 +132,23 @@ fn capture_prepared(native: &platform::NativeRoom, project: &model::RoomProject,
         loop {
             let frame = native.shared.frames[i + 3].lock().unwrap().clone();
             if let Some(frame) = frame.filter(|f| f.generation == generation) {
+                let path = out.join(["landscape.png", "portrait.png"][i]);
+                #[cfg(windows)]
+                frame.write_png(&path)?;
+                #[cfg(target_os = "macos")]
+                {
                 unsafe extern "C" {
                     fn nr_write_poster(
                         pixel: *mut std::ffi::c_void,
                         path: *const std::ffi::c_char,
                     ) -> bool;
                 }
-                let path = out.join(["landscape.png", "portrait.png"][i]);
                 let cpath = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
                 ensure!(
                     unsafe { nr_write_poster(frame.ptr.as_ptr(), cpath.as_ptr()) },
                     "PNG export failed"
                 );
+                }
                 break;
             }
             ensure!(start.elapsed() < Duration::from_secs(4), "Output timed out");

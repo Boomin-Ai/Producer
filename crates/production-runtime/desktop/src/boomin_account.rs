@@ -1,7 +1,7 @@
 //! Production Boomin identity, native workspace preference, and stable on-device studio documents.
 use crate::boomin::{self, DEFAULT_BOOMIN_API_ROOT as API};
 use anyhow::{anyhow, ensure, Context, Result};
-use security_framework::passwords::{
+use crate::credentials::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 use serde::{Deserialize, Serialize};
@@ -9,10 +9,11 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 use uuid::Uuid;
+#[cfg(target_os = "macos")]
+use std::process::Command;
 
 /// Panels contributed by the built-in Boomin integration to the studio's dock picker.
 pub const STUDIO_PANELS: &[crate::workspace::PanelId] = &[crate::workspace::PanelId::Network];
@@ -80,6 +81,9 @@ fn save_json(path: &Path, data: &impl Serialize) -> Result<()> {
 fn state(base: &Path) -> PathBuf {
     base.join("boomin-session.json")
 }
+#[cfg(windows)]
+fn production_login() -> Result<Option<Login>> { Ok(None) }
+#[cfg(target_os = "macos")]
 fn production_login() -> Result<Option<Login>> {
     let Some(home) = std::env::var_os("HOME") else {
         return Ok(None);
