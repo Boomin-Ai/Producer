@@ -1,5 +1,7 @@
 //! Windows presentation over the shared Studio control and program clock.
-use super::{AudioConsumer, Draw, GraphSpec, InputShared, ScreenCaptureTarget, Shared, TextSpec};
+use super::{
+    AudioConsumer, Draw, GradeSlots, GraphSpec, InputShared, ScreenCaptureTarget, Shared, TextSpec,
+};
 use anyhow::{bail, ensure, Context, Result};
 use producer_native_media::boundary::OutputSize;
 use std::{
@@ -16,6 +18,7 @@ mod graph;
 #[path = "movie.rs"]
 mod movie;
 pub(super) use capture::Input;
+pub(crate) use movie::ffmpeg;
 pub use movie::{Movie, MovieAudio};
 
 pub fn host_time() -> f64 {
@@ -246,9 +249,13 @@ struct Output {
 }
 
 #[derive(Clone)]
-pub struct RenderTarget(Arc<Shared>, Arc<[Mutex<Output>; 2]>);
+pub struct RenderTarget(Arc<Shared>, Arc<[Mutex<Output>; 2]>, GradeSlots);
 
 impl RenderTarget {
+    pub fn set_grades(&mut self, grades: GradeSlots) {
+        self.2 = grades;
+    }
+
     pub fn render(
         &self,
         output: usize,
@@ -287,10 +294,17 @@ impl RenderTarget {
             return false;
         }
         let title = dj.and_then(|t| t.0.first());
-        let buffer = match state
-            .graph
-            .render(w, h, draws, frames, &text.0, title, text.1.as_ref())
-        {
+        let grades = *self.2.read().unwrap();
+        let buffer = match state.graph.render(
+            w,
+            h,
+            draws,
+            frames,
+            &grades,
+            &text.0,
+            title,
+            text.1.as_ref(),
+        ) {
             Ok(pixels) => pixels,
             Err(error) if text.1.is_some() => {
                 self.0
@@ -476,7 +490,11 @@ impl NativeRoom {
         let (shared, audio) = Shared::new()?;
         let shared = Arc::new(shared);
         Ok(Self {
-            target: RenderTarget(shared.clone(), Arc::new(Default::default())),
+            target: RenderTarget(
+                shared.clone(),
+                Arc::new(Default::default()),
+                Default::default(),
+            ),
             capture: Mutex::new(capture::Primary::new(shared.clone())),
             shared,
             audio,
@@ -546,6 +564,49 @@ impl NativeRoom {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_grade_affects_only_its_source_and_resets_on_both_outputs() {
+        let mut native = NativeRoom::new().unwrap();
+        let grades = GradeSlots::default();
+        native.target.set_grades(grades.clone());
+        let bank = TextCache::with_graphs(&[], &[]).unwrap();
+        let color = [40, 64, 128, 255];
+        let camera = Arc::new(Frame::guest(&color.repeat(64), 8, 8).unwrap());
+        let mut frames: [Option<Arc<Frame>>; 8] = Default::default();
+        frames[0] = Some(camera.clone());
+        frames[4] = Some(camera);
+        for (output, (w, h)) in [(128, 72), (72, 128)].into_iter().enumerate() {
+            let mut first = Draw::solid([0., 0., 0.5, 1.], [1.; 4]);
+            first.kind = 1;
+            let mut second = first;
+            second.rect[0] = 0.5;
+            second.source = 4;
+            for (i, exposure) in [0., 1., 0.].into_iter().enumerate() {
+                grades.write().unwrap()[4][0] = exposure;
+                assert!(native.target.render(
+                    output,
+                    w,
+                    h,
+                    &[first, second],
+                    &frames,
+                    &bank,
+                    (i + 1) as f64,
+                    (i + 1) as u64
+                ));
+                let frame = native.shared.frame(output + 3).unwrap();
+                let center = ((h / 2) * w) as usize * 4;
+                let left = center + (w / 4) as usize * 4;
+                let right = center + (w * 3 / 4) as usize * 4;
+                assert_eq!(&frame.bgra[left..left + 4], &color);
+                if exposure == 0. {
+                    assert_eq!(&frame.bgra[right..right + 4], &color);
+                } else {
+                    assert!(frame.bgra[right + 2] > color[2] + 35);
+                }
+            }
+        }
+    }
 
     #[test]
     fn both_orientations_publish_real_frames_and_reject_stale_submissions() {

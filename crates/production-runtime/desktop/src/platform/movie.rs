@@ -13,6 +13,10 @@ use std::{
 const FPS: f64 = 30.;
 const MAX_PICTURE: usize = 1280;
 
+pub(crate) fn ffmpeg() -> Command {
+    tool("ffmpeg.exe")
+}
+
 fn tool(name: &str) -> Command {
     let bundled = std::env::current_exe()
         .ok()
@@ -39,7 +43,7 @@ impl Drop for Reader {
 
 impl Reader {
     fn open(path: &Path, at: f64, args: &[&str], index: usize) -> Result<Self> {
-        let mut child = tool("ffmpeg.exe")
+        let mut child = ffmpeg()
             .args([
                 "-hide_banner",
                 "-loglevel",

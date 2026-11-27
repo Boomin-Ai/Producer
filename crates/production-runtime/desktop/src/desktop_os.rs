@@ -7,6 +7,27 @@ pub const CURL: &str = "/usr/bin/curl";
 pub const CURL: &str = "curl.exe";
 
 #[cfg(target_os = "macos")]
+pub fn open_text(path: &Path) -> Result<()> {
+    ensure!(
+        std::process::Command::new("/usr/bin/open")
+            .arg("-t")
+            .arg(path)
+            .status()?
+            .success(),
+        "Could not open the text file"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn open_text(path: &Path) -> Result<()> {
+    std::process::Command::new("notepad.exe")
+        .arg(path)
+        .spawn()?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 pub fn open(target: impl AsRef<OsStr>) -> Result<()> {
     ensure!(
         std::process::Command::new("/usr/bin/open")

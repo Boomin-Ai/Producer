@@ -22,6 +22,21 @@ const FULLSCREEN: &str = r#"
     return vec4f(select(-1.0,3.0,i==1u),select(-1.0,3.0,i==2u),0,1);
 }
 "#;
+// Matches the Metal camera grade. The first four floats are pass dimensions
+// and clocks, with exposure, contrast, saturation and warmth directly after.
+const CAMERA_GRADE: &str = r#"
+struct Uniforms { frame: vec4f, grade: vec4f }
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var camera: texture_2d<f32>;
+@fragment fn render_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let src = textureLoad(camera, vec2i(position.xy), 0);
+    let g = u.grade;
+    var rgb = src.rgb * exp2(g.x / 2.2) * vec3f(1 + 0.2*g.w, 1, 1 - 0.2*g.w);
+    rgb = (rgb - 0.5) * (1 + g.y) + 0.5;
+    let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+    return vec4f(clamp(mix(vec3f(luma), rgb, 1 + g.z), vec3f(0), vec3f(1)), src.a);
+}
+"#;
 
 pub(super) struct GraphBank {
     passes: Vec<Pass>,
@@ -159,6 +174,7 @@ struct Gpu {
     layer_layout: BindGroupLayout,
     fragment_layout: BindGroupLayout,
     layer_pipeline: RenderPipeline,
+    camera_grade: RenderPipeline,
     sampler: Sampler,
     empty: Surface,
     fragments: Mutex<BTreeMap<String, RenderPipeline>>,
@@ -222,12 +238,23 @@ impl Gpu {
             Some(BlendState::ALPHA_BLENDING),
             None,
         )?;
+        let camera_grade = pipeline(
+            &device,
+            &fragment_layout,
+            "Producer camera lighting and color",
+            &format!("{CAMERA_GRADE}\n{FULLSCREEN}"),
+            "fullscreen",
+            "render_fragment",
+            None,
+            None,
+        )?;
         Ok(Self {
             // The one-pixel input is initialized below before any frame uses it.
             empty: empty_input(&device, &queue),
             layer_layout,
             fragment_layout,
             layer_pipeline,
+            camera_grade,
             sampler,
             device,
             queue,
@@ -418,6 +445,14 @@ pub(super) struct Scratch {
 struct LiveTexture {
     surface: Surface,
     origin: std::sync::Weak<Frame>,
+    graded: Option<Surface>,
+    grade: [f32; 4],
+}
+
+impl LiveTexture {
+    fn picture(&self) -> &TextureView {
+        &self.graded.as_ref().unwrap_or(&self.surface).view
+    }
 }
 
 impl Scratch {
@@ -431,12 +466,18 @@ impl Scratch {
         height: u32,
         draws: &[Draw],
         frames: &[Option<Arc<Frame>>; 8],
+        grades: &[[f32; 4]; 8],
         images: &[Texture],
         title: Option<&Texture>,
         bank: Option<&GraphBank>,
     ) -> Result<Vec<u8>> {
         let gpu = gpu()?;
         let passes = bank.map_or(&[][..], |bank| bank.passes.as_slice());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Producer Windows graph frame"),
+            });
         for (index, frame) in frames.iter().enumerate() {
             let Some(frame) = frame else {
                 self.live[index] = None;
@@ -455,14 +496,40 @@ impl Scratch {
                         TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                     ),
                     origin: std::sync::Weak::new(),
+                    graded: None,
+                    grade: [0.; 4],
                 });
             }
             let texture = self.live[index].as_mut().unwrap();
             let origin = Arc::downgrade(frame);
-            if !texture.origin.ptr_eq(&origin) {
+            let changed = !texture.origin.ptr_eq(&origin);
+            if changed {
                 texture.surface.write(&gpu.queue, &frame.bgra);
                 texture.origin = origin;
             }
+            let grade = grades[index];
+            if grade == [0.; 4] {
+                texture.graded = None;
+            } else if changed || grade != texture.grade {
+                let target = texture.graded.get_or_insert_with(|| {
+                    Surface::new(
+                        gpu,
+                        width,
+                        height,
+                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    )
+                });
+                fragment(
+                    gpu,
+                    &mut encoder,
+                    target,
+                    &gpu.camera_grade,
+                    [&texture.surface.view, &gpu.empty.view],
+                    &Draw::solid([0., 0., 1., 1.], [1.; 4]),
+                    grade,
+                );
+            }
+            texture.grade = grade;
         }
 
         let mut active = [false; 64];
@@ -513,11 +580,6 @@ impl Scratch {
 
         let output = self.output.as_ref().unwrap();
         let title = title.map(|t| t.view(gpu));
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("Producer Windows graph frame"),
-            });
         let mut explicit_output = false;
         let mut ready = [false; 64];
         let mut depth = self.depth.take();
@@ -655,7 +717,7 @@ impl Scratch {
     ) -> &'a TextureView {
         match input {
             0..=7 if (draw.accent[1] as u32) & (1 << input) != 0 => {
-                self.live[input as usize].as_ref().map(|t| &t.surface.view)
+                self.live[input as usize].as_ref().map(LiveTexture::picture)
             }
             8..=135 => images.get(input as usize - 8).map(|t| t.view(gpu)),
             previous if previous >= 136 && previous - 136 < index as i32 => self
@@ -701,7 +763,7 @@ impl Scratch {
                     if draw.reserved == 1 {
                         contain(&mut draw, target, &live.surface);
                     }
-                    &live.surface.view
+                    live.picture()
                 }
                 2 if draw.source == u32::MAX => {
                     let Some(title) = title else {
