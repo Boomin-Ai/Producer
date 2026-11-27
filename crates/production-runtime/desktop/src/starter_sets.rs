@@ -32,7 +32,8 @@ const LEGACY_RECEIPT: &str = "starter-sets-v1.installed";
 const SPEAKER_RECEIPT: &str = "starter-sets-v2.installed";
 const CLASSIC_RECEIPT: &str = "starter-sets-v4.installed";
 const MFM_RECEIPT: &str = "starter-sets-v5.installed";
-const RECEIPT: &str = "starter-sets-v6.installed";
+const RUNDOWN_RECEIPT: &str = "starter-sets-v8.installed";
+const RECEIPT: &str = "starter-sets-v11.installed";
 const RETIRED: [&str; 4] = ["studio", "waves", "podcast", "podcast-studio"];
 const CLASSIC_SKYLINE_HASH: &str = "ab06936944a63d57755ab8f1cc3ee96abaa2ee7a7902efc4d64ae8bc329f4c46";
 const CLASSIC_SKYLINE: &[u8] = include_bytes!("../starter-sets/classic-skyline.png");
@@ -134,6 +135,63 @@ fn retire_stock_sets(room: &mut RoomProject) -> Result<()> {
     Ok(())
 }
 
+const REMOVED_LIBRARY_SETS: [&str; 2] = ["orbital-desk", "the-producer"];
+
+fn remove_library_sets(room: &mut RoomProject) {
+    for id in REMOVED_LIBRARY_SETS {
+        if room.production.sets.remove(id).is_none() { continue; }
+        room.set_source_defaults.remove(id);
+        // Detach the removed set from the live desk and every saved studio scene.
+        if room.mounted_set.as_deref() == Some(id) {
+            room.mounted_set = None;
+            room.mounted_layout = None;
+        }
+        for scene in room.room_scenes.values_mut() {
+            if scene.mounted_set.as_deref() == Some(id) {
+                scene.mounted_set = None;
+                scene.mounted_layout = None;
+            }
+        }
+        let replacement = if room.production.sets.contains_key("classic") {
+            "classic".to_owned()
+        } else if let Some(key) = room.production.sets.keys().next() {
+            key.clone()
+        } else {
+            continue;
+        };
+        if room.scene == id { room.scene.clone_from(&replacement); }
+        if room.production.shows.get(id).is_some_and(|show| show.set == id) {
+            room.production.shows.remove(id);
+            room.speaker_segments.remove(id);
+            room.untimed_segments.remove(id);
+        }
+        let pair = room.default_set_selection(&replacement);
+        for show in room.production.shows.values_mut().filter(|show| show.set == id) {
+            show.set.clone_from(&replacement);
+            for segment in &mut show.segments {
+                segment.landscape.clone_from(&pair.landscape);
+                segment.vertical.clone_from(&pair.vertical);
+                for change in &mut segment.layout_changes {
+                    change.landscape.clone_from(&pair.landscape);
+                    change.vertical.clone_from(&pair.vertical);
+                }
+            }
+        }
+        let prefix = format!("sets/{id}/");
+        for sequence in room.production.sequences.values_mut() {
+            sequence.tracks.retain(|track| !track.target.path.starts_with(&prefix));
+            for instance in &mut sequence.instances {
+                instance.target_bindings.retain(|binding| !binding.from.path.starts_with(&prefix) && !binding.to.path.starts_with(&prefix));
+            }
+        }
+        for set in room.production.sets.values_mut() {
+            for actions in set.actions.values_mut() {
+                actions.retain(|a| !matches!(a, producer_production_contract::Action::SetParameter {target, ..} if target.path.starts_with(&prefix)));
+            }
+        }
+    }
+}
+
 fn write_missing(path: &Path, bytes: &[u8]) -> Result<()> {
     if path.exists() {
         return Ok(());
@@ -180,7 +238,7 @@ fn add_mfm_focus_shots(room: &mut RoomProject) -> Result<()> {
     let (Some(set), Some(show)) = (doc.sets.get_mut(id), doc.shows.get_mut(id)) else {
         return Ok(());
     };
-    if show.set != id {
+    if show.set != id || show.segments.iter().any(|s| s.sequence.is_some()) {
         return Ok(());
     }
     let stock: crate::studio_presets::AuthoredStudio =
@@ -197,6 +255,110 @@ fn add_mfm_focus_shots(room: &mut RoomProject) -> Result<()> {
         }
         show.segments.insert(position, shot);
         position += 1;
+    }
+    Ok(())
+}
+
+// Merge the bundled protocol document once. An edited studio keeps its own
+// definitions. A removed starter set stays removed.
+fn install_mfm_rundown(room: &mut RoomProject, assets: &Path) -> Result<()> {
+    const ID: &str = "my-first-million";
+    let authored: producer_production_contract::Document = serde_json::from_slice(
+        include_bytes!("../../../../protocol/v1/my-first-million/production.json"),
+    )?;
+    let legacy: crate::studio_presets::AuthoredStudio =
+        serde_json::from_slice(include_bytes!("../starter-sets/my-first-million.json"))?;
+    let doc = &mut *room.production;
+    let Some(set) = doc.sets.get(ID) else { return Ok(()) };
+    let Some(existing) = doc.shows.get(ID) else { return Ok(()) };
+    let show = &authored.shows[ID];
+    let show_key = if existing == &legacy.show || existing == show {
+        ID
+    } else {
+        "my-first-million-rundown"
+    };
+    if (show_key != ID && doc.shows.contains_key(show_key))
+        || legacy.set.layouts.keys().any(|key| !set.layouts.contains_key(key))
+        || authored.sequences.iter().any(|(k, v)| doc.sequences.get(k).is_some_and(|s| s != v))
+        || authored.assets.iter().any(|(k, v)| doc.assets.get(k).is_some_and(|a| a != v))
+        || authored.sources.iter().any(|(k, v)| doc.sources.get(k).is_some_and(|s| s != v))
+    {
+        return Ok(());
+    }
+    let upgraded = if set == &legacy.set || set == &legacy.set.with_output_graphs() {
+        authored.sets[ID].clone()
+    } else {
+        let mut customized = set.clone();
+        for key in ["opening-landscape", "opening-vertical"] {
+            customized.layouts.entry(key.into()).or_insert_with(|| authored.sets[ID].layouts[key].clone());
+        }
+        customized.with_output_graphs()
+    };
+    let engraving = include_bytes!("../../../../protocol/v1/my-first-million/blobs/e2955c917555811c267e66b6aed27fbae4c29e3b1c852d7a353d8d8c5664ffe0");
+    let hash = &authored.assets["mfm-engraving"].hash;
+    ensure!(format!("{:x}", Sha256::digest(engraving)) == *hash, "Invalid MFM engraving");
+    write_missing(&assets.join(format!("{hash}.png")), engraving)?;
+    doc.sets.insert(ID.into(), upgraded);
+    doc.shows.insert(show_key.into(), show.clone());
+    doc.sequences.extend(authored.sequences);
+    doc.assets.extend(authored.assets);
+    doc.sources.extend(authored.sources);
+    Ok(())
+}
+
+fn upgrade_set_graphs(room: &mut RoomProject) -> Result<()> {
+    use producer_production_contract::{GraphInput, GraphPass};
+    for set in room.production.sets.values_mut() {
+        if set.layouts.keys().any(|id| !set.output_graphs.contains_key(id)) {
+            *set = set.clone().with_output_graphs();
+        }
+    }
+    let Some(set) = room.production.sets.get_mut("meridian-avenue") else { return Ok(()) };
+    if !set.layouts.values().all(|l| l.root.children.iter().any(|n| n.id == "caption")) { return Ok(()); }
+    let Some(graph) = set.graphs.get_mut("city") else { return Ok(()) };
+    let Some(GraphPass::Fragment { shader, inputs, .. }) = graph.passes.last() else { return Ok(()) };
+    if inputs.len() == 2 && graph.passes.len() < 8
+        && matches!(inputs[1], GraphInput::Source { .. })
+        && format!("{:x}", Sha256::digest(shader.as_bytes())) == "c0edab53ef0a3900e65839c7b612fe8500a9cc3b672208a89e331a8e97b29164"
+    {
+        let catalog: Catalog = serde_json::from_slice(include_bytes!("../starter-sets/catalog.json"))?;
+        let passes = &catalog.sets["meridian-avenue"].graphs["city"].passes;
+        let mut feed = passes[passes.len() - 2].clone();
+        if let GraphPass::Fragment { inputs: feed_inputs, .. } = &mut feed {
+            feed_inputs[0] = inputs[1].clone();
+        }
+        // Preserve the existing city pipeline and the studio's chosen camera.
+        let mut screen = passes.last().unwrap().clone();
+        if let GraphPass::Fragment { inputs: screen_inputs, .. } = &mut screen {
+            screen_inputs[0] = inputs[0].clone();
+        }
+        graph.passes.pop();
+        graph.passes.extend([feed, screen]);
+    }
+    Ok(())
+}
+
+// Older rooms deleted every placement for a source when a studio device was removed.
+// Match that exact loss across the stock rundown before restoring any authored timing.
+fn repair_missing_show_inputs(room: &mut RoomProject) -> Result<()> {
+    const ID: &str = "my-first-million";
+    if !room.production.shows.values().any(|show| show.set == ID) { return Ok(()); }
+    let stock: producer_production_contract::Document = serde_json::from_slice(
+        include_bytes!("../../../../protocol/v1/my-first-million/production.json"),
+    )?;
+    let missing: Vec<&str> = ["camera", "camera-2", "microphone", "screen", "rtc-guest"]
+        .into_iter().filter(|id| room.production.sources.contains_key(*id) && stock.sequences.iter()
+            .filter(|(_, original)| original.placements.iter().any(|p| p.source == *id))
+            .all(|(key, _)| room.production.sequences.get(key)
+                .is_some_and(|seq| seq.placements.iter().all(|p| p.source != *id))))
+        .collect();
+    if missing.is_empty() { return Ok(()); }
+    for (key, original) in stock.sequences {
+        let Some(saved) = room.production.sequences.get_mut(&key) else { continue };
+        let mut remainder = original.clone();
+        remainder.placements.retain(|p| !missing.contains(&p.source.as_str()));
+        remainder.audio_routes.retain(|r| !missing.contains(&r.source.as_str()));
+        if *saved == remainder { *saved = original; }
     }
     Ok(())
 }
@@ -256,11 +418,17 @@ pub(crate) fn install(root: &Path) -> Result<()> {
     }
     let assets = root.join("assets");
     fs::create_dir_all(&assets)?;
-    if root.join(MFM_RECEIPT).is_file() {
-        add_mfm_focus_shots(&mut room)?;
-    } else {
-        install_my_first_million(&mut room, &assets)?;
+    if !root.join(RUNDOWN_RECEIPT).is_file() {
+        if root.join(MFM_RECEIPT).is_file() {
+            add_mfm_focus_shots(&mut room)?;
+        } else {
+            install_my_first_million(&mut room, &assets)?;
+        }
+        install_mfm_rundown(&mut room, &assets)?;
     }
+    repair_missing_show_inputs(&mut room)?;
+    remove_library_sets(&mut room);
+    upgrade_set_graphs(&mut room)?;
     room.compile()?;
     ensure!(format!("{:x}", Sha256::digest(CLASSIC_SKYLINE)) == CLASSIC_SKYLINE_HASH, "Invalid Classic skyline");
     write_missing(&assets.join(format!("{CLASSIC_SKYLINE_HASH}.png")), CLASSIC_SKYLINE)?;
@@ -288,11 +456,43 @@ pub(crate) fn install(root: &Path) -> Result<()> {
     write_missing(&root.join(SPEAKER_RECEIPT), b"2\n")?;
     write_missing(&root.join(CLASSIC_RECEIPT), b"4\n")?;
     write_missing(&root.join(MFM_RECEIPT), b"5\n")?;
-    write_missing(&root.join(RECEIPT), b"6\n")
+    write_missing(&root.join(RUNDOWN_RECEIPT), b"8\n")?;
+    write_missing(&root.join(RECEIPT), b"11\n")
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rebound_host_camera_follows_authored_show_time_without_opening_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        install(root).unwrap();
+        let read = || serde_json::from_slice::<RoomProject>(&fs::read(root.join("room.json")).unwrap()).unwrap();
+        let mut room = read();
+        let id = "my-first-million";
+        let stock = room.production.sequences["mfm-conversation"].clone();
+        room.remove_source("camera").unwrap();
+        assert_eq!(room.production.sequences["mfm-conversation"], stock);
+        room.restore_source("camera").unwrap();
+        // Recreate the v10 loss in a room with Sam on the primary camera.
+        for seq in room.production.sequences.values_mut() {
+            seq.placements.retain(|p| p.source != "camera");
+        }
+        let set = room.production.sets.get_mut(id).unwrap();
+        crate::set_slots::assign(set, "node/stage/shaan", "rtc-guest");
+        crate::set_slots::assign(set, "node/stage/sam", "camera");
+        crate::engine::persist(root, &room).unwrap();
+        fs::remove_file(root.join(RECEIPT)).unwrap();
+        install(root).unwrap();
+        let mut reopened = read();
+        reopened.enter_segment(id, "conversation").unwrap();
+        let plan = reopened.live_set().unwrap().compile().unwrap();
+        let now = producer_production_contract::Time::new(21,1).unwrap();
+        for role in ["camera","rtc-guest"] {
+            assert!(plan.sequences["main"].players.iter().any(|p| p.source == role && p.media_seconds(now).unwrap().is_some()));
+        }
+        assert_eq!(reopened.production.sequences["mfm-conversation"], stock);
+    }
     #[test]
     fn focus_upgrade_preserves_studio_edits_and_host_routing() {
         let dir = tempfile::tempdir().unwrap();
@@ -300,14 +500,20 @@ mod tests {
         install(root).unwrap();
         let mut room: RoomProject = serde_json::from_slice(&fs::read(root.join("room.json")).unwrap()).unwrap();
         let id = "my-first-million";
+        let old: crate::studio_presets::AuthoredStudio =
+            serde_json::from_slice(include_bytes!("../starter-sets/my-first-million.json")).unwrap();
+        room.production.sets.insert(id.into(), old.set);
+        room.production.shows.insert(id.into(), old.show);
         let show = room.production.shows.get_mut(id).unwrap();
         show.segments.retain(|s| !s.id.starts_with("focus-"));
         show.segments[0].title = "Custom conversation".into();
         room.production.sets.get_mut(id).unwrap().layouts.retain(|k, _| !k.starts_with("focus-"));
         crate::engine::persist(root, &room).unwrap();
         fs::remove_file(root.join(RECEIPT)).unwrap();
+        fs::remove_file(root.join(RUNDOWN_RECEIPT)).unwrap();
         install(root).unwrap();
         let updated: RoomProject = serde_json::from_slice(&fs::read(root.join("room.json")).unwrap()).unwrap();
+        assert!(updated.production.shows.contains_key("my-first-million-rundown"));
         assert_eq!(updated.mounted_set, room.mounted_set);
         assert_eq!(updated.production.shows[id].segments[0].title, "Custom conversation");
         for (i, host, expected) in [(1, "focus-shaan", "camera"), (2, "focus-sam", "camera-2")] {
@@ -335,6 +541,7 @@ mod tests {
         let expected_layout = room.mounted_layout.clone();
         crate::engine::persist(root, &room).unwrap();
         fs::remove_file(root.join(RECEIPT)).unwrap();
+        fs::remove_file(root.join(RUNDOWN_RECEIPT)).unwrap();
         fs::remove_file(root.join(MFM_RECEIPT)).unwrap();
         install(root).unwrap();
         let updated: RoomProject = serde_json::from_slice(&fs::read(root.join("room.json")).unwrap()).unwrap();
@@ -363,10 +570,17 @@ mod tests {
         assert!(!saved.production.sets.contains_key("studio"));
         assert!(!saved.production.sets.contains_key("waves"));
         assert_eq!(saved.mounted_set.as_deref(), Some("classic"));
-        assert_eq!(saved.production.sets.len(), 8);
-        assert!(saved.set_layout_choices("my-first-million").len() == 6);
+        assert_eq!(saved.production.sets.len(), 6);
+        assert_eq!(saved.set_layout_choices("my-first-million").len(), 7);
+        let mut show = saved.clone();
+        for id in ["opening", "conversation", "guest-interview", "breakdown", "takeaway"] {
+            show.enter_segment("my-first-million", id).unwrap();
+            let program = show.live_set().unwrap();
+            assert!(program.rendering_show);
+            program.compile().unwrap();
+        }
         assert_eq!(saved.set_layout_choices(crate::speaker_split::ID).len(), 1);
-        assert!(saved.set_layout_choices("the-producer").len() >= 3);
+        for id in REMOVED_LIBRARY_SETS { assert!(!saved.production.sets.contains_key(id)); }
         for (id, set) in &saved.production.sets {
             let mut candidate = saved.clone();
             candidate.mount_set(Some(id.clone()), None).unwrap();

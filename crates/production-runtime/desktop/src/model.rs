@@ -93,7 +93,7 @@ impl Default for SetLayoutPair {
 }
 
 impl SetLayoutPair {
-    fn exists_in(&self, set: &Set) -> bool {
+    pub(crate) fn exists_in(&self, set: &Set) -> bool {
         set.layouts.get(&self.landscape).is_some_and(|layout| layout.orientation == Orientation::Landscape)
             && set.layouts.get(&self.vertical).is_some_and(|layout| layout.orientation == Orientation::Vertical)
     }
@@ -157,9 +157,55 @@ impl std::ops::DerefMut for ProductionDocument {
     fn deref_mut(&mut self) -> &mut Document { Arc::make_mut(&mut self.0) }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct HostDirection {
+    pub microphones: [String; 2],
+}
+impl Default for HostDirection {
+    fn default() -> Self {
+        Self { microphones: ["microphone".into(), "microphone-2".into()] }
+    }
+}
+
+/// Optical framing within an authored slot. Each shot stores its own crop for both outputs.
+pub type MfmFraming = BTreeMap<String, [u16; 3]>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MfmSubject { Shaan, Sam, Screen }
+
+impl MfmSubject {
+    pub fn from_slot(id: &str) -> Option<Self> {
+        match id { "shaan" => Some(Self::Shaan), "sam" => Some(Self::Sam),
+            "screen-share" => Some(Self::Screen), _ => None }
+    }
+    pub fn label(self) -> &'static str {
+        match self { Self::Shaan => "Shaan", Self::Sam => "Sam", Self::Screen => "Screen share" }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomProject {
+    #[serde(default)]
+    pub mfm_direction: HostDirection,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mfm_framing: MfmFraming,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    pub speaker_segments: BTreeMap<String, std::collections::BTreeSet<String>>,
+    #[serde(default)]
+    pub untimed_segments: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Program selection belongs to this running harness. Reopening a studio
+    /// never restarts an editorial segment merely because its set is mounted.
+    #[serde(skip)]
+    pub playing_segment: Option<(String, String)>,
+    #[serde(skip)]
+    pub shot_override: Option<SetLayoutPair>,
+    #[serde(skip)]
+    pub rendering_show: bool,
     #[serde(default)]
     pub room_scenes: BTreeMap<String, RoomScene>,
     #[serde(default = "default_active_scene")]
@@ -199,6 +245,26 @@ impl CameraGrade {
     }
 }
 impl RoomProject {
+    pub fn set_mfm_zoom(&mut self, pair: &SetLayoutPair, subject: MfmSubject, percent: u16) -> Result<bool> {
+        let set = self.production.sets.get("my-first-million").context("My First Million is unavailable")?;
+        anyhow::ensure!(pair.exists_in(set) && (100..=300).contains(&percent), "Invalid shot or zoom");
+        fn has_subject(node: &Node, subject: MfmSubject) -> bool {
+            (matches!(&node.content, Content::Source { .. }) && MfmSubject::from_slot(&node.id) == Some(subject))
+                || node.children.iter().any(|child| has_subject(child, subject))
+        }
+        anyhow::ensure!(pair.ids().iter().any(|id| has_subject(&set.layouts[*id].root, subject)), "Source is absent from this shot");
+        let mut changed = false;
+        for id in pair.ids() {
+            let mut values = self.mfm_framing.get(id).copied().unwrap_or([100; 3]);
+            if values[subject as usize] == percent { continue; }
+            values[subject as usize] = percent;
+            if values == [100; 3] { self.mfm_framing.remove(id); }
+            else { self.mfm_framing.insert(id.into(), values); }
+            changed = true;
+        }
+        Ok(changed)
+    }
+
     pub fn validate_grade(&self, source: &str, grade: CameraGrade) -> Result<()> {
         anyhow::ensure!(matches!(self.production.sources.get(source), Some(Source::Live { role: Role::HostCamera })), "Select a camera source");
         anyhow::ensure!(grade.valid(), "Camera grade outside its allowed range");
@@ -346,6 +412,7 @@ impl RoomProject {
             },
         );
         let set = Set {
+            participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
             output_graphs: Default::default(),
@@ -374,6 +441,7 @@ impl RoomProject {
                 instances: vec![],
                 placements: vec![
                     Placement {
+                        envelopes: Default::default(),
                         id: "screen-clip".into(),
                         source: "screen".into(),
                         range: Range {
@@ -385,6 +453,7 @@ impl RoomProject {
                         looping: false,
                     },
                     Placement {
+                        envelopes: Default::default(),
                         id: "camera-clip".into(),
                         source: "camera".into(),
                         range: Range {
@@ -396,6 +465,7 @@ impl RoomProject {
                         looping: false,
                     },
                     Placement {
+                        envelopes: Default::default(),
                         id: "movie-clip".into(),
                         source: "movie".into(),
                         range: Range {
@@ -407,6 +477,7 @@ impl RoomProject {
                         looping: false,
                     },
                     Placement {
+                        envelopes: Default::default(),
                         id: "mic-clip".into(),
                         source: "microphone".into(),
                         range: Range {
@@ -461,6 +532,7 @@ impl RoomProject {
                 set: "studio".into(),
                 authority: Authority::Local,
                 segments: vec![Segment {
+                layout_changes: Vec::new(),
                     id: "teaching".into(),
                     title: "Live teaching".into(),
                     landscape: "landscape".into(),
@@ -470,6 +542,14 @@ impl RoomProject {
             },
         );
         Self {
+            mfm_direction: HostDirection::default(),
+            mfm_framing: Default::default(),
+            set_source_defaults: Default::default(),
+            speaker_segments: BTreeMap::new(),
+            untimed_segments: BTreeMap::new(),
+            playing_segment: None,
+            shot_override: None,
+            rendering_show: false,
             mounted_set: default_mounted_set(),
             mounted_layout: None,
             version: 1,
@@ -577,6 +657,7 @@ impl RoomProject {
     fn add_input_lane(&mut self, source: &str, kind: &str, label: &str) -> Result<()> {
         let seq = self.production.sequences.get_mut("main").context("Missing timeline")?;
         seq.placements.push(Placement {
+            envelopes: Default::default(),
             id: format!("{source}-clip"),
             source: source.into(),
             range: Range {
@@ -681,6 +762,7 @@ impl RoomProject {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(self.mfm_framing.values().flatten().all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
         self.validate_room()?;
         validate_document(&self.production)?;
         Ok(())
@@ -740,7 +822,7 @@ impl RoomProject {
                 && layout.root.frame.as_ref().is_none_or(|f| f.width == size.width as f64 && f.height == size.height as f64)
         }) {
             // The compiler validates this exact document before producing its plan.
-            return Ok(Arc::new(compile::compile(&self.production)?));
+            return self.select_compiled_sequence(compile::compile(&self.production)?);
         }
         validate_document(&self.production)?;
         let mut render = self.production.clone();
@@ -758,8 +840,76 @@ impl RoomProject {
                 }
             }
         }
-        Ok(Arc::new(compile::compile(&render)?))
+        self.select_compiled_sequence(compile::compile(&render)?)
     }
+    fn select_compiled_sequence(&self, mut plan: compile::Plan) -> Result<Arc<compile::Plan>> {
+        if self.rendering_show {
+            let segment = self.active_segment()?.context("No segment selected for program")?;
+            if let Some(id) = &segment.sequence {
+                let mut compiled = plan.sequences.get(id).context("Missing segment sequence")?.clone();
+                if self.scene == "my-first-million" {
+                    // Timing belongs to the authored role. The set supplies the input
+                    // that occupies that role in this studio, including remote guests.
+                    let bindings = crate::set_slots::bindings(&self.production.sets[&self.scene]);
+                    for player in &mut Arc::make_mut(&mut compiled).players {
+                        let slot = match player.source.as_str() {
+                            "camera" => "node/stage/shaan",
+                            "camera-2" => "node/stage/sam",
+                            "rtc-guest" => "node/stage/guest",
+                            "screen" => "node/stage/screen-share",
+                            _ => continue,
+                        };
+                        if let Some(bound) = bindings.get(slot) {
+                            player.source.clone_from(bound);
+                        }
+                    }
+                }
+                plan.sequences.insert("main".into(), compiled);
+            }
+        }
+        Ok(Arc::new(plan))
+    }
+
+    pub fn active_segment(&self) -> Result<Option<&producer_production_contract::Segment>> {
+        let Some((show_id, segment_id)) = &self.playing_segment else { return Ok(None) };
+        let show = self.production.shows.get(show_id).context("Show unavailable")?;
+        anyhow::ensure!(show.set == self.scene, "Show and mounted set differ");
+        Ok(Some(show.segments.iter().find(|s| &s.id == segment_id).context("Segment unavailable")?))
+    }
+
+    pub fn show_layout_at(&self, seconds: f64) -> Option<SetLayoutPair> {
+        let segment = self.active_segment().ok()??;
+        if let Some(pair) = &self.shot_override { return Some(pair.clone()); }
+        let time = time(seconds).ok()?;
+        let (landscape, vertical) = segment.layouts_at(time);
+        Some(SetLayoutPair { landscape: landscape.into(), vertical: vertical.into() })
+    }
+
+    pub fn segment_duration(&self, show: &str, segment: &Segment) -> Option<f64> {
+        if self.untimed_segments.get(show).is_some_and(|ids| ids.contains(&segment.id)) { return None; }
+        self.production.sequences.get(segment.sequence.as_ref()?).map(|seq| seq.duration.as_f64())
+    }
+
+    // The director has authority only during the exact opted-in show occurrence.
+    // A manual shot takes precedence until the operator returns to the rundown.
+    pub fn supports_host_shots(&self) -> bool {
+        self.scene == "my-first-million" && self.mounted_set.as_deref() == Some("my-first-million")
+            && self.rendering_show && self.shot_override.is_none()
+            && self.playing_segment.as_ref().is_some_and(|(show, segment)|
+                self.speaker_segments.get(show).is_some_and(|ids| ids.contains(segment)))
+    }
+
+    pub fn enter_segment(&mut self, show_id: &str, segment_id: &str) -> Result<()> {
+        let show = self.production.shows.get(show_id).context("Show unavailable")?;
+        let segment = show.segments.iter().find(|s| s.id == segment_id).context("Segment unavailable")?;
+        let set = show.set.clone();
+        let opening = SetLayoutPair { landscape: segment.landscape.clone(), vertical: segment.vertical.clone() };
+        self.mount_set(Some(set.clone()), Some(opening))?;
+        self.scene = set;
+        self.playing_segment = Some((show_id.into(), segment_id.into()));
+        Ok(())
+    }
+
     pub fn command(&mut self, c: commands::Command) -> Result<()> {
         let next = commands::apply(&self.production, &c)?;
         let old = std::mem::replace(&mut self.production, ProductionDocument(Arc::new(next)));
@@ -889,6 +1039,7 @@ impl RoomProject {
                 bail!("Committed clip must be at least 50ms");
             }
             let p = Placement {
+                envelopes: Default::default(),
                 id: "take-clip".into(),
                 source: "take".into(),
                 range,
@@ -1093,7 +1244,8 @@ impl RoomProject {
         self.lanes.retain(|l| l.source != source);
         self.inputs.remove(source);
         self.camera_grades.remove(source);
-        for seq in self.production.sequences.values_mut() {
+        // Disconnect a studio input without deleting authored cues from show timelines.
+        if let Some(seq) = self.production.sequences.get_mut("main") {
             seq.placements.retain(|p| p.source != source);
             seq.audio_routes.retain(|r| r.source != source);
         }
@@ -1150,6 +1302,8 @@ impl RoomProject {
         let mounted = scene.mounted_set.clone();
         let layout = scene.mounted_layout.clone();
         self.remember_scene_set();
+        self.playing_segment = None;
+        self.shot_override = None;
         self.active_scene = id.into();
         self.mounted_set = mounted;
         self.mounted_layout = layout;
@@ -1166,7 +1320,7 @@ impl RoomProject {
     pub fn draft_layout_choices(&self,id:&str,set:&Set)->Vec<SetLayoutChoice>{
         let mut named = Vec::new();
         for show in self.production.shows.values().filter(|show| show.set == id) {
-            for segment in &show.segments {
+            for segment in show.segments.iter().filter(|s| s.sequence.is_none()) {
                 let pair = SetLayoutPair {
                     landscape: segment.landscape.clone(),
                     vertical: segment.vertical.clone(),
@@ -1237,6 +1391,8 @@ impl RoomProject {
         } else {
             None
         };
+        self.playing_segment = None;
+        self.shot_override = None;
         self.mounted_set = id;
         self.mounted_layout = selected;
         self.remember_scene_set();
@@ -1272,6 +1428,13 @@ impl RoomProject {
             next.production.sets.insert("room-scene".into(), set);
             next.scene = "room-scene".into();
         }
+        if let Some(timed_media) = next.active_segment()?.map(|s| s.sequence.is_some()) {
+            if let Some(pair) = &next.shot_override {
+                next.mounted_layout = Some(pair.clone());
+            }
+            next.rendering_show = true;
+            if timed_media { return Ok(next); }
+        }
         let document = &mut *next.production;
         let seq = document.sequences
             .get_mut("main")
@@ -1285,6 +1448,7 @@ impl RoomProject {
                 continue;
             }
             seq.placements.push(Placement {
+                envelopes: Default::default(),
                 id: format!("live-{id}"),
                 source: id.clone(),
                 range: Range {
@@ -1541,6 +1705,30 @@ mod tests {
         assert!(r.trim("take-clip", 0., 10., 2.).is_err());
         r.compile().unwrap();
     }
+    #[test]
+    fn selecting_a_segment_preserves_its_cuts_and_keeps_preview_independent() {
+        let mut room = RoomProject::demo();
+        let (show, first) = room.production.shows.iter().next().map(|(id,s)| (id.clone(),s.segments[0].clone())).unwrap();
+        let mut second = first.clone();
+        second.id = "interview".into();
+        second.sequence = Some("interview-cut".into());
+        let mut sequence = room.production.sequences["main"].clone();
+        sequence.cues.clear();
+        room.production.sequences.insert("interview-cut".into(), sequence.clone());
+        room.production.shows.get_mut(&show).unwrap().segments.push(second);
+        room.enter_segment(&show, "interview").unwrap();
+        let program = room.live_set().unwrap();
+        assert_eq!(program.active_segment().unwrap().unwrap().id, "interview");
+        assert_eq!(program.output_layout_pair(), room.output_layout_pair());
+        assert_eq!(program.compile().unwrap().sequences["main"].cues.len(), 0);
+        assert_eq!(room.production.sequences["main"].placements, program.production.sequences["main"].placements);
+        assert!(!room.rendering_show && program.rendering_show);
+        let mut restored: RoomProject = serde_json::from_slice(&serde_json::to_vec(&room).unwrap()).unwrap();
+        assert!(restored.active_segment().unwrap().is_none());
+        restored.enter_segment(&show,&first.id).unwrap();
+        assert_eq!(restored.active_segment().unwrap().unwrap().id, first.id);
+    }
+
     #[test]
     fn live_set_ignores_editorial_cuts_without_mutating_the_draft() {
         let mut room = RoomProject::demo();

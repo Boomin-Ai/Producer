@@ -1,7 +1,7 @@
 use super::*;
 use crate::platform::ScreenCaptureTarget;
 use crate::studio_audio::{Bus, Command as Audio, DeckId, Kind};
-fn glyph(name: &str, size: f32, c: u32) -> El {
+pub(super) fn glyph(name: &str, size: f32, c: u32) -> El {
     rune::icon(super::glyphs::glyph(name), size).color(color(c))
 }
 pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut Studio) + 'static) -> El {
@@ -28,7 +28,7 @@ pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut S
 pub(super) fn send_tool(id: &str, g: &str, label: &str, on: bool, c: RoomCommand) -> El {
     tool(id, g, label, on, move |s| s.send(c.clone()))
 }
-pub(super) fn copy_link(s: &mut Studio, kind: crate::room_share::LinkKind) {
+pub(super) fn copy_link(s: &mut Studio, kind: crate::room_share::LinkKind, panel: Option<PanelId>, anchor: &str) {
     let Some(live) = &s.live else { return };
     if matches!(kind, crate::room_share::LinkKind::Audience) && !super::people::audience_live(s) {
         return;
@@ -58,7 +58,7 @@ pub(super) fn copy_link(s: &mut Studio, kind: crate::room_share::LinkKind) {
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .is_some_and(|v| v["nativeAccount"] != true);
     if !legacy && s.settings.account.is_none() {
-        s.pending_link = Some(kind);
+        s.pending_link = Some((kind, panel, anchor.into()));
         s.activity = false;
         return;
     }
@@ -152,8 +152,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             "link",
             "Copy studio link",
             false,
-            |s| copy_link(s, crate::room_share::LinkKind::Room),
+            |s| copy_link(s, crate::room_share::LinkKind::Room, None, "studio-link"),
         ))
+        .child(super::channels::indicators(s, w))
         .child(tool("channels", "channels", "Open channels", false, |s| {
             super::channels::Channels::open(s, true)
         }))
@@ -244,8 +245,10 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         CanvasView::Vertical => ratios[1],
         CanvasView::Both => ratios[0] + ratios[1],
     };
+    let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
+    let detail_height = if expanded { (h - top - bottom - 179.).clamp(72., 240.) } else { 0. };
     let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
-        .min((h - top - bottom - 147.).max(40.));
+        .min((h - top - bottom - 147. - detail_height).max(40.));
     for (i, name) in ["Landscape output", "Portrait output"]
         .into_iter()
         .enumerate()
@@ -271,18 +274,14 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let sharing = snap.frame_age_ms[1] >= 0.;
     let timeline = &ws.panels[&PanelId::Timeline];
     let timeline_docked = timeline.visible && !ws.docks[&timeline.edge].hidden;
-    let mut bar = row()
-        .key("program-transport")
-        .self_center()
-        .items_center()
-        .justify_center()
-        .flex_wrap()
-        .max_w((w - left - right - 20.).max(120.))
-        .gap(4.)
-        .padding(4.)
-        .radius(24.)
-        .border(1., color(0x243240))
-        .fill(color(0x05090e))
+    let mut bar = row().key("program-transport").items_center().flex_wrap().gap(4.);
+    bar = if expanded {
+        bar.w_full().px(9.).py(6.).fill(color(theme::TRANSPORT))
+    } else {
+        bar.self_center().justify_center().padding(3.).radius(10.).border(1., color(theme::TRANSPORT_BORDER))
+            .fill(color(PANEL)).max_w((w - left - right - 20.).max(120.))
+    };
+    let mut bar = bar
         .child(send_tool(
             "mic",
             "mic",
@@ -325,8 +324,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(tool(
             "studio-settings",
             "settings",
-            "Studio settings",
-            false,
+            if expanded { "Close studio settings" } else { "Studio settings" },
+            expanded,
             super::settings::open_studio,
         ));
     if timeline_docked || snap.previewing {
@@ -345,15 +344,18 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             RoomCommand::Monitor { preview: true },
         ).help("Preview the timeline in the studio monitors"));
     }
-    let bar = bar.child(send_tool(
-            "transport-record",
-            "record",
-            if snap.recording { "Stop recording" } else { "Start recording" },
-            snap.recording,
-            RoomCommand::Record {
-                enabled: !snap.recording,
-            },
-        ));
+    let record_command = RoomCommand::Record { enabled: !snap.recording };
+    let record_label = if snap.recording { "Stop recording" } else { "Record" };
+    let bar = if expanded {
+        bar.child(el().grow(1.).min_w(0.))
+            .child(row().key("transport-record").role("button").focusable(true).label(record_label)
+                .items_center().gap(5.).h(29.).px(8.).radius(6.).fill(color(PANEL)).hover_fill(color(SURFACE))
+                .child(glyph("record", 14., 0xff5e69)).child(title(record_label, 11., 600., TEXT))
+                .on_press(move |s: &mut Studio| s.send(record_command.clone())))
+    } else {
+        bar.child(send_tool("transport-record", "record",
+            if snap.recording { "Stop recording" } else { "Start recording" }, snap.recording, record_command))
+    };
     let mut center = col()
         .grow(1.)
         .min_w(0.)
@@ -371,7 +373,15 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .self_center(),
         );
     }
-    middle = middle.child(center.child(bar));
+    let controller = if expanded {
+        let width = available.clamp(80., 430.);
+        col().key("expanded-quick-controller").self_center().w(width).min_h(0.)
+            .radius(10.).clip_rounded(10.).border(1., color(theme::TRANSPORT_BORDER))
+            .gradient(color(SURFACE).alpha(0.97), color(PANEL).alpha(0.96))
+            .child(super::settings::quick_settings(s, width - 2., detail_height))
+            .child(bar)
+    } else { bar };
+    middle = middle.child(center.child(controller));
     if right > 0. {
         middle = middle
             .child(grip(
@@ -401,11 +411,10 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             ))
             .child(dock(s, Edge::Bottom, w, w, &ws, [w, h]).h(bottom));
     }
-    let mode = if cfg!(debug_assertions) {
-        "LOCAL / NATIVE DEVELOPMENT"
-    } else {
-        "PRODUCER"
-    };
+    let mode = if cfg!(debug_assertions) { "Native Dev" } else { "Producer" };
+    let fps = l.performance.fps.map_or_else(|| "— fps".into(), |v| format!("{v:.0} fps"));
+    let cpu = l.performance.cpu.map_or_else(|| "CPU —".into(), |v| format!("CPU {v:.0}%"));
+    let (health, ink) = super::channels::health(&l.broadcast_view.0);
     let seam = |y| el().absolute(0., y).w_full().h(1.).fill(color(theme::SEAM));
     let completed = shell.child(body).child(chrome.absolute(0., 0.))
         .child(seam(44.)).child(seam((h - 25.).max(0.))).child(
@@ -413,20 +422,15 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .h(24.)
             .px(10.)
             .items_center()
-            .child(title(mode, 10., 500., MUTED))
+            .gap(10.)
+            .child(title(mode, 10., 600., MUTED))
+            .child(title(if snap.recording { "Recording" } else { "Studio" }, 10., 550., if snap.recording { 0xff6672 } else { MUTED }))
             .child(el().grow(1.))
-            .child(title(
-                format!(
-                    "{} · CPU submit p99 {:.2} ms",
-                    if snap.recording { "Recording" } else { "Idle" },
-                    snap.cpu_p99_ms
-                ),
-                10.,
-                450.,
-                MUTED,
-            ))
+            .child(title(fps, 10., 550., TEXT).help("Measured program frames per second"))
+            .child(title(cpu, 10., 550., TEXT).help(format!("Process CPU, one core = 100% · Frame submission p99 {:.2} ms", snap.cpu_p99_ms)))
             .child(el().grow(1.))
-            .child(title(if cfg!(windows) { "Windows · Rune · Rust runtime" } else { "Metal · Rune · Rust runtime" }, 10., 450., MUTED)),
+            .child(el().size(6.,6.).radius(3.).fill(color(ink)))
+            .child(title(health, 10., 550., ink)),
     );
     let mut completed = completed;
     if !s.editing_docks {
@@ -494,8 +498,10 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     } else {
         completed
     };
-    if s.pending_link.is_some() {
-        let mut dialog = toolbar_dropdown("boomin-connect", "studio-link", rune::Align::End, 336.)
+    if let Some((_, panel, anchor)) = &s.pending_link {
+        let side = panel.map_or(rune::Side::Bottom, |id| dock_popover_side(ws.panels[&id].edge));
+        let mut dialog = col().key("boomin-connect").w(336.).radius(8.).fill(color(PANEL))
+            .anchored_fit(anchor.clone(), side, rune::Align::Start, 6.)
             .max_h(h - 64.).padding(8.).gap(5.)
             .modal(true, |s: &mut Studio| s.pending_link = None)
             .child(super::settings::account(s).scroll(Default::default()));
@@ -523,8 +529,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             return completed.child(sheet);
         }
     }
-    if let Some(source) = &s.source {
-        return completed.child(source_popout(s, source, w, h));
+    if let Some((source, owner, anchor)) = &s.source {
+        return completed.child(source_popout(s, source, ws.panels[owner].edge, anchor, w, h));
     }
     if let Some(sheet) = super::channels::sheet(s, w) {
         completed.child(sheet)
@@ -534,7 +540,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         completed
     }
 }
-fn slot_ready(snap: &crate::engine::Snapshot, id: &str) -> bool {
+pub(super) fn slot_ready(snap: &crate::engine::Snapshot, id: &str) -> bool {
     use producer_production_contract::{Role, Source};
     let p = &snap.project;
     match p.production.sources.get(id) {
@@ -559,10 +565,17 @@ fn source_kind<'a>(p: &'a crate::model::RoomProject, source: &'a str) -> &'a str
         _ => source,
     }
 }
-fn open_source(s: &mut Studio, source: &str, anchor: Option<[f32; 2]>) {
+pub(super) fn dock_popover_side(edge: Edge) -> rune::Side {
+    match edge {
+        Edge::Top => rune::Side::Bottom,
+        Edge::Bottom => rune::Side::Top,
+        Edge::Left => rune::Side::Right,
+        Edge::Right => rune::Side::Left,
+    }
+}
+pub(super) fn open_source(s: &mut Studio, source: &str, owner: PanelId, anchor: String) {
     s.camera_info = Default::default();
-    s.source = Some(source.into());
-    s.source_anchor = anchor;
+    s.source = Some((source.into(), owner, anchor));
     let Some(l) = &s.live else {
         return;
     };
@@ -585,7 +598,7 @@ fn open_source(s: &mut Studio, source: &str, anchor: Option<[f32; 2]>) {
         }
     }
 }
-fn source_popout(s: &Studio, source: &str, w: f32, h: f32) -> El {
+fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: f32) -> El {
     let snap = &s.live.as_ref().unwrap().snapshot;
     let p = &snap.project;
     let kind = source_kind(p, source);
@@ -596,27 +609,14 @@ fn source_popout(s: &Studio, source: &str, w: f32, h: f32) -> El {
         "add" => "Add source",
         _ => "Source settings",
     };
-    let edge = p.workspace.panels[&PanelId::Sources].edge;
     let width = 300_f32.min(w - 16.);
     let max_h = (h - 96.).clamp(96., 420.);
-    let [ax, ay] = s.source_anchor.unwrap_or([w - width - 20., 72.]);
-    let x = (if edge == Edge::Right {
-        ax - width - 8.
-    } else {
-        ax + 8.
-    })
-    .clamp(8., (w - width - 8.).max(8.));
-    let y = (if edge == Edge::Bottom {
-        ay - max_h - 8.
-    } else {
-        ay + 8.
-    })
-    .clamp(48., (h - max_h - 32.).max(48.));
     let mut pick = col()
         .key("source-popout")
         .role("dialog")
         .label(heading)
-        .absolute(x, y)
+        .anchored_fit(anchor.to_owned(), dock_popover_side(edge), rune::Align::Start, 6.)
+        .modal(true, |s: &mut Studio| s.source = None)
         .w(width)
         .max_h(max_h)
         .padding(9.)
@@ -729,12 +729,10 @@ fn source_popout(s: &Studio, source: &str, w: f32, h: f32) -> El {
             ("Choose display", ScreenCaptureTarget::Display),
             ("Stop sharing", ScreenCaptureTarget::Stop),
         ] {
-            pick = pick.child(command(
-                label,
-                label,
-                false,
-                RoomCommand::ScreenCapture { target },
-            ));
+            pick = pick.child(button(label, label, false, move |s| {
+                s.source = None;
+                s.send(RoomCommand::ScreenCapture { target: target.clone() });
+            }));
         }
     } else {
         pick = pick.child(
@@ -870,15 +868,7 @@ fn source_popout(s: &Studio, source: &str, w: f32, h: f32) -> El {
             .disabled(snap.recording || snap.take.busy()),
         );
     }
-    el().absolute(0., 0.)
-        .size(w, h)
-        .child(
-            el().key("source-dismiss")
-                .absolute(0., 0.)
-                .size(w, h)
-                .on_press(|s: &mut Studio| s.source = None),
-        )
-        .child(pick.scroll(Default::default()))
+    pick.scroll(Default::default())
 }
 fn p_mic(s: &Snapshot) -> (f32, bool) {
     s.project
@@ -1016,12 +1006,8 @@ fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
                 .label(format!("{} settings", lane.label))
                 .focusable(true)
                 .child(glyph("settings", 14., MUTED))
-                .on_press_tx(move |s: &mut Studio, tx| {
-                    open_source(
-                        s,
-                        &source,
-                        tx.press_point().map(|p| [p.window_x, p.window_y]),
-                    )
+                .on_press(move |s: &mut Studio| {
+                    open_source(s, &source, PanelId::Sources, format!("device-{source}"));
                 });
             list = list.child(
                 tile(format!("source-row-{}", lane.id), selected)
@@ -1056,7 +1042,7 @@ pub(super) fn list_add(id: PanelId) -> El {
         )
     } else {
         tool("add-source", "plus", "Add source", false, |s| {
-            open_source(s, "add", None)
+            open_source(s, "add", PanelId::Sources, "add-source".into())
         })
     }
     ).size(24., 24.)
@@ -1070,11 +1056,11 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
         PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
         PanelId::Mixer => return super::mixer::channels(s, true),
         PanelId::People => {
-            r = r.child(button("Guest link","Invite a guest",false,super::people::guest_link))
+            r = r.child(button("guest-link","Invite a guest",false,super::people::guest_link))
                 .child(super::people::trigger(s));
             if super::people::audience_live(s) {
-                r = r.child(button("Audience link","Audience link",false,
-                    |s| copy_link(s,crate::room_share::LinkKind::Audience)));
+                r = r.child(button("audience-link","Audience link",false,
+                    |s| copy_link(s,crate::room_share::LinkKind::Audience,Some(PanelId::People),"audience-link")));
             }
         }
         PanelId::Controls => {
@@ -1222,8 +1208,12 @@ fn dock(
                     panel = panel.child(switcher);
                 }
             }
-            panel = panel.child(super::panel_frame::scroll_body(id,
-                panel_body(s, id, edge, if edge.side() { width } else { span })));
+            let body = panel_body(s, id, edge, if edge.side() { width } else { span });
+            panel = if id == PanelId::Controls && !edge.side() {
+                panel.child(body)
+            } else {
+                panel.child(super::panel_frame::scroll_body(id, body))
+            };
         }
         list = list.child(panel);
     }
@@ -1278,6 +1268,225 @@ pub(super) fn clip_actions(s: &Studio) -> Option<El> {
                         ),
                 )
 }
+fn show_clock(seconds: f64) -> String {
+    let seconds = seconds.max(0.) as u64;
+    if seconds >= 3600 { format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60) }
+    else { format!("{}:{:02}", seconds / 60, seconds % 60) }
+}
+
+fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
+    show: &producer_production_contract::Show, set: &producer_production_contract::Set) -> Option<El> {
+    let segments = &show.segments;
+    let active = snap.program_kind == "show" && snap.project.playing_segment.as_ref()
+        .is_some_and(|(id, _)| id == show_id);
+    let index = snap.project.playing_segment.as_ref().filter(|_| active)
+        .and_then(|(_, id)| segments.iter().position(|part| &part.id == id)).unwrap_or(0);
+    let current = segments.get(index)?;
+    let duration = snap.project.segment_duration(show_id, current);
+    let elapsed = if !active { 0. } else if let Some(limit) = duration {
+        snap.program_position.clamp(0., limit)
+    } else { snap.segment_elapsed };
+    let playing = active && snap.program_playing;
+    let finished = active && index + 1 == segments.len() && duration.is_some_and(|d| elapsed >= d);
+    let expanded = s.expanded_rundown.as_deref() == Some(show_id);
+    let run = |i: usize, paused: bool, restart: bool| RoomCommand::RunSegment {
+        show: show_id.to_owned(), segment: segments[i].id.clone(), paused, restart,
+    };
+    let play = if !active || finished { run(0, false, true) } else {
+        RoomCommand::ShowPlayback { show: show_id.to_owned(), segment: current.id.clone(), playing: !playing }
+    };
+    let toggle = if playing { ("pause", "Pause show") } else if active && !finished {
+        ("play", "Resume show")
+    } else { ("play", "Play show") };
+    let id = show_id.to_owned();
+    let header = row().key(format!("rundown-{show_id}")).role("button").focusable(true)
+        .label(format!("{} rundown · {}", if expanded { "Collapse" } else { "Expand" }, current.title))
+        .help(if expanded { "Hide other segments" } else { "Show all segments" })
+        .items_center().gap(6.).px(8.).h(30.).radius(5.).hover_fill(color(theme::SELECTED_HOVER))
+        .child(glyph("timeline", 14., MUTED)).child(title("Segments", 13., 650., TEXT).grow(1.))
+        .child(title(format!("Segment {} of {}", index + 1, segments.len()), 10., 550., MUTED))
+        .child(glyph(if expanded { "chevron-up" } else { "chevron-down" }, 13., MUTED))
+        .on_press(move |s: &mut Studio| s.expanded_rundown = (!expanded).then(|| id.clone()));
+    let status = if !active { "READY" } else if finished { "FINISHED" } else if playing { "PLAYING" } else { "PAUSED" };
+    let mut summary = row().items_center().gap(7.);
+    if let Some(image) = s.set_library.shot_image(&show.set, set, &current.landscape, 54., 31.) { summary = summary.child(image); }
+    summary = summary.child(col().min_w(0.).gap(2.).grow(1.)
+        .child(title(status, 9., 650., if playing { MINT } else { MUTED }))
+        .child(title(current.title.clone(), 13., 650., TEXT)));
+    let mut timing = row().key("segment-time").items_center().gap(7.);
+    if let Some(limit) = duration {
+        timing = timing.child(el().grow(1.).h(4.).radius(2.).clip_rounded(2.).fill(color(theme::SLIDER_RAIL_COMPACT))
+            .child(el().h_full().w_frac((elapsed / limit.max(0.001)).clamp(0.,1.) as f32).fill(color(MINT))))
+            .child(title(format!("{} / {}",show_clock(elapsed),show_clock(limit)), 11., 620., TEXT));
+    } else {
+        timing = timing.child(title("Open-ended", 10., 520., MUTED).grow(1.))
+            .child(title(show_clock(elapsed), 11., 620., TEXT));
+    }
+    let control = |name: &str, icon: &str, label: &str, accent: bool, command: RoomCommand, available: bool| {
+        send_tool(&format!("show-{show_id}-{name}"), icon, label, accent, command)
+            .size(30., 27.).opacity(if available { 1. } else { 0.32 }).disabled(!available)
+    };
+    let transport = row().items_center().gap(3.).h(31.)
+        .child(control("previous", "previous", "Previous segment", false, run(index.saturating_sub(1), !playing, false), active && index > 0))
+        .child(control("play-pause", toggle.0, toggle.1, true, play, true))
+        .child(control("next", "next-track", "Next segment", false, run((index + 1).min(segments.len()-1), !playing, false), active && index + 1 < segments.len()))
+        .child(control("restart", "restart", "Restart show from the first segment", false, run(0, false, true), active))
+        .child(el().min_w(0.).grow(1.))
+        .child(col().gap(1.).child(title("Show time", 9., 550., MUTED))
+            .child(title(show_clock(if active { snap.show_elapsed } else { 0. }), 11., 650., TEXT)));
+    let mut player = col().gap(7.).px(7.).py(6.).min_w(0.).radius(6.)
+        .fill(color(theme::TOOL)).child(summary).child(timing).child(transport);
+    if show.set == "my-first-million" {
+        player = player.child(host_direction_settings(s, snap, show_id, &current.id));
+    }
+    let mut panel = col().gap(3.).py(4.).min_w(0.).radius(8.)
+        .border(1., color(theme::SLIDER_RAIL_COMPACT)).fill(color(SURFACE)).px(4.).child(header).child(player);
+    if expanded {
+        for (i, segment) in segments.iter().enumerate() {
+            let is_current = i == index;
+            let item = row().key(format!("run-{show_id}-{}", segment.id)).role("button").focusable(true)
+                .label(format!("{} · {}", if is_current && active { status } else { "Take" }, segment.title))
+                .items_center().gap(7.).px(8.).h(29.).radius(4.)
+                .fill(color(if is_current { theme::TOOL_SELECTED } else { SURFACE })).hover_fill(color(theme::SELECTED_HOVER))
+                .child(title(format!("{:02}", i + 1), 10., 550., MUTED))
+                .child(title(segment.title.clone(), 11., 600., if is_current { MINT } else { TEXT }).grow(1.).min_w(0.))
+                .child(if is_current && active { el().size(6.,6.).radius(3.).fill(color(MINT)) } else { glyph("play", 10., MUTED) });
+            let cmd = run(i, false, false);
+            panel = panel.child(item.on_press(move |s: &mut Studio| {
+                if !is_current || !active { s.send(cmd.clone()); }
+            }));
+        }
+    }
+    if expanded && current.sequence.is_some() {
+        panel = panel.child(row().items_center().gap(4.).px(5.)
+            .child(title("Timing", 10., 560., MUTED).grow(1.))
+            .child(command(format!("segment-timing-{show_id}"), if duration.is_some() { "Timed" } else { "Open-ended" },
+                duration.is_some(), RoomCommand::SegmentTiming { show: show_id.into(), segment: current.id.clone(), timed: duration.is_none() })
+                .help(if duration.is_some() { "Make this segment open-ended" } else { "Use the authored duration" })));
+    }
+    Some(panel)
+}
+fn host_direction_settings(s: &Studio, snap: &Snapshot, show: &str, segment: &str) -> El {
+    let settings = &snap.project.mfm_direction;
+    let enabled = snap.project.speaker_segments.get(show).is_some_and(|ids| ids.contains(segment));
+    let configure = |enabled, settings| RoomCommand::MfmDirection { show: show.into(), segment: segment.into(), enabled, settings };
+    let mut b = col().gap(4.).child(row().gap(4.).items_center()
+        .child(glyph("waveform", 15., MUTED))
+        .child(title("Follow active speaker", 12., 600., TEXT).grow(1.))
+        .child(command(format!("auto-host-shots-{show}-{segment}"), if enabled { "On" } else { "Off" }, enabled,
+            configure(!enabled, settings.clone())).help("Automatically follow Shaan and Sam during this segment")));
+    let p = &snap.project;
+    let missing = settings.microphones.iter().any(|id| if id == "rtc-guest" { !snap.guest_audio_received } else { !slot_ready(snap,id) });
+    if enabled && missing {
+        b = b.child(title("Assign both host microphones in Sources.", 11., 520., MUTED));
+    } else if enabled && settings.microphones.iter().any(|id| p.lanes.iter().find(|l| &l.source == id).is_some_and(|l| l.muted || l.gain <= 0.)) {
+        b = b.child(title("Unmute the host microphones in Mixer.", 11., 520., MUTED));
+    }
+    b
+}
+pub(super) fn edit_set_button() -> El {
+    tool("edit-set", "settings", "Edit set", false, super::editor::open).size(22., 22.)
+}
+
+fn set_controls_header(snap: &Snapshot, key: &str, pair: &crate::model::SetLayoutPair, on: bool, width: f32, shelf: bool) -> El {
+    let project = &snap.project;
+    let mut heading = row().items_center().gap(6.)
+        .child(title(crate::model::set_label(key), 18., 650., TEXT).grow(1.));
+    if project.workspace.panels[&PanelId::Controls].header == crate::workspace::HeaderMode::Hidden {
+        heading = heading.child(edit_set_button());
+    }
+
+    let mut status = row().key("set-header-status").items_center().gap(5.);
+    let active = snap.program_segment.as_ref()
+        .filter(|_| snap.program_kind == "show")
+        .and_then(|(id, segment)| {
+            let show = project.production.shows.get(id)?;
+            (show.set == key).then_some((id, segment, show))
+        });
+    if let Some((show_id, current, show)) = active {
+        let running = snap.program_playing;
+        let finished = !running && show.segments.last().is_some_and(|last| {
+            &last.id == current && project.segment_duration(show_id, last)
+                .is_some_and(|duration| snap.program_position >= duration)
+        });
+        let label = if running { "Running" } else if finished { "Finished" } else { "Paused" };
+        if running {
+            status = status.child(el().size(6., 6.).radius(3.).fill(color(MINT)));
+        }
+        status = status
+            .child(title(label, 11., 600., if running { MINT } else { TEXT }))
+            .child(title(show_clock(snap.show_elapsed), 11., 600., TEXT).key("set-show-time"))
+            .child(title("·", 11., 500., MUTED));
+    } else if project.production.shows.values().any(|show| show.set == key) {
+        status = status.child(title("Ready", 11., 600., TEXT)).child(title("·", 11., 500., MUTED));
+    }
+    status = status.child(title(if on { "On output" } else { "Prepared" }, 10., 500., MUTED));
+
+    let scene = project.active_scene.clone();
+    let set_id = key.to_owned();
+    let layouts = pair.clone();
+    let action_label = if on { "Switch output to studio scene" } else { "Show set on output" };
+    let mut action = row().key("control-set-output").role("button").focusable(true)
+        .label(action_label).help(action_label).h(24.).px(6.).gap(4.).items_center().radius(5.)
+        .fill(color(SURFACE)).hover_fill(color(theme::GRIP_HOVER))
+        .child(glyph(if on { "back" } else { "studio" }, 12., MUTED));
+    if shelf || width >= 245. {
+        action = action.child(title(if on { "Studio scene" } else { "Take set" }, 10., 580., TEXT));
+    }
+    action = action.on_press(move |s: &mut Studio| {
+        s.set_selection = Some((scene.clone(), set_id.clone(), layouts.clone()));
+        s.send(RoomCommand::SetMount {
+            id: (!on).then(|| set_id.clone()),
+            layout: (!on).then(|| layouts.clone()),
+        });
+    });
+    let output = match snap.program_kind.as_str() {
+        "timeline" => "Timeline on output".into(),
+        "show" => "Show on output".into(),
+        "set" => project.mounted_set.as_deref().map(|id| format!("On output · {}", crate::model::set_label(id)))
+            .unwrap_or_else(|| "Studio scene on output".into()),
+        _ => "Studio scene on output".into(),
+    };
+    let mut actions = row().items_center().h(24.).gap(3.);
+    if !on && snap.program_kind == "set" && project.mounted_set.is_some() {
+        actions = actions.child(tool("configure-output-set", "studio", "Configure set on output", false,
+            |s| s.set_selection = None).size(22., 22.).help(output.clone()));
+    }
+    actions = actions.child(action);
+    let status = status.min_w(0.).h(16.).help(output);
+    let header = col().key("set-controls-header").min_w(0.).gap(5.).child(heading.h(23.));
+    let header = if shelf {
+        header.child(status).child(actions.self_start())
+    } else {
+        header.child(row().h(24.).items_center().gap(4.).child(status.grow(1.)).child(actions))
+    };
+    header.child(el().key("set-header-divider").h(1.).w_full().fill(color(theme::SEAM)))
+}
+
+fn set_disclosure(id: &str, name: &str, detail: &str, open: bool, toggle: impl Fn(&mut Studio) + 'static) -> El {
+    row().key(id.to_owned()).label(format!("{} {name}", if open { "Collapse" } else { "Expand" }))
+        .role("button").focusable(true).items_center().gap(5.).h(27.).px(5.).radius(5.)
+        .hover_fill(color(SURFACE)).child(title(name, 12., 640., TEXT))
+        .child(title(detail, 10., 500., MUTED).grow(1.))
+        .child(glyph(if open { "chevron-up" } else { "chevron-down" }, 13., MUTED)).on_press(toggle)
+}
+
+fn mfm_zoom_control(pair: &crate::model::SetLayoutPair, subject: crate::model::MfmSubject, percent: u16) -> El {
+    let label = subject.label();
+    let prefix = format!("shot-zoom-{}", label.replace(' ', "-").to_lowercase());
+    let op = |percent| RoomCommand::MfmZoom { layout: pair.clone(), subject, percent };
+    let step = |direction: &str, glyph: &str, next| {
+        command(format!("{prefix}-{direction}"), glyph, false, op(next)).size(22., 23.).padding(0.)
+            .label(format!("Zoom {label} {direction}")).disabled(next == percent)
+    };
+    row().w_full().items_center().gap(3.)
+        .child(title(label, 11., 550., TEXT).grow(1.))
+        .child(step("out", "−", percent.saturating_sub(10).max(100)))
+        .child(command(format!("{prefix}-reset"), format!("{:.1}×", f32::from(percent)/100.), false, op(100))
+            .size(32., 23.).padding(0.).help(format!("Reset {label} zoom")))
+        .child(step("in", "+", (percent + 10).min(300)))
+}
+
 fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
@@ -1290,102 +1499,93 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
             if let Some((selected, pair)) = super::editor::selection(s, p) {
                 let key = &selected;
                 let set = &p.production.sets[key];
-                let on = snap.program_kind == "set" && l.handle.is_set_on_output(key, &pair, set);
-                let badge = el()
-                    .self_start()
-                    .px(6.)
-                    .py(2.)
-                    .radius(5.)
-                    .fill(color(0x102521))
-                    .border(1., color(0x276954))
-                    .child(title(
-                        if on { "ON OUTPUT" } else { "PREPARED" },
-                        9.,
-                        600.,
-                        MINT,
-                    ));
-                b = b.gap(8.).child(
-                    row()
-                        .items_start()
-                        .gap(6.)
-                        .child(col().min_w(0.).grow(1.).gap(4.).child(badge).child(title(
-                            crate::model::set_label(key),
-                            15.,
-                            600.,
-                            TEXT,
-                        )))
-                        .child(
-                            tool(
-                                "edit-set",
-                                "settings",
-                                "Edit Set",
-                                false,
-                                super::editor::open,
-                            )
-                            .size(30., 30.),
-                        ),
-                );
-                let scene = p.active_scene.clone();
-                let k = key.clone();
-                let chosen = pair.clone();
-                let status = match snap.program_kind.as_str() {
-                    "timeline" => "Timeline on output".into(),
-                    "set" => p
-                        .mounted_set
-                        .as_deref()
-                        .map(|id| format!("On output · {}", crate::model::set_label(id)))
-                        .unwrap_or_else(|| "Studio scene".into()),
-                    _ => "Studio scene".into(),
-                };
-                if !on {
-                    b = b.child(title(status, 11., 500., MUTED));
-                    if snap.program_kind == "set" && p.mounted_set.is_some() {
-                        b = b.child(button("configure-output-set", "Configure set on output", false, |s| {
-                            s.set_selection = None;
-                        }));
+                let shelf = !edge.side();
+                // Allow compact shelves to pan across the three panes once their controls
+                // reach their minimum usable widths. Each pane scrolls vertically on its own.
+                let padding = if theme::orbital() { 16. } else { 12. };
+                let usable = (width - padding - 26.).max(0.); // two seams and four 6-point gaps
+                let extra = (usable - 485.).max(0.);
+                let overview_width = 150. + extra * 0.25;
+                let center_width = 205. + extra * 0.35;
+                let end_width = 130. + extra * 0.40;
+                let running = snap.program_kind == "show" && p.mounted_set.as_ref() == Some(key);
+                let pair = if running || (snap.active_host_shot.is_some() && p.mounted_set.as_ref() == Some(key)) { snap.program_layout.clone().unwrap_or(pair) } else { pair };
+                let on = running || (snap.program_kind == "set" && (l.handle.is_set_on_output(key, &pair, set) || (snap.active_host_shot.is_some() && p.mounted_set.as_ref() == Some(key))));
+                let header = set_controls_header(snap, key, &pair, on, width, shelf);
+                let shows: Vec<_> = p.production.shows.iter().filter(|(_, show)| &show.set == key).collect();
+                let active = p.playing_segment.as_ref().filter(|_| running).map(|(show,_)| show);
+                let choice = [active, s.selected_show.as_ref(), Some(key)].into_iter().flatten()
+                    .find_map(|id| shows.iter().find(|(k,_)| *k == id)).or(shows.first());
+                let mut players = Vec::new();
+                if let Some((id, show)) = choice.copied() {
+                    if let Some(player) = show_controller(s,snap,id,show,set) {
+                        let mut pane = col().gap(4.);
+                        if shows.len() > 1 {
+                            pane = pane.child(button("choose-set-show", format!("Show · {}",crate::model::set_label(id)),false,
+                                |s| s.choose_show = !s.choose_show).disabled(running));
+                            if s.choose_show && !running {
+                                for (option,_) in &shows {
+                                    let value = (*option).clone();
+                                    pane = pane.child(button(format!("select-show-{option}"),crate::model::set_label(option),option == &id,
+                                        move |s| { s.selected_show=Some(value.clone()); s.choose_show=false; }));
+                                }
+                            }
+                        }
+                        players.push(pane.child(player));
                     }
                 }
-                let take_label = if on { "Return to studio scene" } else { "Show set on output" };
-                b = b.child(
-                    row()
-                        .key("control-set-output")
-                        .role("button")
-                        .label(take_label)
-                        .h(32.)
-                        .px(8.)
-                        .items_center()
-                        .radius(5.)
-                        .border(1., color(0x263443))
-                        .fill(color(SURFACE))
-                        .child(el().size(6., 6.).radius(3.).fill(color(MINT)))
-                        .child(el().grow(1.))
-                        .child(title(take_label, 12., 500., TEXT))
-                        .on_press(move |s: &mut Studio| {
-                            s.set_selection = Some((scene.clone(), k.clone(), chosen.clone()));
-                            s.send(RoomCommand::SetMount {
-                                id: (!on).then(|| k.clone()),
-                                layout: (!on).then(|| chosen.clone()),
-                            });
-                        }),
-                );
+                let has_show = !players.is_empty();
+                b = b.gap(8.);
+                let shots_open = !s.folded_shots.contains(key);
+                let layout_open = s.expanded_layout_controls.contains(key);
+                let choices = p.set_layout_choices(key);
+                let active_shot = choices.iter().find(|choice| choice.pair == pair)
+                    .map(|choice| if key == "my-first-million" && pair.landscape == "landscape" { "Two hosts" } else { &choice.label }).unwrap_or("");
+                let owner = key.clone();
+                let mut shot_heading = row().items_center().h(27.).gap(3.).child(set_disclosure("set-shots-toggle", "Shots",
+                    if shots_open { "" } else { active_shot }, shots_open, move |s| {
+                        if shots_open { s.folded_shots.insert(owner.clone()); } else { s.folded_shots.remove(&owner); }
+                    }).grow(1.).min_w(0.));
+                if let Some((show, segment)) = p.playing_segment.clone().filter(|_| running && p.shot_override.is_some()) {
+                    shot_heading = shot_heading.child(send_tool("follow-show-layout", "back", "Follow rundown", false,
+                        RoomCommand::ShowLayout { show, segment, layout: None }).size(23., 23.));
+                }
+                let mut shots = col().min_w(0.).gap(4.).child(shot_heading);
+                let shot_area = if shelf {
+                    if has_show { end_width } else { center_width }
+                } else { width - 20. };
+                let columns = ((shot_area + 5.) / 128.).floor().clamp(1., 4.);
+                let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(76., 230.);
                 let mut layouts = row().flex_wrap().gap(5.);
-                let slots = super::editor::layout_slots(p, set, &pair);
-                for layout in p.set_layout_choices(key) {
+                let slots = crate::set_slots::for_pair(p, set, &pair);
+                for layout in choices.into_iter().filter(|_| shots_open) {
                     let k = key.clone();
                     let scene = p.active_scene.clone();
                     let chosen = layout.pair;
+                    let show_segment = p.playing_segment.clone().filter(|_| running);
                     let active = chosen == pair;
-                    let ready = super::editor::layout_slots(p, set, &chosen)
-                        .iter().all(|(_, id)| slot_ready(snap, id));
+                    let snap_directed = snap.active_host_shot.is_some();
+                    let ready = crate::set_slots::for_pair(p, set, &chosen)
+                        .iter().all(|slot| slot_ready(snap, &slot.source));
                     let label = format!("{} · {}", layout.label, if ready { "Ready" } else { "Needs source" });
-                    layouts = layouts.child(row().key(format!("layout-{}", chosen.landscape))
+                    let label_text = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts".into() } else { layout.label };
+                    let thumbnail = s.set_library.shot_image(key, set, &chosen.landscape, 40., 23.);
+                    let mut item = row().key(format!("layout-{}", chosen.landscape))
                         .role("button").label(&label).help(&label).focusable(true)
-                        .h(28.).gap(5.).px(8.).items_center().radius(5.)
-                        .fill(color(if active { 0x193a32 } else { SURFACE })).hover_fill(color(0x24343e))
-                        .child(el().size(6.,6.).radius(3.).fill(color(if ready { MINT } else { 0xe9b666 })))
-                        .child(title(layout.label, 11., 550., if active { MINT } else { TEXT }))
+                        .gap(4.).px(4.).items_center().radius(5.)
+                        .border(1., color(if active { MINT } else { theme::SLIDER_RAIL_COMPACT }))
+                        .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE })).hover_fill(color(theme::SELECTED_HOVER));
+                    if let Some(image) = thumbnail {
+                        item = item.w(shot_width).h(34.)
+                            .child(image).child(title(label_text, 11., 580., TEXT).grow(1.));
+                    } else {
+                        item = item.h(28.).child(title(label_text, 11., 550., if active { MINT } else { TEXT }));
+                    }
+                    layouts = layouts.child(item.child(el().size(6.,6.).radius(3.).fill(color(if ready { MINT } else { 0xe9b666 })))
                         .on_press(move |s: &mut Studio| {
-                            if !active {
+                            if let Some((show, segment)) = &show_segment {
+                                s.send(RoomCommand::ShowLayout { show: show.clone(), segment: segment.clone(), layout: Some(chosen.clone()) });
+                            } else if !active || snap_directed {
                                 s.set_selection = Some((scene.clone(), k.clone(), chosen.clone()));
                                 if on {
                                     s.send(RoomCommand::SetMount {
@@ -1397,52 +1597,9 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
                         },
                     ));
                 }
-                b = b
-                    .child(layouts)
-                    .child(el().h(1.).w_full().fill(color(0x263443)));
-                let missing: std::collections::BTreeSet<_> = slots.iter()
-                    .map(|(_, id)| id.clone()).filter(|id| !slot_ready(snap, id)).collect();
-                for id in missing {
-                    use producer_production_contract::{Role, Source};
-                    let repair_key = format!("configure-slot-{id}");
-                    let action = match p.production.sources.get(&id) {
-                        Some(Source::Live { role: Role::Screen }) => command(repair_key, "Share a screen…", false,
-                            RoomCommand::ScreenCapture { target: ScreenCaptureTarget::Any }),
-                        Some(Source::Live { role: Role::Guest }) if p.rtc_video_slot().is_none() =>
-                            title("Remove an extra camera in Sources to make space for guest video.", 11., 500., MUTED),
-                        Some(Source::Live { role: Role::Guest }) => {
-                            let copying = s.people.copying_invitation();
-                            let mut invitation = col().gap(4.).child(button(
-                                repair_key, if copying { "Copying invitation…" } else { "Invite a guest…" }, false,
-                                |s| copy_link(s, crate::room_share::LinkKind::Guest))
-                                .disabled(s.people.busy()));
-                            if let Some(feedback) = s.people.invitation_feedback(&snap.producer_rtc) {
-                                invitation = invitation.child(feedback);
-                            }
-                            invitation
-                        }
-                        Some(Source::Live { role: Role::HostCamera | Role::Microphone }) => {
-                            let nameplate = if source_kind(p, &id) == "camera" {
-                                super::editor::camera_nameplate(set, &pair, &id)
-                            } else {
-                                None
-                            };
-                            let label = nameplate.map_or_else(
-                                || format!("Connect {}", super::editor::source_name(p, &id)),
-                                |name| format!("Connect {name}’s camera"),
-                            );
-                            if id == "camera" || id == "microphone" {
-                                command(repair_key, label, false, RoomCommand::Capture {
-                                    camera: id == "camera", mic: id == "microphone", screen: false,
-                                })
-                            } else {
-                                button(repair_key, label, false, move |s| open_source(s, &id, None))
-                            }
-                        }
-                        _ => button(repair_key, "Choose media…", false, move |s| open_source(s, &id, None)),
-                    };
-                    b = b.child(action);
-                }
+                if shots_open { shots = shots.child(layouts); }
+                let sources = super::set_sources::rows(s,key,&pair,&slots);
+                let mut b = col().gap(5.);
                 let uses = |uniform: &str| {
                     on && pair.ids().iter().any(|id|set.output_graphs.get(*id).and_then(|g|set.graphs.get(g)).is_some_and(|g|g.passes.iter().any(|pass|matches!(pass,producer_production_contract::GraphPass::Fragment{shader,..} if shader.contains(uniform)))))
                 };
@@ -1468,7 +1625,8 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
                 }
                 if uses("frame.screenPan") {
                     let [x, y] = l.handle.screen_pan();
-                    let size = (width - 24.).clamp(84., 144.);
+                    let controls_width = if !shelf { width } else if has_show { overview_width } else { end_width };
+                    let size = (controls_width - 24.).clamp(84., 144.);
                     let marker = size * 0.21;
                     let mut pad = el()
                         .key("window-position")
@@ -1798,22 +1956,52 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
                         },
                     ));
                 }
-                if !slots.is_empty() {
-                    b = b
-                        .child(el().h(1.).w_full().fill(color(0x263443)))
-                        .child(title("Sources", 12., 600., TEXT));
-                    for (slot, src) in slots {
-                        let name = super::editor::source_name(p, &src);
-                        b = b.child(
-                            row()
-                                .items_center()
-                                .gap(6.)
-                                .child(title(slot, 12., 500., TEXT))
-                                .child(el().grow(1.))
-                                .child(title(name, 12., 500., MUTED)),
-                        );
+                let mfm = key == "my-first-million";
+                let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+                    || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
+                    || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
+                    || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
+                if layout_controls {
+                    if mfm && layout_open {
+                        use crate::model::MfmSubject;
+                        let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
+                        for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
+                            if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
+                                b = b.child(mfm_zoom_control(&pair, subject, framing[subject as usize]));
+                            }
+                        }
                     }
+                    let owner = key.clone();
+                    let mut sections = col().gap(4.).min_w(0.).child(set_disclosure("set-layout-toggle", "Layout controls", "",
+                        layout_open, move |s| {
+                            if layout_open { s.expanded_layout_controls.remove(&owner); } else { s.expanded_layout_controls.insert(owner.clone()); }
+                        }));
+                    if layout_open { sections = sections.child(b); }
+                    shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
                 }
+                if shelf {
+                    let pane = |key: &'static str, size: f32, content: El| {
+                        col().key(key).w(size).min_w(size).h_full().min_h(0.)
+                            .child(content.w_full()).scroll(Default::default())
+                    };
+                    let seam = || el().w(1.).h_full().fill(color(theme::SEAM));
+                    let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(6.);
+                    if has_show {
+                        let rundown = players.into_iter().fold(col().gap(6.), |column, player| column.child(player));
+                        columns = columns
+                            .child(pane("set-overview-column", overview_width, col().gap(8.).child(header).child(sources)))
+                            .child(seam()).child(pane("set-segments-column", center_width, rundown))
+                            .child(seam()).child(pane("set-shots-column", end_width, shots));
+                    } else {
+                        columns = columns
+                            .child(pane("set-overview-column", overview_width, header))
+                            .child(seam()).child(pane("set-shots-column", center_width, shots))
+                            .child(seam()).child(pane("set-settings-column", end_width, sources));
+                    }
+                    return columns.scroll_x();
+                }
+                let stack = players.into_iter().fold(col().gap(8.).child(header), |column, player| column.child(player));
+                return stack.child(shots).child(sources);
             } else {
                 b = b.child(title(
                     "No Sets in this studio",
@@ -2703,21 +2891,12 @@ fn dock_picker(
             let edge = ws.panels[&id].edge;
             let dock = &ws.docks[&edge];
             let shown = ws.visible(id) && !dock.hidden && !(edge.side() && dock.collapsed);
-            menu = menu.child(command(
-                format!("toggle-{}", id.key()),
-                id.label(),
-                shown,
-                RoomCommand::Workspace {
-                    command: if shown {
-                        WorkspaceCommand::Visibility {
-                            panel: id,
-                            visible: false,
-                        }
-                    } else {
-                        WorkspaceCommand::Activate { panel: id }
-                    },
-                },
-            ));
+            menu = menu.child(button(format!("toggle-{}", id.key()), id.label(), shown, move |s| {
+                let command = if shown { WorkspaceCommand::Visibility { panel: id, visible: false } }
+                    else { WorkspaceCommand::Activate { panel: id } };
+                s.send(RoomCommand::Workspace { command });
+                if id == PanelId::Assistant && !shown { toggle_docks(s); }
+            }));
         }
         return Some(
             menu.child(command(
@@ -2853,6 +3032,7 @@ fn dock_picker(
                             command: WorkspaceCommand::Move { panel: id, edge },
                         });
                         s.panel_menu = None;
+                        if id == PanelId::Assistant { toggle_docks(s); }
                     }),
             );
         }
@@ -2876,6 +3056,7 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::T
         s.source = None;
         return true;
     }
+    if s.slot_picker.is_some() && matches!(event.key, rune::Key::Escape) { s.slot_picker=None; return true; }
     if s.show_chat && matches!(event.key, rune::Key::Escape) {
         super::chat::close_popout(s);
         return true;

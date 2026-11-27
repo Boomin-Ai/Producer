@@ -32,6 +32,15 @@ impl VisualCache {
     }
 
     pub fn prepare(&mut self, project: &RoomProject, plan: &Plan) -> Result<Arc<Visuals>> {
+        self.prepare_layout(project, plan, true)
+    }
+
+    fn prepare_layout(&mut self, project: &RoomProject, plan: &Plan, follow_segment: bool) -> Result<Arc<Visuals>> {
+        let pair = project.output_layout_pair();
+        let host_shots = follow_segment && project.supports_host_shots();
+        let schedule = if follow_segment && project.rendering_show && project.shot_override.is_none() {
+            project.active_segment()?.filter(|s| !s.layout_changes.is_empty())
+        } else { None };
         // Editorial cuts and panel changes do not invalidate static text or
         // surface resources. Node indices are included because render records
         // index the plan, rather than looking up string paths every frame.
@@ -87,7 +96,7 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&project.scene, project.output_layouts(), project.production.sets.get(&project.scene).map(|s| (&s.graphs,&s.output_graphs,s.canvas_fit)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), project.output_layouts(), project.production.sets.get(&project.scene).map(|s| (&s.graphs,&s.output_graphs,s.canvas_fit)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
             let entry = self.entries.remove(index).unwrap();
@@ -95,7 +104,39 @@ impl VisualCache {
             self.entries.push_front(entry);
             return Ok(prepared);
         }
-        let prepared = Arc::new(Visuals::prepare(project, plan, &fields, places_guest)?);
+        let mut prepared = Visuals::prepare(project, plan, &fields, places_guest)?;
+        if let Some(segment) = schedule {
+            let mut pairs = std::collections::BTreeMap::new();
+            for change in &segment.layout_changes {
+                let next = if change.landscape == pair.landscape && change.vertical == pair.vertical {
+                    None
+                } else {
+                    let key = (change.landscape.as_str(), change.vertical.as_str());
+                    if !pairs.contains_key(&key) {
+                        anyhow::ensure!(pairs.len() < 16, "Native output supports 16 distinct scheduled layout pairs per segment");
+                        let mut alternate = project.clone();
+                        alternate.mounted_set = Some(project.scene.clone());
+                        alternate.mounted_layout = Some(crate::model::SetLayoutPair {
+                            landscape: change.landscape.clone(), vertical: change.vertical.clone(),
+                        });
+                        pairs.insert(key, self.prepare_layout(&alternate, plan, false)?);
+                    }
+                    pairs.get(&key).cloned()
+                };
+                prepared.schedule.push((change.at, next));
+            }
+        }
+        if host_shots {
+            let mut alternate = project.clone();
+            let mut prepare_host = |host: &str| -> Result<Option<Arc<Visuals>>> {
+                let pair = crate::model::SetLayoutPair { landscape: format!("focus-{host}-landscape"), vertical: format!("focus-{host}-vertical") };
+                if !pair.exists_in(&project.production.sets[&project.scene]) { return Ok(None); }
+                alternate.mounted_layout = Some(pair);
+                self.prepare_layout(&alternate, plan, false).map(Some)
+            };
+            prepared.host_shots = [prepare_host("shaan")?, prepare_host("sam")?];
+        }
+        let prepared = Arc::new(prepared);
         self.entries.push_front((key, prepared.clone()));
         self.entries.truncate(3);
         Ok(prepared)
@@ -104,6 +145,7 @@ impl VisualCache {
 struct Element {
     key: String,
     wave_border: bool,
+    framing_subject: Option<crate::model::MfmSubject>,
     speaker_region: Option<Region>,
     depth: usize,
     tracks: Vec<(usize, Property)>,
@@ -112,6 +154,10 @@ struct Element {
     content: Option<Draw>,
 }
 pub struct Visuals {
+    pub host_shots: [Option<Arc<Visuals>>; 2],
+    pub pair: crate::model::SetLayoutPair,
+    // None reuses the opening pair without introducing an Arc cycle.
+    schedule: Vec<(producer_production_contract::Time, Option<Arc<Visuals>>)> ,
     outputs: [Vec<Element>; 2],
     viewport: [CanvasTransform; 2],
     terminal: [Option<Draw>; 2],
@@ -191,6 +237,10 @@ fn live_slot(project: &RoomProject, source: &str) -> Result<Option<u32>> {
     })
 }
 impl Visuals {
+    pub fn at(self: &Arc<Self>, time: producer_production_contract::Time) -> &Arc<Self> {
+        let end = self.schedule.partition_point(|(at, _)| *at <= time);
+        self.schedule[..end].last().and_then(|(_, pair)| pair.as_ref()).unwrap_or(self)
+    }
     pub fn has_guest_slot(&self, output: usize) -> bool { self.guest_slots[output] }
     pub fn has_speaker_split(&self) -> bool { self.speaker_split }
     fn prepare(project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool) -> Result<Self> {
@@ -320,7 +370,8 @@ impl Visuals {
                 if let Some(text) = &n.text {
                     // The current adapter has one explicit portable system-font
                     // asset. Other fonts must gain a real loader, never silently substitute.
-                    if n.font.as_deref() != Some(&"0".repeat(64)) {
+                    const SYSTEM_UI_DESCRIPTOR: &str = "de6b5f13575bf711d64495f34b9248020c7fc281d0d56f3bf768d7c8fa363530";
+                    if !n.font.as_deref().is_some_and(|hash| hash == SYSTEM_UI_DESCRIPTOR || hash == "0000000000000000000000000000000000000000000000000000000000000000") {
                         bail!("Native text requires the qualified system-font asset");
                     }
                     let (w, h) = (n.frame.width.ceil() as u32, n.frame.height.ceil() as u32);
@@ -347,7 +398,8 @@ impl Visuals {
                             height: h,
                             font_size: style.map_or(48., |s| s.font_size as f32),
                             weight: style.map_or(600, |s| s.weight as u32),
-                            single_line: u32::from(name.is_some()),
+                            // Field-bound titles use the authored height for multiline copy.
+                            single_line: u32::from(style.is_some_and(|s| name.is_some() && (h as f64) < 2. * s.font_size)),
                             align: style.map_or(0, |s| match s.align {
                                 TextAlign::Left => 0,
                                 TextAlign::Center => 1,
@@ -374,13 +426,24 @@ impl Visuals {
                 if count > MAX_DRAWS {
                     bail!("Native visual draw budget exceeded; working output retained");
                 }
+                let framing_subject = if project.scene == "my-first-million" {
+                    use crate::model::MfmSubject;
+                    n.source.as_ref().and_then(|_| MfmSubject::from_slot(key.rsplit('/').next()?)).or_else(|| {
+                        match n.style.as_ref()?.fill.as_ref()? {
+                            Paint::Image { asset, .. } if asset == "my-first-million-shaan" => Some(MfmSubject::Shaan),
+                            Paint::Image { asset, .. } if asset == "my-first-million-sam" => Some(MfmSubject::Sam),
+                            _ => None,
+                        }
+                    })
+                } else { None };
                 outputs[out].push(Element {
+                    framing_subject,
                     key: key.to_owned(), wave_border, speaker_region, node: index, depth, tracks,
                     fill,
                     content,
                 });
             }
-            if let Some(graph) = set.output_graphs.get(name) {
+            if let Some(graph) = set.output_graphs.get(name).filter(|id| !set.graphs[*id].is_composite()) {
                 anyhow::ensure!(count < MAX_DRAWS, "no room for output graph");
                 jobs.push((None, graph.as_str(), size.width, size.height));
             }
@@ -404,6 +467,7 @@ impl Visuals {
                 for pass in &definition.passes {
                     let inputs=pass.inputs();
                     let (id, geometry, source, entry, params) = match pass {
+                        GraphPass::Composite { .. } => bail!("composite must be a terminal layout graph"),
                         GraphPass::Geometry { id,scene,.. } => {
                             graph_pixels += u64::from(width) * u64::from(height);
                             anyhow::ensure!(graph_pixels <= MAX_GRAPH_SURFACE_PIXELS,"geometry depth target exceeds graph budget");
@@ -520,6 +584,9 @@ impl Visuals {
         }
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
+            pair: project.output_layout_pair(),
+            schedule: Vec::new(),
+            host_shots: [None, None],
             outputs,
             viewport,
             guest_slots,
@@ -541,7 +608,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER)
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3])
     }
     pub fn draw_transition(
         &self,
@@ -559,6 +626,7 @@ impl Visuals {
         transition: Option<(&LayoutBlend,f32)>,
         graph_progress: Option<f32>,
         speaker_share: f32,
+        framing: [u16; 3],
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -623,6 +691,17 @@ impl Visuals {
                         continue;
                     };
                     fit_source(&mut d, node.fit, frame.width, frame.height, size);
+                }
+                if let Some(subject) = e.framing_subject {
+                    if matches!(d.kind, 1 | 3) {
+                        let percent = framing[subject as usize];
+                        if percent > 100 {
+                            let factor = 100. / f32::from(percent.min(300));
+                            let [x, y, width, height] = d.uv;
+                            d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
+                                width * factor, height * factor];
+                        }
+                    }
                 }
                 let center = pose.point([(d.rect[0]+0.5*d.rect[2])*w,(d.rect[1]+0.5*d.rect[3])*h]);
                 d.rect[2] *= pose.scale;
@@ -809,8 +888,12 @@ mod tests {
         assert!((d.uv[2] - 0.31640625).abs() < 0.0001);
     }
     #[test]
-    fn native_draw_abi_is_sixteen_byte_sized() {
-        assert_eq!(std::mem::size_of::<Draw>(), 164);
+    fn draw_matches_native_shader_prefix_and_compositor_stride() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(offset_of!(Draw, clip_grade), 144);
+        assert_eq!(offset_of!(Draw, opacity), 160);
+        assert_eq!(offset_of!(Draw, group), 176);
+        assert_eq!(size_of::<Draw>(), 180);
     }
 }
 
@@ -833,7 +916,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64,
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3],
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

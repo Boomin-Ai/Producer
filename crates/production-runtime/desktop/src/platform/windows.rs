@@ -611,11 +611,13 @@ mod tests {
     #[test]
     fn both_orientations_publish_real_frames_and_reject_stale_submissions() {
         let native = NativeRoom::new().unwrap();
-        let draw = [Draw::solid([0., 0., 1., 1.], [1., 0.25, 0., 1.])];
         let bank = TextCache::with_graphs(&[], &[]).unwrap();
         let source = Default::default();
         let sizes = [(128, 72), (72, 128)];
         for (index, (w, h)) in sizes.into_iter().enumerate() {
+            let mut fill = Draw::solid([0., 0., 1., 1.], [1., 0.25, 0., 1.]);
+            fill.metrics = [0., w as f32, h as f32, 0.];
+            let draw = [fill];
             assert!(native
                 .target
                 .render(index, w, h, &draw, &source, &bank, 1., 9));

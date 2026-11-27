@@ -571,6 +571,7 @@ pub(super) fn platform(raw: &str) -> &str {
         other => other,
     }
 }
+#[cfg(target_os = "macos")]
 fn schedule_utc(input: &str) -> Result<String> {
     let output = Command::new("/bin/date")
         .args([
@@ -600,6 +601,48 @@ fn schedule_utc(input: &str) -> Result<String> {
     ensure!(utc.status.success(), "Invalid schedule");
     Ok(String::from_utf8(utc.stdout)?.trim().to_owned())
 }
+#[cfg(windows)]
+fn schedule_utc(input: &str) -> Result<String> {
+    use windows::Win32::{
+        Foundation::SYSTEMTIME,
+        System::{
+            SystemInformation::GetSystemTime,
+            Time::{SystemTimeToTzSpecificLocalTimeEx, TzSpecificLocalTimeToSystemTimeEx},
+        },
+    };
+    let bytes = input.as_bytes();
+    ensure!(
+        bytes.len() == 16 && bytes[4] == b'-' && bytes[7] == b'-'
+            && bytes[10] == b' ' && bytes[13] == b':',
+        "Enter a local date and time as YYYY-MM-DD HH:MM"
+    );
+    let part = |start, end| -> Result<u16> {
+        let digits = &bytes[start..end];
+        ensure!(digits.iter().all(u8::is_ascii_digit), "Enter a valid local date and time");
+        Ok(std::str::from_utf8(digits)?.parse()?)
+    };
+    let local = SYSTEMTIME {
+        wYear: part(0, 4)?,
+        wMonth: part(5, 7)?,
+        wDay: part(8, 10)?,
+        wHour: part(11, 13)?,
+        wMinute: part(14, 16)?,
+        ..Default::default()
+    };
+    let parts = |s: SYSTEMTIME| (s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond);
+    let mut utc = SYSTEMTIME::default();
+    let mut check = SYSTEMTIME::default();
+    // Windows resolves the time in the current system zone with its DST rules.
+    unsafe {
+        TzSpecificLocalTimeToSystemTimeEx(None, &local, &mut utc)
+            .context("Enter a valid local date and time")?;
+        SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut check)?;
+        ensure!(parts(check) == parts(local), "Enter a valid local date and time");
+        ensure!(parts(utc) > parts(GetSystemTime()), "Choose a time in the future");
+    }
+    Ok(format!("{:04}-{:02}-{:02}T{:02}:{:02}:00Z", utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute))
+}
+
 fn worker<T: Send + 'static>(
     s: &Studio,
     run: impl FnOnce(Api, tokio::runtime::Runtime) -> Result<T> + Send + 'static,
@@ -1394,10 +1437,7 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
     let queued = s.live.as_ref().and_then(|l| l.clip_view.as_ref())
         .map(|(_, queued)| queued.as_slice()).unwrap_or_default();
     if !signed {
-        b = b.child(button("publish-login", "Sign in to Boomin", false, |s| {
-            s.page = Page::Studios;
-            s.settings.profile_open = true;
-        }));
+        b = b.child(super::settings::panel_account(s, PanelId::Publish));
         return local_list(s, b.child(subhead("Local clip queue")), queued);
     }
     let tab = |key: &str, name: String, selected, action: fn(&mut Studio)| button(key.to_owned(), name, selected, action).px(6.).h(25.);

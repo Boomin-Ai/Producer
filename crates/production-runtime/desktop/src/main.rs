@@ -30,6 +30,8 @@ mod dj_visual;
 mod broadcast;
 mod starter_sets;
 mod speaker_split;
+mod host_director;
+mod show_playback;
 mod studio_presets;
 mod boomin_account;
 #[path = "../../../../src-tauri/src/boomin.rs"]
@@ -51,6 +53,7 @@ mod ipc_protocol;
 #[cfg_attr(windows, path = "ipc_windows.rs")]
 mod ipc;
 mod model;
+mod set_slots;
 mod platform;
 mod presentation;
 mod recording;

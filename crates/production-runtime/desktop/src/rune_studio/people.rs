@@ -233,7 +233,7 @@ pub(super) fn trigger(s: &Studio) -> El {
     .size(26., 26.)
 }
 pub(super) fn guest_link(s: &mut Studio) {
-    panels::copy_link(s, crate::room_share::LinkKind::Guest);
+    panels::copy_link(s, crate::room_share::LinkKind::Guest, Some(PanelId::People), "guest-link");
 }
 
 pub(super) fn audience_live(s: &Studio) -> bool {
@@ -248,7 +248,7 @@ fn audience_controls(s: &Studio, mut controls: El) -> El {
     {
         controls = controls.child(
             button("audience-link", "Copy audience link", false, |s| {
-                panels::copy_link(s, crate::room_share::LinkKind::Audience);
+                panels::copy_link(s, crate::room_share::LinkKind::Audience, Some(PanelId::People), "audience-link");
             })
             .disabled(!audience_live(s)),
         );
@@ -521,7 +521,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
         .key("people-connections-popout")
         .role("dialog")
         .label("People settings")
-        .anchored_fit("people-session", rune::Side::Bottom, rune::Align::End, 5.)
+        .anchored_fit("people-session", panels::dock_popover_side(live.snapshot.project.workspace.panels[&PanelId::People].edge), rune::Align::Start, 5.)
         .w(260.)
         .max_h((height - 54.).max(1.))
         .padding(9.)

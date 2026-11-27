@@ -26,10 +26,6 @@ pub(super) struct Library {
     local: BTreeMap<&'static str, rune::Image>,
     loading: Option<mpsc::Receiver<Result<Update>>>,
     notice: String,
-    #[cfg(windows)]
-    importing: Option<mpsc::Receiver<Result<String>>>,
-    #[cfg(windows)]
-    import_result: Option<Result<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -58,10 +54,10 @@ const POSTERS: &[(&str, &[u8])] = &[
     poster!("atmosphere"),
     poster!("atmosphere-aerie"),
     poster!("meridian-avenue"),
-    poster!("orbital-desk"),
     poster!("classic"),
     poster!("my-first-million"),
-    poster!("the-producer"),
+    poster!("mfm-opening"), poster!("mfm-conversation"), poster!("mfm-interview"),
+    poster!("mfm-focus-shaan"), poster!("mfm-focus-sam"), poster!("mfm-screen-share"), poster!("mfm-follow"),
 ];
 
 impl Library {
@@ -72,6 +68,20 @@ impl Library {
             .map(|(id, bytes)| (*id, images.load(*bytes)))
             .collect();
         self.images = Some(images);
+    }
+
+    pub(super) fn shot_image(&self, id: &str, set: &producer_production_contract::Set,
+        landscape: &str, width: f32, height: f32) -> Option<El> {
+        if id == "my-first-million" {
+            let shot = landscape.strip_suffix("-landscape").unwrap_or(landscape);
+            let key = format!("mfm-{}", if shot == "landscape" { "conversation" } else { shot });
+            if let Some(image) = self.local.get(key.as_str()).filter(|image| image.size().is_some()) {
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fill));
+            }
+        }
+        let layout = set.layouts.get(landscape)?;
+        Some(layout_thumbnail(&layout.root, width, height, width / layout.width.max(1) as f32,
+            height / layout.height.max(1) as f32).clip_rounded(4.))
     }
 
     pub fn poll(&mut self) -> bool {
@@ -102,82 +112,8 @@ impl Library {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        #[cfg(windows)]
-        if let Some(result) = self.importing.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(result) => Some(result.map_err(|error| error.to_string())),
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Set import stopped unexpectedly.".into())),
-            Err(mpsc::TryRecvError::Empty) => None,
-        }) {
-            self.importing = None;
-            self.import_result = Some(result);
-            if self.import_result.as_ref().is_some_and(Result::is_ok) {
-                self.filter = TextEdit::default();
-            }
-            changed = true;
-        }
         changed
     }
-
-    #[cfg(windows)]
-    pub(super) fn clear_import(&mut self) {
-        self.importing = None;
-        self.import_result = None;
-    }
-}
-
-#[cfg(windows)]
-fn import_file(handle: &Handle, path: &std::path::Path) -> Result<String> {
-    use producer_production_contract::Set;
-    use std::{fs::File, io::Read};
-
-    const MAX_BYTES: u64 = 1024 * 1024;
-    let id = path.file_name().and_then(|name| name.to_str())
-        .and_then(|name| name.strip_suffix(".native-set.json"))
-        .filter(|id| valid_segment(id))
-        .context("Use a lowercase Set filename such as studio-signal.native-set.json.")?;
-    ensure!(id != "room-scene", "That Set name is reserved for the Studio scene.");
-    let file = File::open(path).context("Couldn’t open the Set file")?;
-    ensure!(file.metadata()?.is_file(), "Choose a native Set JSON file.");
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= MAX_BYTES, "Set file exceeds 1 MB.");
-    let set: Set = serde_json::from_slice(&bytes).context("Invalid native Set JSON")?;
-    for orientation in [producer_production_contract::Orientation::Landscape,
-                        producer_production_contract::Orientation::Vertical] {
-        ensure!(set.layouts.values().any(|layout| layout.orientation == orientation),
-                "A native Set needs landscape and portrait layouts.");
-    }
-    crate::render_graph::inspect(&set)?;
-    let reply = handle.request(RoomCommand::SetImport { id: id.into(), set })?;
-    ensure!(reply["ok"] == true, "{}",
-        reply["error"].as_str().unwrap_or("Studio could not import the Set."));
-    Ok(format!("Imported {}", crate::model::set_label(id)))
-}
-
-#[cfg(windows)]
-fn choose_set(s: &mut Studio, tx: &mut rune::Tx) {
-    let Some(handle) = s.live.as_ref().map(|live| live.handle.clone()) else { return; };
-    s.set_library.import_result = None;
-    tx.open_file(
-        rune::FileDialogOptions::default().filter("Native Set JSON", &["json"]),
-        move |s: &mut Studio, file, _| {
-            if !s.live.as_ref().is_some_and(|live| Arc::ptr_eq(&live.handle, &handle)) {
-                return;
-            }
-            match file {
-                Ok(Some(path)) => {
-                    let handle = handle.clone();
-                    let (sender, receiver) = mpsc::channel();
-                    s.set_library.importing = Some(receiver);
-                    std::thread::spawn(move || {
-                        let _ = sender.send(import_file(&handle, &path));
-                    });
-                }
-                Ok(None) => {}
-                Err(error) => s.set_library.import_result = Some(Err(error.to_string())),
-            }
-        },
-    );
 }
 
 fn valid_segment(value: &str) -> bool {
@@ -424,19 +360,6 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             false,
             super::editor::back_to_editor,
         ));
-    #[cfg(windows)]
-    let heading = if library.collection == Collection::Installed {
-        heading.child(
-            el().key("library-import").role("button").label("Import native Set")
-                .focusable(true).h(29.).px(9.).center().radius(5.)
-                .fill(color(SURFACE)).hover_fill(color(0x24343e))
-                .disabled(library.importing.is_some())
-                .child(title(if library.importing.is_some() { "Importing…" } else { "Import native Set…" }, 12., 550., TEXT))
-                .on_press_tx(choose_set),
-        )
-    } else {
-        heading
-    };
     let published = library.collection == Collection::Published;
     let search = if published {
         row()
@@ -491,9 +414,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                     card_width,
                     false,
                     move |s| {
-                        if crate::desktop_os::open(&page)
-                            .is_err()
-                        {
+                        if crate::desktop_os::open(&page).is_err() {
                             s.set_library.notice =
                                 "Couldn’t open the publication in your browser.".into();
                         }
@@ -542,7 +463,13 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             let image = artwork(card_width, library.local.get(id.as_str()), fallback);
             let source = if bundled { "Producer" } else { "This studio" };
             let count = project.set_layout_choices(id).len();
-            let detail = if count == 1 {
+            let segments = project.production.shows.get(id).filter(|show| &show.set == id)
+                .or_else(|| project.production.shows.values().find(|show| &show.set == id))
+                .map_or(0, |show| show.segments.len());
+            let detail = if segments > 0 {
+                format!("{segments} {} · {count} {}", if segments == 1 { "segment" } else { "segments" },
+                    if count == 1 { "shot" } else { "shots" })
+            } else if count == 1 {
                 "1 layout".into()
             } else {
                 format!("{count} layouts")
@@ -583,17 +510,6 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
     if published && !library.notice.is_empty() {
         list = list.child(title(&library.notice, 13., 500., 0xffadb3));
     }
-    #[cfg(windows)]
-    if library.collection == Collection::Installed {
-        if let Some(result) = &library.import_result {
-            let (message, tint) = match result {
-                Ok(message) => (message, MINT),
-                Err(error) => (error, 0xffadb3),
-            };
-            list = list.child(title(message, 13., 550., tint).key("library-import-result"));
-        }
-    }
-
     let mut cards = cards.into_iter();
     loop {
         let Some(first) = cards.next() else { break };

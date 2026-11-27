@@ -18,6 +18,7 @@ mod publish_options;
 mod publish_history;
 mod settings;
 mod set_library;
+mod set_sources;
 mod timeline;
 use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
@@ -116,7 +117,46 @@ enum Page {
     Studio,
     Settings,
 }
+struct StudioPerformance {
+    sampled: Instant,
+    cpu_seconds: Option<f64>,
+    frames: u64,
+    cpu: Option<f64>,
+    fps: Option<f64>,
+}
+
+impl StudioPerformance {
+    fn new(frames: u64) -> Self {
+        Self { sampled: Instant::now(), cpu_seconds: Self::process_seconds(), frames, cpu: None, fps: None }
+    }
+
+    #[cfg(unix)]
+    fn process_seconds() -> Option<f64> {
+        let mut usage = std::mem::MaybeUninit::uninit();
+        // getrusage initializes the record when it returns success.
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 { return None; }
+        let usage = unsafe { usage.assume_init() };
+        let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1_000_000.;
+        Some(seconds(usage.ru_utime) + seconds(usage.ru_stime))
+    }
+    #[cfg(not(unix))]
+    fn process_seconds() -> Option<f64> { None }
+
+    fn update(&mut self, counts: [u64; 2]) {
+        let elapsed = self.sampled.elapsed().as_secs_f64();
+        if elapsed < 1. { return; }
+        let frames = counts[0].max(counts[1]);
+        self.fps = frames.checked_sub(self.frames).map(|delta| delta as f64 / elapsed);
+        let cpu = Self::process_seconds();
+        self.cpu = cpu.zip(self.cpu_seconds).map(|(new, old)| 100. * (new - old).max(0.) / elapsed);
+        self.frames = frames;
+        self.cpu_seconds = cpu;
+        self.sampled = Instant::now();
+    }
+}
+
 struct Live {
+    performance: StudioPerformance,
     handle: Arc<Handle>,
     snapshot: Snapshot,
     broadcast_view: (crate::broadcast::Status, bool),
@@ -169,6 +209,7 @@ impl Live {
         )?;
         Ok(Self {
             handle,
+            performance: StudioPerformance::new(snap.output_frames[0].max(snap.output_frames[1])),
             snapshot: snap,
             clip_view: None,
             broadcast_view: Default::default(),
@@ -192,6 +233,7 @@ impl Live {
             }
         }
         if let Some(snapshot) = self.handle.try_snapshot() {
+            self.performance.update(snapshot.output_frames);
             self.snapshot = snapshot;
         }
         self.previewing
@@ -258,7 +300,7 @@ struct Studio {
     channels: channels::Channels,
     naming: bool,
     starter_images: Option<[rune::Image; Starter::ALL.len()]>,
-    pending_link: Option<crate::room_share::LinkKind>,
+    pending_link: Option<(crate::room_share::LinkKind, Option<PanelId>, String)>,
     activity: bool,
     switch_notice: Option<&'static str>,
     show_chat: bool,
@@ -274,9 +316,8 @@ struct Studio {
     people_settings: bool,
     people: people::People,
     clip_settings: bool,
-    source_anchor: Option<[f32; 2]>,
     camera_info: serde_json::Value,
-    source: Option<String>,
+    source: Option<(String, PanelId, String)>,
     marquee: TextEdit,
     marquee_cue: Option<(String, String)>,
     city_slot: Option<crate::weather::CitySlot>,
@@ -285,6 +326,12 @@ struct Studio {
     city_searched: String,
     city_worker: Option<mpsc::Receiver<anyhow::Result<Vec<crate::weather::Place>>>>,
     headline: TextEdit,
+    expanded_rundown: Option<String>,
+    folded_shots: std::collections::BTreeSet<String>,
+    expanded_layout_controls: std::collections::BTreeSet<String>,
+    slot_picker: Option<(String, String)>,
+    selected_show: Option<String>,
+    choose_show: bool,
     headline_notice: Option<(String, &'static str)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     camera: crate::virtual_camera::Camera,
@@ -348,7 +395,6 @@ impl Studio {
             people_settings: false,
             people: Default::default(),
             clip_settings: false,
-            source_anchor: None,
             camera_info: Default::default(),
             source: None,
             marquee: TextEdit::new(""),
@@ -361,6 +407,12 @@ impl Studio {
             city_results: vec![],
             city_worker: None,
             headline: TextEdit::new(""),
+            expanded_rundown: None,
+            folded_shots: Default::default(),
+            expanded_layout_controls: Default::default(),
+            slot_picker: None,
+            selected_show: None,
+            choose_show: false,
             headline_notice: None,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             camera: Default::default(),
@@ -397,11 +449,12 @@ impl Studio {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 self.camera.stop();
                 self.editor = None;
-                #[cfg(windows)]
-                self.set_library.clear_import();
                 self.studio_settings = None;
                 self.mixer_scrub = None;
                 self.set_selection = None;
+                self.slot_picker = None;
+                self.selected_show = None;
+                self.choose_show = false;
                 self.pending_link = None;
                 self.activity = false;
                 self.editing_docks = false;
@@ -426,6 +479,7 @@ impl Studio {
                 self.source = None;
                 self.pending_trim = None;
                 self.channels = Default::default();
+                channels::Channels::preferences(self);
                 self.show_chat = false;
             }
             Err(e) => self.error = e.to_string(),
@@ -463,8 +517,8 @@ impl Studio {
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         accounts |= people::poll_direct_invitation(self);
         if self.settings.account.is_some() {
-            if let Some(kind) = self.pending_link.take() {
-                panels::copy_link(self, kind);
+            if let Some((kind, panel, anchor)) = self.pending_link.take() {
+                panels::copy_link(self, kind, panel, &anchor);
                 accounts = true;
             }
         }
@@ -651,10 +705,10 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 .child(panels::workspace(s, width, height).disabled(true))
                 .child(editor::view(s, width, height));
         }
-        if let Some(sheet) = s.studio_settings {
+        if s.studio_settings == Some(settings::StudioSheet::DeskTheme) {
             return root
                 .child(panels::workspace(s, width, height).disabled(true))
-                .child(settings::studio_overlay(s, width, height, sheet));
+                .child(settings::theme_overlay(s, width, height));
         }
         return root.child(panels::workspace(s, width, height));
     }
