@@ -69,6 +69,17 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn stage(nv12:&[u8],width:usize,height:usize)->Option<Self>{
+        if width==0 || height==0 || width>640 || height>640 || (width|height)%2!=0 || nv12.len()!=width*height*3/2 {return None;}
+        let mut pixels=Vec::with_capacity(width*height*4);
+        let (y,uv)=nv12.split_at(width*height);
+        for (i,&luma) in y.iter().enumerate(){
+            let chroma=(i/width/2)*width+(i%width & !1);
+            let u=uv[chroma] as f32-128.;let v=uv[chroma+1] as f32-128.;let l=luma as f32;
+            pixels.extend_from_slice(&[(l+1.772*u) as u8,(l-0.344136*u-0.714136*v) as u8,(l+1.402*v) as u8,255]);
+        }
+        Some(Self::new(pixels,width,height,host_time(),0))
+    }
     pub fn guest(bgra: &[u8], width: usize, height: usize) -> Option<Self> {
         (width > 0
             && height > 0
@@ -586,17 +597,18 @@ impl NativeRoom {
         if mic {
             capture.enable(true);
         }
+        drop(capture);
         if screen {
             self.screen_capture(ScreenCaptureTarget::Any);
         }
     }
 
     pub fn screen_capture(&self, target: ScreenCaptureTarget) {
-        let status = match target {
-            ScreenCaptureTarget::Stop => "Screen capture stopped",
-            _ => "Screen and window capture require the Windows graphics capture adapter",
-        };
-        self.shared.set_status(1, status.into());
+        let mut inputs=self.capture.lock().unwrap();
+        match target {
+            ScreenCaptureTarget::Stop => inputs.stop(1),
+            _ => if let Err(error)=inputs.screen() {self.shared.set_status(1,error.to_string());}
+        }
     }
 
     pub fn record(

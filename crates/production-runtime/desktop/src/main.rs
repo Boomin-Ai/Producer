@@ -16,8 +16,9 @@ mod weather;
 mod room_share;
 mod stage_history;
 mod take_control;
+#[cfg(windows)]
+mod screen_wgc;
 mod p0_call;
-#[cfg_attr(windows, path = "producer_rtc_windows.rs")]
 mod producer_rtc;
 mod rtc_signaling;
 mod program_clock;
@@ -100,6 +101,8 @@ fn workspace_root() -> PathBuf {
 }
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str)==Some("--screen-helper") { return screen_wgc::run(); }
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some("--camera-helper") {
         let device = args.get(2).map_or("", String::as_str);

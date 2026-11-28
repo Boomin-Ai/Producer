@@ -6,10 +6,14 @@ use sha2::{Digest, Sha256};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, BufReader, Write}, os::{fd::AsRawFd, unix::{net::UnixStream,process::CommandExt}},
+    io::{BufRead, BufReader, Write},
     path::Path, process::{Child, ChildStdin, Command, Stdio}, sync::{Arc,Mutex},
     time::{Duration,Instant}
 };
+
+#[cfg(target_os="macos")]
+use std::os::{fd::AsRawFd, unix::{net::UnixStream,process::CommandExt}};
+const HELPER:&str=if cfg!(windows) {"rtc/producer-rtc.exe"} else {"producer-rtc"};
 
 pub struct Peer {
     child: Child,
@@ -33,6 +37,7 @@ pub fn idle() -> Value {
 }
 
 /// A portable room file must never transfer a qualification to another Mac.
+#[cfg(target_os="macos")]
 pub fn capacity(root:&Path)->Value {
     let unknown=json!({"testedGuests":null,"productionQualified":false});
     let Ok(bytes)=std::fs::read(root.join("rtc-capacity.json")) else {return unknown};
@@ -44,6 +49,9 @@ pub fn capacity(root:&Path)->Value {
     if receipt["deviceKey"]!=format!("{:x}",Sha256::digest(uuid.as_bytes())) {return unknown}
     json!({"testedGuests":receipt["testedGuests"],"workload":receipt["workload"],"productionQualified":false})
 }
+
+#[cfg(windows)]
+pub fn capacity(_: &Path)->Value {json!({"testedGuests":null,"productionQualified":false})}
 
 pub fn description(code:&str, kind:&str) -> Result<Value> {
     if code.len()>96000 { bail!("Call code is too large"); }
@@ -69,7 +77,7 @@ impl Peer {
 
     pub(crate) fn can_host_direct(root: &Path) -> bool {
         (Self::signaling_config(root).is_file() || root.join("boomin/room-binding.json").is_file())
-            && std::env::current_exe().is_ok_and(|exe| exe.with_file_name("producer-rtc").is_file())
+            && std::env::current_exe().is_ok_and(|exe| exe.parent().unwrap_or(Path::new(".")).join(HELPER).is_file())
     }
 
     pub fn start(root:&Path, room_link:Option<&str>, lan:bool, rehearsal:bool, start_muted:bool, display_name:Option<&str>, program:Arc<Mutex<Option<Arc<crate::platform::Shared>>>>, portrait:bool) -> Result<(Self,Guest)> {
@@ -87,7 +95,9 @@ impl Peer {
                 crate::room_share::direct_session_host(root)?
             });
         }
-        let helper=std::env::current_exe()?.with_file_name("producer-rtc");
+        let helper=std::env::current_exe()?.parent().context("Find Producer directory")?.join(HELPER);
+        #[cfg(target_os="macos")]
+        let (mut child,media,stage_writer,stage_fd)={
         let (reader,writer)=UnixStream::pair()?;
         let fd=writer.as_raw_fd();
         let (stage_reader, stage_writer)=UnixStream::pair()?;
@@ -112,6 +122,22 @@ impl Peer {
         let mut child=command.spawn().context("Open bundled Producer RTC peer")?;
         drop(writer);
         drop(stage_reader);
+            (child,media,stage_writer,stage_fd)
+        };
+        #[cfg(windows)]
+        let (mut child,media)={
+            use std::os::windows::process::CommandExt;
+            let mut command=Command::new(helper);
+            command.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            if join.is_some(){command.arg("--stage-monitor");}
+            if start_muted{command.arg("--start-muted");}
+            if rehearsal{command.arg("--rehearsal");}
+            if portrait{command.arg("--portrait");}
+            if lan{command.arg("--lan");}
+            let mut child=command.spawn().context("Open bundled Windows Producer RTC peer")?;
+            let guest=Guest::from_socket(root.join("producer-rtc-session"),child.stderr.take().unwrap())?;
+            (child,guest)
+        };
         let stdout=child.stdout.take().unwrap();
         let input=child.stdin.take().unwrap();
         let output = if portrait { "portrait" } else { "landscape" };
@@ -121,6 +147,7 @@ impl Peer {
         }));
         let thread_state=observed.clone();
         let peer=Self{child,input:Arc::new(Mutex::new(input)),observed,started:Instant::now(),cancel:Arc::new(AtomicBool::new(false))};
+        #[cfg(target_os="macos")]
         if stage_fd.is_some() {
             let done=peer.cancel.clone();
             let mut sink=stage_writer;
@@ -142,6 +169,35 @@ impl Peer {
                         } else {health.lock().unwrap().status["stageReturn"]=json!("unsupported surface");}
                     }
                     std::thread::sleep(Duration::from_millis(33).saturating_sub(tick.elapsed()));
+                }
+            })?;
+        }
+        #[cfg(windows)]
+        {
+            let done=peer.cancel.clone();
+            let input=peer.input.clone();
+            let guest_side=join.is_some();
+            std::thread::Builder::new().name("producer-windows-stage-return".into()).spawn(move||{
+                use base64::Engine;
+                let (w,h)=if portrait && !guest_side {(360,640)} else {(640,360)};
+                let index=if guest_side {0} else if portrait {4} else {3};
+                let mut previous=None;
+                while !done.load(Ordering::Acquire) {
+                    let frame=program.lock().unwrap().as_ref().and_then(|s|s.frame(index));
+                    if let Some(f)=frame.filter(|f|Some(f.at)!=previous) {
+                        previous=Some(f.at);
+                        let mut rgb=Vec::with_capacity(w*h*3);
+                        for y in 0..h {for x in 0..w {
+                            let i=4*((y*f.height/h)*f.width+x*f.width/w);
+                            rgb.extend_from_slice(&[f.bgra[i+2],f.bgra[i+1],f.bgra[i]]);
+                        }}
+                        let mut jpg=Vec::new();
+                        if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg,85)
+                            .encode(&rgb,w as u32,h as u32,image::ExtendedColorType::Rgb8).is_ok() {
+                            if Self::write(&input,&json!({"frame":base64::engine::general_purpose::STANDARD.encode(jpg)})).is_err(){break;}
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(33));
                 }
             })?;
         }

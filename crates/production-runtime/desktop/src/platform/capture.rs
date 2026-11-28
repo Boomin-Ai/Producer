@@ -131,6 +131,7 @@ impl Drop for Input {
 
 pub(super) struct Primary {
     shared: Arc<Shared>,
+    screen: Option<Input>,
     ids: [String; 2],
     jobs: [Option<Input>; 2],
 }
@@ -139,6 +140,7 @@ impl Primary {
     pub(super) fn new(shared: Arc<Shared>) -> Self {
         Self {
             shared,
+            screen: None,
             ids: Default::default(),
             jobs: Default::default(),
         }
@@ -166,12 +168,26 @@ impl Primary {
             }
         }
     }
+    pub(super) fn screen(&mut self)->Result<()> {
+        self.screen.take();
+        let sink=Sink::Primary(self.shared.clone(),1);
+        let stopped=Arc::new(AtomicBool::new(false));
+        let stop=stopped.clone();
+        let worker=thread::Builder::new().name("windows-screen".into()).spawn(move||{
+            sink.status("Choose a screen or window");
+            let result=video_helper("--screen-helper","",&sink,&stop,true);
+            sink.video(None);
+            sink.status(match result { Ok(())=>"Screen capture stopped".into(), Err(e)=>e.to_string() });
+        })?;
+        self.screen=Some(Input{stopped,worker:Some(worker)});
+        Ok(())
+    }
     pub(super) fn stop(&mut self, source: i32) {
         match source {
             0 => {
                 self.jobs[0].take();
             }
-            1 => self.shared.set_status(1, "Screen capture stopped".into()),
+            1 => { self.screen.take(); self.shared.set_status(1, "Screen capture stopped".into()); },
             3 => {
                 self.jobs[1].take();
                 self.shared.mic_peak.store(0, Ordering::Relaxed);
@@ -208,8 +224,11 @@ fn camera(id: &str, sink: &Sink, stop: &AtomicBool) -> Result<()> {
     } else {
         id.to_owned()
     };
+    video_helper("--camera-helper",&id,sink,stop,false)
+}
+fn video_helper(helper:&str,id:&str,sink:&Sink,stop:&AtomicBool,screen:bool)->Result<()> {
     let mut child = Command::new(std::env::current_exe()?)
-        .arg("--camera-helper")
+        .arg(helper)
         .arg(id)
         .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .stdin(Stdio::piped())
@@ -229,8 +248,8 @@ fn camera(id: &str, sink: &Sink, stop: &AtomicBool) -> Result<()> {
             let h = u32::from_le_bytes(header[4..8].try_into()?) as usize;
             let stamp = i64::from_le_bytes(header[8..].try_into()?);
             ensure!(
-                (1..=1280).contains(&w) && (1..=720).contains(&h),
-                "Camera sent invalid dimensions"
+                w>0 && h>0 && if screen { w<=8192 && h<=8192 && w*h<=33_554_432 } else {w<=1280 && h<=720},
+                "Capture sent invalid dimensions"
             );
             let mut bytes = vec![0; w * h * 4];
             pipe.read_exact(&mut bytes)?;
@@ -238,7 +257,7 @@ fn camera(id: &str, sink: &Sink, stop: &AtomicBool) -> Result<()> {
                 continue;
             }
             if previous.is_none() {
-                sink_reader.status("Camera active");
+                sink_reader.status(if screen {"Screen capture active"} else {"Camera active"});
             }
             previous = Some(stamp);
             *seen.lock().unwrap() = Instant::now();
@@ -249,12 +268,13 @@ fn camera(id: &str, sink: &Sink, stop: &AtomicBool) -> Result<()> {
         if stop.load(Ordering::Acquire) {
             break Ok(());
         }
+        if screen && child.try_wait()?.is_some() { break Ok(()); }
         if reader.is_finished() {
             break Err(anyhow::anyhow!(
                 "Camera disconnected or could not be opened"
             ));
         }
-        if last.lock().unwrap().elapsed() > Duration::from_secs(6) {
+        if !screen && last.lock().unwrap().elapsed() > Duration::from_secs(6) {
             break Err(anyhow::anyhow!("Camera stopped sending frames"));
         }
         thread::sleep(Duration::from_millis(20));
