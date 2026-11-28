@@ -1193,6 +1193,7 @@ mod rail_tests {
             let layouts = rt.find("quick-layouts").unwrap();
             assert!(screen.1 > mic.1 && layouts.0 > mic.0, "Expected column-major shelf on {edge:?}");
             rt.update(|s, _| s.live.as_mut().unwrap().snapshot.project.workspace.shortcut_columns = ShortcutColumns::One);
+            rt.settle_all();
             rt.frame(0.15);
             let mic = rt.find("quick-mic").unwrap();
             let screen = rt.find("quick-screen").unwrap();
