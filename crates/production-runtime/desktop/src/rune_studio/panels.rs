@@ -243,8 +243,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         CanvasView::Both => ratios[0] + ratios[1],
     };
     let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
+    // The dock area excludes 74 points of window chrome. Each horizontal dock adds
+    // a five-point resize handle and two three-point gaps, plus the stage's own insets.
+    let dock_inset = |extent: f32| if extent > 0. { extent + 11. } else { 0. };
     let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
-        .min((h - top - bottom - 147.).max(40.));
+        .min((h - 82. - dock_inset(top) - dock_inset(bottom)).max(40.));
     for (i, name) in ["Landscape output", "Portrait output"]
         .into_iter()
         .enumerate()
@@ -330,14 +333,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let record_command = RoomCommand::Record { enabled: !snap.recording };
     let bar = bar.child(send_tool("transport-record", "record",
         if snap.recording { "Stop recording" } else { "Start recording" }, snap.recording, record_command));
-    let mut center = col()
-        .grow(1.)
-        .min_w(0.)
-        .padding(4.)
-        .child(views)
-        .child(el().grow(1.));
+    let center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).child(views);
+    let mut transport_overlay = col().absolute(0., 0.).w_full().h_full()
+        .items_center().justify_end().padding(4.).gap(4.);
     if snap.previewing {
-        center = center.child(
+        transport_overlay = transport_overlay.child(
             command(
                 "take",
                 "Send timeline to output",
@@ -347,7 +347,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .self_center(),
         );
     }
-    middle = middle.child(center.child(bar));
+    middle = middle.child(center.child(transport_overlay.child(bar)));
     if right > 0. {
         middle = middle
             .child(grip(
