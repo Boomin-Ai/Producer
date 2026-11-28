@@ -3,6 +3,9 @@ on:
   push:
     branches: [candidate/linux-rune-staging]
   workflow_dispatch:
+concurrency:
+  group: linux-studio-staging-build
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -18,6 +21,9 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
       - name: Build actual Rune Studio
         run: cargo +1.99.1 build --locked --manifest-path crates/production-runtime/desktop/Cargo.toml --bin producer-native-room
+      - name: Bundle Studio RTC peer
+        run: |
+          install -Dm644 crates/production-runtime/desktop/native/producer-rtc/windows_peer.py crates/production-runtime/desktop/target/debug/rtc/producer-rtc.py
       - name: Render Studio with Rune
         run: |
           mkdir -p evidence
@@ -28,4 +34,5 @@ jobs:
           name: linux-rune-studio
           path: |
             crates/production-runtime/desktop/target/debug/producer-native-room
+            crates/production-runtime/desktop/target/debug/rtc/
             evidence/

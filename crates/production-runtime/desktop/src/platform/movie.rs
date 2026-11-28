@@ -1,10 +1,12 @@
 //! Bounded FFmpeg readers for imported local assets and take playback.
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use super::{host_time, Frame};
 use anyhow::{ensure, Context, Result};
 use producer_native_media::boundary::BLOCK_SAMPLES;
 use std::{
     io::Read,
-    os::windows::process::CommandExt,
+
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
     sync::Arc,
@@ -18,6 +20,8 @@ pub(crate) fn ffmpeg() -> Command {
 }
 
 fn tool(name: &str) -> Command {
+    #[cfg(target_os = "linux")]
+    let name = name.trim_end_matches(".exe");
     let bundled = std::env::current_exe()
         .ok()
         .map(|path| path.with_file_name(name));
@@ -25,6 +29,7 @@ fn tool(name: &str) -> Command {
         Some(path) => Command::new(path),
         None => Command::new(name),
     };
+    #[cfg(windows)]
     cmd.creation_flags(0x08000000);
     cmd
 }

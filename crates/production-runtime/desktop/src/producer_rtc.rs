@@ -13,7 +13,7 @@ use std::{
 
 #[cfg(target_os="macos")]
 use std::os::{fd::AsRawFd, unix::{net::UnixStream,process::CommandExt}};
-const HELPER:&str=if cfg!(windows) {"rtc/producer-rtc.exe"} else {"producer-rtc"};
+const HELPER:&str=if cfg!(windows) {"rtc/producer-rtc.exe"} else if cfg!(target_os="linux") {"rtc/producer-rtc.py"} else {"producer-rtc"};
 
 pub struct Peer {
     child: Child,
@@ -50,7 +50,7 @@ pub fn capacity(root:&Path)->Value {
     json!({"testedGuests":receipt["testedGuests"],"workload":receipt["workload"],"productionQualified":false})
 }
 
-#[cfg(windows)]
+#[cfg(any(windows,target_os="linux"))]
 pub fn capacity(_: &Path)->Value {json!({"testedGuests":null,"productionQualified":false})}
 
 pub fn description(code:&str, kind:&str) -> Result<Value> {
@@ -124,11 +124,17 @@ impl Peer {
         drop(stage_reader);
             (child,media,stage_writer,stage_fd)
         };
-        #[cfg(windows)]
+        #[cfg(any(windows,target_os="linux"))]
         let (mut child,media)={
+            #[cfg(windows)]
             use std::os::windows::process::CommandExt;
+            #[cfg(windows)]
             let mut command=Command::new(helper);
-            command.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            #[cfg(target_os="linux")]
+            let mut command={let mut c=Command::new("python3");c.arg(helper);c};
+            #[cfg(windows)]
+            command.creation_flags(0x08000000);
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             if join.is_some(){command.arg("--stage-monitor");}
             if start_muted{command.arg("--start-muted");}
             if rehearsal{command.arg("--rehearsal");}
@@ -172,7 +178,7 @@ impl Peer {
                 }
             })?;
         }
-        #[cfg(windows)]
+        #[cfg(any(windows,target_os="linux"))]
         {
             let done=peer.cancel.clone();
             let input=peer.input.clone();

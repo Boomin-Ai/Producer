@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
 use std::{ffi::OsStr, path::Path};
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub const CURL: &str = "/usr/bin/curl";
 #[cfg(windows)]
 pub const CURL: &str = "curl.exe";
@@ -85,3 +85,13 @@ pub fn reveal(path: &Path) -> Result<()> {
             .ok_or_else(|| anyhow::anyhow!("File has no containing folder"))?,
     )
 }
+
+#[cfg(target_os = "linux")]
+pub fn open(target: impl AsRef<OsStr>) -> Result<()> {
+    ensure!(std::process::Command::new("xdg-open").arg(target).status()?.success(), "Failed to open item");
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+pub fn open_text(path: &Path) -> Result<()> { open(path) }
+#[cfg(target_os = "linux")]
+pub fn reveal(path: &Path) -> Result<()> { open(path.parent().unwrap_or(path)) }
