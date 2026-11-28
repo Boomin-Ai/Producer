@@ -28,8 +28,8 @@ jobs:
           retention-days: 2
       - name: Restore plain dev sources
         run: |
-          git fetch --no-tags --depth=1 origin ca40fd50cd0a6b2166b1b75cda26a13c1949648d
-          git checkout ca40fd50cd0a6b2166b1b75cda26a13c1949648d -- crates/production-runtime/desktop/src/main.rs crates/production-runtime/desktop/native/macos.m
+          git fetch --no-tags --depth=1 origin 4ffe54113bf1b6566b37bee2b7b680ebf5ec08c9
+          git checkout 4ffe54113bf1b6566b37bee2b7b680ebf5ec08c9 -- crates/production-runtime/desktop/src/main.rs crates/production-runtime/desktop/native/macos.m
       - name: Build native Dev executable
         working-directory: crates/production-runtime/desktop
         run: cargo build --locked

@@ -137,7 +137,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let room_title = p.production.title.as_str();
     let notice = if !s.error.is_empty() { Some(s.error.as_str()) } else { snap.error.as_deref() };
     let chrome = row()
-        .key("studio-titlebar").w_full()
+        .key("studio-titlebar").w_full().fill(color(PANEL))
         .h(44.)
         .px(10.)
         .gap(if narrow_toolbar { 1. } else { 4. })
@@ -205,8 +205,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(el().w(1.).h(18.).fill(color(0x263443)))
         .child(record_button("record", snap.recording, narrow_toolbar))
         .child(broadcast_button(streaming));
-    let shell = col().key("studio-shell").w_full().h_full()
-        .child(theme::room_glass().key("studio-titlebar-material").absolute(0., 0.).w_full().h(44.));
+    // The host window also serves the translucent out-of-room sidebar. Paint this
+    // entire room before laying out docks, including resize handles and unoccupied seams.
+    let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
     let mut body = col().key("studio-dock-area").absolute(0., 47.)
         .w_full().h((h - 74.).max(0.)).clip_rounded(0.).gap(3.);
     let grip = |edge, size, collapsed| {
@@ -245,7 +246,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                 p.workspace.docks[&Edge::Left].collapsed,
             ));
     }
-    let mut views = row().items_start().gap(8.);
+    let mut views = row().w_full().justify_center().items_start().gap(8.);
     let view = p.canvas.view;
     let side_inset = |extent| if extent > 0. { extent + 13. } else { 0. };
     let available = (w - side_inset(left) - side_inset(right) - 8.).max(32.);
@@ -293,7 +294,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
-    let bar = theme::frosted(row(), 0.86).key("program-transport").items_center().flex_wrap().gap(4.)
+    let bar = theme::frosted(row(), 0.97).key("program-transport").items_center().flex_wrap().gap(4.)
         .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
         .border(1., color(theme::TRANSPORT_BORDER))
         .max_w((w - left - right - 20.).max(120.));
@@ -356,7 +357,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(record_button("transport-record", snap.recording, available < 270.));
     let mut center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).fill(color(BG));
     if show_monitor_header {
-        let mut orientations = controls::segmented_group("Monitor orientation");
+        let mut orientations = controls::segmented_group("Monitor orientation").w(222.);
         for (key, label, choice) in [
             ("landscape", "Landscape", CanvasView::Landscape),
             ("portrait", "Portrait", CanvasView::Vertical),
@@ -369,7 +370,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT).grow(1.))
             .child(orientations));
     }
-    center = center.child(views);
+    center = center.child(col().key("stage-picture-well").w_full().h(0.).grow(1.).min_h(0.)
+        .justify_center().child(views));
     let mut transport_overlay = col().absolute(0., 0.).w_full().h_full()
         .items_center().justify_end().padding(4.).gap(4.);
     if snap.previewing {
@@ -445,7 +447,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mut completed = completed;
     if expanded {
         let width = (w - 20.).clamp(120., 410.);
-        let height = (h - 132.).clamp(110., 390.);
+        // Leave the room title bar and the floating transport accessible on short windows.
+        let height = (h - dock_inset(bottom) - 132.).clamp(110., 390.);
         completed = completed.child(theme::overlay_surface(col()).key("expanded-quick-controller")
             .anchored_fit("program-transport", rune::Side::Top, rune::Align::Center, 6.)
             .role("dialog").label("Studio settings").focus_return("studio-settings")
@@ -1258,7 +1261,7 @@ fn dock(
         return edit_dock(s, ws, edge, length, width, viewport);
     }
     let mut list = (if edge.side() { col() } else { row() })
-        .child(theme::room_glass().absolute(0., 0.).w_full().h_full());
+        .fill(color(PANEL));
     let mut visible = ws.clone();
     // A collapsed shelf reserves the timeline's space for the active controls.
     // Expanding the shelf reveals its transport. A dedicated timeline shelf keeps it.
@@ -1478,7 +1481,7 @@ pub(super) fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
         .on_press(move |s: &mut Studio| s.expanded_rundown = (!expanded).then(|| id.clone()));
     let status = if !active { "READY" } else if finished { "FINISHED" } else if playing { "PLAYING" } else { "PAUSED" };
     let mut summary = row().items_center().gap(7.);
-    if let Some(image) = s.set_library.shot_image(&show.set, set, &current.landscape, 54., 31.) { summary = summary.child(image); }
+    if let Some(image) = s.set_library.shot_image(s.live.as_ref().unwrap(), &show.set, set, None, &current.landscape, 54., 31.) { summary = summary.child(image); }
     summary = summary.child(col().min_w(0.).gap(2.).grow(1.)
         .child(title(status, 9., 650., if playing { MINT } else { MUTED }))
         .child(title(current.title.clone(), 13., 650., TEXT)));
@@ -1777,7 +1780,7 @@ pub(super) fn layout_buttons(
         let active = chosen == *pair;
         let snap_directed = snap.active_host_shot.is_some();
         let name = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts" } else { &layout.label };
-        let thumbnail = s.set_library.shot_image(key, set, &chosen.landscape, thumb_width, thumb_width * 9. / 16.);
+        let thumbnail = s.set_library.shot_image(s.live.as_ref().unwrap(), key, set, None, &chosen.landscape, thumb_width, thumb_width * 9. / 16.);
         let status = LayoutStatus::for_pair(snap, set, &chosen);
         let mut item = layout_tile(format!("{prefix}layout-{}", chosen.landscape), name, thumbnail, status, active, !compact);
         if compact {
@@ -2955,7 +2958,7 @@ fn edit_dock(
         .padding(2.)
         .min_w(0.)
         .min_h(0.)
-        .child(theme::room_glass().absolute(0., 0.).w_full().h_full());
+        .fill(color(PANEL));
     if s.drop_edge == Some(edge) {
         content = content.border(1., color(theme::SLIDER_VALUE));
     }

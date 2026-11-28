@@ -178,6 +178,7 @@ pub(super) struct Editor {
     output: usize,
     fields: Vec<Field>,
     opened: Instant,
+    draft_version: u64,
     picker: bool,
     inspector: InspectorPage,
     layout_search: TextEdit,
@@ -196,6 +197,7 @@ impl Editor {
         let mut editor = Self {
             id, saved, draft, pair,
             opened: Instant::now(),
+            draft_version: 0,
             picker: false,
             inspector: InspectorPage::Layout,
             layout_search: TextEdit::new(""),
@@ -244,6 +246,10 @@ impl Editor {
         }
     }
     fn changed(&mut self) {
+        self.draft_version = self.draft_version.wrapping_add(1);
+        self.refresh_preview();
+    }
+    fn refresh_preview(&mut self) {
         self.ready = false;
         self.due = Some(Instant::now() + Duration::from_millis(140));
     }
@@ -537,7 +543,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             .disabled(!e.ready || dirty || e.saving));
     }
     header = header.child(button("close-editor", "Close", false, close));
-    root = root.child(theme::frosted(col(), 0.88).padding(10.).child(header));
+    root = root.child(theme::frosted(col(), 0.97).padding(10.).child(header));
     let wide = library_width > 0.;
     let mut layouts = row().key("set-layouts").min_w(0.).gap(5.);
     layouts = if wide { layouts.flex_wrap() } else { layouts.items_center() };
@@ -546,7 +552,8 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         .map(|choice| choice.label.as_str()).unwrap_or(&e.pair.landscape).to_owned();
     let query = e.layout_search.text.trim().to_lowercase();
     // An edited draft must use its own composition for layout thumbnails.
-    let poster_id = if dirty { "" } else { e.id.as_str() };
+    let poster_id = if dirty && !e.ready { "" } else { e.id.as_str() };
+    let draft_version = dirty.then_some((e.opened, e.draft_version));
     let mut visible = 0;
     for choice in choices {
         if wide && !query.is_empty() && !choice.label.to_lowercase().contains(&query) {
@@ -555,7 +562,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         visible += 1;
         let pair = choice.pair;
         let thumb_w = if wide { 85. } else { 42. };
-        let image = s.set_library.shot_image(poster_id, &e.draft, &pair.landscape, thumb_w, thumb_w * 9. / 16.);
+        let image = s.set_library.shot_image(l, poster_id, &e.draft, draft_version, &pair.landscape, thumb_w, thumb_w * 9. / 16.);
         let status = panels::LayoutStatus::for_pair(&l.snapshot, &e.draft, &pair);
         let key = format!("editor-layout-{}", pair.landscape);
         layouts = layouts.child(panels::layout_tile(key, &choice.label, image, status, pair == e.pair, wide)
@@ -565,7 +572,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                     e.text_changes();
                     e.pair = pair.clone();
                     e.fields();
-                    e.changed();
+                    e.refresh_preview();
                 }
             }));
     }
@@ -573,7 +580,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         layouts = layouts.child(title("No matching layouts", 12., 500., MUTED));
     }
     let layout_browser = if wide {
-        theme::frosted(col(), 0.88).key("editor-library").w(library_width).min_h(0.).padding(11.).gap(10.)
+        theme::frosted(col(), 0.97).key("editor-library").w(library_width).min_h(0.).padding(11.).gap(10.)
             .child(title("Layouts", 14., 650., TEXT))
             .child(text_input(&e.layout_search, TextStyle::new(12., 450.)).key("editor-layout-search")
                 .label("Search layouts").placeholder("Search layouts", color(MUTED)).px(6.).h(27.)
@@ -882,7 +889,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         InspectorPage::Sources => sources,
         InspectorPage::Fields => fields,
     };
-    let inspector_body = theme::frosted(col(), 0.88).key("editor-inspector").min_h(0.).min_w(0.)
+    let inspector_body = theme::frosted(col(), 0.97).key("editor-inspector").min_h(0.).min_w(0.)
         .child(col().padding(10.).gap(8.).child(tabs).child(title(current_label, 16., 630., TEXT)))
         .child({
             let content = content.grow(1.).min_h(0.).scroll(Default::default());

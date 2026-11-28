@@ -302,7 +302,7 @@ fn output(s: &Studio, compact: bool) -> El {
     let mut body = col().key("output-settings").gap(if compact { 6. } else { 10. });
     if let Some(live) = &s.live {
         let current = live.snapshot.project.canvas.view;
-        let mut choices = controls::segmented_group("Studio monitors");
+        let mut choices = controls::segmented_group("Studio monitors").w_full().max_w(222.);
         for (key, label, view) in [
             ("monitor-landscape", "Landscape", CanvasView::Landscape),
             ("monitor-portrait", "Portrait", CanvasView::Vertical),
