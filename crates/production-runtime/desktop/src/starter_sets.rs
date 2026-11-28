@@ -610,7 +610,7 @@ mod tests {
         assert!(!saved.production.sets.contains_key("waves"));
         assert_eq!(saved.mounted_set.as_deref(), Some("classic"));
         let installed: Vec<_> = saved.production.sets.keys().map(String::as_str).collect();
-        assert_eq!(installed, ["atmosphere", "atmosphere-aerie", "classic", "meridian-avenue",
+        assert_eq!(installed, ["atmosphere", "atmosphere-aerie", "classic", "issues-with-producer", "meridian-avenue",
             "my-first-million", "speaker-split", "useful-information"]);
         assert_eq!(saved.set_layout_choices("useful-information").len(), 7);
         assert!(saved.production.shows.values().all(|show| show.set != "useful-information"));

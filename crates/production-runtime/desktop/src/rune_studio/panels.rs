@@ -1211,6 +1211,10 @@ fn dock(
         let mut panel = super::panel_frame::surface(id, frame);
         let split_publish = !edge.side() && span >= 480.;
         let composing = id == PanelId::Publish && s.publish.composing && s.quick_controls.publish.is_none();
+        if id == PanelId::QuickControls && !edge.side() {
+            list = list.child(panel.padding(3.).gap(0.).child(super::quick_controls::rail(s, s.live.as_ref().unwrap())));
+            continue;
+        }
         if !ws.docks[&edge].collapsed && !composing {
             if let Some(header) = super::panel_frame::header(s, id, frame.header, split_publish) { panel = panel.child(header); }
         }
@@ -3147,10 +3151,7 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::T
         }
         return false;
     }
-    if s.settings.profile_open && s.page != Page::Studio && matches!(event.key, rune::Key::Escape) {
-        s.settings.profile_open = false;
-        return true;
-    }
+
     if super::quick_controls::publish_open(s) && matches!(event.key, rune::Key::Escape) {
         super::quick_controls::dismiss_publish(s);
         return true;

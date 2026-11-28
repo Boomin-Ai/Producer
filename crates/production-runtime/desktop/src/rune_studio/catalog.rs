@@ -164,7 +164,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
     let mut entries = Vec::new();
     if let Some(a) = account {
         for room in &a.rooms {
-            let path = crate::boomin_account::room_path(&s.base, &a.login.brand, room.id);
+            let path = crate::boomin_account::room_path(&s.base, &a.login.storage_brand, room.id);
             entries.push((
                 path,
                 room.title.clone().unwrap_or_else(|| "Studio".into()),

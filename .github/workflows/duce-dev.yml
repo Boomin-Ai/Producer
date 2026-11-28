@@ -21,6 +21,7 @@ jobs:
       - name: Test voice delivery in a temporary studio
         working-directory: crates/production-runtime/desktop
         run: |
+          cargo test --locked public_profile
           cargo test --locked release_show
           cargo test --locked rune_studio::quick_controls::rail_tests
           cargo test --locked starter_sets::tests
