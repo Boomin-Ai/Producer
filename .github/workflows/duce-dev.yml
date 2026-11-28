@@ -26,4 +26,25 @@ jobs:
           name: workbench-window-qa
           path: crates/production-runtime/desktop/target/debug/producer-native-room
           retention-days: 2
-
+      - name: Restore plain dev sources
+        run: |
+          git fetch --no-tags --depth=1 origin ca40fd50cd0a6b2166b1b75cda26a13c1949648d
+          git checkout ca40fd50cd0a6b2166b1b75cda26a13c1949648d -- crates/production-runtime/desktop/src/main.rs crates/production-runtime/desktop/native/macos.m
+      - name: Build native Dev executable
+        working-directory: crates/production-runtime/desktop
+        run: cargo build --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbench-dev
+          path: crates/production-runtime/desktop/target/debug/producer-native-room
+          retention-days: 2
+      - name: Test Rune room controls
+        working-directory: crates/production-runtime/desktop
+        run: |
+          cargo test --locked rune_studio:: -- --test-threads=1
+      - name: Test workspace placement and persistence
+        working-directory: crates/production-runtime/desktop
+        run: cargo test --locked workspace::tests
+      - name: Test built-in sets
+        working-directory: crates/production-runtime/desktop
+        run: cargo test --locked starter_sets::tests
