@@ -17,7 +17,7 @@ struct Frame { info: vec4<f32>, params: vec4<f32>, controls: vec4<f32>, screenPa
 pub struct Program {
     pub source: CString,
     pub entry: CString,
-    #[cfg(windows)]
+    #[cfg(any(windows,target_os="linux"))]
     pub wgsl: CString,
 }
 
@@ -167,7 +167,7 @@ fn translate(body: &str, input_count: usize) -> Result<Program> {
     Ok(Program {
         source: CString::new(metal)?,
         entry: CString::new(entry)?,
-        #[cfg(windows)]
+        #[cfg(any(windows,target_os="linux"))]
         wgsl: CString::new(source)?,
     })
 }

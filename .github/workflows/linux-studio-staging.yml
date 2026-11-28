@@ -29,6 +29,16 @@ jobs:
           mkdir -p evidence
           xvfb-run -a env PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/profile" PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 crates/production-runtime/desktop/target/debug/producer-native-room --snap "$PWD/evidence/studio.png" --tree "$PWD/evidence/tree.json" --frames 30 --size 1280x800
           test -s evidence/studio.png
+      - name: Verify persistent Studio operator engine
+        run: |
+          export PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/service-profile"
+          studio=crates/production-runtime/desktop/target/debug/producer-native-room
+          "$studio" --serve-studio >evidence/service.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do "$studio" --request '{"op":"state"}' > "$RUNNER_TEMP/state.json" 2>/dev/null && break; sleep 1; done
+          sleep 5
+          "$studio" --request '{"op":"state"}' | jq -e '.ok and (.state.error == null)'
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rune-studio
