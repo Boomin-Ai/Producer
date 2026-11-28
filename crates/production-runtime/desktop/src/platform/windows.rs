@@ -348,7 +348,7 @@ impl RenderTarget {
             Err(_) => {
                 // Flat scenes can still open on a system without a D3D12 device.
                 state.graph.clear();
-                software_frame(w as usize, h as usize, draws, frames, &text.0, title)
+                software_frame(w as usize, h as usize, draws, frames, &grades, &text.0, title)
             }
         };
         let (w, h) = (w as usize, h as usize);
@@ -379,6 +379,7 @@ fn software_frame(
     h: usize,
     draws: &[Draw],
     frames: &[Option<Arc<Frame>>; 8],
+    grades: &[[f32; 4];8],
     images: &[Texture],
     title: Option<&Texture>,
 ) -> Vec<u8> {
@@ -405,7 +406,7 @@ fn software_frame(
             _ => continue,
         };
         if draw.kind == 0 || texture.is_some() {
-            paint(&mut buffer, w, h, *draw, texture);
+            paint(&mut buffer, w, h, *draw, texture, if draw.kind == 1 {grades[index]} else {[0.;4]});
         }
     }
     buffer
@@ -417,6 +418,7 @@ fn paint(
     h: usize,
     draw: Draw,
     texture: Option<(&[u8], usize, usize)>,
+    grade: [f32;4],
 ) {
     let [mut left, mut top, mut width, mut height] = draw.rect;
     if draw.kind == 1 && draw.reserved == 1 {
@@ -491,6 +493,14 @@ fn paint(
                         src[0] as f32 / 255.,
                         src[3] as f32 / 255.,
                     ];
+                    if grade != [0.;4] {
+                        let [exposure, contrast, saturation, warmth] = grade;
+                        for (value, balance) in color[..3].iter_mut().zip([1.+0.2*warmth,1.,1.-0.2*warmth]) {
+                            *value = (*value*(exposure/2.2).exp2()*balance-0.5)*(1.+contrast)+0.5;
+                        }
+                        let luma=color[0]*0.2126+color[1]*0.7152+color[2]*0.0722;
+                        for value in &mut color[..3] { *value=(luma+(*value-luma)*(1.+saturation)).clamp(0.,1.); }
+                    }
                 }
             } else if gradient {
                 let ratio = (0.5
