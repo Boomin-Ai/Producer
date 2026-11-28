@@ -734,8 +734,8 @@ pub fn cameras() -> serde_json::Value { serde_json::json!([]) }
 pub fn microphones() -> serde_json::Value { serde_json::json!([]) }
 #[cfg(target_os = "linux")]
 impl NativeRoom {
-    pub fn camera_device(&self, _: &str) -> Result<()> { bail!("No camera in staging") }
-    pub fn microphone_device(&self, _: &str) -> Result<()> { bail!("No microphone in staging") }
+    pub fn camera_device(&self, _: &str) -> Result<()> { self.shared.set_status(0,"No physical camera in staging".into()); Ok(()) }
+    pub fn microphone_device(&self, _: &str) -> Result<()> { self.shared.set_status(2,"No physical microphone in staging".into()); Ok(()) }
     pub fn capture(&self, _: bool, _: bool, _: bool) {}
     pub fn stop_capture(&self, _: i32) {}
     pub fn screen_capture(&self, _: ScreenCaptureTarget) {}
