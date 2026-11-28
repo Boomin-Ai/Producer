@@ -22,6 +22,7 @@ pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut S
         .center()
         .fill(color(if on { theme::TOOL_SELECTED } else { theme::TOOL }))
         .hover_fill(color(if on { theme::SELECTED_HOVER } else { 0x21303c }))
+        .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(glyph(g, 17., tint))
         .on_press(act)
 }

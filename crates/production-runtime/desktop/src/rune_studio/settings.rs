@@ -281,7 +281,7 @@ pub(super) fn poll_camera(s: &mut Studio) -> bool {
         let wake = s.settings.wake.clone();
         std::thread::spawn(move || {
             let _ = tx.send(crate::virtual_camera::install_status());
-            if let Some(wake) = wake { wake.wake(); }
+            if let Some(wake) = wake { wake(); }
         });
     }
     false

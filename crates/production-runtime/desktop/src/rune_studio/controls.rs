@@ -18,6 +18,7 @@ pub(super) fn segment(
         .fill(color(if selected { SURFACE } else { BG }))
         .border(1., color(if selected { theme::SLIDER_RAIL } else { BG }))
         .hover_fill(color(theme::GRIP_HOVER))
+        .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }))
         .on_press(select)
 }
