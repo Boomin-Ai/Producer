@@ -65,19 +65,39 @@ class Fragments:
 
 def encode(source, dest, width, height, audio):
     writer = Fragments(dest)
-    with av.open(writer, "w", format="mp4", options={
-        "movflags":"empty_moov+default_base_moof+frag_keyframe+skip_trailer",
-        **({} if width and height else {"frag_duration":"1000000"}),
-    }) as container:
-        video = None
-        if width and height:
-            video = container.add_stream("libx264", rate=30)
-            video.width, video.height, video.pix_fmt = width, height, "yuv420p"
-            video.options = {"preset":"veryfast","tune":"zerolatency","g":"30","sc_threshold":"0"}
-        sound = container.add_stream("aac",rate=48000) if audio else None
-        if sound:
-            sound.layout = "stereo"
-            sound.bit_rate = 192000
+    def open_container(codec):
+        container=av.open(writer,"w",format="mp4",options={
+            "movflags":"empty_moov+default_base_moof+frag_keyframe+skip_trailer",
+            **({} if width and height else {"frag_duration":"1000000"}),
+        })
+        try:
+            video=None
+            if width and height:
+                video=container.add_stream(codec,rate=30)
+                video.width,video.height,video.pix_fmt=width,height,"yuv420p"
+                video.codec_context.gop_size=30
+                video.codec_context.max_b_frames=0
+                video.bit_rate=4_000_000
+                if codec=="h264_nvenc":
+                    video.options={"preset":"p1","tune":"ull","zerolatency":"1","forced-idr":"1"}
+                else:
+                    video.codec_context.thread_count=2
+                    video.options={"preset":"ultrafast","tune":"zerolatency","sc_threshold":"0"}
+            sound=container.add_stream("aac",rate=48000) if audio else None
+            if sound:
+                sound.layout="stereo"
+                sound.bit_rate=192000
+            container.start_encoding()
+            return container,video,sound
+        except Exception:
+            container.close()
+            raise
+    try:
+        container,video,sound=open_container("h264_nvenc")
+    except av.FFmpegError:
+        if writer.init or writer.pending: raise
+        container,video,sound=open_container("libx264")
+    with container:
         while tag := source.read(1):
             pts, w, h, size = struct.unpack("<qIII",source.read(20))
             if size > 128*1024*1024:
