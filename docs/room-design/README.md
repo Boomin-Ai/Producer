@@ -61,6 +61,8 @@ Midnight — text to panel 14.9, secondary text to panel 7.4, on-accent to accen
 
 ## What each control promises
 
+![Graphite button states, disclosures, recording and split actions](control-states.png)
+
 New post is the reference. A heading names the task, one area owns the input, destinations show their state, and the final action sits in a predictable place.
 
 **Primary action.** Use one filled action per task group. State the outcome with a verb. A submitted action becomes busy, ignores repeat activation and resolves to success or a retryable error.
@@ -166,4 +168,3 @@ All source paths below are relative to crates/production-runtime/desktop/src in 
 **Media and scale.** Both speakers are still frames extracted locally from site/shots/host.mp4 and guest-1.mp4. See site/shots/CREDITS.md for the asset sources. The exported PNGs use 1536 × 968 logical points and the machine’s native backing scale.
 
 **Deliverables.** Graphite.png, Paper.png and Midnight.png show the three proposals. The [token file](tokens.json) holds their role colors and shared spacing, type, hit-area and motion values. This guide specifies behavior to implement and test after choosing a direction.
-
