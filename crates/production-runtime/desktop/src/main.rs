@@ -261,6 +261,8 @@ fn main() -> Result<()> {
         let receipt = CString::new(root.join("p0-microphone-status").as_os_str().as_encoded_bytes())?;
         unsafe { nr_request_witness_microphone(receipt.as_ptr()); }
     }
+    #[cfg(target_os="linux")]
+    if args.get(1).map(String::as_str)==Some("--serve-studio") {return rune_studio::serve_studio(root);}
     rune_studio::run();
     Ok(())
 }

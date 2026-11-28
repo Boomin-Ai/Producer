@@ -172,6 +172,14 @@ struct Live {
     guest_view: Arc<AtomicBool>,
     updated: Instant,
 }
+/// Run the same Studio engine and operator IPC used by the Rune window.
+#[cfg(target_os="linux")]
+pub fn serve_studio(path: PathBuf) -> anyhow::Result<()> {
+    let mut studio = Live::start(path, None, false)?;
+    let worker = studio.worker.take().ok_or_else(|| anyhow::anyhow!("Studio did not start"))?;
+    worker.join().map_err(|_| anyhow::anyhow!("Studio engine stopped unexpectedly"))?;
+    Ok(())
+}
 impl Live {
     fn start(path: PathBuf, pending: Option<String>, capture: bool) -> anyhow::Result<Self> {
         let listener = crate::ipc::reserve(&path)?;
