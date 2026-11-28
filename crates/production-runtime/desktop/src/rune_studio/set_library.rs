@@ -87,6 +87,13 @@ impl Library {
     pub(super) fn shot_image(&self, live: &Live, id: &str, set: &producer_production_contract::Set,
         draft: Option<(Instant, u64)>,
         landscape: &str, width: f32, height: f32) -> Option<El> {
+        let layout = set.layouts.get(landscape)?;
+        if !id.is_empty() && (set.output_graphs.contains_key(landscape) || needs_render(&layout.root)) {
+            if let Some(pixels) = self.posters.borrow_mut().request(live, id, set, landscape, draft) {
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fill));
+            }
+        }
+
         if draft.is_none() {
             let shot = landscape.strip_suffix("-landscape").unwrap_or(landscape);
             let key = match (id, shot) {
@@ -98,13 +105,6 @@ impl Library {
                 return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fill));
             }
         }
-        let layout = set.layouts.get(landscape)?;
-        if !id.is_empty() && (set.output_graphs.contains_key(landscape) || needs_render(&layout.root)) {
-            if let Some(pixels) = self.posters.borrow_mut().request(live, id, set, landscape, draft) {
-                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fill));
-            }
-        }
-
         Some(layout_thumbnail(&layout.root, width, height, width / layout.width.max(1) as f32,
             height / layout.height.max(1) as f32).clip_rounded(4.))
     }

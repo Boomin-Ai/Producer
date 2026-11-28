@@ -629,3 +629,45 @@ pub fn filmstrip(args: &[String]) -> Result<()> {
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::*;
+    use producer_production_contract::{Asset, AssetKind};
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn authored_image_fill_is_rasterized_into_a_small_layout_poster() {
+        let room = tempfile::tempdir().unwrap();
+        let assets = room.path().join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        let img = image::RgbImage::from_pixel(16, 16, image::Rgb([215, 38, 28]));
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let bytes = png.into_inner();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        std::fs::write(assets.join(format!("{digest}.png")), bytes).unwrap();
+        let mut room_project = model::RoomProject::demo();
+        room_project.production.assets.insert("card-image".into(), Asset {
+            hash: digest, kind: AssetKind::Image, available: None,
+        });
+        let layout = |orientation: &str, width: u32, height: u32| {
+            let frame = serde_json::json!({"x":0,"y":0,"width":width,"height":height});
+            serde_json::json!({"orientation":orientation,"width":width,"height":height,"root":{
+                "id":"stage","frame":frame,"content":{"kind":"group"},"children":[{
+                    "id":"art","frame":frame,"content":{"kind":"group"},
+                    "style":{"fill":{"kind":"image","asset":"card-image","fit":"cover"}}
+                }]
+            }})
+        };
+        room_project.production.sets.insert("poster-set".into(), serde_json::from_value(
+            serde_json::json!({"canvasFit":"contain","layouts":{
+                "landscape":layout("landscape",1280,720), "vertical":layout("vertical",720,1280)
+            }})).unwrap());
+        let poster = layout_thumbnail(room.path(), room_project, "poster-set", "landscape").unwrap();
+        assert_eq!(poster.dimensions(), (288, 162));
+        let [r,g,b,_] = poster.get_pixel(144, 81).0;
+        assert!(r > 130 && r.saturating_sub(g) > 70 && r.saturating_sub(b) > 70,
+            "Expected the authored red artwork, got {r}, {g}, {b}");
+    }
+}
