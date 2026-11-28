@@ -19,6 +19,7 @@ mod publish_options;
 mod publish_history;
 mod settings;
 mod set_library;
+mod layout_posters;
 mod set_sources;
 mod timeline;
 mod updates;
@@ -734,7 +735,6 @@ pub(super) fn run() {
             view,
         )
     })
-    .max_native_materials(8)
     .window_options(rune::WindowOptions {
         transparent: cfg!(target_os = "macos"),
         ..Default::default()
@@ -786,7 +786,7 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .skip_delay(0.3));
     let width = cx.layout_size("app").map_or(1320., |v| v[0]);
     let height = cx.layout_size("app").map_or(820., |v| v[1]);
-    let root = col().key("app").w_full().h_full().gap(4.);
+    let root = col().key("app").w_full().h_full().fill(color(BG)).gap(4.);
     if s.release_show.open { return root.child(release_show::view(s, width, height)); }
     if s.page == Page::Studio && s.live.is_some() {
         if s.live.as_ref().unwrap().snapshot.producer_rtc["role"] == "guest" {

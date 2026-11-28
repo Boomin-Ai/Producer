@@ -28,6 +28,7 @@ pub(super) struct Library {
     local: BTreeMap<&'static str, rune::Image>,
     loading: Option<mpsc::Receiver<Result<Update>>>,
     notice: String,
+    posters: std::cell::RefCell<super::layout_posters::LayoutPosters>,
 }
 
 #[derive(Deserialize)]
@@ -83,9 +84,10 @@ impl Library {
         self.images = Some(images);
     }
 
-    pub(super) fn shot_image(&self, id: &str, set: &producer_production_contract::Set,
+    pub(super) fn shot_image(&self, live: &Live, id: &str, set: &producer_production_contract::Set,
+        draft: Option<(Instant, u64)>,
         landscape: &str, width: f32, height: f32) -> Option<El> {
-        {
+        if draft.is_none() {
             let shot = landscape.strip_suffix("-landscape").unwrap_or(landscape);
             let key = match (id, shot) {
                 ("my-first-million", "landscape") => "mfm-conversation".to_owned(),
@@ -97,12 +99,18 @@ impl Library {
             }
         }
         let layout = set.layouts.get(landscape)?;
+        if !id.is_empty() && (set.output_graphs.contains_key(landscape) || needs_render(&layout.root)) {
+            if let Some(pixels) = self.posters.borrow_mut().request(live, id, set, landscape, draft) {
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fill));
+            }
+        }
+
         Some(layout_thumbnail(&layout.root, width, height, width / layout.width.max(1) as f32,
             height / layout.height.max(1) as f32).clip_rounded(4.))
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.posters.get_mut().poll();
         while let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Ok(Ok(Update::Catalog(handle, entries))) => {
@@ -254,6 +262,14 @@ fn collection(s: &mut Studio, choice: Collection) {
             load(s);
         }
     }
+}
+
+// Source-only shots keep their source icon when disconnected. Artwork, text and
+// component-backed layouts use the same compositor as the studio.
+fn needs_render(node: &Node) -> bool {
+    matches!(&node.content, Content::Text { .. } | Content::Component { .. })
+        || node.style.as_ref().and_then(|s| s.fill.as_ref()).is_some_and(|p| !matches!(p, Paint::Solid { .. }))
+        || node.children.iter().any(needs_render)
 }
 
 fn ink(node: &Node) -> Option<Color> {
@@ -464,7 +480,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             let Some(set) = project.production.sets.get(&show.set) else { continue };
             let Some(first) = show.segments.first() else { continue };
             let pair = SetLayoutPair { landscape: first.landscape.clone(), vertical: first.vertical.clone() };
-            let image = library.shot_image(&show.set, set, &pair.landscape, card_width, card_width * 9. / 16.)
+            let image = library.shot_image(s.live.as_ref().unwrap(), &show.set, set, None, &pair.landscape, card_width, card_width * 9. / 16.)
                 .unwrap_or_else(|| placeholder(card_width, "panels"));
             let detail = format!("{} · {} {}", crate::model::set_label(&show.set), show.segments.len(),
                 if show.segments.len() == 1 { "segment" } else { "segments" });
@@ -494,20 +510,13 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                 continue;
             }
             let pair = project.default_set_selection(id);
-            let fallback = set.layouts.get(&pair.landscape).map_or_else(
-                || placeholder(card_width, "panels"),
-                |layout| {
-                    let height = card_width * 9. / 16.;
-                    layout_thumbnail(
-                        &layout.root,
-                        card_width,
-                        height,
-                        card_width / layout.width.max(1) as f32,
-                        height / layout.height.max(1) as f32,
-                    )
-                },
-            );
-            let image = artwork(card_width, library.local.get(id.as_str()), fallback);
+            let height = card_width * 9. / 16.;
+            let image = if let Some(image) = library.local.get(id.as_str()).filter(|image| image.size().is_some()) {
+                artwork(card_width, Some(image), el())
+            } else {
+                library.shot_image(s.live.as_ref().unwrap(), id, set, None, &pair.landscape, card_width, height)
+                    .unwrap_or_else(|| placeholder(card_width, "panels"))
+            };
             let source = if bundled { "Producer" } else { "This studio" };
             let count = project.set_layout_choices(id).len();
             let detail = if count == 1 {

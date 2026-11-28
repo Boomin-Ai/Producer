@@ -177,8 +177,16 @@ fn with_review_renderer<T>(
 ) -> Result<T> {
     use std::sync::{Mutex, OnceLock};
     static WORKER: OnceLock<Mutex<Option<ReviewRenderer>>> = OnceLock::new();
-    let mut worker = WORKER
-        .get_or_init(Default::default)
+    with_renderer_slot(WORKER.get_or_init(Default::default), room, sizes, f)
+}
+
+fn with_renderer_slot<T>(
+    slot: &std::sync::Mutex<Option<ReviewRenderer>>,
+    room: &Path,
+    sizes: [producer_native_media::boundary::OutputSize; 2],
+    f: impl FnOnce(&mut ReviewRenderer) -> Result<T>,
+) -> Result<T> {
+    let mut worker = slot
         .lock()
         .map_err(|_| anyhow::anyhow!("Private renderer stopped"))?;
     if worker
@@ -199,6 +207,38 @@ fn with_review_renderer<T>(
     }
     let renderer = worker.as_mut().context("Private renderer unavailable")?;
     f(renderer)
+}
+
+/// Compile at the authored canvas dimensions, then rasterize the same draw list
+/// directly into a small, disconnected GPU target owned by the layout browser.
+pub(crate) fn layout_thumbnail(
+    room: &Path, mut project: model::RoomProject, id: &str, landscape: &str,
+) -> Result<image::RgbaImage> {
+    use producer_native_media::boundary::OutputSize;
+    use std::sync::{Mutex, OnceLock};
+
+    static THUMBNAILS: OnceLock<Mutex<Option<ReviewRenderer>>> = OnceLock::new();
+    let pair = project.set_layout_choices(id).into_iter()
+        .find(|c| c.pair.landscape == landscape).context("Unknown layout thumbnail")?.pair;
+    project.mount_set(Some(id.to_owned()), Some(pair))?;
+    let live = project.live_set()?;
+    let plan = live.compile()?;
+    let size = live.canvas.landscape;
+    let ratio = 288.0 / f64::from(size.width.max(size.height).max(1));
+    let dimension = |v: u32| ((f64::from(v) * ratio / 2.).round() as u32 * 2).max(64);
+    let target = OutputSize { width: dimension(size.width), height: dimension(size.height) };
+    let scratch = tempfile::tempdir()?;
+    with_renderer_slot(THUMBNAILS.get_or_init(Default::default), room, [target; 2], |r| {
+        let prepared = r.cache.prepare(&live, &plan)?;
+        r.generation += 1;
+        let sample = FrameSample {
+            live: 2., timeline: 2., set_motion: 2., progress: None, fixture_time: 2.,
+            host: false, guest: false, pictures: None,
+        };
+        capture_outputs(&r.native, &live, &plan, &prepared, scratch.path(), r.generation,
+            engine::camera_border_wave(room)?, 0, sample, &[target])
+    })?;
+    Ok(image::open(scratch.path().join("landscape.png"))?.into_rgba8())
 }
 
 pub(crate) fn inspect_pair(
@@ -453,6 +493,22 @@ pub(crate) fn capture_sample(
     max_dimension: u32,
     sample: FrameSample<'_>,
 ) -> Result<()> {
+    let targets = [project.canvas.landscape, project.canvas.vertical];
+    capture_outputs(native, project, plan, visuals, out, generation, wave, max_dimension, sample, &targets)
+}
+
+fn capture_outputs(
+    native: &platform::NativeRoom,
+    project: &model::RoomProject,
+    plan: &producer_production_core::compile::Plan,
+    visuals: &visuals::Visuals,
+    out: &Path,
+    generation: u64,
+    wave: bool,
+    max_dimension: u32,
+    sample: FrameSample<'_>,
+    targets: &[producer_native_media::boundary::OutputSize],
+) -> Result<()> {
     let mut frames = std::array::from_fn(|_| None);
     let picture = |guest| match sample.pictures {
         Some(pictures) => Ok(pictures[usize::from(guest)].clone()),
@@ -470,7 +526,7 @@ pub(crate) fn capture_sample(
     seq.evaluate_into(model::time(sample.timeline)?, &mut samples)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     std::fs::create_dir_all(out)?;
-    for (i, (_, size)) in project.output_layouts().into_iter().enumerate() {
+    for (i, ((_, size), target)) in project.output_layouts().into_iter().zip(targets).enumerate() {
         let mut draws = Vec::new();
         visuals.draw_transition(
             plan,
@@ -494,8 +550,8 @@ pub(crate) fn capture_sample(
         ensure!(
             native.target.render(
                 i,
-                size.width,
-                size.height,
+                target.width,
+                target.height,
                 &draws,
                 &frames,
                 &visuals.text,

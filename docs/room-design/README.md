@@ -7,8 +7,8 @@ Workbench is the default Rune room appearance. The saved theme identifier is `cl
 | Surface | Treatment |
 |---|---|
 | Program and private preview | An opaque dark-charcoal well holds landscape and portrait at their authored aspect ratios. |
-| Room chrome | Each occupied dock shares a single macOS sidebar material with a charcoal tint. The title bar uses the same treatment. |
-| Set editor and Quick Controller | A mostly opaque inspector and an anchored floating controller reveal a little of the room behind them. Opening controls consumes no stage space. |
+| Room chrome | The whole room has a solid #0a0a0a backing, including dock gaps and resize handles. All four docks and the title bar paint opaque #141414. The neutral gray shell colors have equal red, green and blue channels. |
+| Set editor and Quick Controller | The inspector and floating controller use a 97% charcoal tint over the room. Reduce Transparency or Increase Contrast gives them an opaque surface. Opening controls consumes no stage space. |
 | Layout switcher | The neutral selection outline identifies the current layout. A green, amber or red dot signals readiness across both orientations. Hover help and the accessible label explain the state. |
 | Actions and fields | Neutral filled segments show selection. Reserve signal colors for operational states such as recording, active connections, and errors. |
 | Shortcuts | A single horizontal row is the default on the top and bottom edges. Keep the existing optional two-row arrangement for operators who select it. |
