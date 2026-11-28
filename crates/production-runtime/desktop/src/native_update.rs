@@ -26,7 +26,7 @@ pub(super) struct Release {
     signature: String,
 }
 
-fn version(value: &str) -> Option<[u32; 3]> {
+pub(super) fn version(value: &str) -> Option<[u32; 3]> {
     let mut parts = value.split('.');
     let mut result = [0; 3];
     for item in &mut result {

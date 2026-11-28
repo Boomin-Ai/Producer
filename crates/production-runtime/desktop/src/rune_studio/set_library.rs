@@ -153,7 +153,7 @@ fn publisher_handle(value: &str) -> Option<String> {
     valid_segment(handle).then(|| handle.to_owned())
 }
 
-async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+pub(super) async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(

@@ -21,6 +21,7 @@ mod set_library;
 mod set_sources;
 mod timeline;
 mod updates;
+pub(crate) mod release_show;
 use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
     model::CanvasView,
@@ -280,6 +281,7 @@ struct RoomTransition {
 
 struct Studio {
     updates: updates::Updates,
+    release_show: release_show::Viewer,
     room_transition: Option<RoomTransition>,
     chat: chat::Chat,
     editor: Option<editor::Editor>,
@@ -370,6 +372,7 @@ impl Studio {
             base,
             page: Page::Studios,
             updates: Default::default(),
+            release_show: Default::default(),
             rooms: rooms.unwrap_or_default(),
             error,
             live: None,
@@ -541,6 +544,7 @@ impl Studio {
     }
     fn setup(&mut self, wake: Waker) {
         self.updates.start();
+        if crate::native_update::installed_app().is_some() { self.release_show.start(&self.base); }
         if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
             self.open(self.dev_startup_studio());
         }
@@ -559,7 +563,7 @@ impl Studio {
         });
     }
     fn tick(&mut self, _: f64, _: &mut Tx) -> bool {
-        let update_changed = self.updates.poll();
+        let update_changed = self.updates.poll() | self.release_show.poll();
         if let Some(transition) = &self.room_transition {
             let result = match transition.result.try_recv() {
                 Ok(result) => result,
@@ -770,6 +774,7 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let width = cx.layout_size("app").map_or(1320., |v| v[0]);
     let height = cx.layout_size("app").map_or(820., |v| v[1]);
     let root = col().key("app").w_full().h_full().gap(4.);
+    if s.release_show.open { return root.child(release_show::view(s, width, height)); }
     if s.page == Page::Studio && s.live.is_some() {
         if s.live.as_ref().unwrap().snapshot.producer_rtc["role"] == "guest" {
             return root.fill(color(BG)).child(panels::guest_stage(s));

@@ -3140,6 +3140,10 @@ fn dock_picker(
 }
 
 pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
+    if s.release_show.open {
+        if matches!(event.key, rune::Key::Escape) { super::release_show::close(s); return true; }
+        return false;
+    }
     if s.updates.open && matches!(event.key, rune::Key::Escape) {
         s.updates.open = false;
         return true;

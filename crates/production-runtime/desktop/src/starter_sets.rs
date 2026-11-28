@@ -33,7 +33,8 @@ const SPEAKER_RECEIPT: &str = "starter-sets-v2.installed";
 const CLASSIC_RECEIPT: &str = "starter-sets-v4.installed";
 const MFM_RECEIPT: &str = "starter-sets-v5.installed";
 const RUNDOWN_RECEIPT: &str = "starter-sets-v8.installed";
-const RECEIPT: &str = "starter-sets-v12.installed";
+const LIBRARY_RECEIPT: &str = "starter-sets-v12.installed";
+const RECEIPT: &str = "starter-sets-v13.installed";
 const RETIRED: [&str; 4] = ["studio", "waves", "podcast", "podcast-studio"];
 const CLASSIC_SKYLINE_HASH: &str = "ab06936944a63d57755ab8f1cc3ee96abaa2ee7a7902efc4d64ae8bc329f4c46";
 const CLASSIC_SKYLINE: &[u8] = include_bytes!("../starter-sets/classic-skyline.png");
@@ -364,7 +365,7 @@ fn repair_missing_show_inputs(room: &mut RoomProject) -> Result<()> {
 }
 
 pub(crate) fn install(root: &Path) -> Result<()> {
-    if root.join(RECEIPT).is_file() {
+    if root.join(RECEIPT).is_file() && root.join(LIBRARY_RECEIPT).is_file() {
         return Ok(());
     }
     let catalog = (!root.join(LEGACY_RECEIPT).is_file())
@@ -379,6 +380,17 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         }
         Err(err) => return Err(err.into()),
     };
+    let episode: crate::studio_presets::AuthoredStudio = serde_json::from_slice(crate::rune_studio::release_show::EPISODE)?;
+    let id = episode.show.set.clone();
+    if !root.join(RECEIPT).is_file() && !room.production.sets.contains_key(&id) && !room.production.shows.contains_key(&id) {
+        room.production.sets.insert(id.clone(), episode.set.with_output_graphs());
+        room.production.shows.insert(id, episode.show);
+    }
+    if root.join(LIBRARY_RECEIPT).is_file() {
+        room.compile()?;
+        crate::engine::persist(root, &room)?;
+        return write_missing(&root.join(RECEIPT), b"13\n");
+    }
     let install_classic = !root.join(CLASSIC_RECEIPT).is_file();
     if install_classic {
         register_classic_skyline(&mut room);
@@ -461,7 +473,8 @@ pub(crate) fn install(root: &Path) -> Result<()> {
     write_missing(&root.join(CLASSIC_RECEIPT), b"4\n")?;
     write_missing(&root.join(MFM_RECEIPT), b"5\n")?;
     write_missing(&root.join(RUNDOWN_RECEIPT), b"8\n")?;
-    write_missing(&root.join(RECEIPT), b"12\n")
+    write_missing(&root.join(LIBRARY_RECEIPT), b"12\n")?;
+    write_missing(&root.join(RECEIPT), b"13\n")
 }
 #[cfg(test)]
 mod tests {
@@ -486,7 +499,7 @@ mod tests {
         crate::set_slots::assign(set, "node/stage/shaan", "rtc-guest");
         crate::set_slots::assign(set, "node/stage/sam", "camera");
         crate::engine::persist(root, &room).unwrap();
-        fs::remove_file(root.join(RECEIPT)).unwrap();
+        fs::remove_file(root.join(LIBRARY_RECEIPT)).unwrap();
         install(root).unwrap();
         let mut reopened = read();
         reopened.enter_segment(id, "conversation").unwrap();
@@ -513,7 +526,7 @@ mod tests {
         show.segments[0].title = "Custom conversation".into();
         room.production.sets.get_mut(id).unwrap().layouts.retain(|k, _| !k.starts_with("focus-"));
         crate::engine::persist(root, &room).unwrap();
-        fs::remove_file(root.join(RECEIPT)).unwrap();
+        fs::remove_file(root.join(LIBRARY_RECEIPT)).unwrap();
         fs::remove_file(root.join(RUNDOWN_RECEIPT)).unwrap();
         install(root).unwrap();
         let updated: RoomProject = serde_json::from_slice(&fs::read(root.join("room.json")).unwrap()).unwrap();
@@ -544,7 +557,7 @@ mod tests {
         room.production.sets.remove(crate::speaker_split::ID);
         let expected_layout = room.mounted_layout.clone();
         crate::engine::persist(root, &room).unwrap();
-        fs::remove_file(root.join(RECEIPT)).unwrap();
+        fs::remove_file(root.join(LIBRARY_RECEIPT)).unwrap();
         fs::remove_file(root.join(RUNDOWN_RECEIPT)).unwrap();
         fs::remove_file(root.join(MFM_RECEIPT)).unwrap();
         install(root).unwrap();
@@ -596,7 +609,7 @@ mod tests {
             candidate.live_set().unwrap().compile().unwrap();
         }
         // Simulate a studio already using the previous catalog, with a Set removed.
-        fs::remove_file(root.join(RECEIPT)).unwrap();
+        fs::remove_file(root.join(LIBRARY_RECEIPT)).unwrap();
         fs::remove_file(root.join(CLASSIC_RECEIPT)).unwrap();
         fs::remove_file(root.join(SPEAKER_RECEIPT)).unwrap();
         saved.production.sets.remove(crate::speaker_split::ID);
