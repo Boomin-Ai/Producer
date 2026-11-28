@@ -77,6 +77,7 @@ fn button(
         .center()
         .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE }))
         .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
+        .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(title(name, 11., 500., if active { MINT } else { TEXT }))
         .on_press(f)
 }
