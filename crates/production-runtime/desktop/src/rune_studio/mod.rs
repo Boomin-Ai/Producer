@@ -10,6 +10,7 @@ mod monitor;
 mod network;
 mod panels;
 mod panel_frame;
+mod controls;
 mod theme;
 mod people;
 mod publish;
@@ -74,7 +75,8 @@ fn button(
         .px(8.)
         .h(28.)
         .center()
-        .fill(color(if active { 0x193a32 } else { SURFACE }))
+        .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE }))
+        .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
         .child(title(name, 11., 500., if active { MINT } else { TEXT }))
         .on_press(f)
 }

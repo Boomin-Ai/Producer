@@ -713,12 +713,12 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
                         .px(8.)
                         .h(32.)
                         .radius(5.)
-                        .fill(color(if current { 0x18382f } else { SURFACE }))
+                        .fill(color(if current { theme::ROW } else { SURFACE }))
                         .child(title(name, 12., 550., TEXT))
                         .child(el().grow(1.))
-                        .child(title(label, 10., 500., if current { MINT } else { MUTED }))
+                        .child(title(label, 10., 500., if current { TEXT } else { MUTED }))
                         .opacity(if disabled && !current { 0.55 } else { 1. })
-                        .hover_fill(color(if disabled { if current { 0x18382f } else { SURFACE } } else { theme::GRIP_HOVER }))
+                        .hover_fill(color(if disabled { if current { theme::ROW } else { SURFACE } } else { theme::GRIP_HOVER }))
                         .disabled(disabled)
                         .on_press(move |s: &mut Studio| {
                             let command = if restoring {
@@ -2902,6 +2902,7 @@ fn edit_dock(
                     };
                     s.panel_menu = s.moving_panel.map(|_| edge);
                 })
+                .label(format!("Move {}", id.label())).help(format!("Move {}", id.label()))
                 .size(22., 22.)
                 .px(0.),
             )
@@ -2914,6 +2915,7 @@ fn edit_dock(
                         },
                     })
                 })
+                .label(format!("Hide {}", id.label())).help(format!("Hide {}", id.label()))
                 .size(22., 22.)
                 .px(0.),
             );

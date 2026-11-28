@@ -245,19 +245,22 @@ pub(super) fn open_output(s: &mut Studio) {
     }
 }
 
-fn output(s: &Studio) -> El {
+fn output(s: &Studio, compact: bool) -> El {
+    let detail = |label: &str, value: &str| detail(label, value, compact);
     let mut body = col().key("output-settings").gap(10.);
     if let Some(live) = &s.live {
         let current = live.snapshot.project.canvas.view;
-        let mut choices = row().gap(5.).flex_wrap();
+        let mut choices = controls::segmented_group("Studio monitors");
         for (key, label, view) in [
             ("monitor-landscape", "Landscape", CanvasView::Landscape),
             ("monitor-portrait", "Portrait", CanvasView::Vertical),
             ("monitor-both", "Both", CanvasView::Both),
         ] {
-            choices = choices.child(command(key, label, current == view, RoomCommand::CanvasView { view }));
+            choices = choices.child(controls::segment(key, label, current == view, move |s| {
+                s.send(RoomCommand::CanvasView { view });
+            }));
         }
-        body = body.child(title("Studio monitors", 14., 650., TEXT)).child(choices);
+        body = body.child(title("Studio monitors", 14., 650., TEXT)).child(choices.self_start());
     }
     body = body.child(detail("Video", "H.264 · 30 fps"))
         .child(detail("Program audio", "AAC · 48 kHz stereo"))
@@ -343,12 +346,12 @@ fn icon(name: &str, selected: bool) -> El {
     rune::icon(glyphs::glyph(name), 18.).color(color(if selected { MINT } else { TEXT }))
 }
 
-fn detail(label: &str, value: &str) -> El {
+fn detail(label: &str, value: &str, compact: bool) -> El {
     col()
         .w_full()
         .child(
             row()
-                .h(50.)
+                .h(if compact { 28. } else { 50. })
                 .items_center()
                 .child(title(label, 14., 500., TEXT))
                 .child(el().grow(1.))
@@ -394,6 +397,7 @@ fn layout_preferences(s: &Studio) -> El {
 }
 
 fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
+    let detail = |label: &str, value: &str| detail(label, value, narrow);
     let body = col().w_full().padding(if narrow { 6. } else { 40. }).gap(if narrow { 5. } else { 8. });
     match s.settings.section {
         Section::App => {
@@ -419,23 +423,18 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
             }
             body
         }
-        Section::Output => body.child(output(s)),
+        Section::Output => body.child(output(s, narrow)),
         Section::Integrations => body.child(channels::preferences(s)),
     }
 }
 
 pub(super) fn quick_settings(s: &Studio, width: f32, height: f32) -> El {
     let name = s.settings.account.as_ref().map_or("Local workspace", |a| a.name.as_str());
-    let mut tabs = row().w_full().items_center().gap(3.).padding(3.)
-        .radius(7.).fill(color(BG));
+    let mut tabs = controls::segmented_group("Studio settings").w_full();
     for section in [Section::App, Section::Integrations, Section::Output] {
         let label = section.labels().0;
-        let selected = s.settings.section == section;
-        tabs = tabs.child(el().key(format!("prefs-{label}")).role("button").label(label)
-            .focusable(true).h(27.).grow(1.).center().radius(5.)
-            .fill(color(if selected { SURFACE } else { BG })).hover_fill(color(SURFACE))
-            .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }))
-            .on_press(move |s: &mut Studio| {
+        tabs = tabs.child(controls::segment(format!("prefs-{label}"), label,
+            s.settings.section == section, move |s| {
                 s.settings.section = section;
                 if section == Section::Integrations { channels::Channels::preferences(s); }
             }));
