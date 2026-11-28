@@ -220,6 +220,15 @@ pub enum RoomCommand {
     },
     Quit,
 }
+impl RoomCommand {
+    // Monitor orientation only selects which of the existing outputs the operator sees.
+    // Desk preferences persist independently of the program and timeline preview.
+    pub(crate) fn changes_workspace_only(&self) -> bool {
+        matches!(self, Self::CanvasView { .. } | Self::Workspace { .. }
+            | Self::Panel { .. } | Self::TimelineDock { .. })
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Originals {
@@ -2763,12 +2772,7 @@ fn control(
             let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. });
             let grade_only = matches!(&envelope.command, RoomCommand::CameraGrade { .. });
             let gain_only = matches!(&envelope.command, RoomCommand::Gain { .. });
-            let workspace_only = matches!(
-                &envelope.command,
-                RoomCommand::Workspace { .. }
-                    | RoomCommand::Panel { .. }
-                    | RoomCommand::TimelineDock { .. }
-            );
+            let workspace_only = envelope.command.changes_workspace_only();
             let removing_source = match &envelope.command {
                 RoomCommand::SourceRemove { source } => Some(source.clone()),
                 _ => None,
@@ -2927,9 +2931,7 @@ fn control(
     // commands even if shutdown won the race with the next control-loop tick.
     let mut layout_changed = false;
     for envelope in rx.try_iter() {
-        if matches!(&envelope.command, RoomCommand::Workspace { .. }
-            | RoomCommand::Panel { .. } | RoomCommand::TimelineDock { .. })
-        {
+        if envelope.command.changes_workspace_only() {
             match apply(&mut state, envelope.command, &root, &render, &handle, &importing, &mut None) {
                 Ok(changed) => layout_changed |= changed,
                 Err(error) => eprintln!("Workspace command at shutdown failed: {error:#}"),

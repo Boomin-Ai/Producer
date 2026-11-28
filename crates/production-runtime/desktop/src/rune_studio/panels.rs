@@ -594,7 +594,9 @@ mod workbench_toolbar_tests {
             assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Record { enabled: true }));
         }
         click(&mut rt, "stage-view-portrait");
-        assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::CanvasView { view: CanvasView::Vertical }));
+        let change = commands.try_recv().unwrap().command;
+        assert!(matches!(change, RoomCommand::CanvasView { view: CanvasView::Vertical }));
+        assert!(change.changes_workspace_only(), "Monitor selection must preserve the current program and private preview");
         click(&mut rt, "broadcast");
         assert!(rt.find("channels-sheet").is_some());
         assert!(commands.try_recv().is_err(), "Opening Go live should only present destination confirmation");
