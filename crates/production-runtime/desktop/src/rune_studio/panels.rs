@@ -357,15 +357,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(record_button("transport-record", snap.recording, available < 270.));
     let mut center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).fill(color(BG));
     if show_monitor_header {
-        let mut orientations = controls::segmented_group("Monitor orientation").w(222.);
-        for (key, label, choice) in [
-            ("landscape", "Landscape", CanvasView::Landscape),
-            ("portrait", "Portrait", CanvasView::Vertical),
-            ("both", "Both", CanvasView::Both),
-        ] {
-            orientations = orientations.child(controls::segment(format!("stage-view-{key}"), label, view == choice,
-                move |s| s.send(RoomCommand::CanvasView { view: choice })));
-        }
+        let orientations = controls::monitor_orientations("stage-view", "Monitor orientation", view);
         center = center.child(row().key("stage-monitor-header").h(36.).min_w(0.).items_center().gap(6.)
             .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT).grow(1.))
             .child(orientations));

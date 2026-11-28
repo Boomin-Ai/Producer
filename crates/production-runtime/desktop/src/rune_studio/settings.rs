@@ -302,16 +302,7 @@ fn output(s: &Studio, compact: bool) -> El {
     let mut body = col().key("output-settings").gap(if compact { 6. } else { 10. });
     if let Some(live) = &s.live {
         let current = live.snapshot.project.canvas.view;
-        let mut choices = controls::segmented_group("Studio monitors").w_full().max_w(222.);
-        for (key, label, view) in [
-            ("monitor-landscape", "Landscape", CanvasView::Landscape),
-            ("monitor-portrait", "Portrait", CanvasView::Vertical),
-            ("monitor-both", "Both", CanvasView::Both),
-        ] {
-            choices = choices.child(controls::segment(key, label, current == view, move |s| {
-                s.send(RoomCommand::CanvasView { view });
-            }));
-        }
+        let choices = controls::monitor_orientations("monitor", "Studio monitors", current);
         body = body.child(title("Studio monitors", if compact { 12. } else { 14. }, 600., TEXT)).child(choices.self_start());
     }
     body = body.child(detail("Video", "H.264 · 30 fps"))
