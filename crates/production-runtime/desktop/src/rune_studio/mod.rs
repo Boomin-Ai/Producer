@@ -721,6 +721,8 @@ impl Drop for Studio {
 pub(super) fn run() {
     // Rune uses a function pointer to construct a fresh state for native and headless hosts.
     rune::App::new(AppSpec {
+        #[cfg(target_os = "macos")]
+        families: ("System Font, Inter", "ui-monospace"),
         setup: Some(Studio::setup),
         poll: Some(Studio::tick),
         on_key: Some(panels::layout_key),
