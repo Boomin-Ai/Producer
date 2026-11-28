@@ -20,6 +20,8 @@ pub(crate) struct AuthoredStudio {
     pub show: Show,
 }
 
+pub(crate) const RELEASE_EPISODE: &[u8] = include_bytes!("../../../../site/updates/shows/0.5.52.json");
+
 pub(crate) fn classic() -> Result<AuthoredStudio> {
     Ok(serde_json::from_slice(include_bytes!("../starter-sets/classic.json"))?)
 }

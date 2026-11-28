@@ -380,7 +380,7 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         }
         Err(err) => return Err(err.into()),
     };
-    let episode: crate::studio_presets::AuthoredStudio = serde_json::from_slice(crate::rune_studio::release_show::EPISODE)?;
+    let episode: crate::studio_presets::AuthoredStudio = serde_json::from_slice(crate::studio_presets::RELEASE_EPISODE)?;
     let id = episode.show.set.clone();
     if !root.join(RECEIPT).is_file() && !room.production.sets.contains_key(&id) && !room.production.shows.contains_key(&id) {
         room.production.sets.insert(id.clone(), episode.set.with_output_graphs());
@@ -479,6 +479,28 @@ pub(crate) fn install(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn issues_with_producer_segments_compile_in_an_existing_studio() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        install(root).unwrap();
+        let read = || serde_json::from_slice::<RoomProject>(&fs::read(root.join("room.json")).unwrap()).unwrap();
+        let mut room = read();
+        let id = "issues-with-producer";
+        let mounted = room.mounted_set.clone();
+        room.production.shows.remove(id);
+        room.production.sets.remove(id);
+        crate::engine::persist(root, &room).unwrap();
+        fs::remove_file(root.join(RECEIPT)).unwrap();
+        install(root).unwrap();
+        let mut room = read();
+        assert_eq!(mounted, room.mounted_set);
+        for chapter in ["issue", "fix", "setup"] {
+            room.enter_segment(id, chapter).unwrap();
+            room.live_set().unwrap().compile().unwrap();
+        }
+    }
+
     #[test]
     fn rebound_host_camera_follows_authored_show_time_without_opening_the_editor() {
         let dir = tempfile::tempdir().unwrap();

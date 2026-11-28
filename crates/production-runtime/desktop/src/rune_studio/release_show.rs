@@ -6,7 +6,7 @@ use std::{io::Write, path::Path};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUNDLED_VERSION: &str = "0.5.52";
-pub(crate) const EPISODE: &[u8] = include_bytes!("../../../../../site/updates/shows/0.5.52.json");
+use crate::studio_presets::RELEASE_EPISODE as EPISODE;
 
 #[derive(Default)]
 pub(super) struct Viewer {
@@ -169,8 +169,11 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         let scale = (w / layout.width as f32).min(h / layout.height as f32);
         sheet = sheet.child(el().min_h(0.).grow(1.).w_full().center().child(stage(layout, scale)))
             .child(chapters.scroll_x());
+
     } else {
-        sheet = sheet.child(title("Producer is up to date.", 18., 550., TEXT));
+        sheet = sheet.child(col().w_full().grow(1.).center().gap(10.)
+            .child(title("Issues with Producer", 32., 720., TEXT))
+            .child(title("Release episodes will appear here when published.", 14., 450., MUTED)));
     }
     sheet
 }

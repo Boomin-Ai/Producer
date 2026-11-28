@@ -21,7 +21,7 @@ mod set_library;
 mod set_sources;
 mod timeline;
 mod updates;
-pub(crate) mod release_show;
+mod release_show;
 use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
     model::CanvasView,
