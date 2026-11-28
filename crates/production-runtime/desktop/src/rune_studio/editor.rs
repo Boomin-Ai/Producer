@@ -357,10 +357,10 @@ pub(super) fn open(s: &mut Studio) {
     let Some(l) = &s.live else {
         return;
     };
-    let p = &l.snapshot.project;
-    let Some((id, pair)) = selection(s, p) else {
+    let Some(target) = panels::set_control_target(s, &l.snapshot) else {
         return;
     };
+    let (id, pair) = (target.key, target.pair);
     open_selection(s, id, pair);
 }
 #[derive(Clone)]
@@ -537,7 +537,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             .disabled(!e.ready || dirty || e.saving));
     }
     header = header.child(button("close-editor", "Close", false, close));
-    root = root.child(col().padding(10.).fill(color(PANEL).alpha(0.88)).backdrop_blur(12.).child(header));
+    root = root.child(theme::frosted(col(), 0.88).padding(10.).child(header));
     let wide = library_width > 0.;
     let mut layouts = row().key("set-layouts").min_w(0.).gap(5.);
     layouts = if wide { layouts.flex_wrap() } else { layouts.items_center() };
@@ -573,8 +573,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         layouts = layouts.child(title("No matching layouts", 12., 500., MUTED));
     }
     let layout_browser = if wide {
-        col().key("editor-library").w(library_width).min_h(0.).padding(11.).gap(10.)
-            .fill(color(PANEL).alpha(0.88)).backdrop_blur(12.)
+        theme::frosted(col(), 0.88).key("editor-library").w(library_width).min_h(0.).padding(11.).gap(10.)
             .child(title("Layouts", 14., 650., TEXT))
             .child(text_input(&e.layout_search, TextStyle::new(12., 450.)).key("editor-layout-search")
                 .label("Search layouts").placeholder("Search layouts", color(MUTED)).px(6.).h(27.)
@@ -883,10 +882,12 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         InspectorPage::Sources => sources,
         InspectorPage::Fields => fields,
     };
-    let inspector_body = col().key("editor-inspector").min_h(0.).min_w(0.)
-        .backdrop_blur(12.).fill(color(PANEL).alpha(0.82))
+    let inspector_body = theme::frosted(col(), 0.88).key("editor-inspector").min_h(0.).min_w(0.)
         .child(col().padding(10.).gap(8.).child(tabs).child(title(current_label, 16., 630., TEXT)))
-        .child(content.grow(1.).min_h(0.).scroll(Default::default()));
+        .child({
+            let content = content.grow(1.).min_h(0.).scroll(Default::default());
+            if e.saving { content.inert() } else { content }
+        });
     let mut body = if stacked { col() } else { row() };
     if wide {
         body = body.child(layout_browser);
@@ -933,6 +934,61 @@ mod workbench_tests {
     use super::panels::LayoutStatus;
     use crate::model::SetLayoutPair;
     use producer_production_contract::{Role, Set, Source};
+
+    #[test]
+    fn layout_selection_is_private_in_wide_and_narrow_editors() {
+        use super::{view, Editor, Live, NativeSurface, RoomCommand, Studio, StudioPerformance};
+        use std::time::{Duration, Instant};
+
+        type View = fn(&Studio, &mut rune::Cx<Studio>) -> rune::El;
+        let sizes: [(f32, f32, View); 2] = [
+            (1330., 800., |s, _| view(s, 1330., 800.)),
+            (600., 570., |s, _| view(s, 600., 570.)),
+        ];
+        for (width, height, view) in sizes {
+            let root = tempfile::tempdir().unwrap();
+            let (handle, commands, _plan) = crate::engine::initial_room(root.path()).unwrap();
+            let mut snapshot = handle.snapshot();
+            let fixture: serde_json::Value =
+                serde_json::from_str(include_str!("../../starter-sets/classic.json")).unwrap();
+            let set: Set = serde_json::from_value(fixture["set"].clone()).unwrap();
+            snapshot.project.production.sets.insert("classic".into(), set.clone());
+            let mut studio = Studio::new(root.path().into());
+            studio.live = Some(Live {
+                handle, snapshot, performance: StudioPerformance::new(0),
+                clip_view: None, broadcast_view: Default::default(),
+                surfaces: std::array::from_fn(|_| NativeSurface::new()),
+                guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+                previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+            });
+            let mut editor = Editor::new("classic".into(), set.clone(), set, SetLayoutPair::default());
+            editor.opened = Instant::now() - Duration::from_secs(1);
+            studio.editor = Some(editor);
+            let mut rt = rune::Runtime::new(studio, view, (width, height), rune::Env::default());
+            rt.frame(0.);
+            let landscape = rt.presented("editor-output-0").unwrap().0;
+            let portrait = rt.presented("editor-output-1").unwrap().0;
+            let inspector = rt.presented("editor-inspector").unwrap().0;
+            assert!(landscape[0] >= 0. && portrait[0] + portrait[2] <= width);
+            assert!(inspector[2] > 0. && inspector[3] > 0.);
+            if width > 960. {
+                assert!(rt.find("editor-layout-search").is_some());
+                assert!(inspector[0] >= portrait[0] + portrait[2] - 1.);
+            } else {
+                assert!(rt.find("editor-layout-search").is_none());
+                assert!(inspector[1] >= portrait[1] + portrait[3] - 1.);
+            }
+            let (x, y) = rt.find("editor-layout-host-landscape").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            let editor = rt.state.editor.as_ref().unwrap();
+            assert_eq!(editor.pair.landscape, "host-landscape");
+            assert!(matches!(editor.preview(), RoomCommand::SetEditPreview { layout: Some(pair), .. }
+                if pair == editor.pair));
+            assert!(commands.try_recv().is_err(), "A private selection sent a command to the room");
+        }
+    }
 
     #[test]
     fn layout_readiness_reports_both_orientations_and_only_relevant_failures() {

@@ -178,9 +178,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .child(glyph("activity", 17., if notice.is_some() { 0xe9b666 } else { MUTED }))
             .child(if narrow_toolbar { el().size(0., 0.) } else { title(notice.unwrap_or("Activity"), 12., 500., if notice.is_some() { TEXT } else { MUTED }) })
             .on_press(|s: &mut Studio| s.activity = !s.activity))
-        .child(row().key("titlebar-drag-space").grow(1.).min_w(0.).h_full().items_center()
+        .child(row().key("titlebar-drag-space").grow(1.).shrink().h_full().items_center()
             .justify_center().window_drag()
-            .child(title(room_title, 14., 600., TEXT).help_when_truncated(room_title)))
+            .child(title(room_title, 14., 600., TEXT).shrink().help_when_truncated(room_title)))
         .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
             copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");
         }).disabled(s.people.busy()))
@@ -293,9 +293,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
-    let bar = row().key("program-transport").items_center().flex_wrap().gap(4.)
+    let bar = theme::frosted(row(), 0.86).key("program-transport").items_center().flex_wrap().gap(4.)
         .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
-        .backdrop_blur(8.).border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL).alpha(0.86))
+        .border(1., color(theme::TRANSPORT_BORDER))
         .max_w((w - left - right - 20.).max(120.));
     let mut bar = bar
         .child(send_tool(
@@ -446,12 +446,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if expanded {
         let width = (w - 20.).clamp(120., 410.);
         let height = (h - 132.).clamp(110., 390.);
-        completed = completed.child(col().key("expanded-quick-controller")
+        completed = completed.child(theme::overlay_surface(col()).key("expanded-quick-controller")
             .anchored_fit("program-transport", rune::Side::Top, rune::Align::Center, 6.)
             .role("dialog").label("Studio settings").focus_return("studio-settings")
             .w(width).h(height).radius(12.).clip_rounded(12.)
-            .continuous_corners().backdrop_blur(10.)
-            .border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL).alpha(0.94))
+            .continuous_corners()
             .child(super::settings::quick_settings(s, width - 2., height - 2.)));
     }
     if !s.editing_docks {
@@ -468,6 +467,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                     el().key(format!("reopen-dock-{}", edge.key()))
                         .role("button")
                         .label(format!("Open {} dock", edge.key()))
+                        .help(format!("Open {} dock", edge.key()))
+                        .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
                         .absolute(x, y)
                         .size(width, height)
                         .radius(5.)
@@ -1585,8 +1586,9 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
             .child(title(label, 11., 600., if running { MINT } else { TEXT }))
             .child(title(show_clock(snap.show_elapsed), 11., 600., TEXT).key("set-show-time"))
             .child(title("·", 11., 500., MUTED));
-    } else if show_id.is_some() {
-        status = status.child(title("Ready", 11., 600., TEXT)).child(title("·", 11., 500., MUTED));
+    } else if let Some(set) = project.production.sets.get(key) {
+        let (dot, state) = LayoutStatus::for_pair(snap, set, pair).appearance();
+        status = status.child(el().size(6., 6.).radius(3.).fill(color(dot)).label(state).help(state));
     }
     status = status.child(title(if on { "On output" } else { "Prepared" }, 10., 500., MUTED));
 
@@ -1716,12 +1718,12 @@ impl LayoutStatus {
         status
     }
 
-    fn appearance(self) -> (&'static str, &'static str) {
+    fn appearance(self) -> (u32, &'static str) {
         match self {
-            Self::Ready => ("#78ddba", "Ready"),
-            Self::NeedsSource => ("#e9b666", "Needs source"),
-            Self::GuestFailed => ("#f27a78", "Guest connection failed"),
-            Self::InvalidLayout => ("#f27a78", "Layout unavailable"),
+            Self::Ready => (MINT, "Ready"),
+            Self::NeedsSource => (0xe9b666, "Needs source"),
+            Self::GuestFailed => (0xf27a78, "Guest connection failed"),
+            Self::InvalidLayout => (0xf27a78, "Layout unavailable"),
         }
     }
 }
@@ -1734,7 +1736,7 @@ pub(super) fn layout_tile(
     let (dot, status_text) = status.appearance();
     let caption = row().min_w(0.).items_center().gap(5.)
         .child(title(name, 11., if selected { 620. } else { 500. }, TEXT).grow(1.).min_w(0.).truncate())
-        .child(el().size(6., 6.).radius(3.).fill(rune::color::hex(dot).unwrap()));
+        .child(el().size(6., 6.).radius(3.).fill(color(dot)));
     let mut tile = if thumbnail_above { col() } else { row().items_center().h(34.) };
     if let Some(image) = thumbnail {
         tile = tile.child(image);
