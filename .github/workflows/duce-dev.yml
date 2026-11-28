@@ -23,6 +23,18 @@ jobs:
         run: cargo build --locked
       - uses: actions/upload-artifact@v4
         with:
+          name: workbench-window-qa
+          path: crates/production-runtime/desktop/target/debug/producer-native-room
+          retention-days: 2
+      - name: Restore plain dev sources
+        run: |
+          git fetch --no-tags --depth=1 origin 7b18ea671284bdd05bce6eb6e609619fb63d9e57
+          git checkout 7b18ea671284bdd05bce6eb6e609619fb63d9e57 -- crates/production-runtime/desktop/src/main.rs crates/production-runtime/desktop/native/macos.m
+      - name: Build native Dev executable
+        working-directory: crates/production-runtime/desktop
+        run: cargo build --locked
+      - uses: actions/upload-artifact@v4
+        with:
           name: workbench-dev
           path: crates/production-runtime/desktop/target/debug/producer-native-room
           retention-days: 2
@@ -39,4 +51,3 @@ jobs:
       - name: Test custom layout thumbnail posters
         working-directory: crates/production-runtime/desktop
         run: cargo test --locked posters::thumbnail_tests
-

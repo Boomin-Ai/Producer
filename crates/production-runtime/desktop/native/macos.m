@@ -1286,3 +1286,47 @@ void nr_setup_request(int kind) {
         completionHandler:^(BOOL allowed) { (void)allowed; }];
 }
 #endif
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+// QA target only. Read back this app's own normal window, once on each explicit request.
+void nr_workbench_window_proof(void) {
+    NSString *path = NSProcessInfo.processInfo.environment[@"PRODUCER_DEV_WINDOW_PROOF"];
+    if (!path.length) return;
+    if (@available(macOS 14.4, *)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __block BOOL pending = NO;
+            [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
+                NSString *req = [path stringByAppendingPathComponent:@"capture.request"];
+                if (pending || ![NSFileManager.defaultManager fileExistsAtPath:req]) return;
+                [NSFileManager.defaultManager removeItemAtPath:req error:nil];
+                NSWindow *window = nil;
+                for (NSWindow *w in NSApp.windows) {
+                    if (w.visible && w.level == NSNormalWindowLevel && w.frame.size.width > 400) { window=w; break; }
+                }
+                if (!window) { NSLog(@"Workbench proof: no active window"); return; }
+                pending = YES;
+                CGWindowID wid = (CGWindowID)window.windowNumber;
+                [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
+                    SCWindow *wanted = nil;
+                    for (SCWindow *win in content.windows) if (win.windowID==wid && win.owningApplication.processID == getpid()) { wanted=win; break; }
+                    if (!wanted || error) { NSLog(@"Workbench proof: own window unavailable %@", error); dispatch_async(dispatch_get_main_queue(),^{ pending=NO; }); return; }
+                    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:wanted];
+                    SCStreamConfiguration *config = [SCStreamConfiguration new];
+                    config.width=lround(wanted.frame.size.width*filter.pointPixelScale); config.height=lround(wanted.frame.size.height*filter.pointPixelScale);
+                    config.showsCursor=NO; config.ignoreShadowsSingleWindow=YES;
+                    [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *captureError){
+                        if (!image||captureError) NSLog(@"Workbench proof: own-window capture failed %@",captureError);
+                        else {
+                            NSBitmapImageRep *bmp=[[NSBitmapImageRep alloc]initWithCGImage:image];
+                            NSData *png=[bmp representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                            [png writeToFile:[path stringByAppendingPathComponent:@"window.png"] atomically:YES];
+                        }
+                        dispatch_async(dispatch_get_main_queue(),^{ pending=NO; });
+                    }];
+                }];
+            }];
+        });
+    }
+}
+

@@ -22,3 +22,17 @@ pub(super) fn segment(
         .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }))
         .on_press(select)
 }
+
+/// Size each title for the macOS system font at this control's point size.
+pub(super) fn monitor_orientations(prefix: &str, group: &str, current: CanvasView) -> El {
+    let mut bar = segmented_group(group).w(222.);
+    for (suffix, label, view, width) in [
+        ("landscape", "Landscape", CanvasView::Landscape, 90.),
+        ("portrait", "Portrait", CanvasView::Vertical, 70.),
+        ("both", "Both", CanvasView::Both, 50.),
+    ] {
+        bar = bar.child(segment(format!("{prefix}-{suffix}"), label, current == view,
+            move |s| s.send(RoomCommand::CanvasView { view })).min_w(width));
+    }
+    bar
+}
