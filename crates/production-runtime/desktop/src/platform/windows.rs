@@ -14,6 +14,9 @@ use std::{
     time::Instant,
 };
 
+#[path="windows_encoder.rs"]
+mod encoder;
+use encoder::{Destination,Encoder,Track};
 #[path = "capture.rs"]
 mod capture;
 #[path = "windows_graph.rs"]
@@ -532,6 +535,7 @@ pub struct NativeRoom {
     pub target: RenderTarget,
     pub shared: Arc<Shared>,
     pub audio: AudioConsumer,
+    encoders:[Mutex<Option<Encoder>>;3],
     capture: Mutex<capture::Primary>,
 }
 
@@ -546,6 +550,7 @@ impl NativeRoom {
                 Default::default(),
                 Default::default(),
             ),
+            encoders:Default::default(),
             capture: Mutex::new(capture::Primary::new(shared.clone())),
             shared,
             audio,
@@ -621,23 +626,37 @@ impl NativeRoom {
         }
     }
 
-    pub fn record(
-        &self,
-        _: u64,
-        _: &producer_native_media::recording::RecordingHeader,
-    ) -> Result<()> {
-        bail!("Recording requires the Windows program encoder")
+    fn start_encoder(&self,index:usize,dest:Destination,id:u64,tracks:Vec<Track>)->Result<()> {
+        let mut slot=self.encoders[index].lock().unwrap();ensure!(slot.is_none(),"Encoder already running");
+        *slot=Some(Encoder::start(&self.shared,dest,id,tracks)?);Ok(())
     }
-    pub fn start_broadcast(&self, _: u64, _: &[usize], _: [OutputSize; 2]) -> Result<()> {
-        bail!("Streaming requires the Windows program encoder")
+    pub fn record(&self,id:u64,header:&producer_native_media::recording::RecordingHeader)->Result<()> {
+        let mut tracks=Vec::new();
+        for t in &header.tracks{
+            let source=match t.source.as_str(){"program-landscape"=>3,"program-vertical"=>4,"camera"=>0,"screen"=>1,"microphone"=>5,_=>bail!("Unsupported recording source")};
+            tracks.push(Track{source,width:t.width,height:t.height,audio:t.audio});
+        }
+        self.start_encoder(0,Destination::Take,id,tracks)
     }
-    pub fn stop_broadcast(&self) {}
-    pub fn start_clips(&self, _: u64, _: crate::clips::Settings, _: [OutputSize; 2]) -> Result<()> {
-        bail!("Rolling capture requires the Windows program encoder")
+    fn program_tracks(outputs:&[usize],sizes:[OutputSize;2])->Vec<Track>{outputs.iter().map(|&i|Track{source:i+3,width:sizes[i].width,height:sizes[i].height,audio:true}).collect()}
+    pub fn start_broadcast(&self,id:u64,outputs:&[usize],sizes:[OutputSize;2])->Result<()> {self.start_encoder(2,Destination::Stream,id,Self::program_tracks(outputs,sizes))}
+    pub fn start_clips(&self,id:u64,settings:crate::clips::Settings,sizes:[OutputSize;2])->Result<()> {
+        let outputs:Vec<_>=settings.output.tracks().iter().map(|&name|usize::from(name=="program-vertical")).collect();
+        self.start_encoder(1,Destination::Clips,id,Self::program_tracks(&outputs,sizes))
     }
-    pub fn stop_clips(&self) {}
-    pub fn stop_record(&self) {}
-    pub fn audio(&self, _: &[f32], _: &[f32], _: f64) {}
+    pub fn stop_record(&self){self.shared.recorder.finalizing();self.encoders[0].lock().unwrap().take();}
+    pub fn stop_clips(&self){self.encoders[1].lock().unwrap().take();}
+    pub fn stop_broadcast(&self){self.encoders[2].lock().unwrap().take();}
+    pub fn audio(&self,samples:&[f32],original:&[f32],_:f64){
+        let mut pcm=None;
+        for slot in &self.encoders {
+            let mut slot=slot.lock().unwrap();
+            if let Some(enc)=slot.as_ref(){
+                let (mixed,mic)=pcm.get_or_insert_with(||(Arc::<[f32]>::from(samples),Arc::<[f32]>::from(original)));
+                if let Err(e)=enc.audio(&self.shared,mixed.clone(),mic.clone()){self.shared.set_status(9,e.to_string());slot.take();}
+            }
+        }
+    }
 }
 
 #[cfg(test)]

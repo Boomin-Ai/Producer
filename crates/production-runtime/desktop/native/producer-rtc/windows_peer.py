@@ -132,7 +132,12 @@ async def receive(track, media):
 async def main():
     loop=asyncio.get_running_loop()
     media=PeerMedia()
-    pc=RTCPeerConnection(RTCConfiguration(iceServers=[] if '--lan' in sys.argv else [RTCIceServer(urls='stun:stun.cloudflare.com:3478')]))
+    servers = [] if '--lan' in sys.argv else [RTCIceServer(urls='stun:stun.cloudflare.com:3478')]
+    relay_file = os.getenv('PRODUCER_STAGING_ICE_FILE')
+    if relay_file:
+        with open(relay_file, encoding="utf-8-sig") as config:
+            servers = [RTCIceServer(**item) for item in json.load(config)["iceServers"]]
+    pc=RTCPeerConnection(RTCConfiguration(iceServers=servers))
     pc.addTrack(Mic(media))
     pc.addTrack(Camera(media))
     commands=asyncio.Queue(maxsize=8)
@@ -210,7 +215,7 @@ async def main():
                 await description(await pc.createOffer())
             elif 'description' in cmd:
                 data=cmd['description']
-                if data.get('protocol')!='producer-rtc/1' or ' typ relay' in data['sdp']:raise ValueError('Invalid direct peer description')
+                if data.get('protocol')!='producer-rtc/1' or (not relay_file and ' typ relay' in data['sdp']):raise ValueError('Invalid direct peer description')
                 await pc.setRemoteDescription(RTCSessionDescription(sdp=data['sdp'],type=data['type']))
                 if data['type']=='offer': await description(await pc.createAnswer())
             elif 'stage' in cmd:
@@ -231,6 +236,15 @@ async def main():
 
 
 if __name__=='__main__':
+    if sys.argv[1:2] == ['--publish']:
+        from studio_encoder import publish
+        publish(sys.stdin.buffer,sys.argv[2])
+        sys.exit(0)
+    if sys.argv[1:2] == ['--encode']:
+        from studio_encoder import encode
+        sys.stdout.buffer.write(b"READY"); sys.stdout.buffer.flush()
+        encode(sys.stdin.buffer,sys.stdout.buffer,*map(int,sys.argv[2:5]))
+        sys.exit(0)
     try: asyncio.run(main())
     except Exception as error:
         event(phase='failed',reason=str(error))

@@ -1,11 +1,7 @@
 //! Native program fragments are encoded once per orientation and distributed on bounded queues.
+use std::{io::{BufRead,BufReader,Write},sync::mpsc};
 #[cfg(unix)]
-use std::{
-    io::{BufRead, BufReader, Seek, Write},
-    os::{fd::AsRawFd, unix::process::CommandExt},
-    sync::mpsc,
-};
-#[cfg(any(unix, test))]
+use std::{io::Seek,os::{fd::AsRawFd,unix::process::CommandExt}};
 use std::process::{Command, Stdio};
 use anyhow::{ensure, Context, Result};
 use crate::credentials::{
@@ -208,17 +204,15 @@ impl Sender {
         self.queue.take();
         let _ = self.child.kill();
     }
-    #[cfg(windows)]
-    fn spawn(_: &Path, _: &Destination, _: &[u8], _: usize) -> Result<Self> {
-        anyhow::bail!("RTMP destination publishing is unavailable in this Windows build")
-    }
-    #[cfg(target_os = "macos")]
     fn spawn(tool: &Path, row: &Destination, key: &[u8], track: usize) -> Result<Self> {
         // An unlinked descriptor carries the RTMP playpath. Neither argv nor logs contain the key.
+        #[cfg(unix)]
+        let (mut cmd,_preset) = {
         let mut preset = tempfile::tempfile()?;
         preset.write_all(b"rtmp_playpath=")?;
         preset.write_all(key)?;
         preset.write_all(b"\n")?;
+        preset.flush()?;
         preset.rewind()?;
         let fd = preset.as_raw_fd();
         let mut cmd = Command::new(tool);
@@ -243,8 +237,8 @@ impl Sender {
             "0:a:0",
             "-c",
             "copy",
-            "-fpre",
-            "/dev/fd/3",
+                "-fpre",
+                "/dev/fd/3",
             "-flvflags",
             "no_duration_filesize",
             "-f",
@@ -265,8 +259,20 @@ impl Sender {
                 Ok(())
             });
         }
+            (cmd,preset)
+        };
+        #[cfg(windows)]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt;
+            let mut cmd=Command::new(tool);
+            cmd.creation_flags(0x08000000).arg("--publish").arg(&row.server)
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            cmd
+        };
         let mut child = cmd.spawn().context("Start packaged RTMP sender")?;
         let mut input = child.stdin.take().unwrap();
+        #[cfg(windows)]
+        { input.write_all(&(u32::try_from(key.len())?).to_le_bytes())?; input.write_all(key)?; input.flush()?; }
         let progress = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::sync_channel::<Arc<[u8]>>(4);
         let frames = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -357,7 +363,10 @@ impl Broadcast {
         ensure!(!rows.is_empty(), "Enable a destination in Channels first");
         let mut outputs = vec![];
         let mut senders = vec![];
+        #[cfg(target_os="macos")]
         let tool: PathBuf = std::env::current_exe()?.with_file_name("ffmpeg");
+        #[cfg(not(target_os="macos"))]
+        let tool = std::env::current_exe()?.with_file_name("rtc").join("producer-rtc.exe");
         ensure!(!self.active(), "A broadcast is already running");
         for row in rows {
             let key = get_generic_password(SERVICE, &row.credential)
@@ -533,6 +542,8 @@ mod tests {
     #[ignore = "requires native program fixture, packaged ffmpeg, and loopback sockets"]
     fn paired_rtmp_outputs_survive_one_disconnect() {
         let tool = PathBuf::from(std::env::var_os("LIVE_TEST_FFMPEG").unwrap());
+        #[cfg(windows)] let sender_tool=std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("rtc/producer-rtc.exe");
+        #[cfg(unix)] let sender_tool=tool.clone();
         let fixture = PathBuf::from(std::env::var_os("CLIP_TAKE_FIXTURE").unwrap());
         let dir = tempfile::tempdir().unwrap();
         let mut receivers = Vec::new();
@@ -586,7 +597,7 @@ mod tests {
             for (i, row) in rows.iter().enumerate() {
                 state
                     .senders
-                    .push(Sender::spawn(&tool, row, b"proof", i).unwrap());
+                    .push(Sender::spawn(&sender_tool, row, b"proof", i).unwrap());
             }
         }
         for index in 0..4 {
