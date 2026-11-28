@@ -16,6 +16,8 @@ use std::os::{fd::AsRawFd, unix::{net::UnixStream,process::CommandExt}};
 const HELPER:&str=if cfg!(windows) {"rtc/producer-rtc.exe"} else {"producer-rtc"};
 
 pub struct Peer {
+    #[cfg(windows)]
+    pub program_audio: Option<std::sync::mpsc::SyncSender<Vec<i16>>>,
     child: Child,
     input: Arc<Mutex<ChildStdin>>,
     cancel: Arc<AtomicBool>,
@@ -128,6 +130,7 @@ impl Peer {
         let (mut child,media)={
             use std::os::windows::process::CommandExt;
             let mut command=Command::new(helper);
+            if join.is_none() && !rehearsal { command.arg("--program-audio"); }
             command.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             if join.is_some(){command.arg("--stage-monitor");}
             if start_muted{command.arg("--start-muted");}
@@ -146,7 +149,22 @@ impl Peer {
             code:None,ever_connected:false,link:None,reply:None
         }));
         let thread_state=observed.clone();
-        let peer=Self{child,input:Arc::new(Mutex::new(input)),observed,started:Instant::now(),cancel:Arc::new(AtomicBool::new(false))};
+        let input=Arc::new(Mutex::new(input));
+        #[cfg(windows)]
+        let program_audio = if join.is_none() && !rehearsal {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(4);
+            let pipe = input.clone();
+            std::thread::Builder::new().name("rtc-program-audio".into()).spawn(move || {
+                use base64::Engine;
+                while let Ok(samples) = rx.recv() {
+                    let bytes: Vec<_> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    if Self::write(&pipe, &json!({"programAudio": encoded})).is_err() { break; }
+                }
+            })?;
+            Some(tx)
+        } else { None };
+        let peer=Self{child,input,#[cfg(windows)] program_audio,observed,started:Instant::now(),cancel:Arc::new(AtomicBool::new(false))};
         #[cfg(target_os="macos")]
         if stage_fd.is_some() {
             let done=peer.cancel.clone();
@@ -273,6 +291,15 @@ impl Peer {
     }
     fn write(input:&Mutex<ChildStdin>,cmd:&Value)->Result<()> {
         let mut w=input.lock().unwrap();serde_json::to_writer(&mut *w,cmd)?;w.write_all(b"\n")?;w.flush()?;Ok(())
+    }
+    #[cfg(windows)]
+    pub fn send_program_audio(sender: &Option<std::sync::mpsc::SyncSender<Vec<i16>>>, stereo: &[f32]) {
+        if let Some(tx) = sender {
+            let mono = stereo.chunks_exact(2).map(|pair| {
+                (((pair[0] + pair[1]) * 0.5).clamp(-1., 1.) * i16::MAX as f32) as i16
+            }).collect();
+            let _ = tx.try_send(mono);
+        }
     }
     pub fn set_media(&self, microphone:Option<bool>,camera:Option<bool>)->Result<()> {
         if let Some(on)=microphone {Self::write(&self.input,&json!({"microphone":on}))?;}

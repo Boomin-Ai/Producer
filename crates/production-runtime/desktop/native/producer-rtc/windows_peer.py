@@ -32,6 +32,8 @@ class PeerMedia:
         self.camera = True
         self.muted = False
         self.staged = False
+        self.program_audio = "--program-audio" in sys.argv
+        self.program_tail = bytearray()
         self.picture = None
         self.mic_blocks = deque(maxlen=12)
         self.speaker_blocks = deque(maxlen=12)
@@ -39,7 +41,7 @@ class PeerMedia:
         self.video_frames = self.audio_frames = 0
 
     def open_audio(self):
-        if self.rehearsal:
+        if self.rehearsal or self.program_audio:
             return
         def capture(data, frames, timestamp, status):
             self.mic_blocks.append(bytes(data))
@@ -197,7 +199,12 @@ async def main():
             try: cmd=await asyncio.wait_for(commands.get(),1)
             except asyncio.TimeoutError:
                 continue
-            if 'frame' in cmd:
+            if 'programAudio' in cmd and media.program_audio:
+                media.program_tail.extend(base64.b64decode(cmd['programAudio'], validate=True))
+                while len(media.program_tail) >= 960:
+                    media.mic_blocks.append(bytes(media.program_tail[:960]))
+                    del media.program_tail[:960]
+            elif 'frame' in cmd:
                 media.picture=Image.open(io.BytesIO(base64.b64decode(cmd['frame']))).convert('RGB')
             elif cmd.get('offer'):
                 await description(await pc.createOffer())

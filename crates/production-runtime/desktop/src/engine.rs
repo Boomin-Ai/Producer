@@ -307,6 +307,8 @@ pub struct Handle {
     screen_pan: AtomicU64,
     pub quiz_answer: std::sync::atomic::AtomicI32,
     camera_border_wave: AtomicBool,
+    #[cfg(windows)]
+    rtc_program_audio:Mutex<Option<std::sync::mpsc::SyncSender<Vec<i16>>>>,
     pub rtc_feed:Mutex<Option<crate::p0_call::Guest>>,
     pub pending_rtc_link:Mutex<Option<String>>,
     pub journal: crate::take_control::Journal,
@@ -1075,6 +1077,8 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         screen_pan: AtomicU64::new(0),
         quiz_answer: std::sync::atomic::AtomicI32::new(0),
         camera_border_wave: AtomicBool::new(camera_border_wave),
+        #[cfg(windows)]
+        rtc_program_audio:Mutex::default(),
         rtc_feed:Mutex::default(),
         pending_rtc_link:Mutex::default(),
         journal:crate::take_control::Journal::open(&root)?,
@@ -2226,6 +2230,8 @@ fn control(
                                 crate::model::CanvasView::Both => *output == Some(crate::model::CanvasView::Vertical),
                             };
                             let (session,guest)=crate::producer_rtc::Peer::start(&root,link.as_deref(),*lan,*rehearsal,start_muted,display_name.as_deref(),handle.media.clone(),portrait)?;
+                            #[cfg(windows)]
+                            { *handle.rtc_program_audio.lock().unwrap()=session.program_audio.clone(); }
                             *handle.rtc_feed.lock().unwrap()=Some(guest.clone());
                             observed_guest=Some(guest);peer=Some(session);
                         }
@@ -2254,7 +2260,7 @@ fn control(
                             }
                         }
                         RoomCommand::RtcMedia{microphone,camera}=>peer.as_ref().context("No direct call")?.set_media(*microphone,*camera)?,
-                        RoomCommand::RtcEnd=>{if peer.is_some(){if rtc_staged {render.request(RenderOp::DetachGuest)?;}rtc_staged=false;history.finish("leftRoom")?;peer=None;observed_guest=None;*handle.rtc_feed.lock().unwrap()=None;}}
+                        RoomCommand::RtcEnd=>{if peer.is_some(){if rtc_staged {render.request(RenderOp::DetachGuest)?;}rtc_staged=false;history.finish("leftRoom")?;peer=None;#[cfg(windows)] {handle.rtc_program_audio.lock().unwrap().take();} observed_guest=None;*handle.rtc_feed.lock().unwrap()=None;}}
                         _=>unreachable!(),
                     }
                     Ok(serde_json::json!({"ok":true}))
@@ -3470,6 +3476,8 @@ fn render_loop(
             }
             let mic_peak = native.shared.mic_peak.load(Ordering::Relaxed) as f32 / 1000. * gain;
             handle.studio_audio.mix(&mut pcm, mic_peak);
+            #[cfg(windows)]
+            if let Ok(sender) = handle.rtc_program_audio.try_lock() { crate::producer_rtc::Peer::send_program_audio(&sender, &pcm); }
             let guest_host = direct.then(|| microphones.iter().position(|id| id == "rtc-guest")).flatten();
             let guest_level = guest.as_ref().map(|input| {
                 if let Some(index) = guest_host {

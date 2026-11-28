@@ -12,6 +12,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install pinned Rust
         run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install FFmpeg for DJ, soundboard, and playback tests
+        shell: pwsh
+        run: |
+          choco install ffmpeg --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffmpeg -version
       - name: Test Windows native studio
         shell: pwsh
         run: ./scripts/dev-native-windows.ps1 -Action Test
