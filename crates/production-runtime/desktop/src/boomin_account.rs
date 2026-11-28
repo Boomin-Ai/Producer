@@ -82,7 +82,7 @@ fn save_json(path: &Path, data: &impl Serialize) -> Result<()> {
 fn state(base: &Path) -> PathBuf {
     base.join("boomin-session.json")
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 fn production_login() -> Result<Option<Login>> { Ok(None) }
 #[cfg(target_os = "macos")]
 fn production_login() -> Result<Option<Login>> {

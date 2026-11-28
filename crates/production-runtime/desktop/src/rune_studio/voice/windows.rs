@@ -65,6 +65,9 @@ impl Drop for Connection {
     }
 }
 
+#[cfg(target_os="linux")]
+fn voice_key() -> Result<String> { Ok(String::from_utf8(crate::credentials::get_generic_password("ai.boomin.producer.voice","api-key")?)?) }
+#[cfg(windows)]
 fn voice_key() -> Result<String> {
     use ::windows::{
         core::w,

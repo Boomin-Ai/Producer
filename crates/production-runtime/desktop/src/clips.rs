@@ -485,7 +485,7 @@ fn muxer_command() -> Result<Command> {
         ensure!(muxer.is_file(), "Clip muxer is missing from this build");
         Ok(Command::new(muxer))
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os="linux"))]
     {
         Ok(crate::platform::ffmpeg())
     }

@@ -29,7 +29,7 @@ mod assistant_log;
 mod assistant_image;
 mod clips;
 mod studio_audio;
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 mod audio_io;
 mod dj_visual;
 mod broadcast;
@@ -91,6 +91,8 @@ fn workspace_root() -> PathBuf {
             None
         })
         .unwrap_or_else(|| {
+            #[cfg(target_os="linux")]
+            return std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("home")).join(".local/share")).join("producer/native");
             #[cfg(windows)]
             return PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("User local application data"))
                 .join(if cfg!(debug_assertions) { "Producer Native Windows Dev" } else { "ai.boomin.producer/native" });

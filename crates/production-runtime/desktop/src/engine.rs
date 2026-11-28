@@ -427,7 +427,7 @@ impl Reader {
                     },
                     grant: None,
                 };
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os="linux"))]
                 let audio = movie.audio();
                 #[cfg(target_os = "macos")]
                 let audio = platform::MovieAudio::open(&path);

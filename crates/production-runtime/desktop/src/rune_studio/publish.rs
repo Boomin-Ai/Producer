@@ -2703,3 +2703,16 @@ pub(super) fn queue_voice(s: &Studio, draft: &VoiceDraft, local_time: Option<Str
     });
     Ok(rx)
 }
+
+#[cfg(target_os="linux")]
+fn schedule_utc(input:&str)->Result<String>{
+    use chrono::{Local,NaiveDateTime,TimeZone,Utc};
+    let time=NaiveDateTime::parse_from_str(input,"%Y-%m-%d %H:%M")?;
+    let instant=Local.from_local_datetime(&time).single().context("Choose an unambiguous local time")?;
+    ensure!(instant>Local::now(),"Choose a time in the future");
+    Ok(instant.with_timezone(&Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+#[cfg(target_os="linux")]
+fn local_date(input:&str)->String{
+    chrono::DateTime::parse_from_rfc3339(input).map(|t|t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|_|input.into())
+}

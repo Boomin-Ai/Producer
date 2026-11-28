@@ -77,7 +77,7 @@ pub fn text(set: &Set) -> Option<&str> {
         })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 fn text_width(text: &str, size: f64) -> Result<f64> {
     crate::platform::text_width(text, size as f32).map(f64::from)
 }

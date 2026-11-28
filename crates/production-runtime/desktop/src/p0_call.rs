@@ -144,7 +144,7 @@ impl Guest {
 pub struct Probe(Option<Child>);
 
 impl Probe {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os="linux"))]
     pub fn start(&mut self, _: &Path) -> Result<(u32, Guest)> {
         bail!("The local RTC witness requires the Apple Silicon sidecar")
     }

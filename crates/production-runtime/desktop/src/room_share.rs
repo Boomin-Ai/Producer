@@ -91,7 +91,7 @@ pub fn direct_session_host(root: &Path) -> Result<(String, String, String)> {
         .append_pair("brandSlug", &binding.brand_slug);
     Ok((base.into(), sessions.into(), token))
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 pub fn copy_url(url: &str) -> Result<()> {
     arboard::Clipboard::new()?.set_text(url)?;
     Ok(())
@@ -151,7 +151,7 @@ pub fn link(root: &Path, kind: LinkKind) -> Result<String> {
     Ok(url.to_string())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 pub fn audience_access(_: &Path, _: bool) -> Result<()> {
     anyhow::bail!("Changing audience access requires the Windows room channel transport")
 }

@@ -12,7 +12,7 @@ fn peak_resident_bytes() -> Option<i64> {
         .then(|| unsafe { usage.assume_init() }.ru_maxrss)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 fn peak_resident_bytes() -> Option<i64> {
     None
 }

@@ -208,7 +208,7 @@ impl Sender {
         self.queue.take();
         let _ = self.child.kill();
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os="linux"))]
     fn spawn(_: &Path, _: &Destination, _: &[u8], _: usize) -> Result<Self> {
         anyhow::bail!("RTMP destination publishing is unavailable in this Windows build")
     }

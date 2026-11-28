@@ -297,6 +297,14 @@ fn publish_directory(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os="linux")]
+fn publish_directory(src:&Path,dst:&Path)->Result<()> {
+    use std::{ffi::CString,os::unix::ffi::OsStrExt};
+    let src=CString::new(src.as_os_str().as_bytes())?;
+    let dst=CString::new(dst.as_os_str().as_bytes())?;
+    if unsafe {libc::renameat2(libc::AT_FDCWD,src.as_ptr(),libc::AT_FDCWD,dst.as_ptr(),libc::RENAME_NOREPLACE)} != 0 {return Err(std::io::Error::last_os_error().into())}
+    Ok(())
+}
 #[cfg(windows)]
 fn publish_directory(src: &Path, dst: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;

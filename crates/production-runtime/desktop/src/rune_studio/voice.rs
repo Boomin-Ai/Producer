@@ -45,9 +45,9 @@ impl Connection {
 
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 mod windows;
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 use windows::Connection;
 
 impl Connection {
@@ -79,7 +79,7 @@ fn local_clock() -> String {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 fn local_clock() -> String {
     chrono::Local::now().format("%A %Y-%m-%d %H:%M %:z").to_string()
 }
@@ -140,7 +140,7 @@ pub(super) fn toggle(s: &mut Studio) {
         s.chat.voice = Voice::default();
         return;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os="linux"))]
     let connection = Connection::open(config());
     #[cfg(target_os="macos")]
     let connection = {

@@ -1236,7 +1236,7 @@ fn decode(asset: &Asset) -> Result<Arc<Clip>> {
     }))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 fn decode(asset: &Asset) -> Result<Arc<Clip>> {
     let limit = if asset.item.kind == Kind::Music { MAX_TRACK_SAMPLES } else { MAX_EFFECT_SAMPLES };
     let pcm = crate::audio_io::decode(&asset.path, limit)?;
@@ -1248,7 +1248,7 @@ fn decode(asset: &Asset) -> Result<Arc<Clip>> {
     }))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 use crate::audio_io::monitor_worker;
 
 fn requested(p: &Playback, job: &Load) -> bool {

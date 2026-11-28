@@ -59,6 +59,11 @@ pollster = "1"
 arboard = { version = "3", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+chrono = "0.4"
+futures-util = {version="0.3",features=["sink"]}
+tokio-tungstenite = {version="0.28",features=["rustls-tls-native-roots"]}
+tokio = {version="1",features=["macros","sync"]}
+cpal = "=0.18.2"
 rune = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754", default-features = false, features = ["tooling", "accessibility", "native-file-dialog"] }
 wgpu = { version = "~30.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
 fontdue = "0.9"

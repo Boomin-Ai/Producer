@@ -13,7 +13,7 @@ extern "C" {
         uv: *mut u8,
     ) -> i32;
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os="linux"))]
 fn pack(f: &Frame) -> Option<ByteFrame> {
     Some(ByteFrame {
         width: f.width as u32,

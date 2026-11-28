@@ -173,3 +173,31 @@ mod windows_vault {
 pub use windows_vault::{delete_generic_password, get_generic_password, set_generic_password};
 #[cfg(windows)]
 pub(crate) use windows_vault::{load_file, save_file};
+
+#[cfg(target_os="linux")]
+mod linux_vault {
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use std::{io::Write,process::{Command,Stdio}};
+    #[derive(Debug,thiserror::Error)]
+    pub enum Error {
+        #[error("Credential is missing")] Missing,
+        #[error("Linux Secret Service failed")] Storage,
+    }
+    impl Error {pub fn code(&self)->i32 {match self {Self::Missing=>-25300,Self::Storage=>-1}}}
+    pub fn get_generic_password(service:&str,account:&str)->Result<Vec<u8>,Error>{
+        let out=Command::new("secret-tool").args(["lookup","service",service,"account",account]).output().map_err(|_|Error::Storage)?;
+        if !out.status.success(){return Err(if out.stderr.is_empty(){Error::Missing}else{Error::Storage});}
+        STANDARD.decode(out.stdout.trim_ascii_end()).map_err(|_|Error::Storage)
+    }
+    pub fn set_generic_password(service:&str,account:&str,value:&[u8])->Result<(),Error>{
+        let mut child=Command::new("secret-tool").args(["store","--label=Producer Studio","service",service,"account",account]).stdin(Stdio::piped()).spawn().map_err(|_|Error::Storage)?;
+        let sent=child.stdin.take().ok_or(Error::Storage)?.write_all(STANDARD.encode(value).as_bytes());
+        let status=child.wait().map_err(|_|Error::Storage)?;
+        if sent.is_ok() && status.success(){Ok(())}else{Err(Error::Storage)}
+    }
+    pub fn delete_generic_password(service:&str,account:&str)->Result<(),Error>{
+        if Command::new("secret-tool").args(["clear","service",service,"account",account]).status().map_err(|_|Error::Storage)?.success(){Ok(())}else{Err(Error::Storage)}
+    }
+}
+#[cfg(target_os="linux")]
+pub use linux_vault::{get_generic_password,set_generic_password,delete_generic_password};

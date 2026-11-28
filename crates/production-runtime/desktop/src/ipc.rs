@@ -50,12 +50,19 @@ pub fn serve(reserved:RoomListener,handle:Arc<Handle>)->Result<()>{
             while !handle.closed.load(std::sync::atomic::Ordering::Acquire) {
                 let mut stream=match listener.accept(){Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(25));continue},Err(_)=>break};
                 let _=stream.set_nonblocking(false);
+                #[cfg(target_os="macos")] {
                 let mut uid = 0;
                 let mut gid = 0;
                 if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0
                     || uid != unsafe { libc::geteuid() }
                 {
                     continue;
+                }
+                }
+                #[cfg(target_os="linux")] {
+                    let mut cred:libc::ucred=unsafe { std::mem::zeroed() };
+                    let mut len=std::mem::size_of_val(&cred) as libc::socklen_t;
+                    if unsafe { libc::getsockopt(stream.as_raw_fd(),libc::SOL_SOCKET,libc::SO_PEERCRED,(&mut cred as *mut libc::ucred).cast(),&mut len) } != 0 || len as usize != std::mem::size_of_val(&cred) || cred.uid != unsafe {libc::geteuid()} { continue; }
                 }
                 use std::sync::atomic::Ordering;
                 if active.fetch_add(1,Ordering::AcqRel)>=16 {
