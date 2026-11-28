@@ -1,0 +1,17 @@
+name: Windows Rune candidate
+on:
+  push:
+    branches: [candidate/windows-rune-0.5.5]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Test Windows native studio
+        shell: pwsh
+        run: ./scripts/dev-native-windows.ps1 -Action Test
