@@ -169,6 +169,7 @@ impl Texture {
 }
 
 struct Gpu {
+    info: AdapterInfo,
     device: Device,
     queue: Queue,
     layer_layout: BindGroupLayout,
@@ -188,6 +189,15 @@ fn gpu() -> Result<&'static Gpu> {
         .map_err(|err| anyhow!("{err}"))
 }
 
+pub(super) fn device_id() -> u64 {
+    gpu().map_or(0, |gpu| {
+        (u64::from(gpu.info.vendor) << 32) | u64::from(gpu.info.device)
+    })
+}
+
+const REHEARSAL_TIMESTAMPS: Features =
+    Features::TIMESTAMP_QUERY.union(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+
 impl Gpu {
     fn new() -> Result<Self> {
         // Use the same API that backs the Rune window. The program renderer owns
@@ -202,6 +212,7 @@ impl Gpu {
             .context("Find the Windows DX12 Set adapter")?;
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("Producer Windows Set renderer"),
+            required_features: adapter.features() & REHEARSAL_TIMESTAMPS,
             ..Default::default()
         }))
         .context("Start the Windows Set device")?;
@@ -249,6 +260,7 @@ impl Gpu {
             None,
         )?;
         Ok(Self {
+            info: adapter.get_info(),
             // The one-pixel input is initialized below before any frame uses it.
             empty: empty_input(&device, &queue),
             layer_layout,
@@ -470,7 +482,8 @@ impl Scratch {
         images: &[Texture],
         title: Option<&Texture>,
         bank: Option<&GraphBank>,
-    ) -> Result<Vec<u8>> {
+        profile: bool,
+    ) -> Result<(Vec<u8>, Option<serde_json::Value>)> {
         let gpu = gpu()?;
         let passes = bank.map_or(&[][..], |bank| bank.passes.as_slice());
         let mut encoder = gpu
@@ -478,6 +491,17 @@ impl Scratch {
             .create_command_encoder(&CommandEncoderDescriptor {
                 label: Some("Producer Windows graph frame"),
             });
+        let timestamps =
+            (profile && gpu.device.features().contains(REHEARSAL_TIMESTAMPS)).then(|| {
+                gpu.device.create_query_set(&QuerySetDescriptor {
+                    label: Some("Private rehearsal timestamps"),
+                    ty: QueryType::Timestamp,
+                    count: 2,
+                })
+            });
+        if let Some(queries) = &timestamps {
+            encoder.write_timestamp(queries, 0);
+        }
         for (index, frame) in frames.iter().enumerate() {
             let Some(frame) = frame else {
                 self.live[index] = None;
@@ -660,10 +684,11 @@ impl Scratch {
         self.depth = depth;
         let row = width * 4;
         let pitch = row.div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
+        let image_bytes = u64::from(pitch) * u64::from(height);
         let readback = self.readback.get_or_insert_with(|| {
             gpu.device.create_buffer(&BufferDescriptor {
                 label: Some("Producer BGRA monitor readback"),
-                size: u64::from(pitch) * u64::from(height),
+                size: image_bytes + 16,
                 usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
@@ -680,11 +705,25 @@ impl Scratch {
             },
             extent(width, height),
         );
+        if let Some(queries) = &timestamps {
+            encoder.write_timestamp(queries, 1);
+            let resolve = gpu.device.create_buffer(&BufferDescriptor {
+                label: Some("Private rehearsal timestamp resolve"),
+                size: 16,
+                usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            encoder.resolve_query_set(queries, 0..2, &resolve, 0);
+            encoder.copy_buffer_to_buffer(&resolve, 0, readback, image_bytes, 16);
+        }
         let submission = gpu.queue.submit([encoder.finish()]);
         let (tx, rx) = mpsc::sync_channel(1);
-        readback.slice(..).map_async(MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
+        let read_bytes = image_bytes + if timestamps.is_some() { 16 } else { 0 };
+        readback
+            .slice(..read_bytes)
+            .map_async(MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
         if let Err(error) = gpu.device.poll(PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(Duration::from_millis(350)),
@@ -694,17 +733,29 @@ impl Scratch {
         }
         rx.try_recv()
             .context("Windows Set readback did not finish")??;
-        let view = readback.slice(..).get_mapped_range()?;
+        let view = readback.slice(..read_bytes).get_mapped_range()?;
         let mut pixels = Vec::with_capacity((row as usize) * (height as usize));
-        for line in view.chunks_exact(pitch as usize) {
+        for line in view[..image_bytes as usize].chunks_exact(pitch as usize) {
             pixels.extend_from_slice(&line[..row as usize]);
         }
+        let timing = timestamps.map(|_| {
+            let rounded = &view[image_bytes as usize..];
+            let start = u64::from_le_bytes(rounded[..8].try_into().unwrap());
+            let end = u64::from_le_bytes(rounded[8..].try_into().unwrap());
+            serde_json::json!({
+                "device": gpu.info.name,
+                "scope": "private rehearsal",
+                "measurement": "dx12TimestampQueries",
+                "commandBufferMs": end.saturating_sub(start) as f64
+                    * f64::from(gpu.queue.get_timestamp_period()) / 1_000_000.
+            })
+        });
         drop(view);
         readback.unmap();
         for px in pixels.chunks_exact_mut(4) {
             px[3] = 255;
         }
-        Ok(pixels)
+        Ok((pixels, timing))
     }
 
     fn input<'a>(

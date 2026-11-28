@@ -81,6 +81,10 @@ impl Input {
         Self::spawn(mic, device, Sink::Additional(shared))
     }
 
+    pub(in crate::platform) fn is_finished(&self) -> bool {
+        self.worker.as_ref().is_none_or(thread::JoinHandle::is_finished)
+    }
+
     fn spawn(mic: bool, device: &str, sink: Sink) -> Result<Self> {
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();

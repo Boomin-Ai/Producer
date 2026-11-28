@@ -15,6 +15,7 @@ enum Proposal {
     },
     Room {
         revision: u64,
+        previews: Vec<(String, rune::Pixels, rune::Pixels)>,
         command: RoomCommand,
     },
 }
@@ -29,6 +30,7 @@ fn request(handle: &Handle, c: RoomCommand) -> Result<()> {
     Ok(())
 }
 fn prepare(
+    room_root: &std::path::Path,
     s: &Snapshot,
     id: &str,
     pair: &SetLayoutPair,
@@ -39,27 +41,50 @@ fn prepare(
 ) -> Result<Option<Proposal>> {
     if let Some(v) = &reply.room_command {
         *candidate = Some(v.clone());
-        let command = assistant::room_action(v.clone())?;
-        if let RoomCommand::Workspace { command } = &command {
-            s.project.workspace.clone().apply(command.clone())?;
-        }
-        if let RoomCommand::CameraGrade { source, grade } = &command {
-            s.project.validate_grade(source, *grade)?;
-        }
-        if let RoomCommand::Document {
-            command: transaction,
-        } = &command
-        {
+        let mut previews = Vec::new();
+        let command = if matches!(v["op"].as_str(), Some("authorSet" | "editAuthoredSet" | "recoverAuthoredSet")) {
+            let candidate = crate::authored_set::prepare(&s.project, v.clone())?;
             let mut project = s.project.clone();
-            project.command(transaction.clone())?;
-            for (id, set) in &project.production.sets {
-                if s.project.production.sets.get(id) != Some(set) {
-                    crate::render_graph::inspect(set)?;
-                }
+            candidate.install(&mut project)?;
+            let id = candidate.id();
+            crate::render_graph::inspect(&project.production.sets[id])?;
+            let scratch = tempfile::tempdir()?;
+            for (label, dir) in crate::posters::authored_pairs_in(room_root,&project,id,scratch.path(),384,|label| {
+                turn.check()?;
+                turn.step(&format!("Render {label}"));
+                Ok(())
+            })? {
+                let thumbnail = |file: &str| -> Result<rune::Pixels> {
+                    let bitmap = image::open(dir.join(file))?.to_rgba8();
+                    let pixels = rune::Pixels::new();
+                    pixels.set(bitmap.width(),bitmap.height(),bitmap.into_raw());
+                    Ok(pixels)
+                };
+                previews.push((label,thumbnail("landscape.png")?,thumbnail("portrait.png")?));
             }
-        }
+            turn.record("rehearsal", serde_json::from_slice(&std::fs::read(scratch.path().join("rehearsal.json"))?)?)?;
+            RoomCommand::ApplyAuthoredDesign { revision: s.revision, candidate: Arc::new(candidate) }
+        } else {
+            let command = assistant::room_action(v.clone())?;
+            match &command {
+                RoomCommand::Workspace { command } => { s.project.workspace.clone().apply_studio(command.clone())?; }
+                RoomCommand::CameraGrade { source, grade } => s.project.validate_grade(source, *grade)?,
+                RoomCommand::Document { command: transaction } => {
+                    let mut project = s.project.clone();
+                    project.command(transaction.clone())?;
+                    for (id, set) in &project.production.sets {
+                        if s.project.production.sets.get(id) != Some(set) {
+                            crate::render_graph::inspect(set)?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            command
+        };
         return Ok(Some(Proposal::Room {
             revision: s.revision,
+            previews,
             command,
         }));
     }
@@ -73,7 +98,7 @@ fn prepare(
         .get(id)
         .context("Select a set first")?
         .clone();
-    let value = candidate.insert(base.clone());
+    let value = candidate.insert(if base.is_null() { serde_json::to_value(&old)? } else { base.clone() });
     for (i, edit) in reply.edits.iter().enumerate() {
         assistant::apply_edit(value, edit)
             .with_context(|| format!("Edit {} at {}", i + 1, edit.path))?;
@@ -163,7 +188,8 @@ pub(super) struct Chat {
     attachment_menu: bool,
     picking_image: bool,
     requested_review: bool,
-    applying: Option<mpsc::Receiver<Result<()>>>,
+    applying: Option<mpsc::Receiver<Result<Option<String>>>>,
+    saved_authored_set: Option<String>,
     room_reviewed: bool,
     turn: Option<Arc<Turn>>,
     generation: u64,
@@ -177,6 +203,11 @@ impl Chat {
         self.receipts.values().next_back().map(Arc::as_ref)
     }
     fn check_account(&mut self, connect: bool) {
+        self.account_action(move || {
+            if connect { assistant::connect().map(|_| ()) } else { Ok(()) }
+        });
+    }
+    fn account_action(&mut self, operation: impl FnOnce() -> Result<()> + Send + 'static) {
         if self.account_job.is_some() {
             return;
         }
@@ -186,12 +217,7 @@ impl Chat {
         let (tx, rx) = mpsc::channel();
         self.account_job = Some(rx);
         std::thread::spawn(move || {
-            let result = if connect {
-                assistant::connect().map(|_| ())
-            } else {
-                Ok(())
-            };
-            let _ = tx.send(result.and_then(|_| assistant::account_status()));
+            let _ = tx.send(operation().and_then(|_| assistant::account_status()));
         });
     }
     fn start(&mut self, live: &Live, selected: Option<(String, SetLayoutPair)>) {
@@ -265,6 +291,7 @@ impl Chat {
         self.history.push(("user".into(), prompt.to_owned()));
         self.input = TextEdit::new("");
         self.proposal = None;
+        self.saved_authored_set = None;
         let turn = Arc::new(turn);
         self.turn = Some(turn.clone());
         self.receipts.insert(self.history.len() - 1, turn.clone());
@@ -295,7 +322,7 @@ impl Chat {
                 for attempt in 1..=2 {
                     turn.check()?;
                     turn.record("authoring_attempt", json!({"attempt":attempt}))?;
-                    let reply = assistant::turn(ctx.clone(), &history, &turn)?;
+                    let reply = assistant::turn(&handle.root, &snap.project, &ctx, &history, &turn)?;
                     turn.check()?;
                     turn.record("proposal", json!({"attempt":attempt,"reply":reply}))?;
                     turn.step(if reply.room_command.is_some() {
@@ -307,6 +334,7 @@ impl Chat {
                     });
                     let mut candidate = None;
                     match prepare(
+                        &handle.root,
                         &snap,
                         &id,
                         &pair,
@@ -316,6 +344,7 @@ impl Chat {
                         &turn,
                     ) {
                         Ok(p) => {
+                            turn.check()?;
                             anyhow::ensure!(
                                 attempt == 1 || p.is_some(),
                                 "Repair returned no edits"
@@ -328,7 +357,7 @@ impl Chat {
                                 candidate: p,
                             });
                         }
-                        Err(e) if attempt == 1 => {
+                        Err(e) if attempt == 1 && !turn.recovered() => {
                             turn.step("Repair draft");
                             turn.record(
                                 "validation_failed",
@@ -336,11 +365,15 @@ impl Chat {
                             )?;
                             if reply.room_command.is_none() {
                                 if let Some(doc) = candidate {
-                                    ctx["resources"]["sets"][&id] = doc.clone();
                                     ctx["set"] = doc;
                                 }
                             }
-                            history.push(("validator".into(),format!("Validation failed: {e:#}. Correct the proposed edits against the supplied draft.")));
+                            if let Some(command) = reply.room_command.as_ref().filter(|v|matches!(v["op"].as_str(),Some("authorSet"|"editAuthoredSet"|"recoverAuthoredSet"))) {
+                                ctx["resources"]["failedProposal"] = command.clone();
+                                history.push(("validator".into(),format!("Validation failed: {e:#}. Your previous proposal is retained locally. Inspect failedProposal by JSON pointer as needed. Return room_command {{op:'repairProposal',edits:[...]}} with add/replace/remove patches relative to the retained command, or return a full corrected proposal.")));
+                            } else {
+                                history.push(("validator".into(),format!("Validation failed: {e:#}. Correct the proposed edits against the supplied draft.")));
+                            }
                         }
                         Err(e) => return Err(e),
                     }
@@ -353,7 +386,7 @@ impl Chat {
             let (outcome, error) = match &stop {
                 Some((outcome, reason)) => (*outcome, Some(reason.as_str())),
                 None => (
-                    if err.is_some() { "failed" } else { "completed" },
+                    if err.is_some() { "failed" } else if turn.recovered() { "recovered" } else { "completed" },
                     err.as_deref(),
                 ),
             };
@@ -367,7 +400,6 @@ impl Chat {
             turn.stop(outcome, status);
             std::thread::spawn(move || {
                 let _ = turn.finish_log(outcome, Some(&reason));
-                assistant::cancel(&turn.id);
             });
             self.generation += 1;
         }
@@ -424,30 +456,36 @@ impl Chat {
     }
     pub(super) fn saved_set(&mut self) {
         self.proposal = None;
+        self.saved_authored_set = None;
         self.status = "Saved to studio".into();
     }
     fn apply(&mut self, live: &Live) {
         if self.busy() {
             return;
         }
-        let Some(Proposal::Room { revision, command }) = &self.proposal else {
+        let Some(Proposal::Room { revision, command, .. }) = &self.proposal else {
             return;
         };
         if !self.room_reviewed {
             return;
         }
         let (revision, cmd) = (*revision, command.clone());
+        let saved = match &cmd {
+            RoomCommand::ApplyAuthoredDesign { candidate, .. } => Some(candidate.id().to_owned()),
+            _ => None,
+        };
         let h = live.handle.clone();
         let (tx, rx) = mpsc::channel();
         self.applying = Some(rx);
         self.status = "Saving to studio…".into();
         std::thread::spawn(move || {
-            let result = (|| -> Result<()> {
+            let result = (|| -> Result<Option<String>> {
                 anyhow::ensure!(
                     h.snapshot().revision == revision,
                     "Studio changed. Ask for a fresh proposal."
                 );
-                request(&h, cmd)
+                request(&h, cmd)?;
+                Ok(saved)
             })();
             let _ = tx.send(result);
         });
@@ -564,11 +602,9 @@ impl Chat {
             }
             changed = true;
         }
-        if self.started.is_some_and(|at| at.elapsed().as_secs() >= 180) {
-            self.cancel(
-                "Request timed out. You can retry your message.",
-                "timed_out",
-            );
+        let answer = receive(&mut self.rx, "Assistant connection ended");
+        if let Some(reason) = self.turn.as_ref().and_then(|turn| turn.timeout()).filter(|_| answer.is_none()) {
+            self.cancel(reason, "timed_out");
             changed = true;
         } else if let Some((started, turn)) = self.started.zip(self.turn.as_ref()) {
             let stage = turn.stage.lock().unwrap();
@@ -580,16 +616,20 @@ impl Chat {
         }
         if let Some(result) = receive(&mut self.applying, "Assistant save ended") {
             match result {
-                Ok(()) => {
+                Ok(saved) => {
                     self.room_reviewed = false;
                     self.proposal = None;
-                    self.status = "Saved to studio".into();
+                    self.status = saved.as_deref().map_or_else(
+                        || "Saved to studio".into(),
+                        |id| format!("Saved {} to studio", crate::model::set_label(id)),
+                    );
+                    self.saved_authored_set = saved;
                 }
                 Err(e) => self.status = e.to_string(),
             }
             changed = true;
         }
-        if let Some(result) = receive(&mut self.rx, "Assistant connection ended") {
+        if let Some(result) = answer {
             let turn = self.turn.take();
             self.started = None;
             self.progress.clear();
@@ -679,7 +719,7 @@ pub(super) fn target(s: &Studio, p: &crate::model::RoomProject) -> Option<(Strin
     let selected = s
         .set_selection
         .as_ref()
-        .is_some_and(|(scene, set, _)| scene == &p.active_scene && set == &id);
+        .is_some_and(|selection| selection.scene == p.active_scene && selection.set == id);
     if selected {
         return Some((id, pair));
     }
@@ -973,6 +1013,7 @@ fn proposal_card(s: &Studio) -> Option<El> {
                 crate::model::set_label(&layout.landscape)
             ),
         ),
+        Proposal::Room { previews, .. } if !previews.is_empty() => ("Set draft", format!("{} layouts · Landscape and portrait", previews.len())),
         Proposal::Room { command, .. } => {
             let name = serde_json::to_value(command)
                 .ok()
@@ -1006,8 +1047,15 @@ fn proposal_card(s: &Studio) -> Option<El> {
         .min_w(0.)
         .child(title(heading, 12., 650., TEXT))
         .child(paragraph(&detail, 11., MUTED));
-    if let Proposal::Room { command, .. } = proposal {
-        if chat.room_reviewed {
+    if let Proposal::Room { command, previews, .. } = proposal {
+        if chat.room_reviewed && !previews.is_empty() {
+            card = card.child(paragraph("Test inputs · blue host, amber guest",11.,MUTED));
+            for (label,landscape,portrait) in previews {
+                card=card.child(title(label,12.,650.,TEXT)).child(row().gap(4.)
+                    .child(el().size(136.,77.).pixels_fit(landscape,SurfaceFit::Fit))
+                    .child(el().size(44.,77.).pixels_fit(portrait,SurfaceFit::Fit)));
+            }
+        } else if chat.room_reviewed {
             card = card.child(
                 paragraph(
                     &serde_json::to_string_pretty(command).unwrap_or_default(),
@@ -1113,6 +1161,11 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             )
             .self_start()
         }
+        Account::Connected => row().gap(5.).items_center()
+            .child(title("ChatGPT connected", 11., 500., MINT))
+            .child(action("assistant-sign-out", "Sign out", false, |s| {
+                s.chat.account_action(assistant::sign_out);
+            }).disabled(chat.busy())),
         state => title(
             state.label(),
             11.,
@@ -1187,6 +1240,27 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
                 .key("assistant-status")
                 .role("status"),
         );
+    }
+    if let Some((id, live)) = chat.saved_authored_set.as_ref().zip(s.live.as_ref()) {
+        let output = &live.snapshot;
+        let project = &output.project;
+        if output.program_kind == "set" && project.mounted_set.as_ref() == Some(id) {
+            transcript = transcript.child(
+                paragraph("On output", 12., MINT)
+                    .key("assistant-saved-set-output")
+                    .role("status"),
+            );
+        } else if project.production.sets.contains_key(id) {
+            let id = id.clone();
+            transcript = transcript.child(
+                action("assistant-show-saved-set", "Show on output", true, move |s| {
+                    s.set_selection = None;
+                    s.send(RoomCommand::SetMount { id: Some(id.clone()), layout: None });
+                })
+                .self_start()
+                .disabled(chat.busy()),
+            );
+        }
     }
     if !chat.progress.is_empty()
         && !chat.progress.starts_with("Model call ")
@@ -1357,6 +1431,23 @@ mod tests {
     }
 
     #[test]
+    fn assistant_offers_the_account_action_for_the_current_session() {
+        let mut rt = runtime();
+        for (state, sign_out, connect) in [
+            (Account::Connected, true, false),
+            (Account::Checking, false, false),
+            (Account::Disconnected, false, true),
+            (Account::Waiting, false, false),
+            (Account::Connected, true, false),
+        ] {
+            rt.update(|studio, _| studio.chat.account = state);
+            rt.frame(0.);
+            assert_eq!(rt.find("assistant-sign-out").is_some(), sign_out);
+            assert_eq!(rt.find("assistant-account-action").is_some(), connect);
+        }
+    }
+
+    #[test]
     fn assistant_model_call_keeps_one_key_and_updates_to_the_latest_call() {
         let mut rt = runtime();
         let first = Arc::new(Turn::new(1));
@@ -1412,6 +1503,7 @@ mod tests {
                 .push(("assistant".into(), "I can change the studio output.".into()));
             studio.chat.proposal = Some(Proposal::Room {
                 revision: 2,
+                previews: Vec::new(),
                 command: RoomCommand::CanvasView {
                     view: CanvasView::Landscape,
                 },

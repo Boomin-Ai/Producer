@@ -250,15 +250,13 @@ impl Geometry {
         draw: &Draw,
     ) -> Result<()> {
         let resources = gpu.geometry()?;
-        let camera_time = if draw.accent[0] == 2. {
-            draw.accent[3]
-        } else {
-            draw.accent[2]
-        };
+        let layout_clock = draw.accent[0] == 2.;
+        let camera_time = if layout_clock { draw.accent[3] } else { draw.accent[2] };
         let shot = self.shot(
             camera_time,
             draw.accent[2],
             target.width as f32 / target.height as f32,
+            layout_clock,
         );
         let alignment = gpu.device.limits().min_uniform_buffer_offset_alignment as usize;
         let stride = (UNIFORM_BYTES as usize).div_ceil(alignment) * alignment;
@@ -336,9 +334,15 @@ impl Geometry {
         Ok(())
     }
 
-    fn shot(&self, seconds: f32, mesh_time: f32, aspect: f32) -> [[f32; 4]; 8] {
+    fn shot(&self, seconds: f32, mesh_time: f32, aspect: f32, layout_clock: bool) -> [[f32; 4]; 8] {
         let last = self.keys.len() - 1;
-        let t = seconds.max(0.) % self.keys[last].seconds;
+        let end = self.keys[last].seconds;
+        // A layout transition holds the final camera pose at full progress.
+        let t = if layout_clock {
+            seconds.clamp(0., end)
+        } else {
+            seconds.max(0.) % end
+        };
         let i = self
             .keys
             .partition_point(|key| key.seconds < t)

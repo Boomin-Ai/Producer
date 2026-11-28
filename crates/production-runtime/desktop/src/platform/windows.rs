@@ -7,7 +7,10 @@ use producer_native_media::boundary::OutputSize;
 use std::{
     ffi::CStr,
     path::Path,
-    sync::{atomic::Ordering, Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::Instant,
 };
 
@@ -85,18 +88,25 @@ impl Frame {
         }
     }
 
-    pub fn write_png(&self, path: &Path) -> Result<()> {
+    pub fn write_png(&self, path: &Path, max_dimension: u32) -> Result<()> {
         let mut rgba = self.bgra.to_vec();
         for pixel in rgba.chunks_exact_mut(4) {
             pixel.swap(0, 2);
         }
-        image::save_buffer(
-            path,
-            &rgba,
-            self.width as u32,
-            self.height as u32,
-            image::ColorType::Rgba8,
-        )?;
+        let buffer = image::RgbaImage::from_raw(self.width as u32, self.height as u32, rgba)
+            .context("Invalid rendered picture dimensions")?;
+        let picture = image::DynamicImage::ImageRgba8(buffer);
+        if max_dimension > 0 && self.width.max(self.height) > max_dimension as usize {
+            picture
+                .resize(
+                    max_dimension,
+                    max_dimension,
+                    image::imageops::FilterType::Triangle,
+                )
+                .save(path)?;
+        } else {
+            picture.save(path)?;
+        }
         Ok(())
     }
 }
@@ -246,10 +256,16 @@ fn raster_text(spec: &TextSpec, width: usize, height: usize) -> Result<Vec<u8>> 
 struct Output {
     last: f64,
     graph: graph::Scratch,
+    timing: Option<(u64, serde_json::Value)>,
 }
 
 #[derive(Clone)]
-pub struct RenderTarget(Arc<Shared>, Arc<[Mutex<Output>; 2]>, GradeSlots);
+pub struct RenderTarget(
+    Arc<Shared>,
+    Arc<[Mutex<Output>; 2]>,
+    GradeSlots,
+    Arc<AtomicBool>,
+);
 
 impl RenderTarget {
     pub fn set_grades(&mut self, grades: GradeSlots) {
@@ -295,6 +311,7 @@ impl RenderTarget {
         }
         let title = dj.and_then(|t| t.0.first());
         let grades = *self.2.read().unwrap();
+        let profile = self.3.load(Ordering::Relaxed);
         let buffer = match state.graph.render(
             w,
             h,
@@ -304,9 +321,15 @@ impl RenderTarget {
             &text.0,
             title,
             text.1.as_ref(),
+            profile,
         ) {
-            Ok(pixels) => pixels,
-            Err(error) if text.1.is_some() => {
+            Ok((pixels, timing)) => {
+                if profile {
+                    state.timing = timing.map(|receipt| (revision, receipt));
+                }
+                pixels
+            }
+            Err(error) if text.1.is_some() || profile => {
                 self.0
                     .set_status(9, format!("Windows Set renderer: {error}"));
                 return false;
@@ -319,12 +342,18 @@ impl RenderTarget {
         };
         let (w, h) = (w as usize, h as usize);
         let frame = Arc::new(Frame::new(buffer, w, h, at, revision));
-        let mut slot = self.0.frames[output + 3].lock().unwrap();
-        if slot.as_ref().map(|f| f.generation) != Some(revision) {
-            self.0.first_revision_at[output].store(host_time().to_bits(), Ordering::Relaxed);
+        if let Some(private) = self.0.poster_frames.get() {
+            private.publish(output, &frame);
         }
-        *slot = Some(frame);
-        self.0.counts[output + 3].fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut slot) = self.0.frames[output + 3].try_lock() {
+            if slot.as_ref().map(|f| f.generation) != Some(revision) {
+                self.0.first_revision_at[output].store(host_time().to_bits(), Ordering::Relaxed);
+            }
+            let previous = slot.replace(frame);
+            self.0.counts[output + 3].fetch_add(1, Ordering::Relaxed);
+            drop(slot);
+            drop(previous);
+        }
         state.last = at;
         true
     }
@@ -494,6 +523,7 @@ impl NativeRoom {
                 shared.clone(),
                 Arc::new(Default::default()),
                 Default::default(),
+                Default::default(),
             ),
             capture: Mutex::new(capture::Primary::new(shared.clone())),
             shared,
@@ -507,6 +537,33 @@ impl NativeRoom {
             "Invalid Windows output size"
         );
         Ok(())
+    }
+
+    pub(crate) fn set_rehearsal_timing(&mut self, active: bool) {
+        self.target.3.store(active, Ordering::Relaxed);
+    }
+
+    pub(crate) fn rehearsal_timing(
+        &self,
+        output: u32,
+        generation: u64,
+    ) -> Result<serde_json::Value> {
+        let slot = self
+            .target
+            .1
+            .get(output as usize)
+            .context("Invalid rehearsal output")?;
+        slot.lock()
+            .unwrap()
+            .timing
+            .as_ref()
+            .filter(|(revision, _)| *revision == generation)
+            .map(|(_, receipt)| receipt.clone())
+            .context("DX12 GPU timestamp queries are unavailable")
+    }
+
+    pub fn device_registry_id(&self) -> u64 {
+        graph::device_id()
     }
 
     pub fn camera_device(&self, id: &str) -> Result<()> {

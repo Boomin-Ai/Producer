@@ -88,6 +88,76 @@ fn assign_slot(set: &mut Set, layout: &str, path: &[usize], source: &str) {
     }
 }
 
+fn update_set_text(set: &mut Set, pair: &SetLayoutPair, path: &[String], field: Option<&str>, value: &str) {
+    fn update(node: &mut Node, path: Option<&[String]>, field: Option<&str>, value: &str) {
+        let path = path.and_then(|p| p.split_first()).and_then(|(id, rest)| (id == &node.id).then_some(rest));
+        let bound = node.style.as_ref().and_then(|s| s.text.as_ref()).and_then(|s| s.field.as_deref());
+        if (field.is_some() && field == bound) || (field.is_none() && path.is_some_and(|p| p.is_empty())) {
+            if let Content::Text { value: text, .. } = &mut node.content { value.clone_into(text); }
+        }
+        for child in &mut node.children { update(child, path, field, value); }
+    }
+    for (id, output) in &mut set.layouts {
+        if field.is_some() || pair.ids().contains(&id.as_str()) || path.last().is_some_and(|id| id == "classic-title") {
+            update(&mut output.root, Some(path), field, value);
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct HeadlineField {
+    path: Vec<String>,
+    field: Option<String>,
+    shader: bool,
+    pub value: String,
+}
+
+impl HeadlineField {
+    pub fn for_pair(set: &Set, pair: &SetLayoutPair) -> Option<Self> {
+        if pair.ids().iter().any(|id| crate::headline::supports(set, id)) {
+            return Some(Self {
+                path: Vec::new(),
+                field: None,
+                shader: true,
+                value: crate::headline::text(set).unwrap_or_default().into(),
+            });
+        }
+
+        let ids = ["headline", "episode-topic", "classic-title", "title"];
+        let mut found = None;
+        for id in pair.ids() {
+            let Some(layout) = set.layouts.get(id) else { continue; };
+            visit_layout(&layout.root, &mut vec![], "", &mut |node, indexes, _| {
+                let Content::Text { value, .. } = &node.content else { return; };
+                let field = node.style.as_ref().and_then(|style| style.text.as_ref())
+                    .and_then(|style| style.field.clone());
+                let rank = if field.as_deref() == Some("headline") { Some(0) } else {
+                    ids.iter().position(|id| *id == node.id)
+                };
+                let Some(rank) = rank else { return; };
+                if found.as_ref().is_some_and(|(current, _)| *current <= rank) { return; }
+                let mut parent = &layout.root;
+                let mut path = vec![parent.id.clone()];
+                for &index in indexes {
+                    parent = &parent.children[index];
+                    path.push(parent.id.clone());
+                }
+                found = Some((rank, Self { path, field, shader: false, value: value.clone() }));
+            });
+        }
+        found.map(|(_, field)| field)
+    }
+
+    pub fn apply(&self, set: &mut Set, pair: &SetLayoutPair, value: &str) -> anyhow::Result<()> {
+        if self.shader {
+            crate::headline::apply(set, Some(value), None, None)?;
+        } else {
+            update_set_text(set, pair, &self.path, self.field.as_deref(), value);
+        }
+        Ok(())
+    }
+}
+
 struct Field {
     path: Vec<usize>,
     label: String,
@@ -187,20 +257,8 @@ impl Editor {
                 edits.push((path, field, f.input.text.clone()));
             }
         }
-        fn update(node: &mut Node, path: Option<&[String]>, field: Option<&str>, value: &str) {
-            let path = path.and_then(|p| p.split_first()).and_then(|(id, rest)| (id == &node.id).then_some(rest));
-            let bound = node.style.as_ref().and_then(|s| s.text.as_ref()).and_then(|s| s.field.as_deref());
-            if (field.is_some() && field == bound) || (field.is_none() && path.is_some_and(|p| p.is_empty())) {
-                if let Content::Text { value: text, .. } = &mut node.content { value.clone_into(text); }
-            }
-            for child in &mut node.children { update(child, path, field, value); }
-        }
         for (path, field, value) in edits {
-            for (id, output) in &mut self.draft.layouts {
-                if field.is_some() || self.pair.ids().contains(&id.as_str()) || path.last().is_some_and(|id| id == "classic-title") {
-                    update(&mut output.root, Some(&path), field.as_deref(), &value);
-                }
-            }
+            update_set_text(&mut self.draft, &self.pair, &path, field.as_deref(), &value);
             changed = true;
         }
         if changed {
@@ -296,13 +354,38 @@ pub(super) fn open(s: &mut Studio) {
     };
     open_selection(s, id, pair);
 }
+#[derive(Clone)]
+pub(super) struct ControllerSelection {
+    pub scene: String,
+    pub set: String,
+    pub layout: SetLayoutPair,
+    pub show: Option<String>,
+}
+
+impl ControllerSelection {
+    pub fn new(scene: String, set: String, layout: SetLayoutPair, show: Option<String>) -> Self {
+        Self { scene, set, layout, show }
+    }
+}
+
+pub(super) fn controller_show<'a>(s: &'a Studio, snap: &'a Snapshot, set: &str) -> Option<&'a str> {
+    let project = &snap.project;
+    let selected = s.set_selection.as_ref().filter(|sel| sel.scene == project.active_scene && sel.set == set);
+    let id = match selected {
+        Some(sel) => sel.show.as_deref()?,
+        None if snap.program_kind == "show" => snap.program_segment.as_ref()?.0.as_str(),
+        None => return None,
+    };
+    project.production.shows.get(id).filter(|show| show.set == set).map(|_| id)
+}
+
 pub(super) fn selection(
     s: &Studio,
     p: &crate::model::RoomProject,
 ) -> Option<(String, SetLayoutPair)> {
-    if let Some((scene, id, pair)) = &s.set_selection {
-        if scene == &p.active_scene && p.set_layout_choices(id).iter().any(|c| c.pair == *pair) {
-            return Some((id.clone(), pair.clone()));
+    if let Some(sel) = &s.set_selection {
+        if sel.scene == p.active_scene && p.production.sets.get(&sel.set).is_some_and(|set| sel.layout.exists_in(set)) {
+            return Some((sel.set.clone(), sel.layout.clone()));
         }
     }
     let id = p.mounted_set.as_ref().or_else(|| {
@@ -353,8 +436,9 @@ pub(super) fn close(s: &mut Studio) {
         });
     }
     if let (Some(l), Some(e)) = (&s.live, &s.editor) {
-        s.set_selection = (l.snapshot.program_kind != "set").then(|| (
-            l.snapshot.project.active_scene.clone(), e.id.clone(), e.pair.clone(),
+        let show = controller_show(s, &l.snapshot, &e.id).map(str::to_owned);
+        s.set_selection = Some(ControllerSelection::new(
+            l.snapshot.project.active_scene.clone(), e.id.clone(), e.pair.clone(), show,
         ));
     }
     s.editor = None;

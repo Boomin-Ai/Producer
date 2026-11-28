@@ -194,6 +194,8 @@ pub struct RoomProject {
     pub mfm_framing: MfmFraming,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub authored_designs: BTreeMap<String, Arc<crate::authored_set::SavedDesign>>,
     #[serde(default)]
     pub speaker_segments: BTreeMap<String, std::collections::BTreeSet<String>>,
     #[serde(default)]
@@ -545,6 +547,7 @@ impl RoomProject {
             mfm_direction: HostDirection::default(),
             mfm_framing: Default::default(),
             set_source_defaults: Default::default(),
+            authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
             untimed_segments: BTreeMap::new(),
             playing_segment: None,
@@ -917,6 +920,7 @@ impl RoomProject {
             self.production = old;
             return Err(e);
         }
+        self.authored_designs.retain(|id, _| self.production.sets.contains_key(id));
         Ok(())
     }
     pub fn trim(&mut self, clip: &str, start: f64, duration: f64, source_in: f64) -> Result<()> {
@@ -1317,52 +1321,32 @@ impl RoomProject {
         let Some(set) = self.production.sets.get(id) else { return Vec::new() };
         self.draft_layout_choices(id,set)
     }
-    pub fn draft_layout_choices(&self,id:&str,set:&Set)->Vec<SetLayoutChoice>{
-        let mut named = Vec::new();
-        for show in self.production.shows.values().filter(|show| show.set == id) {
-            for segment in show.segments.iter().filter(|s| s.sequence.is_none()) {
-                let pair = SetLayoutPair {
-                    landscape: segment.landscape.clone(),
-                    vertical: segment.vertical.clone(),
-                };
-                if pair.exists_in(set) && !named.iter().any(|choice: &SetLayoutChoice| choice.pair == pair) {
-                    named.push(SetLayoutChoice { label: segment.title.clone(), pair });
-                }
-            }
-        }
+    pub fn draft_layout_choices(&self, _id: &str, set: &Set) -> Vec<SetLayoutChoice> {
+        let mut named = Vec::<SetLayoutChoice>::new();
         let default = SetLayoutPair::default();
         if default.exists_in(set) {
-            if let Some(index) = named.iter().position(|choice| choice.pair == default) {
-                let first = named.remove(index);
-                named.insert(0, first);
-            } else {
-                named.insert(0, SetLayoutChoice { label: "Default".into(), pair: default.clone() });
-            }
+            named.push(SetLayoutChoice { label: "Default".into(), pair: default });
         }
-        let first = |orientation| set.layouts.iter()
-            .find(|(_, layout)| layout.orientation == orientation)
-            .map(|(id, _)| id.clone());
-        let fallback = if default.exists_in(set) {
-            default
-        } else {
-            SetLayoutPair {
-                landscape: first(Orientation::Landscape).unwrap_or_else(|| "landscape".into()),
-                vertical: first(Orientation::Vertical).unwrap_or_else(|| "vertical".into()),
+        for (key, layout) in &set.layouts {
+            if named.iter().any(|choice| choice.pair.ids().contains(&key.as_str())) {
+                continue;
             }
-        };
-        for (key,layout) in &set.layouts {
-            if named.iter().any(|c|c.pair.ids().contains(&key.as_str())){continue}
-            let suffix=match layout.orientation{Orientation::Landscape=>"landscape",Orientation::Vertical=>"vertical"};
-            let stem=key.strip_suffix(&format!("-{suffix}")).unwrap_or(key);
-            let mut pair=fallback.clone();
-            match layout.orientation{
-                Orientation::Landscape=>{pair.landscape=key.clone();let partner=format!("{stem}-vertical");if set.layouts.contains_key(&partner){pair.vertical=partner;}},
-                Orientation::Vertical=>{pair.vertical=key.clone();let partner=format!("{stem}-landscape");if set.layouts.contains_key(&partner){pair.landscape=partner;}}
-            }
-            if pair.exists_in(set){named.push(SetLayoutChoice{label:set_label(stem),pair});}
-        }
-        if named.is_empty() {
-            named.push(SetLayoutChoice { label: "Default".into(), pair: fallback });
+            let (own, other, orientation) = match layout.orientation {
+                Orientation::Landscape => ("landscape", "vertical", Orientation::Vertical),
+                Orientation::Vertical => ("vertical", "landscape", Orientation::Landscape),
+            };
+            let stem = key.strip_suffix(&format!("-{own}")).unwrap_or(key);
+            let sibling = format!("{stem}-{other}");
+            let partner = [sibling.as_str(), other].into_iter().find(|id| {
+                set.layouts.get(*id).is_some_and(|layout| layout.orientation == orientation)
+            }).or_else(|| set.layouts.iter().find(|(_, layout)| layout.orientation == orientation)
+                .map(|(id, _)| id.as_str()));
+            let Some(partner) = partner else { continue };
+            let pair = match layout.orientation {
+                Orientation::Landscape => SetLayoutPair { landscape: key.clone(), vertical: partner.into() },
+                Orientation::Vertical => SetLayoutPair { landscape: partner.into(), vertical: key.clone() },
+            };
+            named.push(SetLayoutChoice { label: set_label(stem), pair });
         }
         named
     }
@@ -1379,12 +1363,12 @@ impl RoomProject {
         let selected = if let Some(id) = id.as_deref() {
             let set = self.production.sets.get(id).context("Unknown Set")?;
             if let Some(pair) = pair {
-                if !pair.exists_in(set) && pair != SetLayoutPair::default() {
+                if !pair.exists_in(set) {
                     bail!("The Set does not have that pair of layouts");
                 }
                 Some(pair)
             } else if self.mounted_set.as_deref() == Some(id) {
-                self.mounted_layout.clone()
+                self.mounted_layout.clone().filter(|pair| pair.exists_in(set)).or_else(|| self.set_layout_choices(id).into_iter().next().map(|choice| choice.pair))
             } else {
                 self.set_layout_choices(id).into_iter().next().map(|choice| choice.pair)
             }
@@ -1475,6 +1459,21 @@ pub fn time(seconds: f64) -> Result<Time> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn sets_offer_their_authored_layouts_without_a_show_or_conventional_names() {
+        let room = RoomProject::demo();
+        let mut set = room.production.sets["studio"].clone();
+        let wide = set.layouts["landscape"].clone();
+        let tall = set.layouts["vertical"].clone();
+        set.layouts.clear();
+        set.layouts.insert("wide-stage".into(), wide);
+        set.layouts.insert("phone-view".into(), tall);
+        let choices = room.draft_layout_choices("custom-set", &set);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].pair.landscape, "wide-stage");
+        assert_eq!(choices[0].pair.vertical, "phone-view");
+    }
 
     #[test]
     fn contain_fits_the_authored_stage_to_hd_and_square_outputs() {

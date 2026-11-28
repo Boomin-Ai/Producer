@@ -3,6 +3,10 @@
 mod windows_backend;
 #[cfg(windows)]
 pub use windows_backend::*;
+#[cfg(windows)]
+pub(crate) const RENDERER_NAME: &str = "DX12";
+#[cfg(target_os = "macos")]
+pub(crate) const RENDERER_NAME: &str = "Metal";
 use anyhow::Result;
 #[cfg(target_os = "macos")]
 use {anyhow::{bail, Context}, producer_native_media::boundary::OutputSize, std::{ffi::{CStr, CString}, ptr::NonNull}};
@@ -17,7 +21,7 @@ use std::{
     ffi::{c_char, c_void},
     sync::{
         atomic::{AtomicI64, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
     },
 };
 
@@ -135,6 +139,7 @@ impl Drop for TextCache {
 }
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn nr_device_registry_id(room: *mut c_void) -> u64;
     fn nr_create(
         ctx: *mut c_void,
         frame: extern "C" fn(*mut c_void, u32, *mut c_void, f64, u64),
@@ -165,6 +170,8 @@ unsafe extern "C" {
     fn nr_prepare(room: *mut c_void, w0: u32, h0: u32, w1: u32, h1: u32) -> i32;
     fn CVPixelBufferGetWidth(buffer: *mut c_void) -> usize;
     fn CVPixelBufferGetHeight(buffer: *mut c_void) -> usize;
+    fn nr_set_rehearsal_timing(handle: *mut c_void, active: bool);
+    fn nr_rehearsal_timing(handle: *mut c_void, output: u32, generation: u64) -> *mut c_char;
     fn nr_render(
         room: *mut c_void,
         output: u32,
@@ -358,12 +365,42 @@ pub struct NativeTrack {
     pub height: u32,
     pub kind: u32,
 }
+/// Opt-in completion mailbox for private rendered pictures. Program output never waits on it.
+#[derive(Default)]
+pub(crate) struct PosterFrames {
+    frames: Mutex<[Option<Arc<Frame>>; 2]>,
+    completed: Condvar,
+}
+
+impl PosterFrames {
+    fn publish(&self, output: usize, frame: &Arc<Frame>) {
+        let mut frames = self.frames.lock().unwrap();
+        // A delayed previous readback cannot replace a newer private picture.
+        if frames[output].as_ref().is_none_or(|old| old.at <= frame.at) {
+            frames[output] = Some(frame.clone());
+            self.completed.notify_all();
+        }
+    }
+
+    pub(crate) fn wait(&self, output: usize, generation: u64, submitted: f64) -> Result<Arc<Frame>> {
+        let matches = |f: &Frame| f.generation == generation && f.at == submitted;
+        let (mut frames, _) = self.completed.wait_timeout_while(
+            self.frames.lock().unwrap(),
+            std::time::Duration::from_secs(4),
+            |frames| !frames[output].as_deref().is_some_and(matches),
+        ).unwrap();
+        anyhow::ensure!(frames[output].as_deref().is_some_and(matches), "Output timed out");
+        Ok(frames[output].take().expect("matched private output"))
+    }
+}
+
 pub struct Shared {
     pub extra_frames: [Mutex<Option<Arc<Frame>>>; 4],
     pub recorder: crate::recording::Recorder,
     pub broadcast:crate::broadcast::Broadcast,
     pub clips:crate::clips::Clips,
     pub frames: [Mutex<Option<Arc<Frame>>>; 5],
+    pub(crate) poster_frames: OnceLock<PosterFrames>,
     // Access each timestamp under its corresponding program frame slot lock.
     pub first_revision_at: [AtomicU64; 2],
     pub statuses: [Mutex<String>; 10],
@@ -399,6 +436,7 @@ impl Shared {
                 broadcast:Default::default(),
                 clips:Default::default(),
                 frames: std::array::from_fn(|_| Mutex::new(None)),
+                poster_frames: OnceLock::new(),
                 statuses: std::array::from_fn(|_| Mutex::new(String::new())),
                 first_revision_at: Default::default(),
                 counts: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -554,6 +592,11 @@ extern "C" fn frame_callback(
     };
     // Core Video retain, buffer queries, and release stay outside the slot lock.
     let frame = Arc::new(unsafe { Frame::retained(buffer, at, generation) });
+    if index >= 3 {
+        if let Some(private) = shared.poster_frames.get() {
+            private.publish(index - 3, &frame);
+        }
+    }
     if let Ok(mut slot) = shared.frames[index].try_lock() {
         if index >= 3 && slot.as_ref().map(|f| f.generation) != Some(generation) {
             shared.first_revision_at[index - 3].store(host_time().to_bits(), Ordering::Relaxed);
@@ -722,6 +765,15 @@ impl CaptureInput {
         .context("Could not start capture endpoint")?;
         Ok(Self { ptr, shared, audio })
         }
+    }
+    pub fn start_camera(&mut self, _device: &str) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        unsafe { nr_capture(self.ptr.as_ptr(), 1, 0, 0) }
+        #[cfg(windows)]
+        if self._worker.is_finished() {
+            self._worker = windows_backend::Input::start(false, _device, self.shared.clone())?;
+        }
+        Ok(())
     }
     pub fn frame(&self) -> Option<Arc<Frame>> {
         self.shared.frame.lock().unwrap().clone()
@@ -929,6 +981,24 @@ pub struct NativeRoom {
 unsafe impl Send for NativeRoom {}
 #[cfg(target_os = "macos")]
 impl NativeRoom {
+    pub(crate) fn set_rehearsal_timing(&mut self, active: bool) {
+        unsafe { nr_set_rehearsal_timing(self.ptr.as_ptr(),active) }
+    }
+
+    pub(crate) fn rehearsal_timing(&self, output: u32, generation: u64) -> Result<serde_json::Value> {
+        unsafe {
+            let ptr = nr_rehearsal_timing(self.ptr.as_ptr(), output, generation);
+            anyhow::ensure!(!ptr.is_null(), "Missing rehearsal timing receipt");
+            let parsed = serde_json::from_slice(CStr::from_ptr(ptr).to_bytes());
+            libc::free(ptr.cast());
+            Ok(parsed?)
+        }
+    }
+
+    pub fn device_registry_id(&self) -> u64 {
+        unsafe { nr_device_registry_id(self.ptr.as_ptr()) }
+    }
+
     pub fn new() -> Result<Self> {
         let (shared, audio) = Shared::new()?;
         let shared = Arc::new(shared);

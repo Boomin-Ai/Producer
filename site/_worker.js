@@ -3,8 +3,10 @@
 // so users never leave the site. Public handles use Boomin's anonymous identity;
 // published Sets are visibility-gated by the API. Other paths use static assets.
 
+import appleSiliconUpdate from "./updates/macos-arm64.json" with { type: "json" };
+
 const REPO = "Boomin-Ai/producer";
-const APPLE_SILICON_RELEASE = "native-silicon-0.4.97";
+const APPLE_SILICON_RELEASE = `native-silicon-${appleSiliconUpdate.version}`;
 
 const PLATFORMS = {
   "macos": [/aarch64.*\.dmg$/i],
@@ -213,8 +215,92 @@ async function publicRelease(tag) {
   return release && !release.draft && !release.prerelease && Array.isArray(release.assets) && release.assets.length ? release : null;
 }
 
+// Keep a longer-lived edge copy so GitHub throttling does not erase the last count.
+async function repositoryStars(req) {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  const cache = globalThis.caches?.default;
+  const key = new Request(new URL("/api/stars", req.url).origin + "/api/stars");
+  const previous = await cache?.match(key);
+  let data = previous ? await previous.json() : null;
+  if (!data || Date.now() - data.checkedAt >= 900_000) {
+    const publicHeaders = { "user-agent": "producer-site" };
+    let count;
+    try {
+      const response = await fetch(`https://api.github.com/repos/${REPO}`, {
+        headers: { ...publicHeaders, accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(3000),
+      });
+      if (response.ok) count = (await response.json()).stargazers_count;
+    } catch { /* Try the public repository page if this edge has no observation. */ }
+    if (!data && !(Number.isSafeInteger(count) && count >= 0)) {
+      try {
+        const page = await fetch(`https://github.com/${REPO}`, { headers: publicHeaders, signal: AbortSignal.timeout(3000) });
+        if (page.ok) {
+          const match = (await page.text()).match(/"stargazerCount"\s*:\s*(\d+)\s*,/);
+          if (match) count = Number(match[1]);
+        }
+      } catch { /* A cold edge can retry when GitHub recovers. */ }
+    }
+    if (Number.isSafeInteger(count) && count >= 0) {
+      data = { count, checkedAt: Date.now() };
+      try {
+        await cache?.put(key, Response.json(data, { headers: { "cache-control": "public, max-age=2592000" } }));
+      } catch { /* Return the fresh observation even when the edge cache is unavailable. */ }
+    }
+  }
+  return new Response(req.method === "HEAD" ? null : JSON.stringify({ count: data?.count ?? null }), {
+    status: data ? 200 : 503,
+    headers: { "content-type": "application/json", "cache-control": data ? "public, max-age=120" : "no-store" },
+  });
+}
+
+async function acceptInquiry(req, env, ctx) {
+  const reply = (status, accepted = false) => Response.json({accepted}, {status, headers: {"Cache-Control":"no-store"}});
+  if (req.method !== "POST") return reply(405);
+  if (req.headers.get("Origin") !== new URL(req.url).origin) return reply(403);
+  if (!req.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded")) return reply(415);
+  const length = Number(req.headers.get("Content-Length"));
+  if (!length || length > 16384) return reply(413);
+  const form = new URLSearchParams(await req.text());
+  const field = key => (form.get(key) || "").trim();
+  const id = field("submission_id"), name = field("name"), email = field("email"), brief = field("brief");
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ||
+      !name || name.length > 100 || !brief || brief.length > 1500 || email.length > 254 ||
+      !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email)) return reply(422);
+  const db = env.INQUIRIES;
+  if (!db) return reply(503);
+  const address = req.headers.get("CF-Connecting-IP") || "";
+  const fingerprint = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(new Date().toISOString().slice(0,10) + ":" + address));
+  const sender = Array.from(new Uint8Array(fingerprint), b => b.toString(16).padStart(2,"0")).join("");
+  const saved = await db.prepare(`INSERT OR IGNORE INTO inquiries(id,name,email,brief,sender_hash)
+    SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM inquiries WHERE sender_hash=? AND created_at >= datetime('now','-1 hour')) < 10`)
+    .bind(id,name,email,brief,sender,sender).run();
+  if (!saved.meta.changes) {
+    const prior = await db.prepare("SELECT name,email,brief FROM inquiries WHERE id=?").bind(id).first();
+    if (!prior) return reply(429);
+    return prior.name === name && prior.email === email && prior.brief === brief ? reply(200,true) : reply(409);
+  }
+  ctx.waitUntil(notifyInquiry(env, {id,name,email,brief}));
+  return reply(201,true);
+}
+
+async function notifyInquiry(env, {id,name,email,brief}) {
+  let receipt = null;
+  try {
+    const result = await fetch("https://api.resend.com/emails", {
+      method:"POST", headers:{"Authorization":"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"producer-services/"+id},
+      body:JSON.stringify({from:"Boomin <connect@boomin.ai>",to:["team@boomin.ai"],reply_to:email,
+        subject:"New Producer Services inquiry",text:`Name: ${name}\nEmail: ${email}\n\n${brief}`}),
+      signal:AbortSignal.timeout(12000)
+    });
+    if (result.ok) receipt = (await result.json()).id;
+  } finally {
+    await env.INQUIRIES.prepare("UPDATE inquiries SET notification=?,resend_id=? WHERE id=?")
+      .bind(receipt ? "accepted_by_resend" : "unconfirmed", receipt || null,id).run();
+  }
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
 
     // Canonical host is producer.dev; the old boomin.ai subdomain (and www)
@@ -225,6 +311,8 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 301);
     }
+
+    if (url.pathname === "/inquiries") return acceptInquiry(req, env, ctx);
 
     // Public room pages reuse Boomin's dedicated room bundle. Only HTML and
     // assets pass through this site; API/WebSocket/media paths stay unchanged.
@@ -257,6 +345,17 @@ export default {
         html = html.replace(/<meta property="og:url" content="[^"]*">/, `<meta property="og:url" content="${escape(url.origin + url.pathname)}">`);
       }
       return new Response(req.method === "HEAD" ? null : html, { status: upstream.status, headers });
+    }
+
+    if (url.pathname === "/api/stars") return repositoryStars(req);
+
+    if (url.pathname === "/updates/macos-arm64.json") {
+      if (!["GET", "HEAD"].includes(req.method)) {
+        return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+      }
+      return new Response(req.method === "HEAD" ? null : JSON.stringify(appleSiliconUpdate), {
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+      });
     }
 
     if (url.pathname === "/download/meta.json") {

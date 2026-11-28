@@ -14,12 +14,14 @@ mod theme;
 const EDIT_DOCK_SHORTCUT: &str = if cfg!(windows) { "Ctrl+E" } else { "⌘E" };
 mod people;
 mod publish;
+mod quick_controls;
 mod publish_options;
 mod publish_history;
 mod settings;
 mod set_library;
 mod set_sources;
 mod timeline;
+mod updates;
 use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
     model::CanvasView,
@@ -178,7 +180,6 @@ impl Live {
             handle.closed.store(true, Ordering::Release);
             return Err(e);
         }
-        *crate::ACTIVE_ROOT.write().unwrap() = Some(path);
         crate::room_share::maintain_presence(&handle);
         let snap = handle.snapshot();
         if pending.is_some() {
@@ -206,7 +207,7 @@ impl Live {
             previewing.clone(),
             reviewing.clone(),
             guest_view.clone(),
-        )?;
+        ).inspect_err(|_| handle.closed.store(true, Ordering::Release))?;
         Ok(Self {
             handle,
             performance: StudioPerformance::new(snap.output_frames[0].max(snap.output_frames[1])),
@@ -272,7 +273,15 @@ impl Drop for Live {
         }
     }
 }
+struct RoomTransition {
+    started: Instant,
+    opening: bool,
+    result: mpsc::Receiver<anyhow::Result<Option<Live>>>,
+}
+
 struct Studio {
+    updates: updates::Updates,
+    room_transition: Option<RoomTransition>,
     chat: chat::Chat,
     editor: Option<editor::Editor>,
     set_library: set_library::Library,
@@ -295,7 +304,7 @@ struct Studio {
     drag_tile: Option<(PanelId, [f32; 2])>,
     studio_panels: bool,
     panel_menu: Option<Edge>,
-    set_selection: Option<(String, String, crate::model::SetLayoutPair)>,
+    set_selection: Option<editor::ControllerSelection>,
     pending_trim: Option<RoomCommand>,
     channels: channels::Channels,
     naming: bool,
@@ -309,6 +318,7 @@ struct Studio {
     mixer_scrub: Option<(f32, Instant)>,
     network: network::Network,
     publish: publish::Publish,
+    quick_controls: quick_controls::QuickControls,
     dj_deck: usize,
     sound_library: bool,
     sound_query: TextEdit,
@@ -330,8 +340,6 @@ struct Studio {
     folded_shots: std::collections::BTreeSet<String>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
     slot_picker: Option<(String, String)>,
-    selected_show: Option<String>,
-    choose_show: bool,
     headline_notice: Option<(String, &'static str)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     camera: crate::virtual_camera::Camera,
@@ -354,6 +362,7 @@ impl Studio {
             .unwrap_or_default();
         let (job_tx, job_rx) = mpsc::channel();
         Self {
+            room_transition: None,
             job_tx,
             job_rx,
             editor: None,
@@ -361,6 +370,7 @@ impl Studio {
             chat: Default::default(),
             base,
             page: Page::Studios,
+            updates: Default::default(),
             rooms: rooms.unwrap_or_default(),
             error,
             live: None,
@@ -388,6 +398,7 @@ impl Studio {
             settings: Default::default(),
             network: Default::default(),
             publish: Default::default(),
+            quick_controls: Default::default(),
             dj_deck: 0,
             sound_library: false,
             sound_query: TextEdit::new(""),
@@ -411,18 +422,25 @@ impl Studio {
             folded_shots: Default::default(),
             expanded_layout_controls: Default::default(),
             slot_picker: None,
-            selected_show: None,
-            choose_show: false,
             headline_notice: None,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             camera: Default::default(),
         }
     }
     fn open(&mut self, path: PathBuf) {
+        self.open_prepared(Some(path.clone()), move || Ok(path));
+    }
+    fn open_remote(&mut self, brand: String, room: crate::boomin_account::RemoteRoom, starter: Option<Starter>) {
+        let base = self.base.clone();
+        let path = crate::boomin_account::room_path(&base, &brand, room.id);
+        self.open_prepared(Some(path), move || crate::boomin_account::prepare_room(&base, &brand, &room, starter));
+    }
+    fn open_prepared(&mut self, existing: Option<PathBuf>, prepare: impl FnOnce() -> anyhow::Result<PathBuf> + Send + 'static) {
+        if self.room_transition.is_some() { return; }
         self.settings.profile_open = false;
         self.switch_notice = None;
         if let Some(l) = &self.live {
-            if l.handle.root == path {
+            if Some(&l.handle.root) == existing.as_ref() {
                 self.page = Page::Studio;
                 return;
             }
@@ -431,8 +449,34 @@ impl Studio {
                 return;
             }
         }
-        match Live::start(path, self.pending.clone(), !self.quiet) {
+        let pending = self.pending.clone();
+        let capture = !self.quiet;
+        self.transition(true, move || Live::start(prepare()?, pending, capture).map(Some));
+    }
+    fn transition(&mut self, opening: bool, task: impl FnOnce() -> anyhow::Result<Option<Live>> + Send + 'static) {
+        let (send, result) = mpsc::channel();
+        self.room_transition = Some(RoomTransition { started: Instant::now(), opening, result });
+        std::thread::spawn(move || { let _ = send.send(task()); });
+    }
+    fn close_room(&mut self) {
+        if self.room_transition.is_some() { return; }
+        if let Some(reason) = self.live.as_ref().and_then(Live::switch_blocker) {
+            self.switch_notice = Some(reason);
+            return;
+        }
+        if let Some(live) = self.live.take() {
+            self.transition(false, move || {
+                let handle = live.handle.clone();
+                drop(live);
+                while !handle.done.load(Ordering::Acquire) { std::thread::sleep(Duration::from_millis(10)); }
+                Ok(None)
+            });
+        }
+    }
+    fn finish_open(&mut self, result: anyhow::Result<Live>) {
+        match result {
             Ok(l) => {
+                *crate::ACTIVE_ROOT.write().unwrap() = Some(l.handle.root.clone());
                 if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
                     if let Ok(relative) = l.handle.root.strip_prefix(&self.base) {
                         if let (Ok(bytes), Ok(mut file)) = (
@@ -449,12 +493,11 @@ impl Studio {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 self.camera.stop();
                 self.editor = None;
+                self.quick_controls = Default::default();
                 self.studio_settings = None;
                 self.mixer_scrub = None;
                 self.set_selection = None;
                 self.slot_picker = None;
-                self.selected_show = None;
-                self.choose_show = false;
                 self.pending_link = None;
                 self.activity = false;
                 self.editing_docks = false;
@@ -469,7 +512,10 @@ impl Studio {
                 self.marquee_cue = None;
                 self.headline_notice = None;
                 self.chat = Default::default();
-                self.live = Some(l);
+                if let Some(previous) = self.live.replace(l) {
+                    std::thread::spawn(move || drop(previous));
+                }
+                self.rooms = catalog::catalog(&self.base).unwrap_or_default();
                 self.pending = None;
                 self.page = Page::Studio;
                 self.network = Default::default();
@@ -494,6 +540,7 @@ impl Studio {
         }
     }
     fn setup(&mut self, wake: Waker) {
+        self.updates.start();
         if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
             self.open(self.dev_startup_studio());
         }
@@ -512,8 +559,25 @@ impl Studio {
         });
     }
     fn tick(&mut self, _: f64, _: &mut Tx) -> bool {
+        let update_changed = self.updates.poll();
+        if let Some(transition) = &self.room_transition {
+            let result = match transition.result.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("Studio transition interrupted")),
+            };
+            self.room_transition = None;
+            match result {
+                Ok(None) => {
+                    *crate::ACTIVE_ROOT.write().unwrap() = None;
+                    self.page = Page::Studios;
+                }
+                other => self.finish_open(other.and_then(|room| room.ok_or_else(|| anyhow::anyhow!("Studio missing")))),
+            }
+            return true;
+        }
         let mut accounts =
-            self.settings.poll(&mut self.error) | self.channels.poll(&mut self.error) | self.people.poll();
+            update_changed | self.settings.poll(&mut self.error) | self.channels.poll(&mut self.error) | self.people.poll();
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         accounts |= people::poll_direct_invitation(self);
         if self.settings.account.is_some() {
@@ -523,10 +587,7 @@ impl Studio {
             }
         }
         if let Some((brand, room)) = self.settings.created.take() {
-            match crate::boomin_account::prepare_room(&self.base, &brand, &room, self.starter) {
-                Ok(path) => self.open(path),
-                Err(e) => self.error = e.to_string(),
-            }
+            self.open_remote(brand, room, self.starter);
         }
         if let Some(result) = self.city_worker.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.city_worker = None;
@@ -617,13 +678,10 @@ impl Studio {
             return;
         }
         {
-            match catalog::create_room(&self.base, &self.name.text, self.starter) {
-                Ok(p) => {
-                    self.rooms = catalog::catalog(&self.base).unwrap_or_default();
-                    self.open(p);
-                }
-                Err(e) => self.error = e.to_string(),
-            }
+            let base = self.base.clone();
+            let name = self.name.text.clone();
+            let starter = self.starter;
+            self.open_prepared(None, move || catalog::create_room(&base, &name, starter));
         }
     }
     fn stop(&mut self) {
@@ -684,7 +742,22 @@ pub(super) fn run() {
 }
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let palette = s.live.as_ref().filter(|_| s.page == Page::Studio).map(|l| l.snapshot.project.workspace.theme).unwrap_or_default();
-    theme::with(palette, || desk_view(s, cx))
+    theme::with(palette, || {
+        if let Some(t) = &s.room_transition {
+            let elapsed = t.started.elapsed().as_millis();
+            if elapsed >= 180 {
+                let mut dots = row().gap(4.);
+                for i in 0..3 {
+                    dots = dots.child(el().size(5., 5.).radius(3.)
+                        .fill(color(if (elapsed / 180) % 3 == i { MINT } else { MUTED })));
+                }
+                return col().key("room-transition").w_full().h_full().center().gap(9.).fill(color(BG))
+                    .child(dots).child(title(if t.opening { "Opening studio…" } else { "Closing studio…" }, 12., 500., TEXT));
+            }
+            return desk_view(s, cx).disabled(true);
+        }
+        desk_view(s, cx)
+    })
 }
 fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     cx.help_look(rune::HelpLook::system(true)
@@ -710,7 +783,7 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 .child(panels::workspace(s, width, height).disabled(true))
                 .child(settings::theme_overlay(s, width, height));
         }
-        return root.child(panels::workspace(s, width, height));
+        return updates::popover(root.child(panels::workspace(s, width, height)), s, width, height, true);
     }
-    settings::shell(s, width, height)
+    updates::popover(settings::shell(s, width, height), s, width, height, false)
 }

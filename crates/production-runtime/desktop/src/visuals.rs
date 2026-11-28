@@ -1,5 +1,11 @@
 //! Immutable native visual preparation. Rasterization/upload happens on the
 //! control worker; render/audio only reads typed records and retained textures.
+/// Both descriptors identify the portable system UI face in native playback.
+pub(crate) const DEFAULT_SYSTEM_FONT: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub(crate) fn is_system_font(hash: &str) -> bool {
+    hash == DEFAULT_SYSTEM_FONT || hash == "de6b5f13575bf711d64495f34b9248020c7fc281d0d56f3bf768d7c8fa363530"
+}
+
 use crate::{
     model::{CanvasTransform, RoomProject},
     platform::{Draw, Frame, TextCache, TextSpec},
@@ -16,11 +22,20 @@ pub const MAX_DRAWS: usize = 1024;
 // Budget for intermediate color, layer and depth surfaces per output. An
 // eight-pass 1080p graph also needs space for its layer textures.
 const MAX_GRAPH_SURFACE_PIXELS: u64 = 32 * 1024 * 1024;
-#[derive(Default)]
 pub struct VisualCache {
+    root: std::path::PathBuf,
     entries: std::collections::VecDeque<(String, Arc<Visuals>)>,
+    profile_labels: bool,
 }
 impl VisualCache {
+    pub fn new(root: &std::path::Path) -> Self {
+        Self { root: root.to_owned(), entries: Default::default(), profile_labels: false }
+    }
+
+    pub(crate) fn for_inspection(root: &std::path::Path) -> Self {
+        Self { profile_labels: true, ..Self::new(root) }
+    }
+
     pub fn merge_warmed(&mut self, cache: Self) {
         for entry in cache.entries {
             if !self.entries.iter().any(|(key, _)| key == &entry.0) {
@@ -57,18 +72,25 @@ impl VisualCache {
             .map(|t| &plan.targets[t.target])
             
             .collect();
-        let graph_fields = project
-            .production
-            .sets
-            .get(&project.scene)
-            .is_some_and(|set| {
-                set.graphs.values().any(|g| {
-                    g.passes.iter().any(|p| {
-                        let GraphPass::Fragment { fields, .. } = p else { return false };
-                        fields.iter().any(Option::is_some)
-                    })
-                })
-            });
+        let set = project.production.sets.get(&project.scene)
+            .ok_or_else(|| anyhow::anyhow!("Set unavailable for output"))?;
+        let layout_info = project.output_layouts().map(|(name, size)| {
+            let layout = &set.layouts[name];
+            (name, size, layout.width, layout.height, set.output_graphs.get(name))
+        });
+        let mut graph_ids = std::collections::BTreeSet::new();
+        for (_, _, _, _, graph) in &layout_info {
+            graph_ids.extend(graph.iter().copied());
+        }
+        for (_, node) in &selected {
+            if let Some(Paint::Graph { graph }) = node.style.as_ref().and_then(|s| s.fill.as_ref()) {
+                graph_ids.insert(graph);
+            }
+        }
+        let graphs: std::collections::BTreeMap<_, _> = graph_ids.into_iter()
+            .map(|name| (name, &set.graphs[name])).collect();
+        let graph_fields = graphs.values().flat_map(|g| &g.passes).any(|pass|
+            matches!(pass, GraphPass::Fragment { fields, .. } if fields.iter().any(Option::is_some)));
         let fields = if graph_fields
             || selected.iter().any(|(_, node)| {
                 node.style
@@ -76,7 +98,7 @@ impl VisualCache {
                     .and_then(|s| s.text.as_ref())
                     .is_some_and(|t| t.field.as_deref().is_some_and(|f| f != "dj-track"))
             }) {
-            crate::weather::fields(&crate::root())?
+            crate::weather::fields(&self.root)?
         } else {
             Default::default()
         };
@@ -96,7 +118,7 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), project.output_layouts(), project.production.sets.get(&project.scene).map(|s| (&s.graphs,&s.output_graphs,s.canvas_fit)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, set.canvas_fit, crate::headline::visible(set)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
             let entry = self.entries.remove(index).unwrap();
@@ -104,7 +126,7 @@ impl VisualCache {
             self.entries.push_front(entry);
             return Ok(prepared);
         }
-        let mut prepared = Visuals::prepare(project, plan, &fields, places_guest)?;
+        let mut prepared = Visuals::prepare(&self.root, project, plan, &fields, places_guest, self.profile_labels)?;
         if let Some(segment) = schedule {
             let mut pairs = std::collections::BTreeMap::new();
             for change in &segment.layout_changes {
@@ -142,7 +164,59 @@ impl VisualCache {
         Ok(prepared)
     }
 }
+#[derive(Clone, Copy)]
+struct PodcastPanel {
+    side: usize,
+    caption: bool,
+}
+
+impl PodcastPanel {
+    fn for_node(key: &str) -> Option<Self> {
+        let (name, part) = key.rsplit('/').next()?.split_once('-').unwrap_or((key.rsplit('/').next()?, ""));
+        let side = match name { "host" => 0, "cohost" => 1, _ => return None };
+        let caption = match part {
+            "" | "backdrop" | "portrait" => false,
+            "accent" | "name" | "nameplate" => true,
+            _ => return None,
+        };
+        Some(Self { side, caption })
+    }
+}
+
+struct PodcastPair {
+    rects: [[f32; 4]; 2],
+    slots: [Option<usize>; 2],
+}
+
+impl PodcastPair {
+    fn solo(&self, available: impl Fn(usize) -> bool) -> Option<usize> {
+        match self.slots.map(|slot| slot.is_some_and(&available)) {
+            [true, false] => Some(0),
+            [false, true] => Some(1),
+            _ => None,
+        }
+    }
+
+    fn reframe(&self, draw: &mut Draw, panel: PodcastPanel, inset: f32) {
+        let [a,b] = self.rects;
+        let left = a[0].min(b[0]);
+        let top = a[1].min(b[1]);
+        let right = (a[0]+a[2]).max(b[0]+b[2]);
+        let bottom = (a[1]+a[3]).max(b[1]+b[3]) - inset * 0.18;
+        let top = top + inset * 0.82;
+        if panel.caption {
+            let original = self.rects[panel.side];
+            draw.rect[0] += left - original[0];
+            draw.rect[1] += bottom - (original[1] + original[3]);
+        } else {
+            draw.rect = [left, top, right-left, bottom-top];
+        }
+    }
+}
+
 struct Element {
+    solo_headline: Option<(u32, u32)>,
+    podcast_panel: Option<PodcastPanel>,
     key: String,
     wave_border: bool,
     framing_subject: Option<crate::model::MfmSubject>,
@@ -154,6 +228,7 @@ struct Element {
     content: Option<Draw>,
 }
 pub struct Visuals {
+    podcast_pair: [Option<PodcastPair>; 2],
     pub host_shots: [Option<Arc<Visuals>>; 2],
     pub pair: crate::model::SetLayoutPair,
     // None reuses the opening pair without introducing an Arc cycle.
@@ -165,6 +240,7 @@ pub struct Visuals {
     pub places_guest: bool,
     speaker_split: bool,
     pub text: TextCache,
+    pub(crate) pass_labels: Vec<String>,
 }
 fn ink(i: &Ink) -> [f32; 4] {
     let n = u32::from_str_radix(&i.color[1..], 16).expect("validated ink");
@@ -176,6 +252,7 @@ fn ink(i: &Ink) -> [f32; 4] {
     ]
 }
 fn image_slot(
+    root: &std::path::Path,
     project: &RoomProject,
     asset: &str,
     slots: &mut std::collections::HashMap<String, (u32, u32, u32)>,
@@ -187,7 +264,7 @@ fn image_slot(
     if let Some(&entry) = slots.get(digest) {
         return Ok(entry);
     }
-    let path = crate::root().join("assets").join(format!("{digest}.png"));
+    let path = root.join("assets").join(format!("{digest}.png"));
     let file = std::fs::File::open(path)?;
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -243,11 +320,12 @@ impl Visuals {
     }
     pub fn has_guest_slot(&self, output: usize) -> bool { self.guest_slots[output] }
     pub fn has_speaker_split(&self) -> bool { self.speaker_split }
-    fn prepare(project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool) -> Result<Self> {
+    fn prepare(root: &std::path::Path, project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool, profile_labels: bool) -> Result<Self> {
         let weather_desk = project.production.sets.get(&project.scene)
             .is_some_and(|set| set.theme.contains_key("weather-desk"));
         let mut programs = std::collections::HashMap::new();
         let mut graph_specs = Vec::<crate::platform::GraphSpec>::new();
+        let mut pass_labels = Vec::new();
         let mut terminal = [None; 2];
         let mut viewport = [CanvasTransform::IDENTITY; 2];
         let mut guest_slots = [false; 2];
@@ -334,7 +412,7 @@ impl Visuals {
                                 base.material = [3., 1.6, 14., 0.];
                             }
                             Paint::Image { asset, fit } => {
-                                let (slot,w,h)=image_slot(project,asset,&mut image_slots,&mut images,&mut specs,&mut pixels)?;
+                                let (slot,w,h)=image_slot(root,project,asset,&mut image_slots,&mut images,&mut specs,&mut pixels)?;
                                 base.kind = 3;
                                 base.source = slot;
                                 fit_source(&mut base,Some(*fit),w as usize,h as usize,size);
@@ -366,12 +444,12 @@ impl Visuals {
                         fill = Some(base);
                     }
                 }
+                let mut solo_headline = None;
                 let mut content = None;
                 if let Some(text) = &n.text {
                     // The current adapter has one explicit portable system-font
                     // asset. Other fonts must gain a real loader, never silently substitute.
-                    const SYSTEM_UI_DESCRIPTOR: &str = "de6b5f13575bf711d64495f34b9248020c7fc281d0d56f3bf768d7c8fa363530";
-                    if !n.font.as_deref().is_some_and(|hash| hash == SYSTEM_UI_DESCRIPTOR || hash == "0000000000000000000000000000000000000000000000000000000000000000") {
+                    if !n.font.as_deref().is_some_and(is_system_font) {
                         bail!("Native text requires the qualified system-font asset");
                     }
                     let (w, h) = (n.frame.width.ceil() as u32, n.frame.height.ceil() as u32);
@@ -406,6 +484,22 @@ impl Visuals {
                                 TextAlign::Right => 2,
                             }),
                         });
+                        if out == 1 && name.is_some() && n.path.ends_with("/episode-topic")
+                            && (project.scene == "useful-information" || project.scene.starts_with("useful-information-copy"))
+                            && project.output_layout_pair().vertical == "vertical" {
+                            let font_size = specs.last().unwrap().font_size * 1.60;
+                            let height = (font_size * 2.65).ceil() as u32;
+                            pixels += u64::from(w) * u64::from(height);
+                            if specs.len() >= 128 || pixels > 8_388_608 || height > 4096 {
+                                bail!("Native text cache budget exceeded; working output retained");
+                            }
+                            solo_headline = Some((specs.len() as u32, height));
+                            specs.push(TextSpec {
+                                rgba: std::ptr::null(), value: strings.last().unwrap().as_ptr(),
+                                width: w, height, font_size, weight: style.map_or(700, |s| s.weight as u32),
+                                align: specs.last().unwrap().align, single_line: 0,
+                            });
+                        }
                     }
                     content = Some(d);
                 } else if let Some(source) = &n.source {
@@ -437,6 +531,7 @@ impl Visuals {
                     })
                 } else { None };
                 outputs[out].push(Element {
+                    solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
                     key: key.to_owned(), wave_border, speaker_region, node: index, depth, tracks,
                     fill,
@@ -471,7 +566,7 @@ impl Visuals {
                         GraphPass::Geometry { id,scene,.. } => {
                             graph_pixels += u64::from(width) * u64::from(height);
                             anyhow::ensure!(graph_pixels <= MAX_GRAPH_SURFACE_PIXELS,"geometry depth target exceeds graph budget");
-                            strings.push(CString::new(crate::glb::prepare(scene)?)?);
+                            strings.push(CString::new(crate::glb::prepare(root, scene)?)?);
                             (id,strings.last().unwrap().as_ptr(),c_geometry_shader(),std::ptr::null(),[0.;4])
                         }
                         GraphPass::Fragment {id,shader,params,fields:bindings,..} => {
@@ -518,6 +613,7 @@ impl Visuals {
                                         "output graph exceeds texture budget"
                                     );
                                     let index = graph_specs.len() as i32;
+                                    if profile_labels { pass_labels.push(format!("{graph}/{id}/layers[{}]", nodes.join(","))); }
                                     graph_specs.push(crate::platform::GraphSpec {
                                         geometry: std::ptr::null(),
                                         source: std::ptr::null(),
@@ -538,6 +634,7 @@ impl Visuals {
                             }
                             GraphInput::Image { asset } => {
                                 8 + image_slot(
+                                    root,
                                     project,
                                     asset,
                                     &mut image_slots,
@@ -552,6 +649,7 @@ impl Visuals {
                     }
                     anyhow::ensure!(graph_specs.len() < 64, "too many native graph targets");
                     produced.insert(id.clone(), graph_specs.len() as i32);
+                    if profile_labels { pass_labels.push(format!("{graph}/{id}")); }
                     graph_specs.push(crate::platform::GraphSpec {
                         geometry, source, entry,
                         width,
@@ -582,10 +680,20 @@ impl Visuals {
                 }
             }
         }
+        let pair = project.output_layout_pair();
+        let podcast_pair = std::array::from_fn(|out| {
+            if !(project.scene == "useful-information" || project.scene.starts_with("useful-information-copy"))
+                || pair.landscape != "landscape" || pair.vertical != "vertical" { return None; }
+            let find = |name: &str| outputs[out].iter().find(|entry| entry.key.rsplit('/').next() == Some(name));
+            let rects = [find("host-backdrop")?.fill?.rect, find("cohost-backdrop")?.fill?.rect];
+            let slots = [find("host")?,find("cohost")?].map(|entry| entry.content.filter(|d| d.kind == 1).map(|d| d.source as usize));
+            Some(PodcastPair { rects, slots })
+        });
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
             pair: project.output_layout_pair(),
             schedule: Vec::new(),
+            podcast_pair,
             host_shots: [None, None],
             outputs,
             viewport,
@@ -594,6 +702,7 @@ impl Visuals {
             speaker_split,
             terminal,
             text,
+            pass_labels,
         })
     }
     pub fn draws(
@@ -632,6 +741,21 @@ impl Visuals {
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
         let (w,h) = (size.width as f32,size.height as f32);
         let mut poses = [Pose::IDENTITY; producer_production_contract::SPATIAL_DEPTH + 2];
+        let solo = self.podcast_pair[output].as_ref().and_then(|pair| {
+            let now = crate::platform::host_time();
+            pair.solo(|i| active[i] && frames[i].as_ref().is_some_and(|frame| now - frame.at < 2.0))
+                .map(|side| (pair, side))
+        });
+        // On the phone canvas, reserve the recovered height for the question.
+        // Narrow sources already fit the full solo window.
+        let inset = solo.filter(|_| output == 1).and_then(|(pair, side)| {
+            let frame = frames[pair.slots[side]?].as_ref()?;
+            let [a,b] = pair.rects;
+            let height = (a[1]+a[3]).max(b[1]+b[3]) - a[1].min(b[1]);
+            let width = ((a[0]+a[2]).max(b[0]+b[2]) - a[0].min(b[0])) * w / h;
+            let aspect = (frame.width as f32 / frame.height.max(1) as f32).min(1.0);
+            Some((height - width / aspect).max(0.0))
+        }).unwrap_or(0.0);
         for (index,e) in self.outputs[output].iter().enumerate() {
             let node = &plan.nodes[e.node];
             let mut opacity = 1.;
@@ -670,6 +794,33 @@ impl Visuals {
                 continue;
             }
             for mut d in [e.fill, e.content].into_iter().flatten() {
+                if let (Some((pair, side)), Some(panel)) = (solo, e.podcast_panel) {
+                    if panel.side != side { continue; }
+                    pair.reframe(&mut d, panel, inset);
+                    d.metrics[1] = d.rect[2] * w;
+                    d.metrics[2] = d.rect[3] * h;
+                }
+                if inset > 0.0 {
+                    let offset = inset * 0.82;
+                    match e.key.rsplit('/').next() {
+                        Some("masthead") => {
+                            d.rect[3] += offset;
+                            d.metrics[2] = d.rect[3] * h;
+                        }
+                        Some("topic-label" | "episode-topic") => {
+                            d.rect[1] += offset * 0.36;
+                            if let Some((texture, height)) = e.solo_headline.filter(|_| d.kind == 2) {
+                                let expanded = d.rect[3] * height as f32 / d.metrics[2];
+                                if expanded - d.rect[3] <= offset * 0.64 {
+                                    d.rect[3] = expanded;
+                                    d.metrics[2] = height as f32;
+                                    d.source = texture;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(region) = e.speaker_region {
                     d.rect = region.rect(speaker_share, size, output == 1);
                     d.metrics[1] = d.rect[2] * w;
@@ -909,7 +1060,7 @@ mod resource_tests {
         project.mount_set(Some(crate::speaker_split::ID.into()), None).unwrap();
         let project = project.live_set().unwrap();
         let plan = project.compile().unwrap();
-        let visuals = VisualCache::default().prepare(&project, &plan).unwrap();
+        let visuals = VisualCache::new(&crate::root()).prepare(&project, &plan).unwrap();
         assert!(visuals.has_speaker_split());
         let mut draws = Vec::new();
         for (output, (_, size)) in project.output_layouts().into_iter().enumerate() {
@@ -932,7 +1083,7 @@ mod resource_tests {
     #[test]
     fn changing_the_primary_camera_reuses_prepared_visuals() {
         let mut project = crate::visual_fixture::project(false);
-        let mut cache = VisualCache::default();
+        let mut cache = VisualCache::new(&crate::root());
         let original = cache.prepare(&project, &project.compile().unwrap()).unwrap();
         project.configure_input("camera", "camera", "facetime", "FaceTime").unwrap();
         let rebound = cache.prepare(&project, &project.compile().unwrap()).unwrap();
@@ -943,7 +1094,7 @@ mod resource_tests {
     #[test]
     fn prepared_text_is_reused_for_editorial_and_dock_changes() {
         let mut p = crate::visual_fixture::project(false);
-        let mut cache = VisualCache::default();
+        let mut cache = VisualCache::new(&crate::root());
         let a = cache.prepare(&p, &p.compile().unwrap()).unwrap();
         p.workspace
             .apply(crate::workspace::WorkspaceCommand::Visibility {
@@ -995,7 +1146,7 @@ mod resource_tests {
             set.layouts.insert(format!("alternate-{orientation}"), set.layouts[orientation].clone());
         }
         let plan = project.compile().unwrap();
-        let mut cache = VisualCache::default();
+        let mut cache = VisualCache::new(&crate::root());
         let original = cache.prepare(&project, &plan).unwrap();
         let selection = project.mounted_layout.clone();
         project.mount_set(Some("studio".into()), Some(crate::model::SetLayoutPair {
@@ -1010,7 +1161,7 @@ mod resource_tests {
     #[test]
     fn unknown_font_is_refused_and_previous_resources_survive() {
         let mut p = crate::visual_fixture::project(false);
-        let mut cache = VisualCache::default();
+        let mut cache = VisualCache::new(&crate::root());
         let before = cache.prepare(&p, &p.compile().unwrap()).unwrap();
         let node = &mut p
             .production
@@ -1038,7 +1189,7 @@ mod admission_tests {
     fn cached_scene_does_not_hide_new_unsupported_animation() {
         use producer_production_contract::*;
         let mut p = crate::visual_fixture::project(false);
-        let mut cache = VisualCache::default();
+        let mut cache = VisualCache::new(&crate::root());
         let before = cache.prepare(&p, &p.compile().unwrap()).unwrap();
         p.production
             .sequences

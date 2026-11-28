@@ -1,3 +1,5 @@
+mod outbox;
+
 use super::publish_options::{InstagramFormat, Options};
 use super::*;
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -25,6 +27,7 @@ pub(super) struct Publish {
     schedule: TextEdit,
     scheduled: bool,
     pub(super) files: Vec<PathBuf>,
+    pasted_images: Vec<Arc<tempfile::NamedTempFile>>,
     thumbnails: BTreeMap<PathBuf, Thumbnail>,
     avatars: BTreeMap<String, Thumbnail>,
     awaiting_default: bool,
@@ -39,6 +42,15 @@ pub(super) struct Publish {
     pub(super) limit: usize,
     pub(super) notice: String,
     sync_error: String,
+    outbox: Vec<outbox::Post>,
+    staging: Option<mpsc::Receiver<Result<outbox::Post>>>,
+    delivering: Option<(String, mpsc::Receiver<Result<()>>)>,
+    loading_outbox: Option<mpsc::Receiver<Result<Vec<outbox::Post>>>>,
+    outbox_next: Option<Instant>,
+    retry_id: Option<String>,
+    delivery_errors: BTreeMap<String,String>,
+    tab_menu: bool,
+    job_menu: Option<String>,
     pending: bool,
     working: Option<mpsc::Receiver<Result<Done>>>,
     refreshing: Option<mpsc::Receiver<Result<Catalog>>>,
@@ -79,7 +91,21 @@ fn thumbnail(path: &Path) -> Result<rune::Pixels> {
 }
 
 impl Publish {
+    pub(super) fn can_open_composer(&self) -> bool {
+        self.staging.is_none() && self.working.is_none()
+    }
+
+    pub(super) fn can_close_composer(&self) -> bool {
+        self.staging.is_none()
+    }
+
+    pub(super) fn attach_clip(&mut self, path: PathBuf) {
+        self.set_files(vec![path]);
+        self.notice.clear();
+    }
+
     pub(super) fn set_files(&mut self, files: Vec<PathBuf>) {
+        self.pasted_images.retain(|image| files.iter().any(|path| path == image.path()));
         self.thumbnails.retain(|path, _| files.contains(path));
         let mut pending = Vec::new();
         for path in &files {
@@ -212,7 +238,6 @@ struct Catalog {
 enum Done {
     Browser(String),
     Submitted(String),
-    Batch(Vec<String>, Option<String>),
     Updated,
     Disconnected(String),
 }
@@ -420,81 +445,6 @@ impl Api {
         }
         bail!("Boomin could not confirm the clip upload")
     }
-    async fn create(
-        &self,
-        id: String,
-        provider: String,
-        text: String,
-        files: Vec<PathBuf>,
-        schedule: Option<String>,
-        options: Options,
-    ) -> Result<Done> {
-        let _lock = self.lock_submission()?;
-        ensure!(
-            !self.receipt.exists(),
-            "Check the previous submission first"
-        );
-        let mut overrides =
-            options.payload(&provider, &text, files.first().map(PathBuf::as_path))?;
-        let key = Uuid::new_v4().to_string();
-        let mut body = json!({"channel_id":id,"text":text,"intent_id":key});
-        if let Some(value) = schedule {
-            body["schedule_at"] = json!(schedule_utc(&value)?);
-        }
-        let format = options.format(files.first().map(PathBuf::as_path));
-        if provider == "instagram" {
-            if let Some(problem) = format.requirement(&files) { bail!("{problem}"); }
-            body["instagram_format"] = json!(format.key());
-        }
-        if provider == "instagram" && format == InstagramFormat::Reel {
-            if let Some(path) = options.cover {
-                ensure!(
-                    mime(&path)?.starts_with("image/"),
-                    "Choose an image for the Reel cover"
-                );
-                let upload = self.media(&path).await?;
-                let result = self
-                    .call("files/get", None, None, &[("file_id", &upload)])
-                    .await?;
-                let url = result["file"]["content_url"]
-                    .as_str()
-                    .context("Cover upload returned no public URL")?;
-                ensure!(url.starts_with("https://"), "Invalid cover URL");
-                overrides["cover_url"] = json!(url);
-            }
-        }
-        let text = overrides["caption"].as_str().unwrap_or(&text).to_owned();
-        body["overrides"] = overrides;
-        let name = if text.is_empty() {
-            files
-                .first()
-                .and_then(|p| p.file_name())
-                .and_then(|s| s.to_str())
-                .unwrap_or("Clip")
-                .to_owned()
-        } else {
-            text.chars().take(80).collect()
-        };
-        if !files.is_empty() {
-            let mut media = Vec::new();
-            for path in files {
-                media.push(json!({"upload_id":self.media(&path).await?}));
-            }
-            body["media"] = json!(media);
-        }
-        let mut titles = self.titles()?;
-        titles.insert(key.clone(), name);
-        let mut index = tempfile::NamedTempFile::new_in(self.receipt.parent().unwrap())?;
-        serde_json::to_writer(&mut index, &titles)?;
-        index.persist(self.receipt.with_extension("titles.json"))?;
-        let submission = Submission { key, body };
-        let mut tmp = tempfile::NamedTempFile::new_in(self.receipt.parent().unwrap())?;
-        serde_json::to_writer(&mut tmp, &submission)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist_noclobber(&self.receipt)
-            .context("Check the previous submission first")?;
-        self.submit(&submission).await
-    }
     async fn submit(&self, submission: &Submission) -> Result<Done> {
         let response = match self
             .call("posts", Some(&submission.body), Some(&submission.key), &[])
@@ -692,80 +642,219 @@ fn start(
     s.publish.working = Some(worker(s, run));
 }
 fn submission_problem(p: &Publish) -> Option<String> {
-    if p.selected.is_empty() { return Some("Choose an account.".into()); }
+    if p.scope.is_none() {
+        return Some("Sign in to Boomin to publish.".into());
+    }
+    if p.selected.is_empty() {
+        return Some("Choose an account.".into());
+    }
     for id in &p.selected {
-        let Some(c) = p.channels.iter().find(|c| &c.id == id && c.status == "active") else { return Some("Reconnect the selected account.".into()); };
+        let Some(c) = p
+            .channels
+            .iter()
+            .find(|c| &c.id == id && c.status == "active")
+        else {
+            return Some("Reconnect the selected account.".into());
+        };
         let options = p.options.get(id).cloned().unwrap_or_default();
         let file = p.files.first().map(PathBuf::as_path);
         if c.platform == "instagram" {
             let format = options.format(file);
-            if let Some(message) = format.requirement(&p.files) { return Some(message.into()); }
-            if format == InstagramFormat::Story && !c.capabilities["media"]["kinds"].as_array().is_some_and(|k| k.iter().any(|v| v == "story")) {
+            if let Some(message) = format.requirement(&p.files) {
+                return Some(message.into());
+            }
+            if format == InstagramFormat::Story
+                && !c.capabilities["media"]["kinds"]
+                    .as_array()
+                    .is_some_and(|k| k.iter().any(|v| v == "story"))
+            {
                 return Some("This Boomin server does not support Stories yet.".into());
             }
         }
         if p.files.len() as u64 > c.capabilities["media"]["max_items"].as_u64().unwrap_or(1) {
             return Some(format!("Too many attachments for {}.", c.label()));
         }
-        if let Err(e) = options.payload(&c.platform, &p.caption.text, file) { return Some(e.to_string()); }
+        if let Err(e) = options.payload(&c.platform, &p.caption.text, file) {
+            return Some(e.to_string());
+        }
     }
     None
 }
 
+fn outbox_dir(s: &Studio) -> PathBuf {
+    let (brand, email) = s.publish.scope.as_ref().expect("Signed-in publisher");
+    s.base.join("publish").join(format!(
+        "{:x}.outbox",
+        Sha256::digest(format!("{brand}\0{email}").as_bytes())
+    ))
+}
+
 fn send(s: &mut Studio) {
     let p = &s.publish;
-    if let Some(message) = submission_problem(p) { s.publish.notice = message; return; }
-    let targets: Vec<_> = p
-        .channels
-        .iter()
-        .filter(|c| p.selected.contains(&c.id) && c.status == "active")
-        .map(|c| {
-            (
-                c.id.clone(),
-                c.platform.clone(),
-                p.options.get(&c.id).cloned().unwrap_or_default(),
-                c.capabilities["features"]["instagram_tagging_and_trial"] == true,
-            )
-        })
-        .collect();
-    if targets.is_empty() {
+    if p.staging.is_some() || !p.composing || p.scope.is_none() {
+        return;
+    }
+    if let Some(message) = submission_problem(p) {
+        s.publish.notice = message;
         return;
     }
     let text = p.caption.text.trim().to_owned();
-    let files = p.files.clone();
+    let file = p.files.first().map(PathBuf::as_path);
+    let mut targets = Vec::new();
+    for c in p
+        .channels
+        .iter()
+        .filter(|c| p.selected.contains(&c.id) && c.status == "active")
+    {
+        let options = p.options.get(&c.id).cloned().unwrap_or_default();
+        let overrides = match options.payload(&c.platform, &text, file) {
+            Ok(value) => value,
+            Err(e) => {
+                s.publish.notice = e.to_string();
+                return;
+            }
+        };
+        if c.capabilities["features"]["instagram_tagging_and_trial"] != true
+            && (overrides["trial_post"] == true
+                || overrides.get("userTags").is_some()
+                || overrides.get("location").is_some())
+        {
+            s.publish.notice =
+                "This account does not support the selected Instagram options.".into();
+            return;
+        }
+        let format = (c.platform == "instagram").then(|| options.format(file));
+        targets.push(outbox::Destination {
+            id: c.id.clone(),
+            label: c.label(),
+            key: Uuid::new_v4().to_string(),
+            overrides,
+            format: format.map(|f| f.key().to_owned()),
+            cover: if format == Some(InstagramFormat::Reel) {
+                options.cover
+            } else {
+                None
+            },
+        });
+    }
+    if targets.is_empty() {
+        return;
+    }
     let schedule = p.scheduled.then(|| p.schedule.text.trim().to_owned());
-    start(s, move |api, rt| {
-        rt.block_on(async move {
-            for (_, provider, options, advanced) in &targets {
-                let params=options.payload(provider, &text, files.first().map(PathBuf::as_path))?;
-                ensure!(*advanced || !(params["trial_post"]==true || params.get("userTags").is_some() || params.get("location").is_some()), "This Boomin server needs an update to publish Instagram trials, locations, or user tags.");
-            }
-            let mut accepted = Vec::new();
-            for (id, provider, options, _) in targets {
-                match api
-                    .create(
-                        id.clone(),
-                        provider.clone(),
-                        text.clone(),
-                        files.clone(),
-                        schedule.clone(),
-                        options,
-                    )
-                    .await
-                {
-                    Ok(_) => accepted.push(id),
-                    Err(e) => {
-                        return Ok(Done::Batch(
-                            accepted,
-                            Some(format!("{}: {e}", platform(&provider))),
-                        ))
-                    }
-                }
-            }
-            Ok(Done::Batch(accepted, None))
-        })
+    let mut post = outbox::Post {
+        created_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        id: Uuid::new_v4().to_string(),
+        text,
+        files: p.files.clone(),
+        schedule: None,
+        targets,
+        error: None,
+    };
+    let root = outbox_dir(s);
+    let pasted = p.pasted_images.clone();
+    let (tx, rx) = mpsc::channel();
+    s.publish.staging = Some(rx);
+    s.publish.composing = false;
+    s.publish.tab = PublishTab::Scheduled;
+    s.publish.tab_menu = false;
+    std::thread::spawn(move || {
+        let _keep_pasted_alive = pasted;
+        let result = (|| {
+            post.schedule = schedule.as_deref().map(schedule_utc).transpose()?;
+            post.stage(&root)
+        })();
+        let _ = tx.send(result);
     });
 }
+
+fn poll_delivery(s: &mut Studio) -> bool {
+    let root = outbox_dir(s);
+    let p = &mut s.publish;
+    let mut changed = false;
+    if let Some(result) = p.loading_outbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        p.loading_outbox = None;
+        match result {
+            Ok(posts) => p.outbox = posts,
+            Err(e) => p.notice = e.to_string(),
+        }
+        p.outbox_next = Some(Instant::now() + Duration::from_secs(10));
+        changed = true;
+    }
+    if let Some(result) = p.staging.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        p.staging = None;
+        match result {
+            Ok(post) => {
+                p.loading_outbox = None;
+                p.outbox.retain(|old| old.id != post.id);
+                p.outbox.push(post);
+                p.set_files(Vec::new());
+                p.scheduled = false;
+                p.schedule = Default::default();
+                p.caption = Default::default();
+                p.options.clear();
+                p.selected.clear();
+                p.expanded = None;
+                p.clips_open = false;
+                p.notice.clear();
+            }
+            Err(e) => {
+                p.notice = format!("Could not save the post locally. {e}");
+                p.accounts_open = false;
+                p.composing = true;
+            }
+        }
+        changed = true;
+    }
+    if let Some(result) = p.delivering.as_ref().and_then(|(_, rx)| rx.try_recv().ok()) {
+        let (id, _) = p.delivering.take().unwrap();
+        if let Err(e) = result {
+            p.delivery_errors.insert(id.clone(), e.to_string());
+        }
+        p.outbox.retain(|post| post.id != id);
+        p.outbox_next = None;
+        p.next = None;
+        p.history_next = None;
+        p.loading_outbox = None;
+        changed = true;
+    }
+    if p.delivering.is_none()
+        && p.loading_outbox.is_none()
+        && p.outbox_next.is_none_or(|t| Instant::now() >= t)
+    {
+        let (tx, rx) = mpsc::channel();
+        p.loading_outbox = Some(rx);
+        let dir = root.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(outbox::list(&dir));
+        });
+    }
+    if s.publish.delivering.is_none() && s.publish.loading_outbox.is_none() {
+        let retry = s.publish.retry_id.take();
+        let id = retry.clone().or_else(|| {
+            s.publish
+                .outbox
+                .iter()
+                .find(|post| {
+                    post.error.is_none() && !s.publish.delivery_errors.contains_key(&post.id)
+                })
+                .map(|post| post.id.clone())
+        });
+        if let Some(id) = id {
+            let dir = root.join(&id);
+            s.publish.delivery_errors.remove(&id);
+            let rx = worker(s, move |api, rt| {
+                rt.block_on(outbox::deliver(&api, &dir, retry.is_some()))
+            });
+            s.publish.delivering = Some((id, rx));
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn finish(p: &mut Publish, ids: Vec<String>, error: Option<String>) -> String {
     let count = ids.len();
     for id in ids {
@@ -797,6 +886,16 @@ fn finish(p: &mut Publish, ids: Vec<String>, error: Option<String>) -> String {
     p.history_next = None;
     "Post accepted by Boomin".into()
 }
+fn update_scope(s: &mut Studio, scope: Option<(String, String)>) {
+    let popout = s.quick_controls.publish.take();
+    s.publish = Publish { scope, ..Default::default() };
+    if s.publish.scope.is_some() {
+        if let Some(super::quick_controls::PublishPopout::SignIn { clip }) = popout {
+            super::quick_controls::open_publish(s, clip);
+        }
+    }
+}
+
 pub(super) fn poll(s: &mut Studio) -> bool {
     let account = s
         .settings
@@ -810,15 +909,13 @@ pub(super) fn poll(s: &mut Studio) -> bool {
             .as_ref()
             .map(|(brand, email)| (brand.as_str(), email.as_str()))
     {
-        s.publish = Publish {
-            scope: account.map(|(brand, email)| (brand.to_owned(), email.to_owned())),
-            ..Default::default()
-        };
+        update_scope(s, account.map(|(brand, email)| (brand.to_owned(), email.to_owned())));
         changed = true;
     }
     if s.publish.scope.is_none() {
         return changed;
     }
+    changed |= poll_delivery(s);
     if let Some(result) = s
         .publish
         .refreshing
@@ -864,7 +961,6 @@ pub(super) fn poll(s: &mut Studio) -> bool {
                 Err(e) => e.to_string(),
             },
             Ok(Done::Submitted(id)) => finish(p, vec![id], None),
-            Ok(Done::Batch(ids, error)) => finish(p, ids, error),
             Ok(Done::Updated) => "Queue updated".into(),
             Ok(Done::Disconnected(id)) => {
                 p.channels.retain(|channel| channel.id != id);
@@ -912,7 +1008,10 @@ pub(super) fn poll(s: &mut Studio) -> bool {
             rt.block_on(super::publish_history::History::fetch(&api))
         }));
     }
-    if visible
+    let shortcut_settings = s.quick_controls.publish_settings_open()
+        && s.page == Page::Studio
+        && s.live.as_ref().is_some_and(|live| live.snapshot.project.workspace.visible(PanelId::QuickControls));
+    if (visible || super::quick_controls::publish_open(s) || shortcut_settings)
         && s.publish.working.is_none()
         && s.publish.refreshing.is_none()
         && s.publish.next.is_none_or(|t| Instant::now() >= t)
@@ -976,6 +1075,9 @@ fn select_default(p: &mut Publish) {
 }
 pub(super) fn new_post(s: &mut Studio) {
     let p = &mut s.publish;
+    if p.staging.is_some() { return; }
+    s.quick_controls.publish = None;
+    p.accounts_open = false;
     p.composing = true;
     p.awaiting_default = p.selected.is_empty();
     select_default(p);
@@ -986,7 +1088,14 @@ fn new_button(s: &Studio) -> El {
         .fill(color(theme::TOOL_SELECTED)).hover_fill(color(theme::SELECTED_HOVER))
         .child(publish_icon("plus", 14., MINT))
         .child(title("New post", 11., 650., MINT))
-        .on_press(new_post).disabled(s.publish.scope.is_none())
+        .on_press(new_post).disabled(s.publish.scope.is_none() || s.publish.staging.is_some())
+}
+pub(super) fn shortcut_composer(s: &Studio) -> El {
+    if s.publish.accounts_open {
+        col().w_full().h_full().child(accounts(s)).scroll(Default::default())
+    } else {
+        inline_composer(s, false)
+    }
 }
 pub(super) fn inline_composer(s: &Studio, wide: bool) -> El {
     let media = composer_media(s, col().gap(7.).min_w(0.), wide);
@@ -1007,8 +1116,9 @@ pub(super) fn inline_composer(s: &Studio, wide: bool) -> El {
         .gap(5.)
         .child(
             row().h(30.).gap(7.).items_center()
-                .child(panels::tool("publish-close", "back", "Back to posts", false, |s| {
+                .child(panels::tool("publish-close", "back", if s.quick_controls.publish.is_some() { "Close New post" } else { "Back to posts" }, false, |s| {
                     s.publish.composing = false;
+                    s.quick_controls.publish = None;
                 }).size(28., 28.))
                 .child(el().size(27., 27.).radius(6.).center().fill(color(theme::TOOL_SELECTED))
                     .child(publish_icon("edit", 15., MINT)))
@@ -1016,6 +1126,7 @@ pub(super) fn inline_composer(s: &Studio, wide: bool) -> El {
         )
         .child(content)
         .child(delivery(s, wide))
+        .disabled(s.publish.staging.is_some())
 }
 pub(super) fn publish_icon(name: &str, size: f32, tint: u32) -> El {
     rune::icon(super::glyphs::glyph(name), size).color(color(tint))
@@ -1042,18 +1153,50 @@ fn append_media(existing: &[PathBuf], picked: Vec<PathBuf>) -> Result<Vec<PathBu
     Ok(files)
 }
 
+fn attach_paths(s: &mut Studio, paths: Vec<PathBuf>) {
+    if s.publish.working.is_some() || s.publish.staging.is_some() { return; }
+    match append_media(&s.publish.files, paths) {
+        Ok(files) => { s.publish.set_files(files); s.publish.notice.clear(); }
+        Err(error) => s.publish.notice = error.to_string(),
+    }
+}
+
 fn composer_media(s: &Studio, mut b: El, wide: bool) -> El {
     let p = &s.publish;
-    let busy = p.working.is_some();
+    let busy = p.working.is_some() || p.staging.is_some();
     let threads = p.channels.iter().any(|channel| {
         channel.platform == "threads" && p.selected.contains(&channel.id)
     });
     let limit = if threads { 500 } else { 2200 };
     let count = p.caption.text.chars().count();
+    b = b.on_drop_files(|s: &mut Studio, paths, _| {
+        if s.publish.staging.is_none() && s.publish.working.is_none() { attach_paths(s, paths.to_vec()); }
+    });
     b = b.child(col().w_full().radius(7.).clip_rounded(7.)
         .border(1., color(theme::TRANSPORT_BORDER)).fill(color(SURFACE))
         .child(field("Post caption", &p.caption, |s| &mut s.publish.caption)
             .h(if wide && !p.files.is_empty() { 31. } else if wide { 46. } else { 68. })
+            .on_input_paste(|s: &mut Studio, content, _| {
+                if !content.files().is_empty() {
+                    attach_paths(s, content.files().to_vec());
+                    return true;
+                }
+                let Some(image) = content.image() else { return false };
+                let saved = (|| -> Result<_> {
+                    let mut file = tempfile::Builder::new().suffix(".png").tempfile()?;
+                    file.write_all(image.png())?;
+                    Ok(file)
+                })();
+                match saved {
+                    Ok(file) => {
+                        let path = file.path().to_owned();
+                        attach_paths(s, vec![path.clone()]);
+                        if s.publish.files.contains(&path) { s.publish.pasted_images.push(Arc::new(file)); }
+                    }
+                    Err(error) => s.publish.notice = error.to_string(),
+                }
+                true
+            })
             .placeholder("Write a caption…", color(MUTED))
             .disabled(busy))
         .child(row().px(8.).py(3.).justify_end()
@@ -1191,7 +1334,7 @@ fn avatar_badge(s: &Studio, provider: &str, name: &str, url: Option<&String>) ->
 
 fn destinations(s: &Studio, mut b: El) -> El {
     let p = &s.publish;
-    let busy = p.working.is_some();
+    let busy = p.working.is_some() || p.staging.is_some();
     b = b.child(row().gap(6.).items_center()
         .child(publish_icon("channels", 15., MUTED))
         .child(subhead("Publish to")));
@@ -1202,7 +1345,7 @@ fn destinations(s: &Studio, mut b: El) -> El {
         has_accounts = true;
         b = b.child(destination_card(s, channel).disabled(busy));
     }
-    if !has_accounts {
+    if p.scope.is_some() && !has_accounts {
         b = b.child(button("publish-connect-account", "Connect account…", false, open_accounts).disabled(busy));
     }
     if p.pending {
@@ -1289,7 +1432,7 @@ fn destination_card(s: &Studio, channel: &Channel) -> El {
 
 fn delivery_details(s: &Studio, mut b: El) -> El {
     let p = &s.publish;
-    let busy = p.working.is_some();
+    let busy = p.working.is_some() || p.staging.is_some();
     if p.scheduled {
         b = b
             .child(title("Local time · YYYY-MM-DD HH:MM", 11., 450., MUTED))
@@ -1299,7 +1442,7 @@ fn delivery_details(s: &Studio, mut b: El) -> El {
 }
 fn delivery(s: &Studio, wide: bool) -> El {
     let p = &s.publish;
-    let busy = p.working.is_some();
+    let busy = p.working.is_some() || p.staging.is_some();
     let invalid = submission_problem(p).is_some();
     let schedule_disabled = busy || (!p.scheduled && invalid);
     let disabled = busy || invalid || p.pending || p.scheduled && p.schedule.text.trim().is_empty();
@@ -1315,7 +1458,7 @@ fn delivery(s: &Studio, wide: bool) -> El {
     } else {
         actions = actions.child(el().grow(1.));
     }
-    let label = if busy { "Working…" } else if p.scheduled { "Schedule post" } else { "Publish now" };
+    let label = if p.staging.is_some() { "Saving…" } else if busy { "Working…" } else if p.scheduled { "Schedule post" } else { "Publish now" };
     actions = actions.child(row().key("publish-submit").role("button").label(label)
         .focusable(true).h(30.).px(10.).gap(5.).items_center().radius(6.)
         .fill(color(if disabled { SURFACE } else { MINT }))
@@ -1330,25 +1473,41 @@ fn delivery(s: &Studio, wide: bool) -> El {
     footer.child(actions)
 }
 fn accounts(s: &Studio) -> El {
+    let header = row().items_center().gap(7.)
+        .child(panels::tool("publish-accounts-back", "back", "Back to Publish", false, |s| {
+            s.publish.accounts_open = false;
+        }).size(28., 28.))
+        .child(title("Publishing accounts", 14., 650., TEXT).grow(1.));
+    account_connections(s, "", header)
+}
+
+pub(super) fn shortcut_settings(s: &Studio) -> El {
+    if s.publish.scope.is_none() {
+        return col().gap(5.)
+            .child(title("Sign in to Boomin to connect publishing accounts.", 11., 450., MUTED).wrap())
+            .child(button("quick-publish-sign-in-action", "Sign in to Boomin", false, |s| {
+                super::quick_controls::open_publish(s, None);
+            }).self_start().disabled(!s.publish.can_open_composer()));
+    }
+    account_connections(s, "quick-", row().items_center().gap(7.)
+        .child(title("Publishing accounts", 11., 600., TEXT).grow(1.)))
+}
+
+fn account_connections(s: &Studio, prefix: &str, header: El) -> El {
     let p = &s.publish;
     let busy = p.working.is_some() || p.refreshing.is_some();
     let mut panel = col().w_full().gap(7.).child(
-        row().items_center().gap(7.)
-            .child(panels::tool("publish-accounts-back", "back", "Back to Publish", false, |s| {
-                s.publish.accounts_open = false;
-            }).size(28., 28.))
-            .child(title("Publishing accounts", 14., 650., TEXT).grow(1.))
-            .child(panels::tool("publish-refresh", "restart", "Refresh accounts", false, |s| {
+        header.child(panels::tool(&format!("{prefix}publish-refresh"), "restart", "Refresh accounts", false, |s| {
                 s.publish.next = None;
             }).size(28., 28.).disabled(busy)),
     );
     for provider in ["threads", "instagram"] {
         let mut channels = p.channels.iter().filter(|channel| channel.platform == provider).peekable();
         if channels.peek().is_none() {
-            panel = panel.child(manage_account(s, provider, None, busy));
+            panel = panel.child(manage_account(s, prefix, provider, None, busy));
         }
         for channel in channels {
-            panel = panel.child(manage_account(s, provider, Some(channel), busy));
+            panel = panel.child(manage_account(s, prefix, provider, Some(channel), busy));
         }
     }
     for message in [&p.notice, &p.sync_error].into_iter().filter(|s| !s.is_empty()) {
@@ -1357,7 +1516,7 @@ fn accounts(s: &Studio) -> El {
     panel
 }
 
-fn manage_account(s: &Studio, provider: &'static str, channel: Option<&Channel>, busy: bool) -> El {
+fn manage_account(s: &Studio, prefix: &str, provider: &'static str, channel: Option<&Channel>, busy: bool) -> El {
     let platform_name = platform(provider);
     let status = match channel.map(|channel| channel.status.as_str()) {
         Some("active") => "Connected",
@@ -1373,7 +1532,7 @@ fn manage_account(s: &Studio, provider: &'static str, channel: Option<&Channel>,
     };
     let action = if let Some(channel) = channel {
         let id = channel.id.clone();
-        let anchor = format!("publish-disconnect-{id}");
+        let anchor = format!("{prefix}publish-disconnect-{id}");
         let menu_anchor = anchor.clone();
         let label = format!("Disconnect {platform_name}");
         button(anchor, "Disconnect…", false, |_| {})
@@ -1394,7 +1553,7 @@ fn manage_account(s: &Studio, provider: &'static str, channel: Option<&Channel>,
                 );
             })
     } else {
-        button(format!("publish-connect-{provider}"), "Connect", true, move |s| connect(s, provider))
+        button(format!("{prefix}publish-connect-{provider}"), "Connect", true, move |s| connect(s, provider))
     };
     row().w_full().min_w(0.).items_center().gap(6.).padding(7.).radius(7.)
         .fill(color(SURFACE)).border(1., color(theme::TRANSPORT_BORDER))
@@ -1411,16 +1570,16 @@ fn manage_account(s: &Studio, provider: &'static str, channel: Option<&Channel>,
 }
 fn open_accounts(s: &mut Studio) {
     s.publish.accounts_open = true;
-    s.publish.composing = false;
+    if s.quick_controls.publish.is_none() {
+        s.publish.composing = false;
+    }
 }
 
 pub(super) fn header_actions(s: &Studio, split: bool) -> Option<El> {
     let signed = s.publish.scope.is_some();
     if !signed || s.publish.accounts_open || split { return None; }
-    let mut header = row().items_center().gap(4.)
-        .child(button("publish-accounts", "Accounts", false, open_accounts).disabled(!signed));
-    header = header.child(new_button(s));
-    Some(header)
+    Some(row().items_center().gap(3.).child(accounts_tool())
+        .child(panels::tool("publish-new", "plus", "New post", true, new_post).size(27., 27.).disabled(s.publish.staging.is_some())))
 }
 pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> El {
     let p = &s.publish;
@@ -1441,8 +1600,13 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
         return local_list(s, b.child(subhead("Local clip queue")), queued);
     }
     let tab = |key: &str, name: String, selected, action: fn(&mut Studio)| button(key.to_owned(), name, selected, action).px(6.).h(25.);
+    let narrow = !split && s.live.as_ref().is_none_or(|live| {
+        let workspace = &live.snapshot.project.workspace;
+        let edge = workspace.panels[&PanelId::Publish].edge;
+        !edge.side() || workspace.docks[&edge].size < 265.
+    });
+    let delivery_count = p.jobs.len() + p.outbox.len() + usize::from(p.staging.is_some());
     let tabs = row()
-            .flex_wrap()
             .gap(3.)
             .child(tab(
                 "publish-overview",
@@ -1464,7 +1628,7 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
             ))
             .child(tab(
                 "publish-queue",
-                format!("Scheduled · {}", p.jobs.len()),
+                format!("Scheduled · {delivery_count}"),
                 p.tab == PublishTab::Scheduled,
                 |s| {
                     s.publish.tab = PublishTab::Scheduled;
@@ -1476,7 +1640,24 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
         b = b.child(row().w_full().items_center().child(new_button(s))
             .child(el().grow(1.)).child(accounts_tool()));
     }
-    b = b.child(tabs);
+    if narrow {
+        let name = match p.tab {
+            PublishTab::Overview => "Overview".into(),
+            PublishTab::Local => format!("Local · {}", queued.len()),
+            PublishTab::Scheduled => format!("Scheduled · {delivery_count}"),
+        };
+        b = b.child(button("publish-view-menu", format!("{name}  ▾"), true, |s| s.publish.tab_menu = !s.publish.tab_menu)
+            .self_start().label("Choose Publish view"));
+        if p.tab_menu {
+            for (key, label, view) in [("overview","Overview",PublishTab::Overview),("local","Local clips",PublishTab::Local),("queue","Scheduled",PublishTab::Scheduled)] {
+                b=b.child(button(format!("publish-{key}"),label,p.tab==view,move|s|{
+                    s.publish.tab=view; s.publish.tab_menu=false; s.publish.next=None;
+                }).h(24.));
+            }
+        }
+    } else {
+        b = b.child(tabs);
+    }
     if !p.notice.is_empty() {
         b = b.child(title(&p.notice, 11., 500., MUTED).help(&p.notice));
     }
@@ -1540,8 +1721,7 @@ fn local_list(s: &Studio, mut b: El, queued: &[crate::clips::Saved]) -> El {
                     format!("Use {}", file.output.label()),
                     false,
                     move |s| {
-                        s.publish.set_files(vec![path.clone()]);
-                        s.publish.notice.clear();
+                        s.publish.attach_clip(path.clone());
                         new_post(s);
                     },
                 )
@@ -1593,6 +1773,54 @@ fn accounts_tool() -> El {
         .size(28., 28.)
 }
 
+#[cfg(target_os = "macos")]
+fn local_date(input: &str) -> String {
+    // Boomin returns UTC timestamps, optionally with fractional seconds.
+    if !(input.ends_with('Z') || input.ends_with("+00:00")) { return input.into(); }
+    let Some(stamp)=input.get(..19).and_then(|s|std::ffi::CString::new(s).ok()) else { return input.into() };
+    let mut utc: libc::tm = unsafe { std::mem::zeroed() };
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    let mut buffer=[0i8;64];
+    unsafe {
+        if libc::strptime(stamp.as_ptr(), c"%Y-%m-%dT%H:%M:%S".as_ptr(), &mut utc).is_null(){return input.into();}
+        let epoch=libc::timegm(&mut utc);
+        if libc::localtime_r(&epoch,&mut local).is_null(){return input.into();}
+        if libc::strftime(buffer.as_mut_ptr(),buffer.len(),c"%b %e · %H:%M %Z".as_ptr(),&local)==0{return input.into();}
+        std::ffi::CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned()
+    }
+}
+
+#[cfg(windows)]
+fn local_date(input: &str) -> String {
+    use windows::Win32::{Foundation::SYSTEMTIME, System::Time::SystemTimeToTzSpecificLocalTimeEx};
+    let local = || -> Option<String> {
+        let stamp = input.get(..19)?;
+        let tail = input.get(19..)?;
+        let suffix = tail.strip_suffix('Z').or_else(|| tail.strip_suffix("+00:00"))?;
+        if !suffix.is_empty() && !suffix.strip_prefix('.').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        }) {
+            return None;
+        }
+        let part = |start, end| stamp.get(start..end)?.parse::<u16>().ok();
+        if stamp.get(4..5)? != "-" || stamp.get(7..8)? != "-" || stamp.get(10..11)? != "T"
+            || stamp.get(13..14)? != ":" || stamp.get(16..17)? != ":" {
+            return None;
+        }
+        let utc = SYSTEMTIME {
+            wYear: part(0, 4)?, wMonth: part(5, 7)?, wDay: part(8, 10)?,
+            wHour: part(11, 13)?, wMinute: part(14, 16)?, wSecond: part(17, 19)?,
+            ..Default::default()
+        };
+        let mut local = SYSTEMTIME::default();
+        unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()? };
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let month = months.get(usize::from(local.wMonth.checked_sub(1)?))?;
+        Some(format!("{month} {} · {:02}:{:02} local", local.wDay, local.wHour, local.wMinute))
+    };
+    local().unwrap_or_else(|| input.into())
+}
+
 fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool, hidden_header: bool) -> El {
     let mut heading = row().key("publish-list-heading").w_full().items_center().gap(4.)
         .child(subhead(match s.publish.tab {
@@ -1610,7 +1838,7 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
     }
     let p = &s.publish;
     let signed = p.scope.is_some();
-    let busy = p.working.is_some();
+    let busy = p.working.is_some() || p.staging.is_some();
     if p.tab == PublishTab::Overview {
         if !p.history_error.is_empty() {
             b = b
@@ -1631,7 +1859,28 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
         b = b.child(title(&p.sync_error, 11., 500., MUTED));
     }
     {
-        if p.jobs.is_empty() {
+        if p.staging.is_some() {
+            let caption = p.caption.text.trim();
+            let title = if caption.is_empty() { "Media post" } else { caption };
+            b = b.child(col().key("publish-saving-post").padding(7.).gap(3.).radius(5.)
+                .fill(color(SURFACE)).child(subhead(title))
+                .child(super::title("Saving on this device…", 10., 500., MUTED)));
+        }
+        for post in &p.outbox {
+            let error=post.error.as_ref().or_else(|| p.delivery_errors.get(&post.id));
+            let state=if error.is_some() {"Needs attention"} else if post.schedule.is_some() {"Scheduling…"} else {"Sending…"};
+            let mut card=col().w_full().min_w(0.).padding(7.).gap(3.).radius(5.).fill(color(SURFACE))
+                .child(subhead(&post.title()))
+                .child(title(state,10.,600.,if error.is_some(){ MUTED }else{ MINT }))
+                .child(title(post.targets.iter().map(|t| t.label.as_str()).collect::<Vec<_>>().join(" · "),10.,500.,MUTED));
+            if let Some(message)=error{
+                let id=post.id.clone();
+                card=card.child(title(message,10.,500.,MUTED).help(message))
+                    .child(button(format!("retry-delivery-{id}"),"Retry",false,move |s|s.publish.retry_id=Some(id.clone())).self_start());
+            }
+            b=b.child(card);
+        }
+        if p.jobs.is_empty() && p.outbox.is_empty() && p.staging.is_none() {
             b = b.child(title(
                 if !signed {
                     "Sign in to view your queue"
@@ -1665,7 +1914,7 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
                     &job.title
                 }))
                 .child(title(
-                    format!("{} · {}", job.state, job.due_at.replace('T', " ")),
+                    format!("{} · {}", job.state, local_date(&job.due_at)),
                     11.,
                     450.,
                     MUTED,
@@ -1687,7 +1936,11 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
             };
             if let Some((op, label)) = action {
                 let id = job.id.clone();
-                card = card.child(
+                let menu = id.clone();
+                card=card.child(panels::tool(&format!("publish-job-menu-{id}"),"more","Post actions",p.job_menu.as_ref()==Some(&id),move|s|{
+                    s.publish.job_menu=if s.publish.job_menu.as_ref()==Some(&menu){None}else{Some(menu.clone())};
+                }).size(24.,20.).self_start());
+                if p.job_menu.as_ref()==Some(&id) { card = card.child(
                     button(format!("publish-{op}-{id}"), label, false, move |s| {
                         let id = id.clone();
                         start(s, move |api, rt| {
@@ -1699,7 +1952,7 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
                         });
                     })
                     .disabled(busy),
-                );
+                ); }
             }
             b = b.child(card);
         }
@@ -1715,6 +1968,85 @@ mod tests {
         net::TcpListener,
         sync::Mutex,
     };
+
+    #[test]
+    fn quick_publish_prepares_a_clip_in_the_shared_composer() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(scratch.path().into());
+        studio.publish.scope = Some(("studio".into(), "test".into()));
+        let clip = scratch.path().join("highlight.mp4");
+        super::super::quick_controls::open_publish(&mut studio, Some(clip.clone()));
+        assert!(studio.quick_controls.publish.is_some() && studio.publish.composing);
+        assert_eq!(studio.publish.files, [clip]);
+        assert!(super::super::quick_controls::publish_popout(&studio, Edge::Right, 1100., 720.).is_some());
+        super::super::quick_controls::dismiss_publish(&mut studio);
+        assert!(studio.quick_controls.publish.is_none() && !studio.publish.composing);
+    }
+
+    #[test]
+    fn shortcut_settings_manage_publishing_accounts_inline() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(scratch.path().into());
+        studio.publish.scope = Some(("studio".into(), "test".into()));
+        studio.publish.channels = serde_json::from_value(json!([
+            {"id":"t","platform":"threads","status":"active"}
+        ])).unwrap();
+        let mut rt = rune::Runtime::new(
+            studio, |s, _| shortcut_settings(s), (224., 460.), rune::Env::default(),
+        );
+        rt.frame(0.);
+        assert!(rt.find("quick-publish-disconnect-t").is_some());
+        assert!(rt.find("quick-publish-connect-instagram").is_some());
+        assert!(rt.find("quick-publish-refresh").is_some());
+        assert!(rt.find("publish-inline-composer").is_none());
+    }
+
+    #[test]
+    fn quick_publish_shows_only_sign_in_and_resumes_after_authentication() {
+        use super::super::quick_controls;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(scratch.path().into());
+        let clip = scratch.path().join("highlight.mp4");
+        quick_controls::open_publish(&mut studio, Some(clip.clone()));
+
+        let mut rt = rune::Runtime::new(
+            studio,
+            |s, _| {
+                let body = col().w_full().h_full();
+                match quick_controls::publish_popout(s, Edge::Right, 1100., 720.) {
+                    Some(dialog) => body.child(dialog),
+                    None => body,
+                }
+            },
+            (1100., 720.),
+            rune::Env::default(),
+        );
+        rt.frame(0.);
+        assert!(rt.find("quick-publish-sign-in").is_some());
+        assert!(rt.find("email").is_some());
+        assert!(rt.find("publish-inline-composer").is_none());
+        assert!(rt.state.publish.files.is_empty());
+
+        let (x, y) = rt.find("quick-publish-sign-in-close").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        update_scope(&mut rt.state, Some(("studio".into(), "test".into())));
+        rt.invalidate();
+        rt.frame(0.02);
+        assert!(!rt.state.publish.composing);
+        assert!(rt.find("quick-publish-sign-in").is_none());
+
+        update_scope(&mut rt.state, None);
+        quick_controls::open_publish(&mut rt.state, Some(clip.clone()));
+        update_scope(&mut rt.state, Some(("studio".into(), "test".into())));
+        assert!(rt.state.publish.composing);
+        rt.invalidate();
+        rt.frame(0.04);
+        assert!(rt.find("quick-publish-sign-in").is_none());
+        assert!(rt.find("publish-inline-composer").is_some());
+        assert_eq!(rt.state.publish.files, [clip]);
+    }
 
     #[test]
     fn full_dock_draft_selects_accounts_and_previews_images() {
@@ -1810,6 +2142,154 @@ mod tests {
     }
 
     #[test]
+    fn compact_queue_and_composer_handle_native_paste_and_drop() {
+        const W: u32 = 246;
+        const H: u32 = 650;
+        let scratch = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(scratch.path().into());
+        studio.publish.scope = Some(("studio".into(), "test".into()));
+        studio.publish.channels = serde_json::from_value(json!([
+            {"id":"t", "platform":"threads", "status":"active", "display_name":"Useful Information","capabilities":{"media":{"max_items":10}}}
+        ]))
+        .unwrap();
+        studio.publish.jobs = serde_json::from_value(json!([
+            {"id":"job", "channel_id":"t", "state":"scheduled", "due_at":"2099-12-01T18:00:00Z"}
+        ]))
+        .unwrap();
+        studio.publish.jobs[0].title = "The next episode".into();
+        studio.publish.tab = PublishTab::Scheduled;
+        let mut rt = rune::Runtime::new(
+            studio,
+            |s, _| {
+                let body = if s.publish.composing {
+                    inline_composer(s, false)
+                } else {
+                    col()
+                        .gap(6.)
+                        .child(
+                            row()
+                                .items_center()
+                                .child(subhead("Publish").grow(1.))
+                                .child(header_actions(s, false).unwrap()),
+                        )
+                        .child(panel(s, col(), false, false))
+                };
+                col()
+                    .w_full()
+                    .h_full()
+                    .padding(8.)
+                    .fill(color(BG))
+                    .child(body)
+            },
+            (W as f32, H as f32),
+            rune::Env::default(),
+        );
+        use rune::render::{Gpu, Offscreen, Renderer, OFFSCREEN_FORMAT};
+        let mut capture = std::env::var_os("PRODUCER_PUBLISH_TEST_PNG_DIR").map(|dir| {
+            let gpu = Gpu::headless();
+            let renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, W, H);
+            let dir = PathBuf::from(dir);
+            fs::create_dir_all(&dir).unwrap();
+            (gpu, renderer, target, dir)
+        });
+        let mut snapshot = |rt: &mut rune::Runtime<Studio>, name: &str| {
+            let Some((gpu, renderer, target, dir)) = capture.as_mut() else { return };
+            rt.settle_all();
+            for _ in 0..18 { rt.frame(0.05); }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, target, rt);
+            rune::render::write_png(&dir.join(name), W, H, &target.read(&gpu.device)).unwrap();
+        };
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.03);
+        };
+        rt.frame(0.);
+        assert!(rt.find("publish-view-menu").is_some());
+        snapshot(&mut rt, "compact-publish.png");
+        click(&mut rt, "publish-new");
+        click(&mut rt, "Post caption");
+        rt.paste("Two views of the studio");
+        rt.frame(0.03);
+        assert_eq!(rt.state.publish.caption.text, "Two views of the studio");
+        let image_path = scratch.path().join("detail.png");
+        image::RgbImage::from_pixel(64, 40, image::Rgb([26, 154, 121]))
+            .save(&image_path)
+            .unwrap();
+        let png = rune::ClipboardImage::from_png(fs::read(&image_path).unwrap()).unwrap();
+        rt.paste_content(rune::ClipboardContent::default().with_image(png));
+        rt.frame(0.03);
+        let at = rt.find("Post caption").unwrap();
+        image::RgbImage::from_pixel(64, 40, image::Rgb([204, 141, 40])).save(&image_path).unwrap();
+        rt.drop_files(vec![image_path], Some(at));
+        rt.frame(0.03);
+        assert_eq!(rt.state.publish.files.len(), 2);
+        assert_eq!(rt.state.publish.pasted_images.len(), 1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline
+            && rt
+                .state
+                .publish
+                .thumbnails
+                .values()
+                .any(|v| matches!(v, Thumbnail::Loading(_)))
+        {
+            rt.state.publish.poll_thumbnails();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        rt.invalidate();
+        rt.frame(0.03);
+        assert!(rt.find("publish-thumbnail-0").is_some());
+        assert!(rt.find("publish-thumbnail-1").is_some());
+        snapshot(&mut rt, "composer-photos.png");
+        click(&mut rt, "publish-remove-1");
+        click(&mut rt, "publish-remove-0");
+        let video = scratch.path().join("interview.mp4");
+        fs::write(&video, b"video fixture").unwrap();
+        rt.drop_files(vec![video.clone()], Some(rt.find("Post caption").unwrap()));
+        rt.frame(0.03);
+        assert_eq!(rt.state.publish.files, [video]);
+        snapshot(&mut rt, "composer-video.png");
+    }
+
+    #[test]
+    fn queue_opens_immediately_and_staging_failure_restores_the_draft() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(scratch.path().into());
+        let p = &mut studio.publish;
+        p.scope = Some(("studio".into(), "test".into()));
+        p.channels = serde_json::from_value(json!([
+            {"id":"t","platform":"threads","status":"active"}
+        ]))
+        .unwrap();
+        p.selected.insert("t".into());
+        p.composing = true;
+        p.caption.text = "Draft survives a local storage error".into();
+        let missing = scratch.path().join("missing.png");
+        p.files.push(missing.clone());
+        send(&mut studio);
+        assert!(!studio.publish.composing);
+        assert!(studio.publish.tab == PublishTab::Scheduled);
+        assert!(studio.publish.staging.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while studio.publish.staging.is_some() && Instant::now() < deadline {
+            poll_delivery(&mut studio);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(studio.publish.composing);
+        assert_eq!(
+            studio.publish.caption.text,
+            "Draft survives a local storage error"
+        );
+        assert_eq!(studio.publish.files, [missing]);
+        assert!(studio.publish.selected.contains("t"));
+        assert!(studio.publish.notice.contains("Could not save"));
+        assert!(studio.publish.outbox.is_empty());
+    }
+
+    #[test]
     fn account_disclosure_is_independent_of_publishing_selection() {
         let scratch = tempfile::tempdir().unwrap();
         let mut studio = Studio::new(scratch.path().into());
@@ -1837,7 +2317,7 @@ mod tests {
 
     #[test]
     fn instagram_requirements_follow_each_selected_account_and_format() {
-        let mut draft = Publish::default();
+        let mut draft = Publish { scope: Some(("studio".into(), "test".into())), ..Default::default() };
         draft.channels = serde_json::from_value(json!([
             {"id":"t","platform":"threads","status":"active"},
             {"id":"i","platform":"instagram","status":"active","capabilities":{"media":{"kinds":["story"],"max_items":10}}}
@@ -1977,20 +2457,24 @@ mod tests {
             .build()
             .unwrap();
         rt.block_on(async {
-            assert!(api
-                .create(
-                    "instagram-id".into(),
-                    "instagram".into(),
-                    "Clip".into(),
-                    vec![clip],
-                    Some("2099-12-01 11:00".into()),
-                    Options::default()
-                )
-                .await
-                .is_err());
-            assert!(api.receipt.exists());
-            api.recover().await.unwrap();
-            assert!(!api.receipt.exists());
+            let spool = scratch.path().join("outbox");
+            let make = |text: &str, channel: &str, files: Vec<PathBuf>, schedule: Option<String>| {
+                outbox::Post {
+                    created_ms: 0,
+                    id: Uuid::new_v4().to_string(), text: text.into(), files, schedule, error: None,
+                    targets: vec![outbox::Destination { id: channel.into(), label: channel.into(),
+                        key: Uuid::new_v4().to_string(), overrides: json!({}), cover: None,
+                        format: (channel=="instagram-id").then(|| "reel".into()) }],
+                }.stage(&spool).unwrap()
+            };
+            let staged=make("Clip","instagram-id",vec![clip.clone()],Some(schedule_utc("2099-12-01 11:00").unwrap()));
+            let dir=spool.join(&staged.id);
+            fs::remove_file(clip).unwrap();
+            assert!(calls.lock().unwrap().is_empty());
+            outbox::deliver(&api,&dir,false).await.unwrap();
+            assert!(outbox::list(&spool).unwrap()[0].error.is_some());
+            outbox::deliver(&api,&dir,true).await.unwrap();
+            assert!(outbox::list(&spool).unwrap().is_empty());
             let catalog = api.catalog().await.unwrap();
             assert_eq!(catalog.jobs[0].state, "scheduled");
             assert_eq!(catalog.channels[0].label(), "Instagram · Studio");
@@ -2003,28 +2487,14 @@ mod tests {
                     .count(),
                 1
             );
-            api.create(
-                "threads-id".into(),
-                "threads".into(),
-                "Text post".into(),
-                vec![],
-                None,
-                Options::default(),
-            )
-            .await
-            .unwrap();
-            assert!(api
-                .create(
-                    "threads-id".into(),
-                    "threads".into(),
-                    "invalid".into(),
-                    vec![],
-                    None,
-                    Options::default()
-                )
-                .await
-                .is_err());
-            assert!(!api.receipt.exists());
+            let text=make("Text post","threads-id",vec![],None);
+            outbox::deliver(&api,&spool.join(&text.id),false).await.unwrap();
+            assert!(outbox::list(&spool).unwrap().is_empty());
+            let rejected=make("invalid","threads-id",vec![],None);
+            outbox::deliver(&api,&spool.join(&rejected.id),false).await.unwrap();
+            let failed=outbox::list(&spool).unwrap();
+            assert_eq!(failed[0].text,"invalid");
+            assert!(failed[0].error.as_ref().unwrap().contains("Reconnect Threads"));
             api.disconnect(&disconnect_id.to_string()).await.unwrap();
             let _ = api.client.get(format!("{root}/end")).send().await;
         });
