@@ -829,8 +829,9 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         }
     }
     let inspector_tabs = row().items_center().gap(5.).padding(9.)
-        .child(button("inspect-content", "Text", !e.inspect_sources, |s| s.editor.as_mut().unwrap().inspect_sources = false))
-        .child(button("inspect-sources", "Sources", e.inspect_sources, |s| s.editor.as_mut().unwrap().inspect_sources = true))
+        .child(controls::segmented_group("Inspector")
+            .child(controls::segment("inspect-content", "Text", !e.inspect_sources, |s| s.editor.as_mut().unwrap().inspect_sources = false))
+            .child(controls::segment("inspect-sources", "Sources", e.inspect_sources, |s| s.editor.as_mut().unwrap().inspect_sources = true)))
         .child(el().grow(1.))
         .child(title(["Landscape", "Portrait"][e.output], 11., 500., MUTED));
     let inspector_body = col().key("editor-inspector").min_h(0.)

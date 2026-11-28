@@ -496,16 +496,15 @@ fn guest_output(s: &Studio) -> El {
                 )),
         );
     }
-    let mut choices = row().gap(5.).flex_wrap();
+    let mut choices = controls::segmented_group("Guest orientation");
     for (label, vertical) in [("Landscape", false), ("Portrait", true)] {
         choices = choices.child(
-            button(
+            controls::segment(
                 format!("guest-output-{label}"),
                 label,
                 portrait == vertical,
                 move |s| s.people.portrait = vertical,
             )
-            .checked(portrait == vertical)
             .disabled(s.people.copying_invitation()),
         );
     }
@@ -527,8 +526,9 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
         .padding(9.)
         .gap(4.)
         .radius(8.)
-        .fill(color(0x15202b))
-        .border(1., color(0x344755))
+        .fill(color(PANEL))
+        .border(1., color(theme::TRANSPORT_BORDER))
+        .focus_return("people-session")
         .modal(true, |s: &mut Studio| s.people_settings = false)
         .child(title("People settings", 13., 600., TEXT))
         .child(guest_output(s))
@@ -577,10 +577,14 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
                 .padding(7.)
                 .gap(3.)
                 .radius(5.)
-                .fill(color(if chosen { 0x203a38 } else { 0x15202b }))
-                .hover_fill(color(0x23343e))
+                .checked(chosen)
+                .fill(color(if chosen { SURFACE } else { PANEL }))
+                .border(1., color(if chosen { theme::SLIDER_RAIL } else { PANEL }))
+                .hover_fill(color(theme::GRIP_HOVER))
                 .disabled(!enabled)
-                .child(title(name, 12., 550., if enabled { TEXT } else { MUTED }))
+                .child(row().items_center().gap(6.)
+                    .child(title(name, 12., 550., if enabled { TEXT } else { MUTED }).grow(1.))
+                    .child(title(if chosen { "✓" } else { "" }, 12., 650., TEXT)))
                 .child(title(hint, 10., 450., MUTED))
                 .on_press(move |s: &mut Studio| {
                     s.people.route = route;
@@ -603,7 +607,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
         } else {
             "Open audience access"
         },
-        open,
+        false,
         move |s| {
             let (base, room, name) = (base.clone(), room.clone(), name.clone());
             s.room_task(move |root| {

@@ -1,0 +1,23 @@
+//! Mutually exclusive settings share one focusable, keyboard-operable control per choice.
+use super::*;
+
+pub(super) fn segmented_group(label: &str) -> El {
+    row().role("group").label(label.to_owned()).items_center()
+        .gap(2.).padding(3.).radius(7.).fill(color(BG))
+}
+
+pub(super) fn segment(
+    key: impl Into<String>,
+    label: &str,
+    selected: bool,
+    select: impl Fn(&mut Studio) + 'static,
+) -> El {
+    el().key(key.into()).role("button").label(label.to_owned())
+        .focusable(true).checked(selected).focus_selected(selected)
+        .min_w(0.).grow(1.).px(6.).h(27.).center().radius(5.)
+        .fill(color(if selected { SURFACE } else { BG }))
+        .border(1., color(if selected { theme::SLIDER_RAIL } else { BG }))
+        .hover_fill(color(theme::GRIP_HOVER))
+        .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }))
+        .on_press(select)
+}
