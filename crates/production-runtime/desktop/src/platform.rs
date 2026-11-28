@@ -1,10 +1,12 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "platform/windows.rs"]
 mod windows_backend;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub use windows_backend::*;
 #[cfg(windows)]
 pub(crate) const RENDERER_NAME: &str = "DX12";
+#[cfg(target_os = "linux")]
+pub(crate) const RENDERER_NAME: &str = "Vulkan";
 #[cfg(target_os = "macos")]
 pub(crate) const RENDERER_NAME: &str = "Metal";
 use anyhow::Result;
@@ -722,6 +724,9 @@ pub struct CaptureInput {
 unsafe impl Send for CaptureInput {}
 impl CaptureInput {
     pub fn new(mic: bool, device: &str, origin: f64) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        return Err(anyhow::anyhow!("Physical device capture is unavailable in the staging container"));
+        #[cfg(not(target_os = "linux"))] {
         let fence = MediaFence {
             execution: 1,
             epoch: 1,
@@ -765,6 +770,7 @@ impl CaptureInput {
         .context("Could not start capture endpoint")?;
         Ok(Self { ptr, shared, audio })
         }
+    }
     }
     pub fn start_camera(&mut self, _device: &str) -> Result<()> {
         #[cfg(target_os = "macos")]

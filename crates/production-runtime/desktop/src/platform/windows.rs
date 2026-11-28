@@ -14,12 +14,14 @@ use std::{
     time::Instant,
 };
 
+#[cfg(windows)]
 #[path = "capture.rs"]
 mod capture;
 #[path = "windows_graph.rs"]
 mod graph;
 #[path = "movie.rs"]
 mod movie;
+#[cfg(windows)]
 pub(super) use capture::Input;
 pub(crate) use movie::ffmpeg;
 pub use movie::{Movie, MovieAudio};
@@ -29,6 +31,7 @@ pub fn host_time() -> f64 {
     1. + NOW.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
+#[cfg(windows)]
 pub fn cameras() -> serde_json::Value {
     let devices = crate::camera_mf::list().unwrap_or_default();
     let preferred = capture::default_camera(&devices);
@@ -46,6 +49,7 @@ pub fn cameras() -> serde_json::Value {
     )
 }
 
+#[cfg(windows)]
 pub fn microphones() -> serde_json::Value {
     capture::microphones()
 }
@@ -522,6 +526,7 @@ pub struct NativeRoom {
     pub target: RenderTarget,
     pub shared: Arc<Shared>,
     pub audio: AudioConsumer,
+#[cfg(windows)]
     capture: Mutex<capture::Primary>,
 }
 
@@ -536,6 +541,7 @@ impl NativeRoom {
                 Default::default(),
                 Default::default(),
             ),
+#[cfg(windows)]
             capture: Mutex::new(capture::Primary::new(shared.clone())),
             shared,
             audio,
@@ -577,18 +583,22 @@ impl NativeRoom {
         graph::device_id()
     }
 
+#[cfg(windows)]
     pub fn camera_device(&self, id: &str) -> Result<()> {
         self.capture.lock().unwrap().device(false, id)
     }
 
+#[cfg(windows)]
     pub fn microphone_device(&self, id: &str) -> Result<()> {
         self.capture.lock().unwrap().device(true, id)
     }
 
+#[cfg(windows)]
     pub fn stop_capture(&self, source: i32) {
         self.capture.lock().unwrap().stop(source);
     }
 
+#[cfg(windows)]
     pub fn capture(&self, camera: bool, screen: bool, mic: bool) {
         let mut capture = self.capture.lock().unwrap();
         if camera {
@@ -603,6 +613,7 @@ impl NativeRoom {
         }
     }
 
+#[cfg(windows)]
     pub fn screen_capture(&self, target: ScreenCaptureTarget) {
         let mut inputs=self.capture.lock().unwrap();
         match target {
@@ -712,4 +723,17 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+pub fn cameras() -> serde_json::Value { serde_json::json!([]) }
+#[cfg(target_os = "linux")]
+pub fn microphones() -> serde_json::Value { serde_json::json!([]) }
+#[cfg(target_os = "linux")]
+impl NativeRoom {
+    pub fn camera_device(&self, _: &str) -> Result<()> { bail!("No camera in staging") }
+    pub fn microphone_device(&self, _: &str) -> Result<()> { bail!("No microphone in staging") }
+    pub fn capture(&self, _: bool, _: bool, _: bool) {}
+    pub fn stop_capture(&self, _: i32) {}
+    pub fn screen_capture(&self, _: ScreenCaptureTarget) {}
 }

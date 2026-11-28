@@ -58,6 +58,17 @@ bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1"
 arboard = { version = "3", default-features = false }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754", default-features = false, features = ["tooling", "accessibility", "native-file-dialog"] }
+wgpu = { version = "~30.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+fontdue = "0.9"
+pollster = "1"
+bytemuck = { version = "1.25", features = ["derive"] }
+arboard = { version = "3", default-features = false }
+fs2 = "0.4"
+base64 = "0.22"
+rtrb = "0.3"
+
 [build-dependencies]
 cc = "1"
 

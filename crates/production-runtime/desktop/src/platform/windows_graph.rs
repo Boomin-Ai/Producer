@@ -203,13 +203,14 @@ impl Gpu {
         // Use the same API that backs the Rune window. The program renderer owns
         // its device so output preparation and resizing never block the UI queue.
         let mut desc = InstanceDescriptor::new_without_display_handle();
-        desc.backends = Backends::DX12;
+        #[cfg(windows)] { desc.backends = Backends::DX12; }
+        #[cfg(target_os = "linux")] { desc.backends = Backends::VULKAN; }
         let adapter =
             pollster::block_on(Instance::new(desc).request_adapter(&RequestAdapterOptions {
                 power_preference: PowerPreference::HighPerformance,
                 ..Default::default()
             }))
-            .context("Find the Windows DX12 Set adapter")?;
+            .context("Find the Studio render adapter")?;
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("Producer Windows Set renderer"),
             required_features: adapter.features() & REHEARSAL_TIMESTAMPS,
