@@ -28,7 +28,8 @@ jobs:
           retention-days: 2
       - name: Test Rune room controls
         working-directory: crates/production-runtime/desktop
-        run: cargo test --locked rune_studio:: -- --test-threads=1
+        run: |
+          cargo test --locked rune_studio:: -- --test-threads=1
       - name: Test workspace placement and persistence
         working-directory: crates/production-runtime/desktop
         run: cargo test --locked workspace::tests
