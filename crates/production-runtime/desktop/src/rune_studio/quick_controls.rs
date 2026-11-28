@@ -900,7 +900,7 @@ pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
     let edge = panel.edge;
     let dock = &workspace.docks[&edge];
     let control = s.quick_controls.expanded.as_ref()?;
-    if edge.side() || !panel.visible || dock.hidden || s.quick_controls.editing || s.quick_controls.adding
+    if edge.side() || !panel.visible || dock.hidden || (!dock.collapsed && (s.quick_controls.editing || s.quick_controls.adding))
         || !workspace.shortcuts().any(|p| p == control) || s.editing_docks {
         return None;
     }
@@ -1139,6 +1139,14 @@ mod rail_tests {
                 rt.pointer_up(x, y);
                 rt.frame(0.04);
             };
+            let monitors = |rt: &rune::Runtime<Studio>| ["monitor-0", "monitor-1"].map(|key| rt.presented(key));
+            let before = monitors(&rt);
+            assert!(before.iter().all(Option::is_some));
+            click(&mut rt, "studio-settings");
+            assert!(rt.find("expanded-quick-controller").is_some());
+            assert_eq!(before, monitors(&rt), "Opening quick settings moved a monitor");
+            click(&mut rt, "quick-settings-close");
+            assert_eq!(before, monitors(&rt));
             for id in ["quick-camera","quick-mic","quick-screen","quick-layouts","quick-headline",
                 "quick-clip-enable","quick-publish","quick-sound-missing-pad"] {
                 assert!(rt.find(id).is_some(), "{id} on {edge:?}");
@@ -1168,17 +1176,20 @@ mod rail_tests {
             click(&mut rt,"quick-publish");
             assert!(rt.find("quick-publish-sign-in").is_some());
             assert!(rt.state.live.as_ref().unwrap().snapshot.project.workspace.docks[&edge].collapsed);
-            dismiss_publish(&mut rt.state);
-            let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
-            ws.docks.get_mut(&edge).unwrap().collapsed = false;
-            ws.shortcut_columns = ShortcutColumns::Two;
+            rt.update(|s, _| {
+                dismiss_publish(s);
+                let ws = &mut s.live.as_mut().unwrap().snapshot.project.workspace;
+                ws.docks.get_mut(&edge).unwrap().collapsed = false;
+                ws.docks.get_mut(&edge).unwrap().size = 170.;
+                ws.shortcut_columns = ShortcutColumns::Two;
+            });
             rt.frame(0.10);
             assert!(rt.find("shortcut-columns").is_some());
             let mic = rt.find("quick-mic").unwrap();
             let screen = rt.find("quick-screen").unwrap();
             let layouts = rt.find("quick-layouts").unwrap();
             assert!(screen.1 > mic.1 && layouts.0 > mic.0, "Expected column-major shelf on {edge:?}");
-            rt.state.live.as_mut().unwrap().snapshot.project.workspace.shortcut_columns = ShortcutColumns::One;
+            rt.update(|s, _| s.live.as_mut().unwrap().snapshot.project.workspace.shortcut_columns = ShortcutColumns::One);
             rt.frame(0.15);
             let mic = rt.find("quick-mic").unwrap();
             let screen = rt.find("quick-screen").unwrap();

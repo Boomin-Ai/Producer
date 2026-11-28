@@ -426,17 +426,25 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
 
 pub(super) fn quick_settings(s: &Studio, width: f32, height: f32) -> El {
     let name = s.settings.account.as_ref().map_or("Local workspace", |a| a.name.as_str());
-    let mut tabs = row().flex_wrap().gap(3.).items_center();
+    let mut tabs = row().w_full().items_center().gap(3.).padding(3.)
+        .radius(7.).fill(color(BG));
     for section in [Section::App, Section::Integrations, Section::Output] {
         let label = section.labels().0;
-        tabs = tabs.child(button(format!("prefs-{label}"), label, s.settings.section == section, move |s| {
-            s.settings.section = section;
-            if section == Section::Integrations { channels::Channels::preferences(s); }
-        }).h(24.));
+        let selected = s.settings.section == section;
+        tabs = tabs.child(el().key(format!("prefs-{label}")).role("button").label(label)
+            .focusable(true).h(27.).grow(1.).center().radius(5.)
+            .fill(color(if selected { SURFACE } else { BG })).hover_fill(color(SURFACE))
+            .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }))
+            .on_press(move |s: &mut Studio| {
+                s.settings.section = section;
+                if section == Section::Integrations { channels::Channels::preferences(s); }
+            }));
     }
-    col().key("quick-settings-details").label("Studio settings").w(width).h(height)
-        .min_h(0.).gap(5.).px(9.).py(6.)
-        .child(row().flex_wrap().items_center().gap(6.).child(title("Studio settings", 13., 650., TEXT).grow(1.)).child(tabs))
+    col().key("quick-settings-details").w(width).h(height).min_h(0.).gap(8.).padding(12.)
+        .child(row().items_center().gap(8.).child(title("Studio settings", 17., 650., TEXT).grow(1.))
+            .child(button("quick-settings-close", "Close", false, |s| s.studio_settings = None)
+                .focus_return("studio-settings")))
+        .child(tabs)
         .child(col().h(0.).grow(1.).min_h(0.).w_full().child(preferences(s, name, true))
             .scroll(Default::default()))
 }

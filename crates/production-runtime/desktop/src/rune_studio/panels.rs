@@ -243,9 +243,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         CanvasView::Both => ratios[0] + ratios[1],
     };
     let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
-    let detail_height = if expanded { (h - top - bottom - 179.).clamp(72., 240.) } else { 0. };
     let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
-        .min((h - top - bottom - 147. - detail_height).max(40.));
+        .min((h - top - bottom - 147.).max(40.));
     for (i, name) in ["Landscape output", "Portrait output"]
         .into_iter()
         .enumerate()
@@ -269,13 +268,10 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
-    let mut bar = row().key("program-transport").items_center().flex_wrap().gap(4.);
-    bar = if expanded {
-        bar.w_full().px(9.).py(6.).fill(color(theme::TRANSPORT))
-    } else {
-        bar.self_center().justify_center().padding(3.).radius(10.).border(1., color(theme::TRANSPORT_BORDER))
-            .fill(color(PANEL)).max_w((w - left - right - 20.).max(120.))
-    };
+    let bar = row().key("program-transport").items_center().flex_wrap().gap(4.)
+        .self_center().justify_center().padding(3.).radius(10.)
+        .border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL))
+        .max_w((w - left - right - 20.).max(120.));
     let mut bar = bar
         .child(send_tool(
             "mic",
@@ -332,17 +328,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         ).help("View the current program output"));
     }
     let record_command = RoomCommand::Record { enabled: !snap.recording };
-    let record_label = if snap.recording { "Stop recording" } else { "Record" };
-    let bar = if expanded {
-        bar.child(el().grow(1.).min_w(0.))
-            .child(row().key("transport-record").role("button").focusable(true).label(record_label)
-                .items_center().gap(5.).h(29.).px(8.).radius(6.).fill(color(PANEL)).hover_fill(color(SURFACE))
-                .child(glyph("record", 14., 0xff5e69)).child(title(record_label, 11., 600., TEXT))
-                .on_press(move |s: &mut Studio| s.send(record_command.clone())))
-    } else {
-        bar.child(send_tool("transport-record", "record",
-            if snap.recording { "Stop recording" } else { "Start recording" }, snap.recording, record_command))
-    };
+    let bar = bar.child(send_tool("transport-record", "record",
+        if snap.recording { "Stop recording" } else { "Start recording" }, snap.recording, record_command));
     let mut center = col()
         .grow(1.)
         .min_w(0.)
@@ -360,15 +347,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .self_center(),
         );
     }
-    let controller = if expanded {
-        let width = available.clamp(80., 430.);
-        col().key("expanded-quick-controller").self_center().w(width).min_h(0.)
-            .radius(10.).clip_rounded(10.).border(1., color(theme::TRANSPORT_BORDER))
-            .gradient(color(SURFACE).alpha(0.97), color(PANEL).alpha(0.96))
-            .child(super::settings::quick_settings(s, width - 2., detail_height))
-            .child(bar)
-    } else { bar };
-    middle = middle.child(center.child(controller));
+    middle = middle.child(center.child(bar));
     if right > 0. {
         middle = middle
             .child(grip(
@@ -428,6 +407,16 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .child(title(health, 10., 550., ink)),
     );
     let mut completed = completed;
+    if expanded {
+        let width = (w - 20.).clamp(120., 410.);
+        let height = (h - 132.).clamp(110., 390.);
+        completed = completed.child(col().key("expanded-quick-controller")
+            .anchored_fit("program-transport", rune::Side::Top, rune::Align::Center, 6.)
+            .role("dialog").label("Studio settings").focus_return("studio-settings")
+            .w(width).h(height).radius(12.).clip_rounded(12.)
+            .border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL))
+            .child(super::settings::quick_settings(s, width - 2., height - 2.)));
+    }
     if !s.editing_docks {
         for edge in Edge::ALL {
             let dock = &ws.docks[&edge];
