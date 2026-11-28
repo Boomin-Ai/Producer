@@ -126,7 +126,6 @@ pub(super) fn available(s: &Studio) -> bool {
 }
 
 pub(super) fn toggle(s: &mut Studio) {
-    s.settings.profile_open = false;
     s.updates.open = !s.updates.open;
     if s.updates.open && s.updates.cover.is_none() && s.updates.loading_cover.is_none() {
         s.updates.loading_cover = s.updates.candidate.as_ref().map(|r| super::release_show::load(r.version.clone()));

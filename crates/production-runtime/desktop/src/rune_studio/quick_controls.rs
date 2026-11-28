@@ -871,7 +871,9 @@ fn edit_section(section: &ShortcutSection, index: usize, count: usize) -> El {
 
 pub(super) fn rail(s: &Studio, live: &Live) -> El {
     let workspace = &live.snapshot.project.workspace;
-    let mut strip = row().key("shortcut-rail").w_full().h(34.).items_center().gap(5.);
+    let edge = workspace.panels[&PanelId::QuickControls].edge;
+    let rows = if !workspace.docks[&edge].collapsed && workspace.shortcut_columns == ShortcutColumns::Two { 2 } else { 1 };
+    let mut strip = row().key("shortcut-columns").w(0.).grow(1.).min_w(0.).items_center().gap(5.);
     let groups = std::iter::once((None, workspace.quick_controls.as_slice()))
         .chain(workspace.shortcut_sections.iter().map(|section| (Some(section), section.controls.as_slice())));
     for (section, controls) in groups {
@@ -880,17 +882,31 @@ pub(super) fn rail(s: &Studio, live: &Live) -> El {
         } else if !controls.is_empty() && !workspace.shortcut_sections.is_empty() {
             strip = strip.child(title("Unsectioned", 11., 600., MUTED));
         }
-        for control in controls {
-            let width = match control {
-                QuickControl::Microphone => 118.,
-                QuickControl::Sound(_) => 128.,
-                QuickControl::ScreenShare | QuickControl::SaveClip => 115.,
-                _ => 96.,
-            };
-            strip = strip.child(action(s, live, control, true).w(width).min_w(width));
+        for chunk in controls.chunks(rows) {
+            let mut column = col().gap(4.);
+            for control in chunk {
+                let width = match control {
+                    QuickControl::Microphone => 118.,
+                    QuickControl::Sound(_) => 128.,
+                    QuickControl::ScreenShare | QuickControl::SaveClip => 115.,
+                    _ => 96.,
+                };
+                column = column.child(action(s, live, control, true).w(width).min_w(width));
+            }
+            strip = strip.child(column);
         }
     }
-    strip.scroll_x()
+    row().key("shortcut-rail").h(if rows == 1 { 34. } else { 70. }).items_center().gap(4.)
+        .child(strip.scroll_x())
+        .child(button("rail-add-shortcut", "+", false, |s| {
+            s.quick_controls.collapse();
+            s.quick_controls.adding = true;
+        }).size(28., 28.).label("Add shortcut").help("Add shortcut"))
+        .child(button("rail-edit-shortcuts", "Edit", false, |s| {
+            s.quick_controls.collapse();
+            s.quick_controls.editing = true;
+        }).label("Edit shortcuts").help("Edit shortcuts"))
+
 }
 
 pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
@@ -899,11 +915,26 @@ pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
     let panel = &workspace.panels[&PanelId::QuickControls];
     let edge = panel.edge;
     let dock = &workspace.docks[&edge];
-    let control = s.quick_controls.expanded.as_ref()?;
-    if edge.side() || !panel.visible || dock.hidden || (!dock.collapsed && (s.quick_controls.editing || s.quick_controls.adding))
-        || !workspace.shortcuts().any(|p| p == control) || s.editing_docks {
-        return None;
+    if edge.side() || !panel.visible || dock.hidden || s.editing_docks { return None; }
+    if s.quick_controls.editing || s.quick_controls.adding {
+        let width = (width - 16.).clamp(160., 380.);
+        let anchor = if s.quick_controls.editing { "rail-edit-shortcuts" } else { "rail-add-shortcut" };
+        return Some(col().key("rail-shortcut-manager").w(width).max_h((height - 100.).max(64.))
+            .padding(8.).gap(6.).radius(8.).fill(color(PANEL)).border(1., color(theme::TAB_BORDER))
+            .role("dialog").label("Edit shortcuts").focus_return(anchor)
+            .anchored_fit(anchor, panels::dock_popover_side(edge), rune::Align::End, 6.)
+            .modal(true, |s: &mut Studio| { s.quick_controls.editing = false; s.quick_controls.adding = false; })
+            .child(row().items_center().gap(4.).child(column_picker(s)).child(el().grow(1.))
+                .child(button("rail-finish-edit", "Done", false, |s| {
+                    s.quick_controls.editing = false;
+                    s.quick_controls.adding = false;
+                    s.quick_controls.section_draft = None;
+                    s.quick_controls.sound_picker = None;
+                })))
+            .child(self::panel(s, width - 16.).min_h(0.).scroll(Default::default())));
     }
+    let control = s.quick_controls.expanded.as_ref()?;
+    if !workspace.shortcuts().any(|pin| pin == control) { return None; }
     let anchor = match control {
         QuickControl::Microphone | QuickControl::SaveClip | QuickControl::Publish => format!("quick-{}-settings", key(control)),
         _ => format!("quick-{}", key(control)),
@@ -949,7 +980,7 @@ pub(super) fn panel(s: &Studio, width: f32) -> El {
     let live = s.live.as_ref().unwrap();
     let workspace = &live.snapshot.project.workspace;
     let mut list = col().key("quick-controls-body").min_w(0.).gap(6.);
-    if s.quick_controls.editing && workspace.panels[&PanelId::QuickControls].header == HeaderMode::Hidden {
+    if s.quick_controls.editing && workspace.panels[&PanelId::QuickControls].edge.side() && workspace.panels[&PanelId::QuickControls].header == HeaderMode::Hidden {
         list = list.child(column_picker(s));
     }
     let mut tools = row().gap(4.).flex_wrap().child(button(
@@ -970,34 +1001,6 @@ pub(super) fn panel(s: &Studio, width: f32) -> El {
         tools = tools
             .child(button("quick-add-section", "+ Section", false, |s| start_section(s, None, "")))
             .child(button("quick-add-sound", "+ Sound", false, open_sound_picker));
-    }
-    if !workspace.panels[&PanelId::QuickControls].edge.side() && !s.quick_controls.editing {
-        let rows = if workspace.shortcut_columns == ShortcutColumns::Two { 2 } else { 1 };
-        let mut shelf = row().key("shortcut-columns").w_full().min_w(0.).gap(10.)
-            .child(col().min_w(94.).gap(5.).child(tools).child(edit_button(s)));
-        let groups = std::iter::once((None, workspace.quick_controls.as_slice()))
-            .chain(workspace.shortcut_sections.iter().map(|section| (Some(section), section.controls.as_slice())));
-        for (section, pins) in groups {
-            let mut group = col().gap(4.);
-            if let Some(section) = section {
-                group = group.child(section_header(section));
-            } else if pins.is_empty() {
-                continue;
-            } else if !workspace.shortcut_sections.is_empty() {
-                group = group.child(title("Unsectioned", 11., 600., MUTED));
-            }
-            let mut tiles = row().gap(4.);
-            for chunk in pins.chunks(rows) {
-                let mut column = col().w(124.).min_w(124.).gap(4.);
-                for pin in chunk {
-                    column = column.child(action(s, live, pin, true));
-                }
-                tiles = tiles.child(column);
-            }
-            let width = (pins.len().div_ceil(rows) as f32 * 128. - 4.).max(100.);
-            shelf = shelf.child(group.w(width).min_w(width).child(tiles));
-        }
-        return shelf.scroll_x();
     }
     list = list.child(tools);
     if s.quick_controls.editing {
@@ -1194,6 +1197,12 @@ mod rail_tests {
             let mic = rt.find("quick-mic").unwrap();
             let screen = rt.find("quick-screen").unwrap();
             assert!(screen.0 > mic.0 && (screen.1 - mic.1).abs() < 2.);
+            let panel_key = format!("dock-{}-{}", edge.key(), PanelId::QuickControls.key());
+            assert_eq!(rt.presented(&panel_key).unwrap().0[3], 42.);
+            click(&mut rt, "rail-edit-shortcuts");
+            assert!(rt.find("rail-shortcut-manager").is_some());
+            assert_eq!(rt.presented(&panel_key).unwrap().0[3], 42.);
+            click(&mut rt, "rail-finish-edit");
             click(&mut rt,"quick-mic-settings");
             assert!(rt.find("shortcut-rail-editor").is_some());
 

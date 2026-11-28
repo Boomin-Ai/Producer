@@ -1,7 +1,10 @@
 use super::*;
 use crate::boomin_account::{self, Account, Action, Login, Outcome};
 pub(super) struct Settings {
-    pub(super) profile_open: bool,
+    profile_name: TextEdit,
+    username: TextEdit,
+    saving_profile: bool,
+    profile_saved: bool,
     pub(super) created: Option<(String, boomin_account::RemoteRoom)>,
     pub(super) reference: String,
     section: Section,
@@ -24,7 +27,10 @@ pub(super) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            profile_open: false,
+            profile_name: TextEdit::new(""),
+            username: TextEdit::new(""),
+            saving_profile: false,
+            profile_saved: false,
             created: None,
             reference: String::new(),
             section: Section::App,
@@ -55,6 +61,8 @@ impl Settings {
         if self.pending.is_some() {
             return;
         }
+        self.saving_profile = matches!(&action, Action::SaveProfile(..));
+        self.profile_saved = false;
         self.auth_error.clear();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -77,6 +85,7 @@ impl Settings {
             Err(_) => Err("Boomin account operation interrupted".into()),
         };
         self.pending = None;
+        let saving_profile = std::mem::take(&mut self.saving_profile);
         let result = result.map(|outcome| match outcome {
             Outcome::Created(a, id) => {
                 self.created = a
@@ -100,6 +109,11 @@ impl Settings {
                     p
                 });
                 self.choosing_workspace = false;
+                let workspace_name = a.brands.iter().find(|(slug, _)| slug == &a.login.brand)
+                    .map_or(a.login.brand.as_str(), |(_, name)| name.as_str());
+                self.profile_name = TextEdit::new(workspace_name);
+                self.username = TextEdit::new(&a.login.brand);
+                self.profile_saved = saving_profile;
                 self.account = Some(a);
                 self.pick = None;
                 self.code_sent = false;
@@ -123,10 +137,7 @@ impl Settings {
 }
 pub(super) fn account(s: &Studio) -> El {
     let prefs = &s.settings;
-    let mut body = col()
-        .padding(18.)
-        .gap(7.)
-        .child(title("Boomin account", 18., 650., TEXT));
+    let mut body = col().padding(12.).gap(8.);
     if prefs.pending.is_some() {
         body = body.child(title("Connecting…", 13., 450., MUTED));
     } else if let Some((login, brands)) = &prefs.pick {
@@ -212,10 +223,9 @@ pub(super) fn account_form(s: &Studio) -> El {
 }
 
 pub(super) fn panel_account(s: &Studio, panel: PanelId) -> El {
-    if s.settings.login_panel != panel || s.settings.profile_open || s.pending_link.is_some() {
+    if s.settings.login_panel != panel || s.pending_link.is_some() {
         return button(format!("{}-login", panel.key()), "Sign in or sign up", false, move |s| {
             s.settings.login_panel = panel;
-            s.settings.profile_open = false;
         });
     }
     account_form(s).padding(9.).radius(8.).fill(color(theme::ROW))
@@ -347,6 +357,7 @@ fn output(s: &Studio, compact: bool) -> El {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
+    Profile,
     App,
     Integrations,
     Output,
@@ -355,6 +366,7 @@ enum Section {
 impl Section {
     fn labels(self) -> (&'static str, &'static str) {
         match self {
+            Self::Profile => ("Profile", "Public username and workspace"),
             Self::App => ("App", "Version and shortcuts"),
             Self::Integrations => ("Integrations", "Live destinations"),
             Self::Output => ("Output", "Encoder and program formats"),
@@ -439,10 +451,48 @@ fn layout_preferences(s: &Studio) -> El {
     body.child(choices).child(title("Saved for this studio", 11., 450., MUTED))
 }
 
+fn profile(s: &Studio) -> El {
+    let prefs = &s.settings;
+    let mut body = col().key("producer-profile").min_w(0.).w_full().max_w(510.).gap(8.)
+        .child(title("Producer profile", 19., 650., TEXT));
+    let Some(account) = &prefs.account else { return body.child(account_form(s)) };
+    let name = prefs.profile_name.text.trim();
+    let username = prefs.username.text.trim().to_ascii_lowercase();
+    let changed_handle = username != account.login.brand;
+    let current_name = account.brands.iter().find(|(slug, _)| slug == &account.login.brand)
+        .map_or(account.login.brand.as_str(), |(_, name)| name.as_str());
+    let changed = changed_handle || name != current_name;
+    let valid = boomin_account::valid_username(&username);
+    let pending = prefs.pending.is_some();
+    body = body.child(title("Workspace display name", 12., 550., TEXT))
+        .child(field("profile-name", &prefs.profile_name, |s| &mut s.settings.profile_name).disabled(pending))
+        .child(title("Public username", 12., 550., TEXT))
+        .child(row().items_center().gap(6.).child(title("producer.dev/", 13., 500., MUTED))
+            .child(field("profile-username", &prefs.username, |s| &mut s.settings.username)
+                .grow(1.).w(0.).disabled(pending)));
+    if changed_handle {
+        body = body.child(title(if valid {
+            "Changing your username changes the public links to your profile and Sets."
+        } else {
+            "Use up to 80 lowercase letters, numbers and single hyphens."
+        }, 12., 450., MUTED).wrap());
+    }
+    let login = account.login.clone();
+    body = body.child(button("save-producer-profile", if prefs.saving_profile { "Saving…" } else { "Save profile" },
+        changed && valid && !pending && !name.is_empty(), move |s| {
+            let prefs = &mut s.settings;
+            prefs.dispatch(s.base.clone(), Action::SaveProfile(login.clone(),
+                prefs.profile_name.text.trim().to_owned(), prefs.username.text.trim().to_ascii_lowercase()));
+        }).disabled(!changed || !valid || name.is_empty() || pending).self_start());
+    if prefs.profile_saved && !changed { body = body.child(title("Profile saved", 12., 500., TEXT)); }
+    body.child(account_form(s))
+}
+
 fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
     let detail = |label: &str, value: &str| detail(label, value, narrow);
     let body = col().w_full().padding(if narrow { 6. } else { 40. }).gap(if narrow { 5. } else { 8. });
     match s.settings.section {
+        Section::Profile => body.child(profile(s)),
         Section::App => {
             let mut body = body.child(detail("Workspace", name))
                 .child(detail("Build", env!("CARGO_PKG_VERSION")))
@@ -549,11 +599,12 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         };
         rail = rail.child(rail_button(
             "profile",
-            "Workspace account",
+            "Profile settings",
             avatar,
             false,
             |s| {
-                s.settings.profile_open = true;
+                s.settings.section = Section::Profile;
+                s.page = Page::Settings;
             },
         ));
     }
@@ -600,7 +651,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
     let mut navigation = row().w(sidebar_width).h_full().child(rail);
     let mut sections = if narrow { row().gap(4.) } else { col().gap(4.) };
     if settings {
-        for section in [Section::App, Section::Integrations, Section::Output] {
+        for section in [Section::Profile, Section::App, Section::Integrations, Section::Output] {
             let (label, help) = section.labels();
             let mut item = col()
                 .key(format!("prefs-{label}"))
@@ -677,44 +728,12 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
     } else {
         content = content.child(catalog::studios(s, width - 72.));
     }
-    let root = row()
+    row()
         .key("app")
         .w_full()
         .h_full()
         .child(backdrop)
         .child(tint)
         .child(navigation)
-        .child(content);
-    if !s.settings.profile_open || settings {
-        return root;
-    }
-    root.child(
-        el().absolute(0., 0.)
-            .w_full()
-            .h_full()
-            .key("dismiss-profile")
-            .on_press(|s: &mut Studio| s.settings.profile_open = false),
-    )
-    .child(
-        col()
-            .key("profile-sheet")
-            .absolute(78., 46.)
-            .w((width - 90.).clamp(120., 312.))
-            .h((height - 60.).clamp(80., if s.settings.choosing_workspace || s.settings.account.is_none() {380.} else {230.})).min_h(0.).clip_rounded(12.)
-            .radius(12.)
-            .fill(color(PANEL))
-            .border(1., color(0x263443))
-            .child(
-                row()
-                    .px(16.)
-                    .h(42.)
-                    .items_center()
-                    .child(title(name, 14., 650., TEXT))
-                    .child(el().grow(1.))
-                    .child(button("close-profile", "Close", false, |s| {
-                        s.settings.profile_open = false
-                    })),
-            )
-            .child(account(s).min_h(0.).grow(1.).scroll(Default::default())),
-    )
+        .child(content)
 }

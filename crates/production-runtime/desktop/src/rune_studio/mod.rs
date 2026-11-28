@@ -96,6 +96,8 @@ fn field(
             "email" => "Boomin email",
             "code" => "Verification code",
             "studio-name" => "Studio name",
+            "profile-name" => "Workspace display name",
+            "profile-username" => "Public username",
             _ => key,
         })
         .placeholder(
@@ -437,12 +439,14 @@ impl Studio {
     }
     fn open_remote(&mut self, brand: String, room: crate::boomin_account::RemoteRoom, starter: Option<Starter>) {
         let base = self.base.clone();
-        let path = crate::boomin_account::room_path(&base, &brand, room.id);
-        self.open_prepared(Some(path), move || crate::boomin_account::prepare_room(&base, &brand, &room, starter));
+        let Some(account) = &self.settings.account else { return };
+        if account.login.brand != brand { return; }
+        let storage = account.login.storage_brand.clone();
+        let path = crate::boomin_account::room_path(&base, &storage, room.id);
+        self.open_prepared(Some(path), move || crate::boomin_account::prepare_room(&base, &storage, &brand, &room, starter));
     }
     fn open_prepared(&mut self, existing: Option<PathBuf>, prepare: impl FnOnce() -> anyhow::Result<PathBuf> + Send + 'static) {
         if self.room_transition.is_some() { return; }
-        self.settings.profile_open = false;
         self.switch_notice = None;
         if let Some(l) = &self.live {
             if Some(&l.handle.root) == existing.as_ref() {

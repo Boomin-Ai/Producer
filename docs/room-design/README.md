@@ -97,7 +97,7 @@ Thirteen identifiers live in workspace.rs. This inventory follows those identifi
 
 **Set Controls.** Layout thumbnails, source assignment, editable fields, cues and show player. Show the paired orientation selection and when a cue has reached output.
 
-**Shortcuts.** Sections, add/edit, direct sound selection and saved actions. Offer one/two columns on side rails and one/two rows horizontally. Plan for overflow and named shortcuts.
+**Shortcuts.** Sections, add/edit, direct sound selection and saved actions. Side rails offer one or two columns. Top and bottom rails use a single compact row with horizontal overflow.
 
 **Assistant.** Typed, microphone and tool turns, connectivity, activity, logs and Boomin sign-in. Listening, waiting for response and executing a tool must look different.
 
@@ -127,7 +127,7 @@ An operator can adjust a camera, change guest connection settings or open a draf
 
 **Pop out & return.** A detached panel keeps one state owner. Move focus into its window. Returning restores the remembered dock location, controls and draft. Recover an offscreen window when a second display disconnects.
 
-**Horizontal Shortcuts.** Keep labeled sections in order along the strip. Allow horizontal scrolling so every section and direct action remains reachable on narrow rails. Expansion opens an overlay. Camera, Duce, Screen Share, Layouts, Headline, Clips, Publish and Sound keep their action and disclosure semantics.
+**Horizontal Shortcuts.** Use a single 42 pt toolbar with 32 pt controls and 5 pt vertical padding. Keep section names inline and Edit pinned at the trailing edge. Omit the separate title row. When actions overflow, scroll horizontally and reveal the focused control. Expanded settings float over the stage.
 
 **Private edit & publish.** The Set editor previews a draft in both orientations. Save changes and Show on output are distinct intents. For publishing, Boomin sign-in owns the modal until connected. Restore the same draft on return. Preserve unsaved input when closing or switching windows.
 
@@ -167,4 +167,4 @@ All source paths below are relative to crates/production-runtime/desktop/src in 
 
 **Media and scale.** Both speakers are still frames extracted locally from site/shots/host.mp4 and guest-1.mp4. See site/shots/CREDITS.md for the asset sources. The exported PNGs use 1536 × 968 logical points and the machine’s native backing scale.
 
-**Deliverables.** Graphite.png, Paper.png and Midnight.png show the three proposals. The [token file](tokens.json) holds their role colors and shared spacing, type, hit-area and motion values. This guide specifies behavior to implement and test after choosing a direction.
+**Deliverables.** Graphite.png, Paper.png and Midnight.png show the three proposals. Paper bottom toolbar.png details the compact dock. The [token file](tokens.json) holds their semantic colors, spacing and rail dimensions. This guide specifies behavior to implement and test after choosing a direction.

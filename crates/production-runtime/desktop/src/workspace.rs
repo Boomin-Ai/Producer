@@ -895,6 +895,8 @@ impl Workspace {
                     } else {
                         40.
                     }
+                } else if !e.side() && self.at(e) == [PanelId::QuickControls] {
+                    match self.shortcut_columns { ShortcutColumns::One => 42., ShortcutColumns::Two => 78. }
                 } else {
                     d.size
                 };
