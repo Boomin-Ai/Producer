@@ -1,0 +1,4351 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Schema reference · Producer Protocol</title><link rel="stylesheet" href="spec.css"></head>
+<body>
+<a class="skip-link" href="#doc-content">Skip to content</a>
+<header class="doc-header"><a href="/" class="doc-brand">Producer</a><nav aria-label="Protocol sections"><a href="index.html">Documentation</a><a href="specification.html" aria-current="true">Specification</a></nav><button class="docs-search" type="button" hidden>Search docs <kbd>⌘ K</kbd></button><span>v1</span></header>
+<div class="page">
+<nav class="doc-sidebar" aria-label="Developer documentation"><p>Getting started</p><ul><li><a href="index.html">Overview</a></li><li><a href="quickstart.html">Quickstart</a></li></ul><p>Guides</p><ul><li><a href="implement.html">Round trip and conformance</a></li><li><a href="workflow.html">Production workflow</a></li><li><a href="monitor.html">Offline show monitor</a></li></ul><p>Specification</p><ul><li><a href="specification.html">Specification overview</a></li><li><a href="format.html">Document format</a></li><li><a href="runtime.html">Runtime and show execution</a></li><li><a href="reference.html" aria-current="page">JSON Schema reference</a></li></ul></nav>
+<main id="doc-content"><h1>Schema reference</h1><p class="lead">Download both JSON Schemas or inspect their definitions inline.</p>
+<h2 id="wire-schema-reference">Wire schema reference</h2>
+<p>These are the complete structural definitions shipped with v1. Required fields, alternatives, default values and bounds appear where the schema declares them. Also apply the semantic checks above.</p>
+<h3 id="manifest">Manifest</h3>
+<p><a href="bundle.schema.json">Download bundle JSON Schema</a></p>
+<details><summary>Document root</summary><pre><code>{
+  &quot;$schema&quot;: &quot;https://json-schema.org/draft/2020-12/schema&quot;,
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;actors&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Actor&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;assets&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Media&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;author&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;authoredAt&quot;: {
+      &quot;format&quot;: &quot;uint64&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;contributions&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Contribution&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;documentSha256&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;entities&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Entity&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;entry&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Entry&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;extensions&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Extension&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;mix&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Mix&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;musicSessions&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/MusicSession&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;parent&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;production&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;protocol&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Version&quot;
+    },
+    &quot;sequenceSetups&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Setup&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;setup&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Setup&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;shots&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Shot&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;universes&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Universe&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;workflow&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Workflow&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;protocol&quot;,
+    &quot;production&quot;,
+    &quot;documentSha256&quot;,
+    &quot;authoredAt&quot;,
+    &quot;author&quot;,
+    &quot;workflow&quot;,
+    &quot;assets&quot;
+  ],
+  &quot;title&quot;: &quot;Manifest&quot;,
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Actor</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;identity&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;kind&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/ActorKind&quot;
+    },
+    &quot;name&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;name&quot;,
+    &quot;kind&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ActorKind</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;person&quot;,
+    &quot;entity&quot;,
+    &quot;brand&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>AudioCapture</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;channels&quot;: {
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;distanceM&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;make&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;model&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;polarPattern&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;position&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;sampleRateHz&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;channels&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Beat</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;action&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;camera&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Camera&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;environment&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Environment&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;narration&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Narration&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;range&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Range&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;range&quot;,
+    &quot;action&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Camera</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;angle&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;apertureF&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;focalLengthMm&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;focusDistanceM&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;framing&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;iso&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;lens&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;make&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;model&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;movement&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;pitchDeg&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;rollDeg&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;sensor&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;shutterAngleDeg&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;whiteBalanceK&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;yawDeg&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Contribution</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;actor&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;cut&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Cut&quot;
+    },
+    &quot;disclosure&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;featuredEntity&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;kind&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/CreditKind&quot;
+    },
+    &quot;role&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Role&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;actor&quot;,
+    &quot;role&quot;,
+    &quot;kind&quot;,
+    &quot;cut&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Coordinates</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;elevationM&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;latitude&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;longitude&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;latitude&quot;,
+    &quot;longitude&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>CreditKind</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;brandPlacement&quot;,
+    &quot;performance&quot;,
+    &quot;production&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Cut</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;placement&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;sequence&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;sequence&quot;,
+    &quot;placement&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>DayPart</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;dawn&quot;,
+    &quot;morning&quot;,
+    &quot;midday&quot;,
+    &quot;afternoon&quot;,
+    &quot;goldenHour&quot;,
+    &quot;dusk&quot;,
+    &quot;night&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Decision</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;approved&quot;,
+    &quot;changesRequested&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Direction</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;action&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;beats&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Beat&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;camera&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Camera&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;cast&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;environment&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Environment&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;lighting&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;location&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;mentions&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Mention&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;prompt&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;references&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Reference&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;action&quot;,
+    &quot;prompt&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Entity</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;kind&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/EntityKind&quot;
+    },
+    &quot;name&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;origin&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/ResourceOrigin&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;playedBy&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;promptScaffold&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;references&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Reference&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;traits&quot;: {
+      &quot;additionalProperties&quot;: true,
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;universe&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;voice&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Voice&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;name&quot;,
+    &quot;kind&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>EntityKind</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;character&quot;,
+    &quot;location&quot;,
+    &quot;prop&quot;,
+    &quot;style&quot;,
+    &quot;wardrobe&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Entry</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;segment&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;show&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;show&quot;,
+    &quot;segment&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Environment</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;ambience&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;coordinates&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Coordinates&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;dayPart&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/DayPart&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;location&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;setting&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Setting&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;timeZone&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;unixSeconds&quot;: {
+      &quot;description&quot;: &quot;Signed Unix seconds. Optional for fictional scenes and unknown shoot times.&quot;,
+      &quot;format&quot;: &quot;int64&quot;,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;utcOffsetMinutes&quot;: {
+      &quot;format&quot;: &quot;int16&quot;,
+      &quot;maximum&quot;: 32767,
+      &quot;minimum&quot;: -32768,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;weather&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Extension</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;data&quot;: true,
+    &quot;required&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;required&quot;,
+    &quot;data&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Lifecycle</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;planned&quot;,
+    &quot;active&quot;,
+    &quot;completed&quot;,
+    &quot;cancelled&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Media</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;original&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Representation&quot;
+    },
+    &quot;proxies&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Representation&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;original&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Mention</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;end&quot;: {
+      &quot;format&quot;: &quot;uint&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;entity&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;start&quot;: {
+      &quot;format&quot;: &quot;uint&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;start&quot;,
+    &quot;end&quot;,
+    &quot;entity&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Mix</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;balancePermille&quot;: {
+      &quot;format&quot;: &quot;int16&quot;,
+      &quot;maximum&quot;: 32767,
+      &quot;minimum&quot;: -32768,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;gainMillidb&quot;: {
+      &quot;format&quot;: &quot;int32&quot;,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;muted&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;role&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/SoundRole&quot;
+    },
+    &quot;route&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;sequence&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;sequence&quot;,
+    &quot;route&quot;,
+    &quot;role&quot;,
+    &quot;gainMillidb&quot;,
+    &quot;muted&quot;,
+    &quot;balancePermille&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Model</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;name&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;parameters&quot;: {
+      &quot;additionalProperties&quot;: true,
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;provider&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;version&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;provider&quot;,
+    &quot;name&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>MusicSession</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Musical events use the DAWproject score clock. The stem placement and sync\ncue are addressed on the exact native sequence clock.&quot;,
+  &quot;properties&quot;: {
+    &quot;arrangementSha256&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;cut&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Cut&quot;
+    },
+    &quot;pictureCue&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;renderedFrom&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;sampleRateHz&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;arrangementSha256&quot;,
+    &quot;renderedFrom&quot;,
+    &quot;cut&quot;,
+    &quot;pictureCue&quot;,
+    &quot;sampleRateHz&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Narration</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;audioAsset&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;delivery&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;language&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;pronunciation&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;speaker&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;text&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;speaker&quot;,
+    &quot;language&quot;,
+    &quot;text&quot;,
+    &quot;delivery&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Origin</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;recorded&quot;,
+    &quot;generated&quot;,
+    &quot;synthetic&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Phase</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;development&quot;,
+    &quot;preproduction&quot;,
+    &quot;production&quot;,
+    &quot;postproduction&quot;,
+    &quot;review&quot;,
+    &quot;delivery&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Range</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;duration&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;start&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;start&quot;,
+    &quot;duration&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>RefRole</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;subject&quot;,
+    &quot;wardrobe&quot;,
+    &quot;location&quot;,
+    &quot;style&quot;,
+    &quot;composition&quot;,
+    &quot;firstFrame&quot;,
+    &quot;lastFrame&quot;,
+    &quot;cameraMotion&quot;,
+    &quot;performance&quot;,
+    &quot;voice&quot;,
+    &quot;sound&quot;,
+    &quot;storyboard&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Reference</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;asset&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;instruction&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;range&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Range&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;role&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/RefRole&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;asset&quot;,
+    &quot;role&quot;,
+    &quot;instruction&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Representation</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;format&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;height&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;sha256&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;width&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;sha256&quot;,
+    &quot;format&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ResourceOrigin</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Provenance of a locally cloned Universe or entity in a specific signed production.&quot;,
+  &quot;properties&quot;: {
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;production&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;revision&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;production&quot;,
+    &quot;revision&quot;,
+    &quot;id&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Review</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;actor&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;decision&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Decision&quot;
+    },
+    &quot;note&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;workSha256&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;actor&quot;,
+    &quot;decision&quot;,
+    &quot;workSha256&quot;,
+    &quot;note&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Role</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;lead&quot;,
+    &quot;editor&quot;,
+    &quot;reviewer&quot;,
+    &quot;viewer&quot;,
+    &quot;creator&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Setting</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;interior&quot;,
+    &quot;exterior&quot;,
+    &quot;mixed&quot;,
+    &quot;virtual&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Setup</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;brief&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;camera&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Camera&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;environment&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Environment&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;lighting&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Shot</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;cut&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Cut&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;direction&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Direction&quot;
+    },
+    &quot;intendedModel&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Model&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;plannedDuration&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;selectedTake&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;takes&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Take&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;title&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;universe&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;title&quot;,
+    &quot;direction&quot;,
+    &quot;takes&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SoundRole</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;dialogue&quot;,
+    &quot;narration&quot;,
+    &quot;music&quot;,
+    &quot;effects&quot;,
+    &quot;ambience&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Take</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;asset&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;camera&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Camera&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;captureEnvironment&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Environment&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;directionSnapshot&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Direction&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;microphone&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/AudioCapture&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;model&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Model&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;origin&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Origin&quot;
+    },
+    &quot;promptSnapshot&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;recipeRevision&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;asset&quot;,
+    &quot;origin&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Task</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;note&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;owner&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;phase&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Phase&quot;
+    },
+    &quot;required&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;shot&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;state&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/TaskState&quot;
+    },
+    &quot;title&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;title&quot;,
+    &quot;phase&quot;,
+    &quot;state&quot;,
+    &quot;required&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>TaskState</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;todo&quot;,
+    &quot;inProgress&quot;,
+    &quot;blocked&quot;,
+    &quot;done&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Time</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;rate&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;maximum&quot;: 1000000000,
+      &quot;minimum&quot;: 1,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;ticks&quot;: {
+      &quot;pattern&quot;: &quot;^(0|-?[1-9][0-9]{0,18})$&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;ticks&quot;,
+    &quot;rate&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Universe</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;lore&quot;: {
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;name&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;origin&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/ResourceOrigin&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;setup&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Setup&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;style&quot;: {
+      &quot;additionalProperties&quot;: true,
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;name&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Version</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;producer.bundle/1&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Voice</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;provider&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;provider&quot;,
+    &quot;id&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Workflow</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;endedAt&quot;: {
+      &quot;format&quot;: &quot;uint64&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;phase&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Phase&quot;
+    },
+    &quot;review&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Review&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;startedAt&quot;: {
+      &quot;format&quot;: &quot;uint64&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;state&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Lifecycle&quot;
+    },
+    &quot;tasks&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Task&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;state&quot;,
+    &quot;phase&quot;,
+    &quot;tasks&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<h3 id="document">Document</h3>
+<p><a href="production.schema.json">Download production JSON Schema</a></p>
+<details><summary>Document root</summary><pre><code>{
+  &quot;$schema&quot;: &quot;https://json-schema.org/draft/2020-12/schema&quot;,
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;assets&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Asset&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;components&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Component&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;metadata&quot;: {
+      &quot;additionalProperties&quot;: true,
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;schema&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Version&quot;
+    },
+    &quot;sequences&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Sequence&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;sets&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Set&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;shows&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Show&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;sources&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Source&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;title&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;schema&quot;,
+    &quot;id&quot;,
+    &quot;title&quot;
+  ],
+  &quot;title&quot;: &quot;Document&quot;,
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Action</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;setParameter&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;target&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Target&quot;
+        },
+        &quot;value&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Value&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;target&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;cue&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;emitCue&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;cue&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>AnalyticReconstruction</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;period&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;,
+      &quot;description&quot;: &quot;Positive cycle length, between 1 ms and 24 h. This is an effect period,\nnot a decoder range or a second transport.&quot;
+    },
+    &quot;scope&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/SeedScope&quot;
+    },
+    &quot;seed&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Counter&quot;
+    },
+    &quot;version&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/AnalyticVersion&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;version&quot;,
+    &quot;seed&quot;,
+    &quot;scope&quot;,
+    &quot;period&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>AnalyticVersion</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;producer.analytic/1&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>AspectConstraint</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;mode&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/AspectMode&quot;
+    },
+    &quot;ratio&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/AspectRatio&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;ratio&quot;,
+    &quot;mode&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>AspectMode</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;const&quot;: &quot;width&quot;,
+      &quot;description&quot;: &quot;Preserve width and derive height. Column aspect items use this mode.&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    },
+    {
+      &quot;const&quot;: &quot;height&quot;,
+      &quot;description&quot;: &quot;Preserve height and derive width. Row aspect items use this mode.&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    },
+    {
+      &quot;const&quot;: &quot;contain&quot;,
+      &quot;description&quot;: &quot;Fit inside the allocated box without changing sibling allocation.&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>AspectRatio</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;fixed&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;ratio&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ratio&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;ratio&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Use a qualified control-lane input, or the explicit portable fallback.&quot;,
+      &quot;properties&quot;: {
+        &quot;fallback&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ratio&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;source&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;source&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;source&quot;,
+        &quot;fallback&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>Asset</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;available&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Range&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ],
+      &quot;default&quot;: null
+    },
+    &quot;hash&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;kind&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/AssetKind&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;hash&quot;,
+    &quot;kind&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>AssetKind</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;video&quot;,
+    &quot;audio&quot;,
+    &quot;image&quot;,
+    &quot;geometry&quot;,
+    &quot;material&quot;,
+    &quot;font&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>AudioRoute</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;bus&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Bus&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;source&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;source&quot;,
+    &quot;bus&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Authority</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;local&quot;,
+    &quot;hosted&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Batch</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;geometry&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;instances&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;material&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;geometry&quot;,
+    &quot;material&quot;,
+    &quot;instances&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Binding</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;expression&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+    },
+    &quot;property&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Property&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;property&quot;,
+    &quot;expression&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Bus</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;program&quot;,
+    &quot;monitor&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>CanvasFit</summary><pre><code>{
+  &quot;description&quot;: &quot;How a room maps its authored sets to an output with different dimensions.&quot;,
+  &quot;enum&quot;: [
+    &quot;reflow&quot;,
+    &quot;contain&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>ClipEnvelope</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;interpolation&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Interpolation&quot;
+    },
+    &quot;keys&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/EnvelopeKey&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;interpolation&quot;,
+    &quot;keys&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Component</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;authority&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Authority&quot;
+    },
+    &quot;props&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Value&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;root&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Node&quot;
+    },
+    &quot;version&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;version&quot;,
+    &quot;authority&quot;,
+    &quot;root&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Content</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;group&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;font&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;text&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;value&quot;,
+        &quot;font&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;fit&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Fit&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;source&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;source&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;source&quot;,
+        &quot;fit&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;definition&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;component&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;pin&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;props&quot;: {
+          &quot;additionalProperties&quot;: {
+            &quot;$ref&quot;: &quot;#/$defs/Value&quot;
+          },
+          &quot;default&quot;: {},
+          &quot;type&quot;: &quot;object&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;definition&quot;,
+        &quot;pin&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>Control</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;action&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;compact&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;equalWidth&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;label&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;primary&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;scope&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/ControlScope&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;label&quot;,
+    &quot;action&quot;,
+    &quot;scope&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ControlScope</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;entireSet&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;layout&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;layout&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;layout&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>Counter</summary><pre><code>{
+  &quot;pattern&quot;: &quot;^(0|[1-9][0-9]{0,19})$&quot;,
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;x-nativeRange&quot;: &quot;u64&quot;
+}</code></pre></details>
+
+<details><summary>Cue</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;at&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;atStart&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;eachLoop&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;at&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>EnvelopeKey</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;at&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;value&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;at&quot;,
+    &quot;value&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Expr</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;literal&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Value&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;name&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;input&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;name&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;b&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;add&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;b&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;subtract&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;b&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;multiply&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;b&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;divide&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;b&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;less&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;b&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;equal&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;condition&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;no&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;select&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;yes&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;condition&quot;,
+        &quot;yes&quot;,
+        &quot;no&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;max&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;min&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;clamp&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Expr&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;value&quot;,
+        &quot;min&quot;,
+        &quot;max&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>Fit</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;contain&quot;,
+    &quot;cover&quot;,
+    &quot;stretch&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Flow</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;overlay&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;gap&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;row&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;sizes&quot;: {
+          &quot;items&quot;: {
+            &quot;$ref&quot;: &quot;#/$defs/Size&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;gap&quot;,
+        &quot;sizes&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;gap&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;column&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;sizes&quot;: {
+          &quot;items&quot;: {
+            &quot;$ref&quot;: &quot;#/$defs/Size&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;gap&quot;,
+        &quot;sizes&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;columns&quot;: {
+          &quot;format&quot;: &quot;uint32&quot;,
+          &quot;minimum&quot;: 0,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;gap&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;grid&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;gap&quot;,
+        &quot;columns&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>GeometryScene</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;ambient&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;camera&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ShotKey&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;environment&quot;: {
+      &quot;description&quot;: &quot;Optional digest of a 2:1 equirectangular environment image in the room assets.&quot;,
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;lightColor&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;lightDirection&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;objects&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/MeshInstance&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;portraitCamera&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ShotKey&quot;
+      },
+      &quot;type&quot;: [
+        &quot;array&quot;,
+        &quot;null&quot;
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;objects&quot;,
+    &quot;camera&quot;,
+    &quot;lightDirection&quot;,
+    &quot;lightColor&quot;,
+    &quot;ambient&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>GraphClock</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;enum&quot;: [
+        &quot;live&quot;,
+        &quot;timeline&quot;
+      ],
+      &quot;type&quot;: &quot;string&quot;
+    },
+    {
+      &quot;const&quot;: &quot;layout&quot;,
+      &quot;description&quot;: &quot;Geometry camera keys use the layout transition&#x27;s normalized progress.\nFragment passes continue to use the live clock.&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>GraphInput</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Premultiplied RGBA of the named top-level layout branches in document order.&quot;,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;layers&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;nodes&quot;: {
+          &quot;items&quot;: {
+            &quot;type&quot;: &quot;string&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;nodes&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;pass&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;id&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;source&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;id&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;asset&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;image&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;asset&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>GraphPass</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Terminal composition of the authored layout in document order.&quot;,
+      &quot;properties&quot;: {
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;composite&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;id&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;inputs&quot;: {
+          &quot;default&quot;: [],
+          &quot;items&quot;: {
+            &quot;$ref&quot;: &quot;#/$defs/GraphInput&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;geometry&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;scene&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/GeometryScene&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;id&quot;,
+        &quot;scene&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;fields&quot;: {
+          &quot;description&quot;: &quot;Optional numeric room field for each parameter. Missing data uses params.&quot;,
+          &quot;items&quot;: {
+            &quot;type&quot;: [
+              &quot;string&quot;,
+              &quot;null&quot;
+            ]
+          },
+          &quot;maxItems&quot;: 4,
+          &quot;minItems&quot;: 4,
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;inputs&quot;: {
+          &quot;default&quot;: [],
+          &quot;items&quot;: {
+            &quot;$ref&quot;: &quot;#/$defs/GraphInput&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;fragment&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;params&quot;: {
+          &quot;default&quot;: [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          &quot;items&quot;: {
+            &quot;format&quot;: &quot;float&quot;,
+            &quot;type&quot;: &quot;number&quot;
+          },
+          &quot;maxItems&quot;: 4,
+          &quot;minItems&quot;: 4,
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;shader&quot;: {
+          &quot;description&quot;: &quot;WGSL function body returning straight-alpha RGBA in\nthe set compositor&#x27;s color space. The runtime supplies uv and globals.&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;id&quot;,
+        &quot;shader&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>GraphProfile</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;producer.render/1&quot;,
+    &quot;producer.geometry/1&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Ink</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;color&quot;: {
+      &quot;description&quot;: &quot;sRGB RGB hex, exactly #RRGGBB. Alpha is the separate opacity field.&quot;,
+      &quot;pattern&quot;: &quot;^#[0-9A-Fa-f]{6}$&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;opacity&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 1.0,
+      &quot;minimum&quot;: 0.0,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;color&quot;,
+    &quot;opacity&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Interpolation</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;easeInOut&quot;,
+    &quot;step&quot;,
+    &quot;linear&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Key</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;at&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;value&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Value&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;at&quot;,
+    &quot;value&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Layout</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;height&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;orientation&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Orientation&quot;
+    },
+    &quot;root&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Node&quot;
+    },
+    &quot;width&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;orientation&quot;,
+    &quot;width&quot;,
+    &quot;height&quot;,
+    &quot;root&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>LayoutChange</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;at&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;landscape&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;vertical&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;at&quot;,
+    &quot;landscape&quot;,
+    &quot;vertical&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Mesh</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;enum&quot;: [
+        &quot;sphere&quot;,
+        &quot;torus&quot;,
+        &quot;panel&quot;,
+        &quot;disc&quot;
+      ],
+      &quot;type&quot;: &quot;string&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;glb&quot;: {
+          &quot;properties&quot;: {
+            &quot;digest&quot;: {
+              &quot;type&quot;: &quot;string&quot;
+            }
+          },
+          &quot;required&quot;: [
+            &quot;digest&quot;
+          ],
+          &quot;type&quot;: &quot;object&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;glb&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;vertexClip&quot;: {
+          &quot;properties&quot;: {
+            &quot;digest&quot;: {
+              &quot;type&quot;: &quot;string&quot;
+            },
+            &quot;phase&quot;: {
+              &quot;default&quot;: 0.0,
+              &quot;format&quot;: &quot;float&quot;,
+              &quot;type&quot;: &quot;number&quot;
+            }
+          },
+          &quot;required&quot;: [
+            &quot;digest&quot;
+          ],
+          &quot;type&quot;: &quot;object&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;vertexClip&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>MeshInstance</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;color&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;emission&quot;: {
+      &quot;default&quot;: 0.0,
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;engraving&quot;: {
+      &quot;default&quot;: [
+        0.0,
+        0.0
+      ],
+      &quot;description&quot;: &quot;UV engraving frequency. Zero selects a smooth surface.&quot;,
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 2,
+      &quot;minItems&quot;: 2,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;input&quot;: {
+      &quot;description&quot;: &quot;Slot in the geometry pass&#x27;s graph inputs, sampled as unlit video.&quot;,
+      &quot;format&quot;: &quot;uint8&quot;,
+      &quot;maximum&quot;: 255,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;mesh&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Mesh&quot;
+    },
+    &quot;metallic&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;position&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;rotation&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;roughness&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;scale&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;textureAspect&quot;: {
+      &quot;description&quot;: &quot;Logical aspect ratio for procedural textures. Defaults to the input pixel aspect.&quot;,
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;tube&quot;: {
+      &quot;default&quot;: 0.03999999910593033,
+      &quot;description&quot;: &quot;Minor radius of the torus in units of its major radius.&quot;,
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;mesh&quot;,
+    &quot;position&quot;,
+    &quot;scale&quot;,
+    &quot;rotation&quot;,
+    &quot;color&quot;,
+    &quot;roughness&quot;,
+    &quot;metallic&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Node</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;bindings&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Binding&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;children&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Node&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;content&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Content&quot;
+    },
+    &quot;flow&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Flow&quot;,
+      &quot;default&quot;: {
+        &quot;kind&quot;: &quot;overlay&quot;
+      }
+    },
+    &quot;frame&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Rect&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ],
+      &quot;default&quot;: null
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;placement&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/NodePlacement&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;style&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/SurfaceStyle&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ],
+      &quot;description&quot;: &quot;Local surface/typography. Missing style preserves the original contract.\nCoordinates and radii are authored canvas pixels, not CSS or UI points.&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;content&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>NodePlacement</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Frame offsets are measured from the parent anchor to this node&#x27;s pivot.\nFor flow items, the allocated cell is the parent box and offsets are zero.&quot;,
+  &quot;properties&quot;: {
+    &quot;anchor&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/UnitPoint&quot;,
+      &quot;default&quot;: {
+        &quot;x&quot;: 0.0,
+        &quot;y&quot;: 0.0
+      }
+    },
+    &quot;aspect&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/AspectConstraint&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;pivot&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/UnitPoint&quot;,
+      &quot;default&quot;: {
+        &quot;x&quot;: 0.0,
+        &quot;y&quot;: 0.0
+      }
+    }
+  },
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Orientation</summary><pre><code>{
+  &quot;description&quot;: &quot;Composition/output role; dimensions may be custom, including square.\nShows pair roles, while the room independently chooses each output size.&quot;,
+  &quot;enum&quot;: [
+    &quot;landscape&quot;,
+    &quot;vertical&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Paint</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;graph&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;graph&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;graph&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Digest-backed PNG artwork in the room asset library.&quot;,
+      &quot;properties&quot;: {
+        &quot;asset&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;fit&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Fit&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;image&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;asset&quot;,
+        &quot;fit&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;ink&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;solid&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;ink&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Interpolate straight RGBA over a line across this surface. Alpha is real\ncompositing alpha: lower video layers remain visible through the paint.&quot;,
+      &quot;properties&quot;: {
+        &quot;angle&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;from&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;linear&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;to&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;from&quot;,
+        &quot;to&quot;,
+        &quot;angle&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Animated contour lines. Width is in output pixels, period in seconds.&quot;,
+      &quot;properties&quot;: {
+        &quot;ink&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;contours&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;period&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;maximum&quot;: 600.0,
+          &quot;minimum&quot;: 1.0,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;width&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;maximum&quot;: 16.0,
+          &quot;minimum&quot;: 0.5,
+          &quot;type&quot;: &quot;number&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;ink&quot;,
+        &quot;width&quot;,
+        &quot;period&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Spatially varied translucent ink with a fine halftone. Evaluated on the\nGPU against production time; no generated images or frame uploads.&quot;,
+      &quot;properties&quot;: {
+        &quot;cell&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;maximum&quot;: 24.0,
+          &quot;minimum&quot;: 2.0,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;from&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        },
+        &quot;glow&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;veil&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;motion&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;maximum&quot;: 1.0,
+          &quot;minimum&quot;: 0.0,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;to&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;from&quot;,
+        &quot;to&quot;,
+        &quot;glow&quot;,
+        &quot;cell&quot;,
+        &quot;motion&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>ParticipantInput</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;actor&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;layouts&quot;: {
+      &quot;default&quot;: [],
+      &quot;description&quot;: &quot;Empty applies to every layout.&quot;,
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;required&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;source&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;track&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/ParticipantTrack&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;actor&quot;,
+    &quot;source&quot;,
+    &quot;track&quot;,
+    &quot;required&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ParticipantTrack</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;audio&quot;,
+    &quot;video&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Placement</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;envelopes&quot;: {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;blueGain&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/ClipEnvelope&quot;
+        },
+        &quot;gain&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/ClipEnvelope&quot;
+        },
+        &quot;greenGain&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/ClipEnvelope&quot;
+        },
+        &quot;opacity&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/ClipEnvelope&quot;
+        },
+        &quot;redGain&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/ClipEnvelope&quot;
+        },
+        &quot;saturation&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/ClipEnvelope&quot;
+        }
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;looping&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;range&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Range&quot;
+    },
+    &quot;source&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;sourceIn&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;speed&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Speed&quot;,
+      &quot;default&quot;: {
+        &quot;denominator&quot;: 1,
+        &quot;numerator&quot;: 1
+      }
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;source&quot;,
+    &quot;range&quot;,
+    &quot;sourceIn&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Property</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;opacity&quot;,
+    &quot;translateX&quot;,
+    &quot;translateY&quot;,
+    &quot;scale&quot;,
+    &quot;rotation&quot;,
+    &quot;visibility&quot;,
+    &quot;cameraPosition&quot;,
+    &quot;cameraTarget&quot;,
+    &quot;cameraFov&quot;,
+    &quot;materialColor&quot;,
+    &quot;materialRoughness&quot;,
+    &quot;lightIntensity&quot;,
+    &quot;uniform&quot;,
+    &quot;instanceOffset&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Range</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;duration&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;start&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;start&quot;,
+    &quot;duration&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Ratio</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Integer display ratio. Pixel aspect and rotation must already be normalized\nby the source adapter; these are not raw encoded dimensions.&quot;,
+  &quot;properties&quot;: {
+    &quot;height&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;maximum&quot;: 65536,
+      &quot;minimum&quot;: 1,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;width&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;maximum&quot;: 65536,
+      &quot;minimum&quot;: 1,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;width&quot;,
+    &quot;height&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Rect</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;height&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;width&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;x&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;y&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;x&quot;,
+    &quot;y&quot;,
+    &quot;width&quot;,
+    &quot;height&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>RenderGraph</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Ordered current-frame resource dependencies. Future resource lifetimes and\ncompute/geometry pass kinds require explicit admission in a new profile.&quot;,
+  &quot;properties&quot;: {
+    &quot;clock&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/GraphClock&quot;
+    },
+    &quot;passes&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/GraphPass&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;profile&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/GraphProfile&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;profile&quot;,
+    &quot;passes&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Role</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;hostCamera&quot;,
+    &quot;screen&quot;,
+    &quot;guest&quot;,
+    &quot;microphone&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Scene3d</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;analytic&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;batches&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Batch&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;parameters&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/SceneParameter&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;reconstruction&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/AnalyticReconstruction&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ],
+      &quot;description&quot;: &quot;Opt-in reconstruction inputs. Omitted legacy scenes make no promise\nabout an effect clock/seed; admission never invents either one.&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;parameters&quot;,
+    &quot;analytic&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SceneParameter</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;initial&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Value&quot;
+    },
+    &quot;property&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Property&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;property&quot;,
+    &quot;initial&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SeedScope</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;source&quot;,
+    &quot;placement&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Segment</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;landscape&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;layoutChanges&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/LayoutChange&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;sequence&quot;: {
+      &quot;default&quot;: null,
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;title&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;vertical&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;title&quot;,
+    &quot;landscape&quot;,
+    &quot;vertical&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Sequence</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;audioRoutes&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/AudioRoute&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;cues&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Cue&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;duration&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;instances&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/SequenceInstance&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;placements&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Placement&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;tracks&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Track&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;duration&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SequenceInstance</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;A placement owns time mapping, not a copy of the reusable definition.&quot;,
+  &quot;properties&quot;: {
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;looping&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;range&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Range&quot;
+    },
+    &quot;sequence&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;sourceBindings&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/SourceBinding&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;sourceIn&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Time&quot;
+    },
+    &quot;speed&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Speed&quot;,
+      &quot;default&quot;: {
+        &quot;denominator&quot;: 1,
+        &quot;numerator&quot;: 1
+      }
+    },
+    &quot;targetBindings&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/TargetBinding&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;sequence&quot;,
+    &quot;range&quot;,
+    &quot;sourceIn&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Set</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;actions&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;items&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Action&quot;
+        },
+        &quot;type&quot;: &quot;array&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;canvasFit&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/CanvasFit&quot;
+    },
+    &quot;controls&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Control&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;graphs&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/RenderGraph&quot;
+      },
+      &quot;description&quot;: &quot;Named, versioned GPU graphs shared by the layouts in this set.&quot;,
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;layoutTransitionMs&quot;: {
+      &quot;format&quot;: &quot;uint16&quot;,
+      &quot;maximum&quot;: 65535,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: [
+        &quot;integer&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;layouts&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Layout&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;outputGraphs&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;description&quot;: &quot;Layout id to terminal render graph. Older layouts lower to one composite pass.&quot;,
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;participantInputs&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ParticipantInput&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;reversibleLayoutTransitions&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;description&quot;: &quot;Animated layout to resting layout. The animated graph runs from 0 to 1\non entry from its resting layout and from 1 to 0 on return.&quot;,
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;theme&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;layouts&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ShotKey</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;eye&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;fov&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;seconds&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;target&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;seconds&quot;,
+    &quot;eye&quot;,
+    &quot;target&quot;,
+    &quot;fov&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Show</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;authority&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Authority&quot;
+    },
+    &quot;segments&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Segment&quot;
+      },
+      &quot;maxItems&quot;: 256,
+      &quot;minItems&quot;: 1,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;set&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;set&quot;,
+    &quot;authority&quot;,
+    &quot;segments&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Size</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;fixed&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;pixels&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;pixels&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;weight&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;max&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;min&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;weight&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;weight&quot;,
+        &quot;min&quot;,
+        &quot;max&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Derive the main-axis length from this child&#x27;s aspect constraint and the\nparent&#x27;s cross-axis extent. The following siblings reflow accordingly.&quot;,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;aspect&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>Source</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;live&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;role&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Role&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;role&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;asset&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;player&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;asset&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;graphics&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;scene&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Scene3d&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;scene&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>SourceBinding</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;from&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;to&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;from&quot;,
+    &quot;to&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Speed</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;denominator&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;numerator&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;numerator&quot;,
+    &quot;denominator&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SurfaceBorder</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;ink&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+    },
+    &quot;width&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 32.0,
+      &quot;minimum&quot;: 0.0,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;ink&quot;,
+    &quot;width&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SurfaceStyle</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;border&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/SurfaceBorder&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;fill&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Paint&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;grain&quot;: {
+      &quot;default&quot;: 0.0,
+      &quot;description&quot;: &quot;Static fine luminance texture. No random allocations or animation clock.&quot;,
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 0.15,
+      &quot;minimum&quot;: 0.0,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;radius&quot;: {
+      &quot;default&quot;: 0.0,
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 2048.0,
+      &quot;minimum&quot;: 0.0,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;text&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/TextStyle&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    }
+  },
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Target</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;path&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;property&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Property&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;path&quot;,
+    &quot;property&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>TargetBinding</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Exact exported-property rebinding; no prefix substitution or arbitrary paths.&quot;,
+  &quot;properties&quot;: {
+    &quot;from&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Target&quot;
+    },
+    &quot;to&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Target&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;from&quot;,
+    &quot;to&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>TextAlign</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;left&quot;,
+    &quot;center&quot;,
+    &quot;right&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>TextStyle</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;align&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/TextAlign&quot;
+    },
+    &quot;field&quot;: {
+      &quot;description&quot;: &quot;Named scalar field from the room snapshot. Text content supplies the offline fallback.&quot;,
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;fontSize&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 512.0,
+      &quot;minimum&quot;: 6.0,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;ink&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Ink&quot;
+    },
+    &quot;weight&quot;: {
+      &quot;format&quot;: &quot;uint16&quot;,
+      &quot;maximum&quot;: 900,
+      &quot;minimum&quot;: 100,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;fontSize&quot;,
+    &quot;weight&quot;,
+    &quot;ink&quot;,
+    &quot;align&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Time</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;rate&quot;: {
+      &quot;format&quot;: &quot;uint32&quot;,
+      &quot;maximum&quot;: 1000000000,
+      &quot;minimum&quot;: 1,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;ticks&quot;: {
+      &quot;pattern&quot;: &quot;^(0|-?[1-9][0-9]{0,18})$&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;ticks&quot;,
+    &quot;rate&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Track</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;interpolation&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Interpolation&quot;
+    },
+    &quot;keys&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Key&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;range&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Range&quot;
+    },
+    &quot;target&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Target&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;target&quot;,
+    &quot;range&quot;,
+    &quot;keys&quot;,
+    &quot;interpolation&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>UnitPoint</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Normalized parent anchor or local transform pivot, in [0, 1] on each axis.&quot;,
+  &quot;properties&quot;: {
+    &quot;x&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 1.0,
+      &quot;minimum&quot;: 0.0,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;y&quot;: {
+      &quot;format&quot;: &quot;double&quot;,
+      &quot;maximum&quot;: 1.0,
+      &quot;minimum&quot;: 0.0,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;x&quot;,
+    &quot;y&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Value</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;type&quot;: {
+          &quot;const&quot;: &quot;number&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;type&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;type&quot;: {
+          &quot;const&quot;: &quot;bool&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;type&quot;: &quot;boolean&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;type&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;type&quot;: {
+          &quot;const&quot;: &quot;text&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;type&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;type&quot;: {
+          &quot;const&quot;: &quot;color&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;type&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;type&quot;: {
+          &quot;const&quot;: &quot;vec3&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;value&quot;: {
+          &quot;items&quot;: {
+            &quot;format&quot;: &quot;double&quot;,
+            &quot;type&quot;: &quot;number&quot;
+          },
+          &quot;maxItems&quot;: 3,
+          &quot;minItems&quot;: 3,
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;type&quot;,
+        &quot;value&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>Version</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;producer.production/1&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+</main>
+<nav class="doc-outline" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#wire-schema-reference">Wire schema reference</a></li></ul></nav>
+</div>
+<dialog class="search-dialog" aria-labelledby="search-title"><div class="search-heading"><strong id="search-title">Search protocol docs</strong><button type="button" data-close-search>Close</button></div><label class="sr-only" for="docs-query">Search query</label><input id="docs-query" type="search" placeholder="Try conformance, cues, or manifest" autocomplete="off"><p class="sr-only" role="status" id="search-status"></p><ul id="search-results"></ul></dialog>
+<script src="docs.js" defer></script>
+</body>
+</html>

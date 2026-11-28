@@ -399,6 +399,8 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
         Section::App => {
             let mut body = body.child(detail("Workspace", name))
                 .child(detail("Build", env!("CARGO_PKG_VERSION")))
+                .child(button("release-show-replay", "What’s new · Issues with Producer", false,
+                    |s| s.release_show.enter()).self_start())
                 .child(button("protocol-guide", "Explore the Producer Protocol", false, |s| {
                     let installed = std::env::current_exe().ok().and_then(|exe|
                         exe.parent()?.parent().map(|contents| contents.join("Resources/protocol/v1/index.html")));

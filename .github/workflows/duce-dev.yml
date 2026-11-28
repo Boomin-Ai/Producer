@@ -21,11 +21,10 @@ jobs:
       - name: Test voice delivery in a temporary studio
         working-directory: crates/production-runtime/desktop
         run: |
-          cargo test --locked restored_set_camera
-          cargo test --locked authored_take_confirms_both_native_outputs
-          cargo test --locked voice_
+          cargo test --locked release_show
           cargo test --locked rune_studio::quick_controls::rail_tests
-          cargo test --locked quick_publish_shows_only_sign_in_and_resumes_after_authentication
+          cargo test --locked starter_sets::tests
+          cargo test --locked rune_studio::updates::tests
       - name: Build native Dev executable
         working-directory: crates/production-runtime/desktop
         run: cargo build --locked

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Production workflow · Producer Protocol</title><link rel="stylesheet" href="spec.css"></head>
+<body>
+<a class="skip-link" href="#doc-content">Skip to content</a>
+<header class="doc-header"><a href="/" class="doc-brand">Producer</a><nav aria-label="Protocol sections"><a href="index.html" aria-current="true">Documentation</a><a href="specification.html">Specification</a></nav><button class="docs-search" type="button" hidden>Search docs <kbd>⌘ K</kbd></button><span>v1</span></header>
+<div class="page">
+<nav class="doc-sidebar" aria-label="Developer documentation"><p>Getting started</p><ul><li><a href="index.html">Overview</a></li><li><a href="quickstart.html">Quickstart</a></li></ul><p>Guides</p><ul><li><a href="implement.html">Round trip and conformance</a></li><li><a href="workflow.html" aria-current="page">Production workflow</a></li><li><a href="monitor.html">Offline show monitor</a></li></ul><p>Specification</p><ul><li><a href="specification.html">Specification overview</a></li><li><a href="format.html">Document format</a></li><li><a href="runtime.html">Runtime and show execution</a></li><li><a href="reference.html">JSON Schema reference</a></li></ul></nav>
+<main id="doc-content"><h1>Production workflow</h1><p class="lead">Author a production, review revisions, and use agent operations across the production lifecycle.</p>
+<h2 id="creative-depth-and-reference-sheets">Creative depth and reference sheets</h2>
+<p>The same shot can exist during development or in the final edit. Supply a positive <code>plannedDuration</code> while storyboarding. Once placed, supply its <code>cut</code> and derive duration from that placement. A production may start with an empty native document, a brief and a task list. A completed production requires a playable show/segment entry.</p>
+<p>Camera defaults resolve field by field in this order: production setup, the shot's named Universe setup, sequence setup, shot direction, then timed beat. Each supplied non-null field overrides the inherited value. Presence of a cast member from another Universe does not change the active setup. A beat at [0,2) can retain the inherited 50 mm lens and a later beat can ask for 55 mm. Overlapping beats describe simultaneous instructions; producers should give incompatible camera moves distinct shots. Camera orientation uses horizon-relative pitch (positive up), yaw (positive right) and roll (clockwise from camera view), in degrees. Dimensions, exposure and focus use the units in their field names. Unknown readings can be omitted.</p>
+<table>
+<thead>
+<tr>
+<th>Depth</th>
+<th>What travels</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Universe and entity</td>
+<td>Lore, palette/style, entity kind, traits, prompt scaffold, ordered reference media and optional link to the credited actor.</td>
+</tr>
+<tr>
+<td>Shot</td>
+<td>Intended subject and action, location, lighting, framing, angle, camera movement, camera body/model, sensor, lens, focal length, focus distance, aperture, shutter angle, ISO and white balance.</td>
+</tr>
+<tr>
+<td>Beat</td>
+<td>An exact range relative to the cut, action, camera overrides and timed narration with speaker, language, exact words, delivery, pronunciation and optional recorded audio asset.</td>
+</tr>
+<tr>
+<td>Reference</td>
+<td>An asset, its use, a specific instruction, and optionally a range in that source. Roles include composition, subject, camera motion, wardrobe, first/last frame, voice and sound.</td>
+</tr>
+<tr>
+<td>Prompt</td>
+<td>Authored text and ordered entity mentions. Mention offsets count UTF-16 code units, use half-open ranges, and must land on code-point boundaries.</td>
+</tr>
+<tr>
+<td>Take</td>
+<td>Actual output asset, origin, observed camera and optional model receipt. Generated takes require provider/model, the submitted prompt, a direction snapshot and the digest of the frozen recipe revision. Model versions, seeds and other parameters can be recorded when supplied. Archive the cited recipe to retain the full input graph.</td>
+</tr>
+<tr>
+<td>Credit</td>
+<td>Separate person, entity and brand actors. Each brand-placement credit names one sequence placement, its featured entity and disclosure. Credit metadata carries attribution. Billing, permission to use a likeness, and permission to publish require their own authority.</td>
+</tr>
+</tbody>
+</table>
+<p><code>bundle-sheet</code> resolves camera defaults, beats, assets, entities, Universes and credits into one JSON reference sheet. The example names Seedance 2.0 as the intended model and explicitly records a synthetic fixture take. The sheet includes ordered, digest-pinned reference aliases such as <code>@Image1</code>, <code>@Video1</code> and <code>@Audio1</code>. Adapters can map the ordered image/video/audio inputs to a provider's reference slots and check the provider's own limits. Replaying a frozen production uses its saved take. A generation request is a separate operation and can produce a new take. <a href="https://seed.bytedance.com/en/seedance2_0">Seedance multimodal reference model</a></p>
+
+<h2 id="production-stages-history-and-freezing">Production stages, history and freezing</h2>
+<p><code>workflow.state</code> is planned, active, completed or cancelled. <code>phase</code> describes development, preproduction, production, postproduction, review or delivery. Tasks have their own phase and owner, may address an individual shot, and can be to do, in progress, blocked with a reason, or done. Work in different phases can overlap. A planned item has no start or end. An active production has a start. A completed item has both endpoints. A cancelled item has an end and can have been cancelled before starting. Timestamps are UTC epoch seconds supplied by the author. End must follow or equal start and cannot exceed revision time.</p>
+<p>There are three distinct identifiers.</p>
+<ol>
+<li><strong>Production identity</strong> is a canonical, non-nil UUID URN. Renaming, transferring and revising a work preserve it. Creating an independent derivative with a new identity requires a separate genesis.</li>
+<li><strong>Revision</strong> is lowercase SHA-256 over the exact bytes of <code>manifest.json</code>. The signed manifest binds the exact native document and every declared blob. Editing workflow, credits, camera direction, or even the manifest's serialized whitespace changes its revision. A child stores its parent's revision digest. A fork can branch twice from the same parent. Recipients compare the expected base before adopting a child and retain divergent heads for explicit reconciliation. V1 has one direct parent per revision.</li>
+<li><strong>Reviewed work</strong> is SHA-256 over the RFC 8785 canonical JSON of the <em>as-supplied manifest</em> after removing the top-level fields <code>author</code>, <code>authoredAt</code>, <code>parent</code> and <code>workflow</code>. It includes the exact native document hash, representation inventory, creative work, contributions and extensions. A workflow-only update can retain its review. A changed cut or shot direction invalidates approval for completion.</li>
+</ol>
+<p>An unfinished production can be frozen and signed. Check it out to a fresh directory before editing. Completion requires every required task done, a current approved work digest, and the reviewer's attestation as author of that completed snapshot. <code>startedAt</code>, <code>endedAt</code> and review decisions are signed assertions. Verification authenticates the signer and bytes. A timestamp service, review-role authority, key recovery and revocation policy belong to the recipient or network. A signature grants no implicit access to an account, private studio, payment rail or output. Reopening a completed production creates a new active child revision with its own recorded state. Its signed ancestor remains retrievable in its original state.</p>
+<p>The signing namespace separates production signatures from other uses of the same key. Resolve the manifest author through <code>actors[author].identity</code> and verify using a <strong>receiver-controlled</strong> allowed-signers file. A bundled public key cannot establish trust in its own issuer. The sample public signer file is a pin for this test vector. It contains no private keys. A verifying client may accept an individual snapshot without its ancestors. To claim a verified line of descent, verify signatures, production UUID, parent hashes and nondecreasing authored times for every edge.</p>
+
+<h2 id="revision-comparison">Revision comparison</h2>
+<p>After receiving an edited package, run <code>snapshot.py compare CHILD --parent BASE --trust FILE</code> before summarizing the edit. It verifies both signatures and their parent relationship, compares objects by stable ID, and reports retained placement ranges and cue times. Music comparisons include the declared tempo, instruments, note count and a fingerprint of the note attributes. The report is derived locally from the two revisions and can be reproduced by another harness. Release notes describe changes to the protocol implementation itself.</p>
+
+<h2 id="agent-operations">Agent operations</h2>
+<p>Agents can discover the native vocabulary through <code>producer-core schema</code>, <code>command-schema</code> and <code>tool-schema</code>. They can propose transactions through the existing production service, including sequence replacement, and evaluate an edit using native compile/simulate. Changes to a checked-out production become portable when frozen into a child snapshot. A bundle contains data and references. Loading one must never execute a shell command, upload a clip, bind hardware or publish a show as a side effect.</p>
+
+</main>
+<nav class="doc-outline" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#creative-depth-and-reference-sheets">Creative depth and reference sheets</a></li><li><a href="#production-stages-history-and-freezing">Production stages, history and freezing</a></li><li><a href="#revision-comparison">Revision comparison</a></li><li><a href="#agent-operations">Agent operations</a></li></ul></nav>
+</div>
+<dialog class="search-dialog" aria-labelledby="search-title"><div class="search-heading"><strong id="search-title">Search protocol docs</strong><button type="button" data-close-search>Close</button></div><label class="sr-only" for="docs-query">Search query</label><input id="docs-query" type="search" placeholder="Try conformance, cues, or manifest" autocomplete="off"><p class="sr-only" role="status" id="search-status"></p><ul id="search-results"></ul></dialog>
+<script src="docs.js" defer></script>
+</body>
+</html>
