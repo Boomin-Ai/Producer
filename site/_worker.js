@@ -262,9 +262,18 @@ async function acceptInquiry(req, env, ctx) {
   if (!length || length > 16384) return reply(413);
   const form = new URLSearchParams(await req.text());
   const field = key => (form.get(key) || "").trim();
-  const id = field("submission_id"), name = field("name"), email = field("email"), brief = field("brief");
+  const id = field("submission_id"), name = field("name"), email = field("email"), message = field("brief");
+  const service = field("service");
+  const serviceNames = new Map([
+    ["production", "Run my show"],
+    ["support", "Support my producer"],
+    ["setup", "Set up my team"],
+    ["unsure", "Still figuring it out"],
+  ]);
+  if (service && !serviceNames.has(service)) return reply(422);
+  const brief = service ? `Request type: ${serviceNames.get(service)}\n\n${message}` : message;
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ||
-      !name || name.length > 100 || !brief || brief.length > 1500 || email.length > 254 ||
+      !name || name.length > 100 || !message || message.length > 1500 || email.length > 254 ||
       !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email)) return reply(422);
   const db = env.INQUIRIES;
   if (!db) return reply(503);

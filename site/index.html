@@ -298,40 +298,10 @@
   }
   .border-glow-inner { display: flex; position: relative; z-index: 1; border-radius: inherit; }
 
-    .studios {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 0 clamp(10px, 2.1vw, 27px);
-      margin-top: clamp(14px, 4vh, 30px);
-    }
 
-    .studio-choice {
-      min-height: 39px;
-      padding: 5px 0;
-      border: 0;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
-      font-family: inherit;
-      font-size: 14px;
-      font-weight: 580;
-    }
 
-    .studio-choice:hover, .studio-choice[aria-expanded="true"] { color: var(--text); }
-    .studio-choice[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 5px; }
 
-    .studio-details {
-      display: grid;
-      place-items: start center;
-      min-height: 3.1em;
-      color: #d4d7dd;
-      font-size: 14px;
-      line-height: 1.45;
-    }
 
-    .studio-details p { max-width: 350px; margin: 0 auto; }
 
     .footer { color: #aeb0b6; font-size: 12px; }
     .footer a { text-underline-offset: 3px; }
@@ -385,16 +355,12 @@
 
     @media (max-width: 390px) {
       h1 { font-size: clamp(29px, 10.25vw, 44px); }
-      .studio-choice { font-size: 13px; }
     }
 
     @media (max-height: 510px) {
       body { padding-block: 8px; gap: 7px; }
       h1 { font-size: clamp(32px, 6vw, 51px); }
       .intro { margin-top: 13px; }
-      .studios { margin-top: 4px; }
-      .studio-choice { min-height: 34px; }
-      .studio-details { min-height: 2.9em; }
     }
   </style>
   <link rel="stylesheet" href="/protocol/home.css">
@@ -408,7 +374,7 @@
 .service textarea{resize:vertical}.service button{background:#edeaff;color:#181525;border:0;border-radius:9px;padding:13px 20px;font:inherit;font-weight:650;cursor:pointer}
 .service #result:not(:empty){margin:12px 0 0}.service #result:empty{display:none}
 @media(max-width:720px){.service{grid-template-columns:1fr}.contact{grid-template-columns:1fr}.site-nav a:first-child{display:inline}}
-</style></head>
+</style><link rel="stylesheet" href="/services.css"></head>
 <body>
   <header class="topbar">
     <a class="brand" href="/">
@@ -416,7 +382,7 @@
       <span>Producer</span>
     </a>
     <nav class="site-nav" aria-label="Main navigation">
-      <a href="#services">Producer Services</a><a href="/protocol/overview.html#production-protocol">Protocol</a>
+      <a href="#services">Producer Services</a><a href="/protocol/v1/">Protocol</a>
       <a href="https://github.com/Boomin-Ai/Producer" aria-label="Star Producer on GitHub">☆ <span>GitHub</span> <b data-stars></b></a>
     </nav>
     <a class="header-download" href="https://github.com/Boomin-Ai/producer/releases">
@@ -442,32 +408,71 @@
       </span>
     </span>
 
-    <div class="studios" role="group" aria-label="Explore studios">
-      <button class="studio-choice" type="button" aria-expanded="false" aria-controls="clips" data-studio="Clips Studio">Clips</button>
-      <button class="studio-choice" type="button" aria-expanded="false" aria-controls="podcast" data-studio="Podcast Studio">Podcast</button>
-      <button class="studio-choice" type="button" aria-expanded="false" aria-controls="pilot" data-studio="Pilot Studio">Pilot</button>
-      <button class="studio-choice" type="button" aria-expanded="false" aria-controls="game-show" data-studio="Game Show Studio">Game Show</button>
-    </div>
-
-    <div class="studio-details">
-      <p id="clips" hidden>Save highlights as you go and turn a shared window into portrait clips.</p>
-      <p id="podcast" hidden>Bring a guest on stage and record a two-camera conversation.</p>
-      <p id="pilot" hidden>Share a project and talk through what you’re building.</p>
-      <p id="game-show" hidden>Put a yes-or-no question on screen and reveal the answer live.</p>
-    </div>
   </main>
 
-  <section id="services" class="feature-section service" aria-labelledby="service-title">
-    <div><p class="service-label">Producer Services</p><h2 id="service-title">You host.<br>We run the show.</h2>
-    <p>We build a custom set for your show and run your recording, from bringing guests on screen to calling the final cut. The set is yours to use again.</p></div>
-    <form id="inquiry" action="/inquiries" method="post">
-      <h3>Tell us about your show</h3>
+  <div id="services" class="service-dock">
+    <button id="open-services" class="service-launcher" type="button" aria-haspopup="dialog" aria-controls="services-sheet">
+      <span><strong>Producer Services</strong><small>Your show. A crew behind it.</small></span>
+      <span class="service-launcher-icon" aria-hidden="true"></span>
+    </button>
+  </div>
+  <dialog id="services-sheet" class="services-sheet" aria-labelledby="service-title">
+    <section class="feature-section service explore-services">
+    <div class="service-heading">
+      <h2 id="service-title">Producer <span>Services</span></h2>
+      <img src="/chair.png" width="144" height="144" alt="">
+      <button type="button" class="collapse-services" aria-label="Collapse Producer Services" autofocus>Collapse <span aria-hidden="true">⌄</span></button>
+    </div>
+    <div class="service-layout">
+      <div class="service-tabs" role="tablist" aria-label="Production services" aria-orientation="vertical">
+        <button id="tab-production" type="button" role="tab" aria-selected="true" aria-controls="panel-production" tabindex="0" data-service="production"><span>Run my show</span><small>Recording and livestreams</small></button>
+        <button id="tab-support" type="button" role="tab" aria-selected="false" aria-controls="panel-support" tabindex="-1" data-service="support"><span>Support my producer</span><small>Guest cues and live switching</small></button>
+        <button id="tab-setup" type="button" role="tab" aria-selected="false" aria-controls="panel-setup" tabindex="-1" data-service="setup"><span>Set up my team</span><small>Reusable sets and training</small></button>
+        <button id="tab-unsure" type="button" role="tab" aria-selected="false" aria-controls="panel-unsure" tabindex="-1" data-service="unsure"><span>Still figuring it out</span><small>Talk through an idea</small></button>
+      </div>
+      <div class="service-panel" id="panel-production" role="tabpanel" aria-labelledby="tab-production">
+        <div class="service-story">
+          <h3>You host. We run the show.</h3>
+          <p>From your first rehearsal to the final cut, we handle the technical side of your recording or livestream.</p>
+          <ul><li>Custom set and rehearsal</li><li>Guest cues and live switching</li><li>Recording or livestream</li></ul>
+        </div>
+    <form id="inquiry" method="post" action="/inquiries">
+      <h4>Tell us about your show</h4>
+      <div class="request-type"><span>Request type</span><strong id="request-type-value">Run my show</strong></div>
+      <input type="hidden" name="service" value="production">
       <div class="contact"><label>Your name<input name="name" autocomplete="name" maxlength="100" required></label>
       <label>Email<input name="email" type="email" autocomplete="email" maxlength="254" required></label></div>
-      <label>What would you like to produce?<textarea name="brief" rows="3" maxlength="1500" placeholder="Tell us about the format, your guests, and any date you have in mind." required></textarea></label>
-      <button type="submit">Request production <span aria-hidden="true">↗</span></button><p role="status" id="result"></p>
+      <label>What would you like to produce?<textarea name="brief" rows="2" maxlength="1500" placeholder="Format, guests, or a date you have in mind" required></textarea></label>
+      <button type="submit">Send inquiry</button><p role="status" id="result"></p>
     </form>
-  </section>
+      </div>
+      <div class="service-panel" id="panel-support" role="tabpanel" aria-labelledby="tab-support" hidden>
+        <div class="service-story">
+          <h3>An extra hand in the control room.</h3>
+          <p>Your producer leads the show. Bring us in for the part of the production that needs extra hands.</p>
+          <ul><li>Set and scene setup</li><li>Guest coordination</li><li>Live switching</li></ul>
+        </div>
+
+      </div>
+      <div class="service-panel" id="panel-setup" role="tabpanel" aria-labelledby="tab-setup" hidden>
+        <div class="service-story">
+          <h3>A set your team can run.</h3>
+          <p>We build the set, rehearse with your team, and hand it over for the next episode.</p>
+          <ul><li>Reusable set and scenes</li><li>Hands-on team rehearsal</li><li>Run of show for the next episode</li></ul>
+        </div>
+
+      </div>
+      <div class="service-panel" id="panel-unsure" role="tabpanel" aria-labelledby="tab-unsure" hidden>
+        <div class="service-story">
+          <h3>Start with the show you want to make.</h3>
+          <p>Tell us what you have in mind. We can talk through the format, the crew, and what help would make sense.</p>
+
+        </div>
+
+      </div>
+    </div>
+    </section>
+  </dialog>
   <dialog class="installer" aria-labelledby="installer-heading">
     <form method="dialog">
       <button class="close-dialog" type="submit" aria-label="Close downloads">×</button>
@@ -476,28 +481,14 @@
     <p class="install-next">Install Producer, then open it to create your first studio.</p>
     <div class="platforms">
       <a href="/download/macos">Apple Silicon <span data-mac-version></span></a>
-      <a href="https://producer.dev/download/macos-intel">Intel Mac</a>
-      <a href="https://producer.dev/download/windows">Windows</a>
-      <a href="https://producer.dev/download/linux">Linux</a>
+      <a href="/download/macos-intel">Intel Mac</a>
+      <a href="/download/windows">Windows</a>
+      <a href="/download/linux">Linux</a>
     </div>
   </dialog>
 
   <script>
-    const choices = [...document.querySelectorAll('.studio-choice')];
-
-    for (const choice of choices) {
-      choice.addEventListener('click', () => {
-        const shouldExpand = choice.getAttribute('aria-expanded') === 'false';
-        for (const option of choices) {
-          const expanded = option === choice && shouldExpand;
-          option.setAttribute('aria-expanded', String(expanded));
-          document.getElementById(option.getAttribute('aria-controls')).hidden = !expanded;
-        }
-      });
-    }
-
     const installer = document.querySelector('.installer');
-    const installNext = document.querySelector('.install-next');
     const download = document.querySelector('.header-download');
     const enter = document.querySelector('.enter');
 
@@ -505,12 +496,6 @@
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
           typeof installer.showModal !== 'function') return;
       event.preventDefault();
-      const studio = event.currentTarget === enter
-        ? choices.find(choice => choice.getAttribute('aria-expanded') === 'true')?.dataset.studio
-        : null;
-      installNext.textContent = studio
-        ? `After installing, open Producer and choose ${studio}.`
-        : 'Install Producer, then open it to create your first studio.';
       installer.showModal();
     }
 
@@ -521,11 +506,11 @@
       : /Macintosh/.test(agent) && !/Mobile/.test(agent) ? 'macOS' : null;
     if (platform) enter.querySelector('.download-label').textContent = `Download for ${platform}`;
     if (/Windows/.test(agent)) {
-      download.href = 'https://producer.dev/download/windows';
+      download.href = '/download/windows';
       download.classList.add('is-win');
       enter.classList.add('is-win');
     } else if (/Linux/.test(agent) && !/Android|CrOS/.test(agent)) {
-      download.href = 'https://producer.dev/download/linux';
+      download.href = '/download/linux';
       download.classList.add('is-linux');
       enter.classList.add('is-linux');
     } else {
@@ -589,19 +574,66 @@
 fetch('/api/stars').then(r=>r.json()).then(repo=>{
  if(Number.isInteger(repo.count))document.querySelector('[data-stars]').textContent=repo.count.toLocaleString();
 }).catch(()=>{});
-if (['#production-protocol','#show-release'].includes(location.hash)) location.replace('/protocol/overview.html'+location.hash);
+if (['#production-protocol','#show-release'].includes(location.hash)) location.replace('/protocol/v1/' + (location.hash === '#show-release' ? '#show-execution' : ''));
 fetch('/download/meta.json').then(r=>r.json()).then(meta=>{
  const version=meta.platforms?.macos?.version;
  if(version)document.querySelectorAll('[data-mac-version]').forEach(el=>el.textContent='v'+version);
 }).catch(()=>{});
-const inquiry=document.querySelector('#inquiry');
+const servicesSheet = document.querySelector('#services-sheet');
+const servicesLauncher = document.querySelector('#open-services');
+function openServices(event) {
+  event.preventDefault();
+  if (servicesSheet.open) return;
+  servicesSheet.scrollTop = 0;
+  servicesSheet.showModal();
+}
+servicesLauncher.addEventListener('click', openServices);
+document.querySelector('.site-nav a[href="#services"]').addEventListener('click', openServices);
+servicesSheet.querySelector('.collapse-services').addEventListener('click', () => servicesSheet.close());
+servicesSheet.addEventListener('click', event => {
+  if (event.target !== servicesSheet) return;
+  const bounds = servicesSheet.getBoundingClientRect();
+  if (event.clientY < bounds.top || event.clientX < bounds.left || event.clientX > bounds.right) {
+    servicesSheet.close();
+  }
+});
+const inquiry = document.querySelector('#inquiry');
+const tabList = document.querySelector('.service-tabs');
+const serviceTabs = [...tabList.querySelectorAll('[role="tab"]')];
+function selectService(tab) {
+  const panel = document.getElementById(tab.getAttribute('aria-controls'));
+  panel.append(inquiry);
+  if (inquiry.elements.service.value !== tab.dataset.service) submission = crypto.randomUUID();
+  inquiry.elements.service.value = tab.dataset.service;
+  document.querySelector('#request-type-value').textContent = tab.firstElementChild.textContent;
+  document.querySelector('#result').textContent = '';
+  for (const option of serviceTabs) {
+    const selected = option === tab;
+    option.setAttribute('aria-selected', String(selected));
+    option.tabIndex = selected ? 0 : -1;
+    document.getElementById(option.getAttribute('aria-controls')).hidden = !selected;
+  }
+}
+for (const tab of serviceTabs) tab.addEventListener('click', () => selectService(tab));
+tabList.addEventListener('keydown', event => {
+  const index = serviceTabs.indexOf(event.target);
+  if (index < 0) return;
+  const count = serviceTabs.length;
+  const positions = {ArrowDown: (index + 1) % count, ArrowUp: (index + count - 1) % count, Home: 0, End: count - 1};
+  const next = serviceTabs[positions[event.key]];
+  if (!next) return;
+  event.preventDefault();
+  selectService(next);
+  next.focus();
+});
 let submission=crypto.randomUUID();
 inquiry.addEventListener('input',()=>{submission=crypto.randomUUID()});
 inquiry.addEventListener('submit',async e=>{
  e.preventDefault();const submit=inquiry.querySelector('button'),status=document.querySelector('#result');
  if(submit.disabled)return;submit.disabled=true;status.textContent='Sending…';
  try{const body=new URLSearchParams(new FormData(inquiry));body.set('submission_id',submission);const r=await fetch(inquiry.action,{method:'POST',body});if(!r.ok)throw Error();
- inquiry.reset();submission=crypto.randomUUID();status.textContent='Thanks! We received your production request.'}
+ const service = inquiry.elements.service.value;
+ inquiry.reset();inquiry.elements.service.value = service;submission=crypto.randomUUID();status.textContent='Thanks! We received your production request.'}
  catch{status.textContent='Your request could not be confirmed. Your details are still here. Please try again.'}finally{submit.disabled=false}
 });
 </script>
