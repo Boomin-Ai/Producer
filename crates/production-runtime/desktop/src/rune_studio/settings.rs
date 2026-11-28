@@ -14,6 +14,8 @@ pub(super) struct Settings {
     workspace_name: TextEdit,
     pub(super) login_panel: PanelId,
     choosing_workspace: bool,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    virtual_camera: CameraAvailability,
     pub(super) account: Option<Account>,
     pick: Option<(Login, Vec<(String, String)>)>,
     pending: Option<mpsc::Receiver<Result<Outcome, String>>>,
@@ -35,6 +37,8 @@ impl Default for Settings {
             workspace_name: TextEdit::new(""),
             login_panel: PanelId::Publish,
             choosing_workspace: false,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            virtual_camera: CameraAvailability::default(),
             account: None,
             pick: None,
             pending: None,
@@ -245,6 +249,44 @@ pub(super) fn open_output(s: &mut Studio) {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(Default)]
+struct CameraAvailability {
+    pending: Option<mpsc::Receiver<(String, bool)>>,
+    checked: Option<Instant>,
+    current: Option<(String, bool)>,
+}
+
+// The system-extension probe can enumerate devices and dispatch to AppKit. Keep it out of layout.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(super) fn poll_camera(s: &mut Studio) -> bool {
+    let visible = s.settings.section == Section::Output && (s.page == Page::Settings ||
+        (s.page == Page::Studio && s.studio_settings == Some(StudioSheet::Preferences)));
+    let probe = &mut s.settings.virtual_camera;
+    if let Some(rx) = &probe.pending {
+        let result = match rx.try_recv() {
+            Ok(status) => status,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => ("Virtual camera status unavailable".into(), false),
+        };
+        probe.pending = None;
+        probe.checked = Some(Instant::now());
+        let changed = probe.current.as_ref() != Some(&result);
+        probe.current = Some(result);
+        return visible && changed;
+    }
+    if visible && probe.checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
+        let (tx, rx) = mpsc::channel();
+        probe.pending = Some(rx);
+        let wake = s.settings.wake.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::virtual_camera::install_status());
+            if let Some(wake) = wake { wake.wake(); }
+        });
+    }
+    false
+}
+
 fn output(s: &Studio, compact: bool) -> El {
     let detail = |label: &str, value: &str| detail(label, value, compact);
     let mut body = col().key("output-settings").gap(10.);
@@ -270,7 +312,8 @@ fn output(s: &Studio, compact: bool) -> El {
         ));
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let (status, can_install) = crate::virtual_camera::install_status();
+        let (status, can_install) = s.settings.virtual_camera.current.as_ref()
+            .map_or(("Checking virtual camera…", false), |(status, install)| (status.as_str(), *install));
         body = body
             .child(title("Virtual camera", 18., 650., TEXT))
             .child(title(status, 13., 450., MUTED));

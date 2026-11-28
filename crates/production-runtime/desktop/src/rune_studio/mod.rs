@@ -584,6 +584,8 @@ impl Studio {
         }
         let mut accounts =
             update_changed | self.settings.poll(&mut self.error) | self.channels.poll(&mut self.error) | self.people.poll();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        { accounts |= settings::poll_camera(self); }
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         accounts |= voice::poll(self);
         accounts |= people::poll_direct_invitation(self);
