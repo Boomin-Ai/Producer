@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Document format · Producer Protocol</title><link rel="stylesheet" href="spec.css"></head>
+<body>
+<a class="skip-link" href="#doc-content">Skip to content</a>
+<header class="doc-header"><a href="/" class="doc-brand">Producer</a><nav aria-label="Protocol sections"><a href="index.html">Documentation</a><a href="specification.html" aria-current="true">Specification</a></nav><button class="docs-search" type="button" hidden>Search docs <kbd>⌘ K</kbd></button><span>v1</span></header>
+<div class="page">
+<nav class="doc-sidebar" aria-label="Developer documentation"><p>Getting started</p><ul><li><a href="index.html">Overview</a></li><li><a href="quickstart.html">Quickstart</a></li></ul><p>Guides</p><ul><li><a href="implement.html">Round trip and conformance</a></li><li><a href="workflow.html">Production workflow</a></li><li><a href="monitor.html">Offline show monitor</a></li></ul><p>Specification</p><ul><li><a href="specification.html">Specification overview</a></li><li><a href="format.html" aria-current="page">Document format</a></li><li><a href="runtime.html">Runtime and show execution</a></li><li><a href="reference.html">JSON Schema reference</a></li></ul></nav>
+<main id="doc-content"><h1>Document format</h1><p class="lead">Understand the bundle, the production document, and how a production keeps its identity across edits.</p>
+<h2 id="names-and-identity">Names and identity</h2>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning and address</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Production</td>
+<td>One enduring work, identified by a UUID URN. Its human title and native document ID can travel across revisions.</td>
+</tr>
+<tr>
+<td>Universe / entity</td>
+<td>Reusable fiction, people, props, wardrobe, locations and look. Separate from the actor who authored or licensed them.</td>
+</tr>
+<tr>
+<td>Show / segment</td>
+<td>Native rundown and named segment. A segment binds landscape and vertical layouts and may play a sequence.</td>
+</tr>
+<tr>
+<td>Sequence / instance</td>
+<td>An editable clock and a timed use of another sequence. An alternate edit can have its own sequence.</td>
+</tr>
+<tr>
+<td>Placement (cut)</td>
+<td>One occurrence of a source. Its stable address is the production URN, sequence ID and placement ID. Its duration comes from the native range. A timecode or title alone cannot identify a cut.</td>
+</tr>
+<tr>
+<td>Shot / take</td>
+<td>Creative intent attached to a placement, and a particular realization of that intent. Several cuts can use the same take.</td>
+</tr>
+<tr>
+<td>Actor / contribution</td>
+<td>A person, entity or brand and its credit on a named cut. A brand placement names its contributor, featured entity, role and disclosure.</td>
+</tr>
+<tr>
+<td>Asset / representation</td>
+<td>The authored original and interchangeable encoded media. A source plays the asset. A live source declares a role the receiver binds locally.</td>
+</tr>
+<tr>
+<td>Sound / route</td>
+<td>A source is timed by a placement, routed to Program or Monitor and mixed with explicit units. Narration carries words, timing, speaker and performance direction.</td>
+</tr>
+</tbody>
+</table>
+<p>For example, <em>Field Notes → Episode One → Opening → main → sponsor-cut</em> leads to the authored interval [2 s, 5 s). Its actor is North Signal, its featured entity is the field recorder, and its disclosure is “Equipment supplied by North Signal.” A producer can rename the show, replace a proxy, or move that cut and its credit still resolves by ID.</p>
+
+<h2 id="wire-format-and-conformance">Wire format and conformance</h2>
+<p>A v1 package is a directory. Copying its files preserves the production. A transport may wrap the directory for download. The receiver stages a private copy before inspecting it. Only the following entries participate in a frozen revision.</p>
+<table>
+<thead>
+<tr>
+<th>Entry</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>manifest.json</code></td>
+<td>UTF-8 JSON matching <a href="bundle.schema.json">the v1 manifest schema</a>. Contains the production identity, parent, entry point, workflow, creative records, mix, representation inventory and extensions.</td>
+</tr>
+<tr>
+<td><code>production.json</code></td>
+<td>The existing <a href="production.schema.json">Producer production document</a>. Contains editable sets, sources, components, shows, sequences, cues and timed properties.</td>
+</tr>
+<tr>
+<td><code>blobs/&lt;sha256&gt;</code></td>
+<td>Exact bytes of every original and every declared proxy, including reference images, sounds and fonts. Paths are derived from lowercase SHA-256 digests.</td>
+</tr>
+<tr>
+<td><code>manifest.json.sig</code></td>
+<td>Detached OpenSSH SSHSIG over the exact manifest bytes, namespace <code>producer.bundle.v1</code>. Ed25519 is the required interoperable signing key type.</td>
+</tr>
+</tbody>
+</table>
+<p>The manifest carries <code>protocol = producer.bundle/1</code>. The document carries <code>schema = producer.production/1</code>. A reader MUST check the versions, byte hashes, reference graph, and native timing invariants before treating a bundle as executable. JSON objects reject duplicate keys. Documents and manifests each have an 8 MiB ceiling. The native contract defines exact safe number, depth and work limits. Blob hashing streams independently of JSON parsing. A receiver applies its own disk and decoder budgets before staging large packages.</p>
+<p>An implementation MUST report an unsupported major or unknown required extension. Fork-specific payloads belong under reverse-domain names in <code>extensions</code>. Optional extensions travel unchanged through unrelated edits. A reader MUST explicitly report an unsupported required playback feature or incompatible media. Native property, bus and source semantics are defined by the production contract. The JSON Schemas describe structure; the executable conformance gate exercises additional semantic rules.</p>
+
+</main>
+<nav class="doc-outline" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#names-and-identity">Names and identity</a></li><li><a href="#wire-format-and-conformance">Wire format and conformance</a></li></ul></nav>
+</div>
+<dialog class="search-dialog" aria-labelledby="search-title"><div class="search-heading"><strong id="search-title">Search protocol docs</strong><button type="button" data-close-search>Close</button></div><label class="sr-only" for="docs-query">Search query</label><input id="docs-query" type="search" placeholder="Try conformance, cues, or manifest" autocomplete="off"><p class="sr-only" role="status" id="search-status"></p><ul id="search-results"></ul></dialog>
+<script src="docs.js" defer></script>
+</body>
+</html>

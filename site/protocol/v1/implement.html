@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Implement and validate · Producer Protocol</title><link rel="stylesheet" href="spec.css"></head>
+<body>
+<a class="skip-link" href="#doc-content">Skip to content</a>
+<header class="doc-header"><a href="/" class="doc-brand">Producer</a><nav aria-label="Protocol sections"><a href="index.html" aria-current="true">Documentation</a><a href="specification.html">Specification</a></nav><button class="docs-search" type="button" hidden>Search docs <kbd>⌘ K</kbd></button><span>v1</span></header>
+<div class="page">
+<nav class="doc-sidebar" aria-label="Developer documentation"><p>Getting started</p><ul><li><a href="index.html">Overview</a></li><li><a href="quickstart.html">Quickstart</a></li></ul><p>Guides</p><ul><li><a href="implement.html" aria-current="page">Round trip and conformance</a></li><li><a href="workflow.html">Production workflow</a></li><li><a href="monitor.html">Offline show monitor</a></li></ul><p>Specification</p><ul><li><a href="specification.html">Specification overview</a></li><li><a href="format.html">Document format</a></li><li><a href="runtime.html">Runtime and show execution</a></li><li><a href="reference.html">JSON Schema reference</a></li></ul></nav>
+<main id="doc-content"><h1>Implement and validate</h1><p class="lead">Run the conformance vector, then follow a complete exchange between two implementations.</p>
+<h2 id="run-the-vector">Run the vector</h2>
+<p>Build from the repository root with stable Rust and the workspace lockfile.</p>
+<pre><code class="language-sh">cargo build --locked --manifest-path crates/production-runtime/Cargo.toml -p producer-production-cli
+export PRODUCER_CORE=&quot;$PWD/crates/production-runtime/target/debug/producer-core&quot;
+python3 protocol/v1/snapshot.py verify protocol/v1/field-notes --trust protocol/v1/conformance/fixture-signers
+&quot;$PRODUCER_CORE&quot; bundle-sheet protocol/v1/field-notes reveal
+</code></pre>
+<p>Use <code>bundle-run DIR DEVICE_JSON SEQUENCE EVENTS_JSON</code> to evaluate a verified package with its local media plan. <code>bundle-edit DIR EXPECTED_REVISION COMMAND_JSON</code> applies a native typed edit and emits a replacement production document for a draft. A stale revision fails before editing. Use <code>bundle-check DIR</code> for structural validation and integrity. Use <code>snapshot.py verify</code> for signer verification and <code>--parent DIR</code> to check the direct ancestor. Use <code>checkout SOURCE DRAFT --trust FILE</code> to create a writable child and <code>freeze DRAFT NEW --parent SOURCE --key KEY --trust FILE</code> to sign it into a fresh directory. Supply at least one trusted principal for each signer in a collaboration. Anyone with the trusted public keys can verify archived snapshots offline.</p>
+<p>For a full gate, install Node, Google Chrome, OpenSSH, Python 3.9+ and the test-only Playwright Core driver. Set <code>CHROME_BIN</code> to the Chrome executable. Use a temporary dependency directory or an existing Playwright installation.</p>
+<pre><code class="language-sh">npm install --prefix &quot;$TMPDIR/producer-peer&quot; --no-save playwright-core@1.65.1
+export NODE_PATH=&quot;$TMPDIR/producer-peer/node_modules&quot;
+python3 protocol/v1/conformance/check.py
+</code></pre>
+<p>The gate verifies the published fixture signature, copies it to an independent JavaScript reader, decodes the original and proxy, draws landscape and vertical layouts with the packaged font, mixes six seconds of audio, and slips the source of the three-second cut. A distinct signer freezes the returned cut, and the Rust timeline evaluates both the main sequence and a nested excerpt. It also exercises work with no footage, completion, outdated approvals, altered documents, media and signatures, unsupported capabilities and broken creative references. <code>--evidence NEW_DIRECTORY</code> retains the signed results, public keys, reference sheet and rendered frames. The browser peer exercises the fixture's feature subset. Desktop import UI, network discovery, hosted generation and store-and-forward transport are independent integration points.</p>
+<p>The full cross-implementation check uses Python 3, OpenSSH, Node 24, Playwright Core 1.65.1 and an H.264-capable Chrome. In a shell with <code>node</code> on PATH, set <code>CHROME_BIN</code> to the Chrome executable and <code>NODE_PATH</code> to the directory containing the installed <code>playwright-core</code> package. From the repository root run:</p>
+<pre><code class="language-sh">python3 protocol/v1/conformance/check.py --core &quot;$PRODUCER_CORE&quot;
+</code></pre>
+<p>The <a href="https://github.com/Boomin-Ai/Producer/blob/native-silicon-0.5.1/.github/workflows/producer-protocol.yml">fork CI workflow</a> runs the same check on changes to the protocol or production runtime.</p>
+
+<h2 id="implement-a-round-trip">Implement a round trip</h2>
+<p>Field Notes is a signed six-second episode. Download the <a href="field-notes-round-trip.zip">round-trip evidence</a> to inspect both signed directories, the public test signer pins, decoded frame samples and the resolved shot sheet. These are outputs of the independent browser peer and Rust verifier.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Incoming production</th>
+<th>Returned production</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Placement</td>
+<td>main / sponsor-cut</td>
+<td>main / sponsor-cut</td>
+</tr>
+<tr>
+<td>Timeline interval</td>
+<td>[2 s, 5 s)</td>
+<td>[2 s, 5 s)</td>
+</tr>
+<tr>
+<td>Media source at 2 s</td>
+<td>2 s</td>
+<td>1 s</td>
+</tr>
+<tr>
+<td>Cue boundaries</td>
+<td>2 s in, 5 s out</td>
+<td>2 s in, 5 s out</td>
+</tr>
+<tr>
+<td>Credit</td>
+<td>North Signal</td>
+<td>North Signal</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li><strong>Receive and verify.</strong> Stage the incoming directory. Check its signature against a separately trusted issuer, then validate both schemas, document hash, blob digests and semantic references. For this published vector the incoming manifest digest is <code>88500a66fc9b82f1c8eacc9b4ee5cbeb181bb3bac7ba94d82bc1e45abe15e290</code>.</li>
+<li><strong>Plan locally.</strong> The peer decodes a 320-pixel-wide original on its larger device profile and a 160-pixel-wide proxy on constrained profiles. It draws both orientations and mixes 288,000 program audio samples over six seconds. Device choices stay outside the saved edit.</li>
+<li><strong>Slip the footage.</strong> Find placement <code>sponsor-cut</code> by ID in <code>sequences.main.placements</code>. Change only <code>sourceIn.ticks</code> from <code>"0"</code> to <code>"1"</code>, retaining rate 1. Keep its timeline range, picture cue IDs, route and placement credit. Below is the complete returned placement.</li>
+</ol>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;sponsor-cut&quot;,
+  &quot;source&quot;: &quot;picture&quot;,
+  &quot;range&quot;: {
+    &quot;start&quot;: {
+      &quot;ticks&quot;: &quot;2&quot;,
+      &quot;rate&quot;: 1
+    },
+    &quot;duration&quot;: {
+      &quot;ticks&quot;: &quot;3&quot;,
+      &quot;rate&quot;: 1
+    }
+  },
+  &quot;sourceIn&quot;: {
+    &quot;ticks&quot;: &quot;1&quot;,
+    &quot;rate&quot;: 1
+  }
+}
+</code></pre>
+<ol start="4">
+<li><strong>Freeze and return.</strong> Rehash the changed production document. Bind its hash into the manifest, set the original revision as parent, record the fork author and authored time, then sign the exact new manifest bytes. The example child revision is <code>35373c06eac47a2e2dd0120daf08ded084f90c8c39d55a5c90329871be109cb4</code>. A new run creates a fresh test signing key.</li>
+<li><strong>Reopen on the origin.</strong> At 2 s the sponsor source reads from 1 s. At exactly 5 s the outro owns the frame. Check both cues, verify the edited source time inside the nested teaser, and compare the two signatures and parent link. Reject edits submitted against a stale revision.</li>
+</ol>
+<p>From the repository root, after building <code>PRODUCER_CORE</code> as described in <strong>Run the vector</strong>, set <code>EVIDENCE</code> to the extracted archive directory. These commands check the supplied pair offline. For a real collaboration, obtain the signer pins through your own trust channel.</p>
+<pre><code class="language-sh">python3 protocol/v1/snapshot.py --core &quot;$PRODUCER_CORE&quot; verify &quot;$EVIDENCE/base&quot; --trust &quot;$EVIDENCE/allowed_signers&quot;
+python3 protocol/v1/snapshot.py --core &quot;$PRODUCER_CORE&quot; compare &quot;$EVIDENCE/returned&quot; --parent &quot;$EVIDENCE/base&quot; --trust &quot;$EVIDENCE/allowed_signers&quot;
+</code></pre>
+<p>Read the <a href="https://github.com/Boomin-Ai/Producer/blob/native-silicon-0.5.1/protocol/v1/conformance/peer.cjs">independent peer</a>, <a href="https://github.com/Boomin-Ai/Producer/blob/native-silicon-0.5.1/protocol/v1/conformance/peer.html">browser renderer</a> and <a href="https://github.com/Boomin-Ai/Producer/blob/native-silicon-0.5.1/protocol/v1/conformance/check.py">origin-side assertions</a> to implement the exchange in another language.</p>
+
+</main>
+<nav class="doc-outline" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#run-the-vector">Run the vector</a></li><li><a href="#implement-a-round-trip">Implement a round trip</a></li></ul></nav>
+</div>
+<dialog class="search-dialog" aria-labelledby="search-title"><div class="search-heading"><strong id="search-title">Search protocol docs</strong><button type="button" data-close-search>Close</button></div><label class="sr-only" for="docs-query">Search query</label><input id="docs-query" type="search" placeholder="Try conformance, cues, or manifest" autocomplete="off"><p class="sr-only" role="status" id="search-status"></p><ul id="search-results"></ul></dialog>
+<script src="docs.js" defer></script>
+</body>
+</html>
