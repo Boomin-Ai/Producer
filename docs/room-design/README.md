@@ -97,7 +97,7 @@ Thirteen identifiers live in workspace.rs. This inventory follows those identifi
 
 **Set Controls.** Layout thumbnails, source assignment, editable fields, cues and show player. Show the paired orientation selection and when a cue has reached output.
 
-**Shortcuts.** Sections, add/edit, direct sound selection and saved actions. Side rails offer one or two columns. Top and bottom rails use a single compact row with horizontal overflow.
+**Shortcuts.** Sections, add/edit, direct sound selection and saved actions. Side rails offer one or two columns. Top and bottom rails use a compact row with horizontal overflow. Edit offers a second row when the operator chooses it.
 
 **Assistant.** Typed, microphone and tool turns, connectivity, activity, logs and Boomin sign-in. Listening, waiting for response and executing a tool must look different.
 

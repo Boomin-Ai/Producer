@@ -737,3 +737,38 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         .child(navigation)
         .child(content)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_profile_opens_from_the_avatar_and_offers_sign_in() {
+        let scratch = tempfile::tempdir().unwrap();
+        let studio = Studio::new(scratch.path().into());
+        let mut rt = rune::Runtime::new(studio, |s, _| shell(s, 980., 640.),
+            (980., 640.), rune::Env::default());
+        rt.frame(0.);
+        let (x, y) = rt.find("profile").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert!(rt.find("producer-profile").is_some());
+        assert!(rt.find("send-code").is_some());
+        assert!(rt.find("profile-sheet").is_none());
+        rt.update(|s, _| {
+            let login = serde_json::from_value(json!({"brand":"studio-one","key":"fixture","production":false})).unwrap();
+            s.settings.account = Some(Account {
+                login, name: "Operator".into(), email: "operator@example.test".into(),
+                method: "Email".into(), two_factor: None, avatar: None, rooms: vec![],
+                brands: vec![("studio-one".into(), "Studio One".into())],
+            });
+            s.settings.profile_name = TextEdit::new("Studio One");
+            s.settings.username = TextEdit::new("studio-one");
+        });
+        rt.frame(0.1);
+        assert!(rt.find("profile-name").is_some() && rt.find("profile-username").is_some());
+        assert!(rt.find("save-producer-profile").is_some());
+        assert!(rt.find("send-code").is_none());
+    }
+}
