@@ -74,7 +74,7 @@ def encode(source, dest, width, height, audio):
             video=None
             if width and height:
                 video=container.add_stream(codec,rate=30)
-                video.width,video.height,video.pix_fmt=width,height,"yuv420p"
+                video.width,video.height,video.pix_fmt=width,height,("bgra" if codec=="h264_nvenc" else "yuv420p")
                 video.codec_context.gop_size=30
                 video.codec_context.max_b_frames=0
                 video.bit_rate=4_000_000
@@ -113,7 +113,8 @@ def encode(source, dest, width, height, audio):
                 stream=sound
             elif tag == b"V" and video:
                 frame=av.VideoFrame.from_ndarray(np.frombuffer(data,dtype=np.uint8).reshape(h,w,4),format="bgra")
-                frame=frame.reformat(width,height,format="yuv420p")
+                if frame.width!=width or frame.height!=height or frame.format.name!=video.pix_fmt:
+                    frame=frame.reformat(width,height,format=video.pix_fmt)
                 frame.time_base=Fraction(1,30)
                 stream=video
             else:
