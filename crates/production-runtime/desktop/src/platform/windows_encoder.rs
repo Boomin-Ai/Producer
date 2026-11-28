@@ -52,10 +52,16 @@ impl Encoder {
         for (index,track) in tracks.into_iter().enumerate(){
             let mut child=Command::new(&exe).args(["--encode",&track.width.to_string(),&track.height.to_string(),&u8::from(track.audio).to_string()]).creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("Open Studio encoder")?;
             let mut input=child.stdin.take().unwrap();let mut output=child.stdout.take().unwrap();
-            let mut ready=[0;5];output.read_exact(&mut ready).context("Initialize Studio encoder")?;ensure!(&ready==b"READY","Invalid encoder startup");
+
             let owner=Arc::downgrade(shared);let monitor=owner.clone();
             enc.workers.push(thread::spawn(move||{
-                if let Err(e)=read_events(output,owner,dest,id,index as u32){
+                let result=(||->Result<()>{
+                    let mut ready=[0;5];
+                    output.read_exact(&mut ready).context("Initialize Studio encoder")?;
+                    ensure!(&ready==b"READY","Invalid encoder startup");
+                    read_events(output,owner,dest,id,index as u32)
+                })();
+                if let Err(e)=result{
                     if let Some(s)=monitor.upgrade(){emit(&s,dest,id,index as u32,3,e.to_string().as_bytes(),Default::default(),0);}
                 }
             }));

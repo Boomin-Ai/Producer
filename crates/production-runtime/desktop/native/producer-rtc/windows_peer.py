@@ -1,4 +1,16 @@
 """Windows media peer. JSON command/event pipes use producer-rtc/1; stderr is the binary guest media pipe."""
+import sys
+if __name__ == "__main__":
+    if sys.argv[1:2] == ['--publish']:
+        from studio_encoder import publish
+        publish(sys.stdin.buffer,sys.argv[2])
+        sys.exit(0)
+    if sys.argv[1:2] == ['--encode']:
+        from studio_encoder import encode
+        sys.stdout.buffer.write(b"READY"); sys.stdout.buffer.flush()
+        encode(sys.stdin.buffer,sys.stdout.buffer,*map(int,sys.argv[2:5]))
+        sys.exit(0)
+
 import asyncio
 import base64
 import io
@@ -236,15 +248,6 @@ async def main():
 
 
 if __name__=='__main__':
-    if sys.argv[1:2] == ['--publish']:
-        from studio_encoder import publish
-        publish(sys.stdin.buffer,sys.argv[2])
-        sys.exit(0)
-    if sys.argv[1:2] == ['--encode']:
-        from studio_encoder import encode
-        sys.stdout.buffer.write(b"READY"); sys.stdout.buffer.flush()
-        encode(sys.stdin.buffer,sys.stdout.buffer,*map(int,sys.argv[2:5]))
-        sys.exit(0)
     try: asyncio.run(main())
     except Exception as error:
         event(phase='failed',reason=str(error))
