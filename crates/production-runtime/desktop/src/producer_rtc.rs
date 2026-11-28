@@ -53,13 +53,17 @@ pub fn capacity(root:&Path)->Value {
 #[cfg(any(windows,target_os="linux"))]
 pub fn capacity(_: &Path)->Value {json!({"testedGuests":null,"productionQualified":false})}
 
+fn staging_relay() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("PRODUCER_STAGING_ICE_FILE").is_some_and(|p| Path::new(&p).is_file())
+}
+
 pub fn description(code:&str, kind:&str) -> Result<Value> {
     if code.len()>96000 { bail!("Call code is too large"); }
     let d:Value=serde_json::from_str(code).context("Copy a Producer RTC call code first")?;
     let sdp=d["sdp"].as_str().unwrap_or_default();
     if d["protocol"]!="producer-rtc/1" || d["type"]!=kind || !sdp.starts_with("v=0") ||
         !sdp.contains("a=fingerprint:sha-256 ") || !sdp.contains("a=candidate:") ||
-        sdp.lines().any(|l|l.contains(" typ relay")) {
+        (!staging_relay() && sdp.lines().any(|l|l.contains(" typ relay"))) {
         bail!("Expected a direct Producer RTC {kind} code");
     }
     Ok(d)
@@ -135,6 +139,7 @@ impl Peer {
             #[cfg(windows)]
             command.creation_flags(0x08000000);
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            if !staging_relay(){command.env_remove("PRODUCER_STAGING_ICE_FILE");}
             if join.is_some(){command.arg("--stage-monitor");}
             if start_muted{command.arg("--start-muted");}
             if rehearsal{command.arg("--rehearsal");}
@@ -148,7 +153,7 @@ impl Peer {
         let input=child.stdin.take().unwrap();
         let output = if portrait { "portrait" } else { "landscape" };
         let observed=Arc::new(Mutex::new(Observed {
-            status:json!({"sessionId":session_id,"role":if join.is_none(){"host"}else{"guest"},"phase":"gathering","routePolicy":"directOnly","hostedRelayEnabled":false,"outputOrientation":output,"discovery":if lan{"local interfaces"}else{"STUN + local interfaces"}}),
+            status:json!({"sessionId":session_id,"role":if join.is_none(){"host"}else{"guest"},"phase":"gathering","routePolicy":if staging_relay(){"stagingRelay"}else{"directOnly"},"hostedRelayEnabled":staging_relay(),"outputOrientation":output,"discovery":if lan{"local interfaces"}else{"STUN + local interfaces"}}),
             code:None,ever_connected:false,link:None,reply:None
         }));
         let thread_state=observed.clone();
