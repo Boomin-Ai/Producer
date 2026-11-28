@@ -120,9 +120,12 @@ def publish(source, server):
     options={"tls_verify":"1"} if server.startswith("rtmps://") else {}
     # Keep the credential in this process only. Never log the destination URL.
     try:
-        with av.open(source,format="mov",options={"analyzeduration":"100000","probesize":"32768"}) as incoming:
+        class LiveInput:
+            def read(self, size):
+                return source.read1(size) if hasattr(source,"read1") else source.read(size)
+        with av.open(LiveInput(),format="mov",options={"analyzeduration":"100000","probesize":"32768"}) as incoming:
             with av.open(server.rstrip("/")+"/"+key,"w",format="flv",options=options) as outgoing:
-                streams={s.index:outgoing.add_stream_from_template(s) for s in incoming.streams if s.type in ("audio","video")}
+                streams={s.index:outgoing.add_stream_from_template(s, opaque=True) for s in incoming.streams if s.type in ("audio","video")}
                 frames=0
                 for pkt in incoming.demux():
                     if pkt.dts is None or pkt.stream.index not in streams:
