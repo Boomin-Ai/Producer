@@ -91,7 +91,25 @@ pub(super) fn color(token: u32) -> Color {
     Color { r: channel(rgb >> 16), g: channel(rgb >> 8), b: channel(rgb), a: 1. }
 }
 
+// A room can rebuild at video cadence. Sample the live AppKit preference at most once a second.
+fn opaque_controls() -> bool {
+    use std::time::{Duration, Instant};
+    thread_local! { static SAMPLE: Cell<Option<(Instant, bool)>> = const { Cell::new(None) }; }
+    if let Some((sampled, opaque)) = SAMPLE.get() {
+        if sampled.elapsed() < Duration::from_secs(1) { return opaque; }
+    }
+    let opaque = crate::platform::opaque_controls_preferred();
+    SAMPLE.set(Some((Instant::now(), opaque)));
+    opaque
+}
+
+pub(super) fn frosted(container: El, opacity: f32) -> El {
+    if opaque_controls() { container.fill(color(PANEL)) }
+    else { container.backdrop_blur(9.).fill(color(PANEL).alpha(opacity)) }
+}
+
 pub(super) fn room_glass() -> El {
+    if opaque_controls() { return el().fill(color(PANEL)); }
     // The fallback fill is used by opaque and headless windows. A separate tint also
     // paints over the native material when AppKit is supplying the backdrop.
     el().fill(color(PANEL)).system_material(SystemMaterial::Sidebar)
@@ -99,7 +117,7 @@ pub(super) fn room_glass() -> El {
 }
 
 pub(super) fn overlay_surface(container: El) -> El {
-    container.backdrop_blur(9.).fill(color(PANEL).alpha(0.94))
+    frosted(container, 0.94)
         .border(1., color(TRANSPORT_BORDER))
 }
 

@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stddef.h>
+int nr_opaque_controls_preferred(void);
 typedef void (*NRFrameCallback)(void*, uint32_t, void*, double, uint64_t);
 typedef void (*NRAudioCallback)(void*, const float*, uint32_t, double);
 typedef void (*NRStatusCallback)(void*, uint32_t, const char*);
