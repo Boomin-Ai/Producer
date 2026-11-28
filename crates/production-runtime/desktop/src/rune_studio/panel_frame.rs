@@ -7,7 +7,7 @@ pub(super) fn surface(id: PanelId, panel: &Panel) -> El {
         .key(format!("dock-{}-{}", panel.edge.key(), id.key()))
         .label(id.label())
         .min_h(0.).min_w(0.).grow(panel.weight)
-        .clip_rounded(5.).radius(5.).padding(6.).gap(3.).fill(color(PANEL));
+        .clip_rounded(0.).padding(6.).gap(3.);
     let frame = if theme::orbital() {
         frame.radius(10.).clip_rounded(10.).padding(8.).gap(5.)
             .gradient(color(0x122b2a), color(PANEL)).border(1., color(0x27423e))

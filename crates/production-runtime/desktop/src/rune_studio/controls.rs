@@ -15,7 +15,7 @@ pub(super) fn segment(
     el().key(key.into()).role("button").label(label.to_owned())
         .focusable(true).checked(selected).focus_selected(selected)
         .min_w(0.).grow(1.).px(6.).h(27.).center().radius(5.)
-        .fill(color(if selected { SURFACE } else { BG }))
+        .fill(color(if selected { theme::TOOL_SELECTED } else { BG }))
         .border(1., color(if selected { theme::SLIDER_RAIL } else { BG }))
         .hover_fill(color(theme::GRIP_HOVER))
         .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))

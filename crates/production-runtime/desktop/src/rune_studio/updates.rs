@@ -145,7 +145,7 @@ pub(super) fn popover(root: El, s: &Studio, width: f32, height: f32, live: bool)
         Some(super::release_show::stage(layout, scale))
     });
     let cover_height = if cover.is_some() { 166. } else { 0. };
-    let mut sheet = col()
+    let mut sheet = theme::overlay_surface(col())
         .key("update-details")
         .role("dialog")
         .label("Producer update")
@@ -158,8 +158,6 @@ pub(super) fn popover(root: El, s: &Studio, width: f32, height: f32, live: bool)
         .w(sheet_width)
         .padding(13.)
         .gap(9.)
-        .fill(color(PANEL))
-        .border(1., color(theme::TRANSPORT_BORDER))
         .radius(12.)
         .child(
             title(version.clone(), 15., 650., TEXT)

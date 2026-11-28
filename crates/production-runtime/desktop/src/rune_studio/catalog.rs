@@ -118,7 +118,7 @@ pub(super) fn starters(s: &Studio, width: f32) -> El {
                         .w(card_width)
                         .radius(13.)
                         .clip_rounded(13.)
-                        .border(1., color(if starter == Starter::Classic { MINT } else { 0x263443 }))
+                        .border(1., color(if starter == Starter::Classic { TEXT } else { 0x263443 }))
                         .fill(color(0x101924))
                         .role("button")
                         .focusable(true)
@@ -232,7 +232,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             .role("button")
             .label("New Studio")
             .focusable(true)
-            .child(title("+", 17., 550., MINT))
+            .child(title("+", 17., 550., TEXT))
             .child(title("New Studio", 16., 600., TEXT))
             .on_press(|s: &mut Studio| {
                 s.settings.reference = uuid::Uuid::new_v4().to_string();

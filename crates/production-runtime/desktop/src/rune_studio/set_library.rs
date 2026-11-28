@@ -341,7 +341,7 @@ fn card(
                         .items_center()
                         .gap(8.)
                         .child(title(name, 14., 650., TEXT).grow(1.))
-                        .child(title("↗", 13., 600., if active { MINT } else { MUTED })),
+                        .child(title("↗", 13., 600., if active { TEXT } else { MUTED })),
                 )
                 .child(title(subtitle, 11., 500., MUTED)),
         )

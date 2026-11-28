@@ -1,4 +1,4 @@
-name: Verify Duce in Producer Dev
+name: Build and verify Workbench in Producer Dev
 on:
   push:
     branches: [dev/duce-voice-native]
@@ -18,27 +18,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/production-runtime/desktop
-      - name: Test voice delivery in a temporary studio
-        working-directory: crates/production-runtime/desktop
-        run: |
-          cargo test --locked public_profile
-          cargo test --locked release_show
-          cargo test --locked rune_studio::quick_controls::rail_tests
-          cargo test --locked starter_sets::tests
-          cargo test --locked rune_studio::updates::tests
       - name: Build native Dev executable
         working-directory: crates/production-runtime/desktop
         run: cargo build --locked
       - uses: actions/upload-artifact@v4
         with:
-          name: duce-dev
+          name: workbench-dev
           path: crates/production-runtime/desktop/target/debug/producer-native-room
           retention-days: 2
-
-      - name: Upload native room previews
-        uses: actions/upload-artifact@v4
-        with:
-          name: producer-native-previews
-          path: /tmp/producer-review-*.png
-          retention-days: 2
+      - name: Test Rune room controls
+        working-directory: crates/production-runtime/desktop
+        run: cargo test --locked rune_studio:: -- --test-threads=1
+      - name: Test workspace placement and persistence
+        working-directory: crates/production-runtime/desktop
+        run: cargo test --locked workspace::tests
+      - name: Test built-in sets
+        working-directory: crates/production-runtime/desktop
+        run: cargo test --locked starter_sets::tests
 

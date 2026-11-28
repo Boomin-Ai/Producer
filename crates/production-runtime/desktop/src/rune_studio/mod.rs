@@ -78,7 +78,7 @@ fn button(
         .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE }))
         .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
         .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
-        .child(title(name, 11., 500., if active { MINT } else { TEXT }))
+        .child(title(name, 12., 500., TEXT))
         .on_press(f)
 }
 fn command(key: impl Into<String>, name: impl Into<String>, active: bool, c: RoomCommand) -> El {
@@ -115,6 +115,7 @@ fn field(
         .radius(5.)
         .fill(color(SURFACE))
         .color(color(TEXT))
+        .focus_ring(2., 1., color(theme::SLIDER_VALUE))
         .on_edit(get)
 }
 #[derive(PartialEq, Clone, Copy)]
@@ -731,6 +732,7 @@ pub(super) fn run() {
             view,
         )
     })
+    .max_native_materials(8)
     .window_options(rune::WindowOptions {
         transparent: cfg!(target_os = "macos"),
         ..Default::default()

@@ -299,7 +299,7 @@ pub(super) fn poll_camera(s: &mut Studio) -> bool {
 
 fn output(s: &Studio, compact: bool) -> El {
     let detail = |label: &str, value: &str| detail(label, value, compact);
-    let mut body = col().key("output-settings").gap(10.);
+    let mut body = col().key("output-settings").gap(if compact { 6. } else { 10. });
     if let Some(live) = &s.live {
         let current = live.snapshot.project.canvas.view;
         let mut choices = controls::segmented_group("Studio monitors");
@@ -312,7 +312,7 @@ fn output(s: &Studio, compact: bool) -> El {
                 s.send(RoomCommand::CanvasView { view });
             }));
         }
-        body = body.child(title("Studio monitors", 14., 650., TEXT)).child(choices.self_start());
+        body = body.child(title("Studio monitors", if compact { 12. } else { 14. }, 600., TEXT)).child(choices.self_start());
     }
     body = body.child(detail("Video", "H.264 · 30 fps"))
         .child(detail("Program audio", "AAC · 48 kHz stereo"))
@@ -390,7 +390,7 @@ fn rail_button(
         .label(label)
         .focusable(true);
     let base = if selected {
-        base.fill(color(theme::TOOL_SELECTED)).border(1., color(MINT).alpha(0.48))
+        base.fill(color(theme::TOOL_SELECTED)).border(1., color(theme::SLIDER_VALUE).alpha(0.48))
     } else {
         base
     };
@@ -398,7 +398,7 @@ fn rail_button(
 }
 
 fn icon(name: &str, selected: bool) -> El {
-    rune::icon(glyphs::glyph(name), 18.).color(color(if selected { MINT } else { TEXT }))
+    rune::icon(glyphs::glyph(name), 18.).color(color(if selected { TEXT } else { MUTED }))
 }
 
 fn detail(label: &str, value: &str, compact: bool) -> El {
@@ -406,11 +406,11 @@ fn detail(label: &str, value: &str, compact: bool) -> El {
         .w_full()
         .child(
             row()
-                .h(if compact { 28. } else { 50. })
+                .h(if compact { 29. } else { 50. })
                 .items_center()
-                .child(title(label, 14., 500., TEXT))
+                .child(title(label, if compact { 12. } else { 14. }, 500., TEXT))
                 .child(el().grow(1.))
-                .child(title(value, 14., 450., MUTED)),
+                .child(title(value, if compact { 12. } else { 14. }, 450., MUTED).help_when_truncated(value)),
         )
         .child(el().w_full().h(1.).fill(color(theme::SEAM)))
 }
@@ -422,13 +422,13 @@ fn layout_preferences(s: &Studio) -> El {
     let current = live.snapshot.project.workspace.theme;
     let mut choices = row().w_full().gap(8.);
     for (key, label, preset) in [
-        ("classic", "Classic", DeskTheme::Classic),
+        ("classic", "Workbench", DeskTheme::Classic),
         ("orbital", "Orbital Green", DeskTheme::OrbitalGreen),
     ] {
         let selected = current == preset;
         let preview = theme::with(preset, || {
             let sidebar = || col().w(20.).h_full().gap(3.)
-                .child(el().w_full().h(5.).radius(2.).fill(color(MINT)))
+                .child(el().w_full().h(5.).radius(2.).fill(color(theme::SLIDER_VALUE)))
                 .child(el().w_full().grow(1.).radius(2.).fill(color(SURFACE)));
             row().w_full().h(46.).padding(6.).gap(4.).radius(5.).fill(color(BG))
                 .child(sidebar())
@@ -437,12 +437,12 @@ fn layout_preferences(s: &Studio) -> El {
         });
         let mut footer = row().items_center().gap(4.)
             .child(title(label, 12., 600., TEXT).grow(1.));
-        if selected { footer = footer.child(title("✓", 13., 650., MINT)); }
+        if selected { footer = footer.child(title("✓", 13., 650., TEXT)); }
         choices = choices.child(col().key(format!("desk-theme-{key}"))
             .role("button").label(label).focusable(true).focus_selected(selected)
             .w(0.).min_w(0.).grow(1.).padding(7.).gap(5.).radius(7.)
             .fill(color(SURFACE)).hover_fill(color(theme::SELECTED_HOVER))
-            .border(1., color(if selected { MINT } else { theme::TRANSPORT_BORDER }))
+            .border(1., color(if selected { theme::SLIDER_VALUE } else { theme::TRANSPORT_BORDER }))
             .child(preview).child(footer)
             .on_press(move |s: &mut Studio| s.send(RoomCommand::Workspace {
                 command: WorkspaceCommand::SetTheme { theme: preset },
@@ -533,7 +533,9 @@ pub(super) fn quick_settings(s: &Studio, width: f32, height: f32) -> El {
             }));
     }
     col().key("quick-settings-details").w(width).h(height).min_h(0.).gap(8.).padding(12.)
-        .child(row().items_center().gap(8.).child(title("Studio settings", 17., 650., TEXT).grow(1.))
+        .child(row().items_center().gap(8.)
+            .child(panels::glyph("settings", 15., MUTED))
+            .child(title("Studio settings", 14., 600., TEXT).grow(1.))
             .child(button("quick-settings-close", "Close", false, |s| s.studio_settings = None)
                 .focus_return("studio-settings")))
         .child(tabs)
@@ -767,16 +769,6 @@ mod tests {
             s.settings.username = TextEdit::new("studio-one");
         });
         rt.frame(0.1);
-
-        {
-            use rune::render::{Gpu, Offscreen, Renderer, OFFSCREEN_FORMAT};
-            rt.settle_all(); rt.frame(0.15);
-            let gpu = Gpu::headless();
-            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
-            let target = Offscreen::new(&gpu.device, 980, 640);
-            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
-            rune::render::write_png(std::path::Path::new("/tmp/producer-review-profile.png"), 980, 640, &target.read(&gpu.device)).unwrap();
-        }
         assert!(rt.find("profile-name").is_some() && rt.find("profile-username").is_some());
         assert!(rt.find("save-producer-profile").is_some());
         assert!(rt.find("send-code").is_none());

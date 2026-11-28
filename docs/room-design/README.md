@@ -1,8 +1,22 @@
 # Producer room style guide
 
-Design review · Native desktop · Proposed components and states
+## Workbench on macOS
 
-## Three rooms, one operator workflow
+Workbench is the default Rune room appearance. The saved theme identifier is `classic`. Operators who explicitly selected Orbital Green retain their preference. The three earlier render studies below document the design exploration.
+
+| Surface | Treatment |
+|---|---|
+| Program and private preview | An opaque dark-charcoal well holds landscape and portrait at their authored aspect ratios. |
+| Room chrome | Each occupied dock shares a single macOS sidebar material with a charcoal tint. The title bar uses the same treatment. |
+| Set editor and Quick Controller | A mostly opaque inspector and an anchored floating controller reveal a little of the room behind them. Opening controls consumes no stage space. |
+| Layout switcher | The neutral selection outline identifies the current layout. A green, amber or red dot signals readiness across both orientations. Hover help and the accessible label explain the state. |
+| Actions and fields | Neutral filled segments show selection. Reserve signal colors for operational states such as recording, active connections, and errors. |
+| Shortcuts | A single horizontal row is the default on the top and bottom edges. Keep the existing optional two-row arrangement for operators who select it. |
+| Outside the studio | Use a solid content surface for accounts, settings and library pages. Limit translucency to the navigation surround. |
+
+The live toolbar and the floating Record control route through the same recording command. Private edit previews keep their own render state. A workspace rearrangement changes the stage allocation only when dock geometry changes.
+
+## Earlier design studies
 
 Compare the room while running the same two-person segment. The photographs and monitor formats stay constant so the interface gets the scrutiny.
 
@@ -10,7 +24,7 @@ Compare the room while running the same two-person segment. The photographs and 
 
 ![Graphite concept for the Producer room](graphite.png)
 
-Recommended for the default desk. Neutral controls keep attention on skin tones and program graphics. Cobalt identifies editable selections. A tall Set editor pairs source assignments with a private preview.
+The initial Graphite study explored a cool accent. Neutral controls keep attention on skin tones and program graphics. Cobalt identifies editable selections. A tall Set editor pairs source assignments with a private preview.
 
 ### Paper
 
