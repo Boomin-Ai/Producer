@@ -203,6 +203,16 @@ mod tests {
         s.release_show.episode = Some(parse(EPISODE).unwrap());
         let mut rt = rune::Runtime::new(s, |s, _| view(s, 800., 500.), (800., 500.), rune::Env::default());
         rt.frame(0.);
+
+        {
+            use rune::render::{Gpu, Offscreen, Renderer, OFFSCREEN_FORMAT};
+            rt.settle_all(); rt.frame(0.15);
+            let gpu = Gpu::headless();
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, 800, 500);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            rune::render::write_png(std::path::Path::new("/tmp/producer-review-welcome.png"), 800, 500, &target.read(&gpu.device)).unwrap();
+        }
         let (x,y) = rt.find("release-chapter-fix").unwrap();
         rt.pointer_down(x,y); rt.pointer_up(x,y); rt.frame(0.05);
         assert_eq!(rt.state.release_show.chapter, 1);

@@ -34,3 +34,10 @@ jobs:
           name: duce-dev
           path: crates/production-runtime/desktop/target/debug/producer-native-room
           retention-days: 2
+      - name: Upload native room previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: producer-native-previews
+          path: /tmp/producer-review-*.png
+          retention-days: 2
+
