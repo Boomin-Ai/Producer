@@ -512,14 +512,12 @@ pub(super) fn publish_popout(s: &Studio, edge: Edge, w: f32, h: f32) -> Option<E
     } else {
         51.
     };
-    let dialog = col()
+    let dialog = theme::overlay_surface(col())
         .role("dialog")
         .absolute(x, y)
         .w(width)
         .padding(8.)
         .radius(8.)
-        .fill(color(PANEL))
-        .border(1., color(theme::TAB_BORDER))
         .modal(true, dismiss_publish);
     Some(if signing_in {
         dialog
@@ -919,8 +917,8 @@ pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
     if s.quick_controls.editing || s.quick_controls.adding {
         let width = (width - 16.).clamp(160., 380.);
         let anchor = if s.quick_controls.editing { "rail-edit-shortcuts" } else { "rail-add-shortcut" };
-        return Some(col().key("rail-shortcut-manager").w(width).max_h((height - 100.).max(64.))
-            .padding(8.).gap(6.).radius(8.).fill(color(PANEL)).border(1., color(theme::TAB_BORDER))
+        return Some(theme::overlay_surface(col()).key("rail-shortcut-manager").w(width).max_h((height - 100.).max(64.))
+            .padding(8.).gap(6.).radius(8.)
             .role("dialog").label("Edit shortcuts").focus_return(anchor)
             .anchored_fit(anchor, panels::dock_popover_side(edge), rune::Align::End, 6.)
             .modal(true, |s: &mut Studio| { s.quick_controls.editing = false; s.quick_controls.adding = false; })
@@ -941,10 +939,9 @@ pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
     };
     let width = (width - 16.).clamp(1., 370.);
     let columns = if workspace.shortcut_columns == ShortcutColumns::Two && width >= 220. { 2 } else { 1 };
-    Some(col().key("shortcut-rail-editor").label(label(control)).role("dialog")
+    Some(theme::overlay_surface(col()).key("shortcut-rail-editor").label(label(control)).role("dialog")
         .anchored_fit(anchor, panels::dock_popover_side(edge), rune::Align::Start, 4.)
         .w(width).max_h((height - 100.).max(36.)).padding(6.).radius(6.)
-        .border(1., color(theme::TAB_BORDER)).fill(color(PANEL))
         .modal(true, |s: &mut Studio| s.quick_controls.collapse())
         .child(expanded_editor(s, live, control, columns).scroll(Default::default()))
         .child(button("shortcut-rail-close", "Close", false, |s| s.quick_controls.collapse()).self_start()))

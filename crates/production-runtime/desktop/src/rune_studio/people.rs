@@ -516,7 +516,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
     let direct = crate::producer_rtc::Peer::can_host_direct(&live.handle.root);
     let status = s.people.hosting.as_ref();
     let hosted = status.is_some_and(|s| s.1) && s.people.checking.is_none();
-    let mut menu = col()
+    let mut menu = theme::overlay_surface(col())
         .key("people-connections-popout")
         .role("dialog")
         .label("People settings")
@@ -526,8 +526,6 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
         .padding(9.)
         .gap(4.)
         .radius(8.)
-        .fill(color(PANEL))
-        .border(1., color(theme::TRANSPORT_BORDER))
         .focus_return("people-session")
         .modal(true, |s: &mut Studio| s.people_settings = false)
         .child(title("People settings", 13., 600., TEXT))

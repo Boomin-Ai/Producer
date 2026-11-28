@@ -8,7 +8,7 @@ pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut S
     let tint = if g == "record" {
         0xff5e69
     } else if on {
-        MINT
+        TEXT
     } else {
         theme::TOOL_ICON
     };
@@ -20,7 +20,7 @@ pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut S
         .size(33., 32.)
         .radius(8.)
         .center()
-        .fill(color(if on { theme::TOOL_SELECTED } else { theme::TOOL }))
+        .fill(if on { color(theme::TOOL_SELECTED) } else { Color::TRANSPARENT })
         .hover_fill(color(if on { theme::SELECTED_HOVER } else { 0x21303c }))
         .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(glyph(g, 17., tint))
@@ -80,10 +80,41 @@ pub(super) fn copy_link(s: &mut Studio, kind: crate::room_share::LinkKind, panel
         s.room_task(copy);
     }
 }
+// Both recording entry points dispatch the same command and follow the engine's recording state.
+fn record_button(key: &str, recording: bool, compact: bool) -> El {
+    let label = if recording { "Stop recording" } else { "Start recording" };
+    let mark = el().size(14., 14.).radius(7.).center()
+        .border(1.4, color(0xff6672)).child(el().size(6., 6.)
+            .radius(if recording { 1. } else { 3. }).fill(color(0xff6672)));
+    let mut control = row().key(key.to_owned()).role("button").label(label).help(label)
+        .focusable(true).items_center().justify_center().h(28.).px(9.).gap(6.)
+        .radius(14.).continuous_corners().fill(color(theme::TOOL_SELECTED))
+        .hover_fill(color(theme::SELECTED_HOVER)).press_fill(color(theme::ROW))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE)).child(mark);
+    if !compact {
+        control = control.child(title(if recording { "Stop" } else { "Record" }, 12., 550., TEXT));
+    }
+    control.on_press(move |s: &mut Studio| s.send(RoomCommand::Record { enabled: !recording }))
+}
+
+fn broadcast_button(streaming: bool) -> El {
+    let label = if streaming { "Live" } else { "Go live" };
+    let mut control = row().key("broadcast").role("button").focusable(true)
+        .label(if streaming { "Manage live broadcast" } else { "Go live" })
+        .help("Broadcast controls").items_center().justify_center().px(11.).gap(5.).h(28.)
+        .radius(14.).continuous_corners().fill(color(TEXT))
+        .hover_fill(color(0xffffff)).press_fill(color(MUTED))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE));
+    if streaming {
+        control = control.child(el().size(6., 6.).radius(3.).fill(color(0xc23542)));
+    }
+    control.child(title(label, 12., 650., BG)).on_press(|s| super::channels::Channels::open(s, false))
+}
+
 pub(super) fn toolbar_dropdown(key: &'static str, anchor: &'static str, align: rune::Align, width: f32) -> El {
     let gap = if anchor == "activity-trigger" { 8. } else { 6. };
-    col().key(key).anchored_fit(anchor, rune::Side::Bottom, align, gap)
-        .w(width).corners([0., 0., 9., 9.]).fill(color(0x181e25))
+    theme::overlay_surface(col()).key(key).anchored_fit(anchor, rune::Side::Bottom, align, gap)
+        .focus_return(anchor).w(width).radius(10.).continuous_corners()
         .transition(rune::Transition::offset(0., -7.))
 }
 pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
@@ -102,19 +133,22 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     ws.apply_launch_visibility();
     let [left, right, top, bottom] = ws.layout_extents(w, h - 79., s.editing_docks);
     let streaming = l.broadcast_view.0.active;
-    let bar_fill = if cfg!(target_os = "macos") { color(BG).alpha(0.93) } else { color(BG) };
+    let narrow_toolbar = w < if s.editing_docks { 940. } else { 740. };
+    let room_title = p.production.title.as_str();
     let notice = if !s.error.is_empty() { Some(s.error.as_str()) } else { snap.error.as_deref() };
     let chrome = row()
         .key("studio-titlebar").w_full()
         .h(44.)
         .px(10.)
-        .gap(5.)
+        .gap(if narrow_toolbar { 1. } else { 4. })
         .items_center()
-        .fill(bar_fill)
         .child(el().w(if cfg!(target_os = "macos") { 64. } else { 0. }).h_full().window_drag())
-        .child(tool("studios", "menu", "Studios", false, |s| {
+        .child(tool("studios", "studio", "Studios", false, |s| {
             s.page = Page::Studios
         }))
+        .child(if w >= 990. {
+            title("Producer", 12., 600., TEXT).px(5.).window_drag()
+        } else { el().size(0.,0.) })
         .child(
             tool(
                 "edit",
@@ -137,14 +171,19 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         } else { el().size(0., 0.) })
         .child(row().key("activity-trigger").focusable(true)
             .items_center().gap(6.).px(6.).h(28.).min_w(0.)
-            .max_w((w - if s.editing_docks { 600. } else { 470. }).clamp(64., 360.))
+            .max_w(if narrow_toolbar { 30. } else { (w * 0.16).min(200.) })
             .role("button").label("Activity")
             .help(if s.activity { "Hide studio activity" } else { "Show studio activity" })
             .radius(5.).hover_fill(color(0x21303c))
-            .child(glyph("activity", 17., if notice.is_some() { MINT } else { MUTED }))
-            .child(title(notice.unwrap_or("Activity"), 12., 500., if notice.is_some() { TEXT } else { MUTED }))
+            .child(glyph("activity", 17., if notice.is_some() { 0xe9b666 } else { MUTED }))
+            .child(if narrow_toolbar { el().size(0., 0.) } else { title(notice.unwrap_or("Activity"), 12., 500., if notice.is_some() { TEXT } else { MUTED }) })
             .on_press(|s: &mut Studio| s.activity = !s.activity))
-        .child(el().key("titlebar-drag-space").grow(1.).h_full().window_drag())
+        .child(row().key("titlebar-drag-space").grow(1.).min_w(0.).h_full().items_center()
+            .justify_center().window_drag()
+            .child(title(room_title, 14., 600., TEXT).help_when_truncated(room_title)))
+        .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
+            copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");
+        }).disabled(s.people.busy()))
         .child(tool(
             "studio-link",
             "link",
@@ -164,34 +203,10 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             super::settings::open_output,
         ))
         .child(el().w(1.).h(18.).fill(color(0x263443)))
-        .child(send_tool(
-            "record",
-            "record",
-            if snap.recording { "Stop recording" } else { "Start recording" },
-            snap.recording,
-            RoomCommand::Record {
-                enabled: !snap.recording,
-            },
-        ))
-        .child(tool(
-            "broadcast",
-            "live",
-            "Broadcast controls",
-            streaming,
-            |s| super::channels::Channels::open(s, false),
-        ));
-    // Rune hosts each material below its Metal surface. The bars paint their tint above it.
-    let bar_material = |key, y, height| el().key(key).absolute(0., y).w_full().h(height)
-        .fill(color(BG)).system_material(rune::SystemMaterial::Sidebar);
-    let shell = col()
-        .key("studio-shell")
-        .w_full()
-        .h_full()
-        .gap(3.)
-        .child(bar_material("studio-titlebar-material", 0., 44.))
-        .child(bar_material("studio-statusbar-material", (h - 24.).max(0.), 24.))
-        .child(el().absolute(0., 44.).w_full().h((h - 68.).max(0.)).fill(color(BG)));
-    // Keep dock content inside the opaque center, including during live resizing.
+        .child(record_button("record", snap.recording, narrow_toolbar))
+        .child(broadcast_button(streaming));
+    let shell = col().key("studio-shell").w_full().h_full()
+        .child(theme::room_glass().key("studio-titlebar-material").absolute(0., 0.).w_full().h(44.));
     let mut body = col().key("studio-dock-area").absolute(0., 47.)
         .w_full().h((h - 74.).max(0.)).clip_rounded(0.).gap(3.);
     let grip = |edge, size, collapsed| {
@@ -232,7 +247,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     }
     let mut views = row().items_start().gap(8.);
     let view = p.canvas.view;
-    let available = (w - left - right - 28.).max(32.);
+    let side_inset = |extent| if extent > 0. { extent + 13. } else { 0. };
+    let available = (w - side_inset(left) - side_inset(right) - 8.).max(32.);
+    let show_monitor_header = available >= 275. && h - top - bottom > 260.;
     let aspect = |width: u32, height: u32| width as f32 / height.max(1) as f32;
     let ratios = [
         aspect(p.canvas.landscape.width, p.canvas.landscape.height),
@@ -247,8 +264,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     // The dock area excludes 74 points of window chrome. Each horizontal dock adds
     // a five-point resize handle and two three-point gaps, plus the stage's own insets.
     let dock_inset = |extent: f32| if extent > 0. { extent + 11. } else { 0. };
+    let stage_chrome = if show_monitor_header { 54. } else { 0. };
     let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
-        .min((h - 82. - dock_inset(top) - dock_inset(bottom)).max(40.));
+        .min((h - 82. - dock_inset(top) - dock_inset(bottom) - stage_chrome).max(40.));
     for (i, name) in ["Landscape output", "Portrait output"]
         .into_iter()
         .enumerate()
@@ -259,27 +277,30 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         ) {
             continue;
         }
-        views = views.child(
+        let width = frame_height * ratios[i];
+        let mut group = col().w(width);
+        if show_monitor_header {
+            group = group.child(title(if i == 0 { "Landscape" } else { "Portrait" }, 10., 550., MUTED).h(18.));
+        }
+        views = views.child(group.child(
             el().key(format!("monitor-{i}"))
                 .role("img")
                 .label(name)
-                .size(frame_height * ratios[i], frame_height)
-                .border(1., color(0x263544))
-                .fill(color(0x03070c))
+                .size(width, frame_height).fill(Color::BLACK)
                 .native_surface(&l.surfaces[i], SurfaceFit::Fit),
-        );
+        ));
     }
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
     let bar = row().key("program-transport").items_center().flex_wrap().gap(4.)
-        .self_center().justify_center().padding(3.).radius(10.)
-        .border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL))
+        .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
+        .backdrop_blur(8.).border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL).alpha(0.86))
         .max_w((w - left - right - 20.).max(120.));
     let mut bar = bar
         .child(send_tool(
             "mic",
-            "mic",
+            if snap.audio_frames > 0 && !mic.1 { "mic" } else { "mic-off" },
             if snap.audio_frames == 0 { "Enable microphone" } else if mic.1 { "Unmute microphone" } else { "Mute microphone" },
             snap.audio_frames > 0 && !mic.1,
             if snap.audio_frames == 0 {
@@ -331,10 +352,24 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             RoomCommand::Monitor { preview: false },
         ).help("View the current program output"));
     }
-    let record_command = RoomCommand::Record { enabled: !snap.recording };
-    let bar = bar.child(send_tool("transport-record", "record",
-        if snap.recording { "Stop recording" } else { "Start recording" }, snap.recording, record_command));
-    let center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).child(views);
+    let bar = bar.child(el().w(1.).h(18.).fill(color(theme::TRANSPORT_BORDER)))
+        .child(record_button("transport-record", snap.recording, available < 270.));
+    let mut center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).fill(color(BG));
+    if show_monitor_header {
+        let mut orientations = controls::segmented_group("Monitor orientation");
+        for (key, label, choice) in [
+            ("landscape", "Landscape", CanvasView::Landscape),
+            ("portrait", "Portrait", CanvasView::Vertical),
+            ("both", "Both", CanvasView::Both),
+        ] {
+            orientations = orientations.child(controls::segment(format!("stage-view-{key}"), label, view == choice,
+                move |s| s.send(RoomCommand::CanvasView { view: choice })));
+        }
+        center = center.child(row().key("stage-monitor-header").h(36.).min_w(0.).items_center().gap(6.)
+            .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT).grow(1.))
+            .child(orientations));
+    }
+    center = center.child(views);
     let mut transport_overlay = col().absolute(0., 0.).w_full().h_full()
         .items_center().justify_end().padding(4.).gap(4.);
     if snap.previewing {
@@ -385,7 +420,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let seam = |y| el().absolute(0., y).w_full().h(1.).fill(color(theme::SEAM));
     let completed = shell.child(body).child(chrome.absolute(0., 0.))
         .child(seam(44.)).child(seam((h - 25.).max(0.))).child(
-        row().key("studio-statusbar").absolute(0., (h - 24.).max(0.)).w_full().fill(bar_fill)
+        row().key("studio-statusbar").absolute(0., (h - 24.).max(0.)).w_full().fill(color(PANEL))
             .h(24.)
             .px(10.)
             .items_center()
@@ -415,7 +450,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .anchored_fit("program-transport", rune::Side::Top, rune::Align::Center, 6.)
             .role("dialog").label("Studio settings").focus_return("studio-settings")
             .w(width).h(height).radius(12.).clip_rounded(12.)
-            .border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL))
+            .continuous_corners().backdrop_blur(10.)
+            .border(1., color(theme::TRANSPORT_BORDER)).fill(color(PANEL).alpha(0.94))
             .child(super::settings::quick_settings(s, width - 2., height - 2.)));
     }
     if !s.editing_docks {
@@ -531,6 +567,43 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         completed
     }
 }
+#[cfg(test)]
+mod workbench_toolbar_tests {
+    use super::*;
+
+    #[test]
+    fn chrome_routes_recording_and_orientation_to_existing_engine_commands() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        for panel in snapshot.project.workspace.panels.values_mut() { panel.visible = false; }
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 580., 520.), (580., 520.), rune::Env::default());
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.15);
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!((0.0..580.).contains(&x), "{key} escaped narrow window at {x}");
+            rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.05);
+        };
+        for key in ["record", "transport-record"] {
+            click(&mut rt, key);
+            assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Record { enabled: true }));
+        }
+        click(&mut rt, "stage-view-portrait");
+        assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::CanvasView { view: CanvasView::Vertical }));
+        click(&mut rt, "broadcast");
+        assert!(rt.find("channels-sheet").is_some());
+        assert!(commands.try_recv().is_err(), "Opening Go live should only present destination confirmation");
+    }
+}
 pub(super) fn slot_ready(snap: &crate::engine::Snapshot, id: &str) -> bool {
     use producer_production_contract::{Role, Source};
     let p = &snap.project;
@@ -607,7 +680,7 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
     };
     let width = 300_f32.min(w - 16.);
     let max_h = (h - 96.).clamp(96., 420.);
-    col()
+    theme::overlay_surface(col())
         .key("source-popout")
         .role("dialog")
         .label(heading)
@@ -618,8 +691,6 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
         .padding(9.)
         .gap(6.)
         .radius(9.)
-        .fill(color(0x0b151f))
-        .border(1., color(0x354657))
         .hit()
         .child(
             row()
@@ -1185,7 +1256,8 @@ fn dock(
     if s.editing_docks {
         return edit_dock(s, ws, edge, length, width, viewport);
     }
-    let mut list = if edge.side() { col() } else { row() };
+    let mut list = (if edge.side() { col() } else { row() })
+        .child(theme::room_glass().absolute(0., 0.).w_full().h_full());
     let mut visible = ws.clone();
     // A collapsed shelf reserves the timeline's space for the active controls.
     // Expanding the shelf reveals its transport. A dedicated timeline shelf keeps it.
@@ -1617,6 +1689,66 @@ pub(super) fn set_control_target<'a>(s: &'a Studio, snap: &'a Snapshot) -> Optio
     Some(SetControlTarget { key, pair, show_id, running, set_on_output })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutStatus {
+    Ready,
+    NeedsSource,
+    GuestFailed,
+    InvalidLayout,
+}
+
+impl LayoutStatus {
+    pub(super) fn for_pair(snap: &Snapshot, set: &producer_production_contract::Set, pair: &crate::model::SetLayoutPair) -> Self {
+        if !pair.exists_in(set) {
+            return Self::InvalidLayout;
+        }
+        let mut status = Self::Ready;
+        for slot in crate::set_slots::for_pair(&snap.project, set, pair) {
+            if !slot_ready(snap, &slot.source) {
+                if matches!(snap.project.production.sources.get(&slot.source), Some(
+                    producer_production_contract::Source::Live { role: producer_production_contract::Role::Guest }
+                )) && snap.producer_rtc["phase"] == "failed" {
+                    return Self::GuestFailed;
+                }
+                status = Self::NeedsSource;
+            }
+        }
+        status
+    }
+
+    fn appearance(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Ready => ("#78ddba", "Ready"),
+            Self::NeedsSource => ("#e9b666", "Needs source"),
+            Self::GuestFailed => ("#f27a78", "Guest connection failed"),
+            Self::InvalidLayout => ("#f27a78", "Layout unavailable"),
+        }
+    }
+}
+
+// The outline identifies the selected layout. The dot reports readiness independently.
+pub(super) fn layout_tile(
+    id: String, name: &str, thumbnail: Option<El>, status: LayoutStatus, selected: bool,
+    thumbnail_above: bool,
+) -> El {
+    let (dot, status_text) = status.appearance();
+    let caption = row().min_w(0.).items_center().gap(5.)
+        .child(title(name, 11., if selected { 620. } else { 500. }, TEXT).grow(1.).min_w(0.).truncate())
+        .child(el().size(6., 6.).radius(3.).fill(rune::color::hex(dot).unwrap()));
+    let mut tile = if thumbnail_above { col() } else { row().items_center().h(34.) };
+    if let Some(image) = thumbnail {
+        tile = tile.child(image);
+    }
+    let description = format!("{name} · {status_text}");
+    tile.key(id).role("button").label(&description).help(description)
+        .focusable(true).checked(selected).focus_selected(selected)
+        .min_w(0.).gap(5.).padding(4.).radius(6.)
+        .border(1., color(if selected { TEXT } else { theme::SEAM }))
+        .hover_fill(color(theme::GRIP_HOVER)).press_fill(color(theme::ROW))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE))
+        .child(if thumbnail_above { caption.w_full() } else { caption.grow(1.) })
+}
+
 pub(super) fn layout_buttons(
     s: &Studio,
     snap: &Snapshot,
@@ -1629,9 +1761,11 @@ pub(super) fn layout_buttons(
     let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
     let on = running || set_on_output;
     let set = &p.production.sets[key];
-    let columns = ((shot_area + 5.) / 128.).floor().clamp(1., 4.);
-    let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(76., 230.);
-    let prefix = if shortcut_columns.is_some() { "quick-" } else { "" };
+    let columns = ((shot_area + 5.) / 100.).floor().clamp(1., 4.);
+    let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(50., 180.);
+    let compact = shortcut_columns.is_some();
+    let thumb_width = if compact { 40. } else { shot_width - 10. };
+    let prefix = if compact { "quick-" } else { "" };
     let cards = p.set_layout_choices(key).into_iter().map(|layout| {
         let k = key.clone();
         let scene = p.active_scene.clone();
@@ -1640,37 +1774,16 @@ pub(super) fn layout_buttons(
         let selected_show = show_id.map(str::to_owned);
         let active = chosen == *pair;
         let snap_directed = snap.active_host_shot.is_some();
-        let ready = crate::set_slots::for_pair(p, set, &chosen)
-            .iter().all(|slot| slot_ready(snap, &slot.source));
-        let label = format!("{} · {}", layout.label, if ready { "Ready" } else { "Needs source" });
-        let label_text = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts".into() } else { layout.label };
-        let thumbnail = s.set_library.shot_image(key, set, &chosen.landscape, 40., 23.);
-        let mut item = row().key(format!("{prefix}layout-{}", chosen.landscape)).min_w(0.)
-            .role("button").label(&label).help(&label).focusable(true)
-            .gap(4.).px(4.).items_center().radius(5.)
-            .border(1., color(if active { MINT } else { theme::SLIDER_RAIL_COMPACT }))
-            .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE })).hover_fill(color(theme::SELECTED_HOVER));
-        if let Some(image) = thumbnail {
-            item = item.h(34.).child(image)
-                .child(title(label_text, 11., 580., TEXT).grow(1.));
-            if shortcut_columns.is_none() {
-                item = item.w(shot_width);
-            }
+        let name = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts" } else { &layout.label };
+        let thumbnail = s.set_library.shot_image(key, set, &chosen.landscape, thumb_width, thumb_width * 9. / 16.);
+        let status = LayoutStatus::for_pair(snap, set, &chosen);
+        let mut item = layout_tile(format!("{prefix}layout-{}", chosen.landscape), name, thumbnail, status, active, !compact);
+        if compact {
+            item = item.disabled(active && !running && (!set_on_output || !snap_directed));
         } else {
-            let label = title(label_text, 11., 550., if active { MINT } else { TEXT });
-            item = if shortcut_columns.is_some() {
-                item.h(34.).child(label.grow(1.))
-            } else {
-                item.h(28.).child(label)
-            };
+            item = item.w(shot_width);
         }
-        if shortcut_columns.is_some() {
-            let already_selected = active && !running && (!set_on_output || !snap_directed);
-            item = if already_selected { item.disabled(true).hover_fill(color(theme::TOOL_SELECTED)) }
-                else { item.hover_fill(color(theme::GRIP_HOVER)) };
-        }
-        item.child(el().size(6.,6.).radius(3.).fill(color(if ready { MINT } else { 0xe9b666 })))
-            .on_press(move |s: &mut Studio| {
+        item.on_press(move |s: &mut Studio| {
                 if let Some((show, segment)) = &show_segment {
                     s.send(RoomCommand::ShowLayout { show: show.clone(), segment: segment.clone(), layout: Some(chosen.clone()) });
                 } else if set_on_output && (!active || snap_directed) {
@@ -2840,9 +2953,9 @@ fn edit_dock(
         .padding(2.)
         .min_w(0.)
         .min_h(0.)
-        .fill(color(BG));
+        .child(theme::room_glass().absolute(0., 0.).w_full().h_full());
     if s.drop_edge == Some(edge) {
-        content = content.border(1., color(MINT));
+        content = content.border(1., color(theme::SLIDER_VALUE));
     }
     let spans = ws.panel_spans(edge, length, true);
     for (index, &(id, _, span)) in spans.iter().enumerate() {
@@ -2891,7 +3004,7 @@ fn edit_dock(
                 }
             });
         if s.drag_tile.is_some_and(|(dragged, _)| dragged == id) {
-            tile = tile.fill(color(0x132a2c)).border(1., color(MINT));
+            tile = tile.fill(color(theme::TOOL_SELECTED)).border(1., color(theme::SLIDER_VALUE));
         }
         tile = if side { tile.h(0.) } else { tile.w(0.) };
         let actions = row()
@@ -2926,15 +3039,20 @@ fn edit_dock(
             );
         content = content.child(tile.child(actions));
     }
-    let add = el()
+    let dock_name = match edge {
+        Edge::Left => "Left dock", Edge::Right => "Right dock",
+        Edge::Top => "Top dock", Edge::Bottom => "Bottom dock",
+    };
+    let add = row()
         .key(format!("add-panel-{}", edge.key()))
         .role("button")
-        .label("Add panel")
-        .focusable(true)
-        .center()
-        .border(1., color(0x14202a))
-        .radius(5.)
-        .child(title("Add panel", 10., 500., MUTED))
+        .label(format!("Add a panel to the {}", dock_name.to_lowercase()))
+        .help(format!("Add a panel to the {}", dock_name.to_lowercase()))
+        .focusable(true).items_center().justify_center().gap(4.)
+        .border(1., color(theme::TAB_BORDER)).hover_fill(color(SURFACE))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE)).radius(5.)
+        .child(title("+", 13., 550., TEXT))
+        .child(title(dock_name, 11., 550., TEXT))
         .on_press(move |s: &mut Studio| {
             s.studio_panels = false;
             s.panel_menu = if s.panel_menu == Some(edge) && s.moving_panel.is_none() {
@@ -2966,16 +3084,15 @@ fn dock_picker(
     extents: [f32; 4],
 ) -> Option<El> {
     if s.studio_panels {
-        let mut menu = col()
-            .key("studio-panels")
+        let mut menu = theme::overlay_surface(col())
+            .key("studio-panels").role("dialog").label("Studio panels")
+            .focus_return("panels-menu").modal(true, |s: &mut Studio| s.studio_panels = false)
             .absolute(8., 48.)
             .w(260.)
             .max_h((h - 100.).max(64.))
             .padding(8.)
             .gap(3.)
             .radius(8.)
-            .fill(color(PANEL))
-            .border(1., color(0x263443))
             .child(button(
                 "close-studio-panels",
                 "Studio panels   ×",
@@ -3037,7 +3154,7 @@ fn dock_picker(
                 Edge::Top => (offset + span - 176., 76.),
                 Edge::Bottom => (offset + span - 176., h - 50. - extents[3] + 28.),
             };
-            let height = 320_f32.min((h - 80.).max(80.));
+            let height = 392_f32.min((h - 80.).max(80.));
             r = [
                 x.clamp(6., (w - 182.).max(6.)),
                 y.clamp(48., (h - height - 24.).max(48.)),
@@ -3046,16 +3163,20 @@ fn dock_picker(
             ];
         }
     }
-    let mut pane = col()
-        .key("dock-panel-picker")
+    let origin = s.moving_panel.map_or_else(
+        || format!("add-panel-{}", edge.key()), |id| format!("move-{}", id.key()));
+    let mut pane = theme::overlay_surface(col())
+        .key("dock-panel-picker").role("dialog").label("Dock placement")
+        .focus_return(origin).modal(true, |s: &mut Studio| {
+            s.panel_menu = None;
+            s.moving_panel = None;
+        })
         .absolute(r[0], r[1])
         .w(r[2])
         .max_h(r[3])
         .padding(6.)
         .gap(4.)
-        .radius(9.)
-        .border(1., color(0x344856))
-        .fill(color(0x111c27));
+        .radius(9.);
     let mut head = row()
         .items_center()
         .child(title(
@@ -3082,6 +3203,24 @@ fn dock_picker(
                 pane = pane.child(command(format!("panel-header-{}", name.to_lowercase()), name,
                     ws.panels[&id].header == mode,
                     RoomCommand::Workspace { command: WorkspaceCommand::SetHeader { panel:id, mode } }));
+            }
+            let neighbors = ws.at(edge);
+            if neighbors.len() > 1 {
+                if let Some(index) = neighbors.iter().position(|panel| *panel == id) {
+                    let positions = if edge.side() { ["Move up", "Move down"] } else { ["Move left", "Move right"] };
+                    let mut order = row().gap(3.);
+                    for (earlier, label) in [(true, positions[0]), (false, positions[1])] {
+                        let before = if earlier { index.checked_sub(1).map(|i| neighbors[i]) }
+                            else { neighbors.get(index + 2).copied() };
+                        let allowed = if earlier { index > 0 } else { index + 1 < neighbors.len() };
+                        order = order.child(command(
+                            format!("place-{}", if earlier { "earlier" } else { "later" }),
+                            label, false, RoomCommand::Workspace {
+                                command: WorkspaceCommand::Place { panel: id, edge, before },
+                            }).label(format!("{label} in the {} dock", edge.key())).disabled(!allowed).grow(1.));
+                    }
+                    pane = pane.child(order);
+                }
             }
             pane = pane.child(title("Move to", 11., 550., MUTED));
         }
@@ -3116,9 +3255,9 @@ fn dock_picker(
                 col()
                     .key(format!("add-{}-{}", edge.key(), id.key()))
                     .role("button")
-                    .label(id.label())
-                    .padding(5.)
-                    .fill(color(SURFACE))
+                    .label(format!("Add {} to the {} dock", id.label(), edge.key()))
+                    .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
+                    .padding(5.).fill(color(SURFACE)).hover_fill(color(theme::GRIP_HOVER))
                     .radius(4.)
                     .child(title(id.label(), 13., 600., TEXT))
                     .child(title(subtitle, 10., 500., MUTED))
