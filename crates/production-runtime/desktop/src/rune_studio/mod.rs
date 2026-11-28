@@ -178,6 +178,7 @@ pub fn serve_studio(path: PathBuf) -> anyhow::Result<()> {
     let mut studio = Live::start(path, None, false)?;
     let worker = studio.worker.take().ok_or_else(|| anyhow::anyhow!("Studio did not start"))?;
     worker.join().map_err(|_| anyhow::anyhow!("Studio engine stopped unexpectedly"))?;
+    if let Some(error)=studio.handle.snapshot().error { anyhow::bail!("{error}"); }
     Ok(())
 }
 impl Live {

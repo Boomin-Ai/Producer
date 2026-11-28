@@ -136,12 +136,15 @@ fn font(bold: bool) -> Result<&'static fontdue::Font> {
     };
     cache
         .get_or_init(|| {
-            let root = std::path::PathBuf::from(std::env::var_os("WINDIR")?);
-            let bytes = std::fs::read(root.join("Fonts").join(file)).ok()?;
+            #[cfg(windows)]
+            let path=std::path::PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts").join(file);
+            #[cfg(target_os="linux")]
+            let path=std::path::Path::new("/usr/share/fonts/truetype/dejavu").join(if bold {"DejaVuSans-Bold.ttf"}else{"DejaVuSans.ttf"});
+            let bytes=std::fs::read(path).ok()?;
             fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
         })
         .as_ref()
-        .context("Segoe UI font is unavailable")
+        .context("Studio compositor font is unavailable")
 }
 
 pub fn text_width(text: &str, size: f32) -> Result<f32> {
