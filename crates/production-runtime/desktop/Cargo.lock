@@ -2907,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "producer-native-room"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "arboard",

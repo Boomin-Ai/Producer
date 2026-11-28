@@ -170,7 +170,8 @@ fn receive<T>(job: &mut Option<mpsc::Receiver<Result<T>>>, ended: &str) -> Optio
 #[derive(Default)]
 pub(super) struct Chat {
     pub input: TextEdit,
-    history: Vec<(String, String)>,
+    pub(super) history: Vec<(String, String)>,
+    pub(super) voice: super::voice::Voice,
     proposal: Option<Proposal>,
     chips: Vec<assistant::Chip>,
     receipts: BTreeMap<usize, Arc<Turn>>,
@@ -198,6 +199,9 @@ pub(super) struct Chat {
 impl Chat {
     pub(super) fn busy(&self) -> bool {
         self.turn.is_some() || self.applying.is_some() || self.requested_review
+    }
+    pub(super) fn attach_voice_receipt(&mut self, row: usize, turn: Arc<Turn>) {
+        self.receipts.insert(row, turn);
     }
     fn latest(&self) -> Option<&Turn> {
         self.receipts.values().next_back().map(Arc::as_ref)
@@ -675,7 +679,7 @@ impl Chat {
                     let editor = editor.and_then(super::editor::Editor::assistant_review_state);
                     json!({"ok":true,"generation":self.generation,"busy":busy,"status":if self.progress.is_empty(){&self.status}else{&self.progress},"account":self.account.label(),"reviewReady":self.proposal.is_some(),"editor":editor,
                         "steps":self.latest().map(|t|t.receipt()),"logTurnId":self.latest().and_then(|t|t.journal.as_ref()).map(|j|&j.id),
-                        "modelCalls":self.latest().map(|t|t.calls.load(Ordering::Relaxed)),
+                        "voiceActive":self.voice.listening(),"voiceStatus":self.voice.status,"modelCalls":self.latest().map(|t|t.calls.load(Ordering::Relaxed)),
                         "reply":self.history.last().filter(|(role,_)|role=="assistant").map(|(_,msg)|msg)})
                 }
                 AssistantReview { generation }
@@ -726,7 +730,7 @@ pub(super) fn target(s: &Studio, p: &crate::model::RoomProject) -> Option<(Strin
     (p.mounted_set.as_ref() == Some(&id)).then(|| (id, p.mounted_layout.clone().unwrap_or(pair)))
 }
 
-fn submit(s: &mut Studio, compact: bool) {
+pub(super) fn submit(s: &mut Studio, compact: bool) {
     if let Some(live) = &s.live {
         let selected = target(s, &live.snapshot.project);
         s.chat.start(live, selected);
@@ -815,6 +819,7 @@ fn composer(s: &Studio, compact: bool) -> El {
         .min_w(0.)
         .grow(1.)
         .child(input)
+        .child(super::voice::control(s, compact))
         .child(send)
 }
 
@@ -1187,6 +1192,7 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
         _ => active_set.as_deref(),
     };
     let mut top = col().min_w(0.).px(9.).py(6.).gap(4.);
+    if !chat.voice.status.is_empty() { top = top.child(paragraph(&chat.voice.status, 11., MINT)); }
     if popout { top = top.child(header); }
     top = top.child(
         row()

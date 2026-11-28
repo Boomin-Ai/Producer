@@ -2,6 +2,7 @@
 mod catalog;
 mod channels;
 mod chat;
+mod voice;
 mod editor;
 mod glyphs;
 mod mixer;
@@ -175,7 +176,7 @@ impl Live {
     fn start(path: PathBuf, pending: Option<String>, capture: bool) -> anyhow::Result<Self> {
         let listener = crate::ipc::reserve(&path)?;
         crate::starter_sets::install(&path)?;
-        let handle = engine::start(path.clone())?;
+        let handle = engine::start(path.clone(), capture && pending.is_none())?;
         if let Err(e) = crate::ipc::serve(listener, handle.clone()) {
             handle.closed.store(true, Ordering::Release);
             return Err(e);
@@ -184,7 +185,7 @@ impl Live {
         let snap = handle.snapshot();
         if pending.is_some() {
             *handle.pending_rtc_link.lock().unwrap() = pending;
-        } else if capture {
+        } else if capture && std::env::var_os("PRODUCER_PROGRAM_CAMERAS_ONLY").is_none() {
             let has = |name| snap.project.lanes.iter().any(|l| l.source == name);
             if let Err(e) = handle.send(RoomCommand::Capture {
                 camera: has("camera"),
@@ -464,6 +465,7 @@ impl Studio {
             self.switch_notice = Some(reason);
             return;
         }
+        self.chat.voice = Default::default();
         if let Some(live) = self.live.take() {
             self.transition(false, move || {
                 let handle = live.handle.clone();
@@ -579,6 +581,7 @@ impl Studio {
         let mut accounts =
             update_changed | self.settings.poll(&mut self.error) | self.channels.poll(&mut self.error) | self.people.poll();
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
+        accounts |= voice::poll(self);
         accounts |= people::poll_direct_invitation(self);
         if self.settings.account.is_some() {
             if let Some((kind, panel, anchor)) = self.pending_link.take() {

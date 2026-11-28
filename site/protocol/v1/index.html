@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Producer Protocol · Producer Protocol</title><link rel="stylesheet" href="spec.css"><script>const routes = {"names-and-identity": "format.html", "wire-format-and-conformance": "format.html", "exact-cuts-local-execution-and-sound": "runtime.html", "show-execution": "runtime.html", "sound-picture-and-setting": "runtime.html", "creative-depth-and-reference-sheets": "workflow.html", "production-stages-history-and-freezing": "workflow.html", "revision-comparison": "workflow.html", "agent-operations": "workflow.html", "run-the-vector": "implement.html", "implement-a-round-trip": "implement.html", "wire-schema-reference": "reference.html", "manifest": "reference.html", "document": "reference.html"}; const target = location.hash.slice(1); if (Object.hasOwn(routes, target)) location.replace(routes[target] + location.hash);</script></head>
+<body>
+<a class="skip-link" href="#doc-content">Skip to content</a>
+<header class="doc-header"><a href="/" class="doc-brand">Producer</a><nav aria-label="Protocol sections"><a href="index.html" aria-current="true">Documentation</a><a href="specification.html">Specification</a></nav><button class="docs-search" type="button" hidden>Search docs <kbd>⌘ K</kbd></button><span>v1</span></header>
+<div class="page">
+<nav class="doc-sidebar" aria-label="Developer documentation"><p>Getting started</p><ul><li><a href="index.html" aria-current="page">Overview</a></li><li><a href="quickstart.html">Quickstart</a></li></ul><p>Guides</p><ul><li><a href="implement.html">Round trip and conformance</a></li><li><a href="workflow.html">Production workflow</a></li><li><a href="monitor.html">Offline show monitor</a></li></ul><p>Specification</p><ul><li><a href="specification.html">Specification overview</a></li><li><a href="format.html">Document format</a></li><li><a href="runtime.html">Runtime and show execution</a></li><li><a href="reference.html">JSON Schema reference</a></li></ul></nav>
+<main id="doc-content"><h1>Producer Protocol</h1><p class="lead">Developer documentation for exchanging, validating, and running editable productions.</p>
+<p>Producer Protocol defines how studios exchange an editable production. The bundle carries the production document and its referenced assets so another studio can preserve the authored cuts, cue times, sound, composition, and credits.</p>
+<div class="doc-actions"><a class="doc-primary" href="quickstart.html">Start with Field Notes</a><a href="specification.html">Read the specification</a></div>
+<h2>How a production travels</h2>
+<ol class="doc-flow"><li><strong>Package</strong><span>The manifest identifies the production, its entry point, and its representations.</span></li><li><strong>Validate</strong><span>Check the manifest and production document against the v1 schemas and run the conformance vector.</span></li><li><strong>Run or revise</strong><span>Bind local sources, execute cues, or return an edited production to the originating studio.</span></li></ol>
+<h2>Find the right guide</h2>
+<div class="doc-guides"><a href="format.html"><strong>Document format</strong><span>Understand the bundle, the production document, and how a production keeps its identity across edits.</span></a><a href="runtime.html"><strong>Runtime and show execution</strong><span>Use the authored cuts, cues, scenes, and sound to run a show in a receiving studio.</span></a><a href="workflow.html"><strong>Production workflow</strong><span>Author a production, review revisions, and use agent operations across the production lifecycle.</span></a><a href="implement.html"><strong>Implement and validate</strong><span>Run the conformance vector, then follow a complete exchange between two implementations.</span></a></div>
+</main>
+
+</div>
+<dialog class="search-dialog" aria-labelledby="search-title"><div class="search-heading"><strong id="search-title">Search protocol docs</strong><button type="button" data-close-search>Close</button></div><label class="sr-only" for="docs-query">Search query</label><input id="docs-query" type="search" placeholder="Try conformance, cues, or manifest" autocomplete="off"><p class="sr-only" role="status" id="search-status"></p><ul id="search-results"></ul></dialog>
+<script src="docs.js" defer></script>
+</body>
+</html>

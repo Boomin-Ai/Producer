@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inspect your first bundle · Producer Protocol</title><link rel="stylesheet" href="spec.css"></head>
+<body>
+<a class="skip-link" href="#doc-content">Skip to content</a>
+<header class="doc-header"><a href="/" class="doc-brand">Producer</a><nav aria-label="Protocol sections"><a href="index.html" aria-current="true">Documentation</a><a href="specification.html">Specification</a></nav><button class="docs-search" type="button" hidden>Search docs <kbd>⌘ K</kbd></button><span>v1</span></header>
+<div class="page">
+<nav class="doc-sidebar" aria-label="Developer documentation"><p>Getting started</p><ul><li><a href="index.html">Overview</a></li><li><a href="quickstart.html" aria-current="page">Quickstart</a></li></ul><p>Guides</p><ul><li><a href="implement.html">Round trip and conformance</a></li><li><a href="workflow.html">Production workflow</a></li><li><a href="monitor.html">Offline show monitor</a></li></ul><p>Specification</p><ul><li><a href="specification.html">Specification overview</a></li><li><a href="format.html">Document format</a></li><li><a href="runtime.html">Runtime and show execution</a></li><li><a href="reference.html">JSON Schema reference</a></li></ul></nav>
+<main id="doc-content"><h1>Inspect your first bundle</h1><p class="lead">Open a signed sample and see what a receiving implementation has to preserve.</p>
+<h2 id="get-fixture">1. Get the sample bundle</h2>
+<p><a href="field-notes-round-trip.zip">Download Field Notes</a>. This six-second production includes incoming and returned signed bundles, test signer pins, and decoded frame samples.</p>
+<h2 id="inspect-bundle">2. Inspect the manifest and document</h2>
+<p>Open <code>base/manifest.json</code> to find the production identity and entry point. Then open <code>base/production.json</code> to inspect the set, sequence, and cues. Compare those files with the ones under <code>returned/</code>. Compare them with the <a href="reference.html">v1 schemas</a>.</p>
+<h2 id="compare-edit">3. Compare the returned edit</h2>
+<p>In the incoming bundle, the sponsor cut uses media from 2 seconds. In the returned bundle, it uses media from 1 second. The cut stays in the same 2–5 second interval on the timeline.</p>
+<p><a href="implement.html#implement-a-round-trip">Read the complete round trip</a> or <a href="implement.html#run-the-vector">run the conformance vector from a source checkout</a>.</p>
+</main>
+
+</div>
+<dialog class="search-dialog" aria-labelledby="search-title"><div class="search-heading"><strong id="search-title">Search protocol docs</strong><button type="button" data-close-search>Close</button></div><label class="sr-only" for="docs-query">Search query</label><input id="docs-query" type="search" placeholder="Try conformance, cues, or manifest" autocomplete="off"><p class="sr-only" role="status" id="search-status"></p><ul id="search-results"></ul></dialog>
+<script src="docs.js" defer></script>
+</body>
+</html>
