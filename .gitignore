@@ -49,3 +49,6 @@ src-tauri/windows-bundle/
 
 # Local authenticated development room CLI session
 /.room-control/
+
+# Atlantium iOS has its own repository.
+/atlantium-ios/
