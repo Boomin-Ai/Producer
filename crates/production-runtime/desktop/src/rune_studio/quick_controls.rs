@@ -262,7 +262,7 @@ fn camera(snap: &Snapshot, compact: bool, expanded: bool) -> El {
     } else {
         tile = tile.child(title(device, 10., 500., MUTED).max_w(124.));
     }
-    tile.child(disclosure(expanded))
+    tile.hover_group().child(disclosure(expanded))
         .on_press(|s: &mut Studio| toggle(s, &QuickControl::Camera))
 }
 
@@ -282,7 +282,7 @@ fn mic(s: &Studio, compact: bool, expanded: bool) -> El {
         .size(26., 32.).center().label(settings_label).help(settings_label)
         .hover_fill(color(theme::GRIP_HOVER)).child(disclosure(expanded))
         .on_press(|s: &mut Studio| toggle(s, &QuickControl::Microphone));
-    row().w_full().min_w(0.).h(32.).items_center().radius(6.).clip_rounded(6.).fill(color(surface))
+    row().hover_group().w_full().min_w(0.).h(32.).items_center().radius(6.).clip_rounded(6.).fill(color(surface))
         .child(talk)
         .child(el().w(1.).h(14.).fill(color(theme::GRIP).alpha(0.5)))
         .child(settings)
@@ -290,21 +290,21 @@ fn mic(s: &Studio, compact: bool, expanded: bool) -> El {
 
 fn disclosure(expanded: bool) -> El {
     panels::glyph(if expanded { "chevron-up" } else { "chevron-down" }, 11., MUTED)
+        .group_opacity(0., 1.)
 }
 
 fn with_settings(action: El, control: QuickControl, expanded: bool) -> El {
     let name = label(&control);
-    let settings = panels::tool(
-        &format!("quick-{}-settings", key(&control)),
-        if expanded { "chevron-up" } else { "chevron-down" },
-        &format!("{} {name} settings", if expanded { "Hide" } else { "Show" }),
-        false,
-        move |s| toggle(s, &control),
-    ).size(22., 32.)
-        .fill(color(SURFACE))
-        .hover_fill(color(theme::GRIP_HOVER));
+    let settings_label = format!("{} {name} settings", if expanded { "Hide" } else { "Show" });
+    let settings = el().key(format!("quick-{}-settings", key(&control)))
+        .role("button").label(settings_label.clone()).help(settings_label).focusable(true)
+        .size(22., 32.).radius(8.).center().fill(color(SURFACE))
+        .hover_fill(color(theme::GRIP_HOVER)).press_fill(color(theme::ROW))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE))
+        .child(disclosure(expanded))
+        .on_press(move |s: &mut Studio| toggle(s, &control));
     let settings = if expanded { settings.border(1., color(theme::GRIP)) } else { settings };
-    row().w_full().min_w(0.).gap(2.)
+    row().hover_group().w_full().min_w(0.).gap(2.)
         .child(action.w(0.).grow(1.))
         .child(settings)
 }
@@ -563,7 +563,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
             } else if !compact {
                 tile = tile.child(title(status, 10., 500., MUTED));
             }
-            return tile.child(disclosure(expanded))
+            return tile.hover_group().child(disclosure(expanded))
                 .on_press(|s: &mut Studio| toggle(s, &QuickControl::ScreenShare));
         }
         QuickControl::SaveClip => return with_settings(save_clip(live, compact), QuickControl::SaveClip, expanded),
@@ -611,6 +611,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
         compact,
         unavailable,
     )
+    .hover_group()
     .child(disclosure(expanded))
     .on_press(move |s: &mut Studio| toggle(s, &opened_control))
 }
