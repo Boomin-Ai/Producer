@@ -202,13 +202,17 @@ impl Peer {
             let guest_side=join.is_some();
             std::thread::Builder::new().name("producer-windows-stage-return".into()).spawn(move||{
                 use base64::Engine;
-                let (w,h)=if portrait && !guest_side {(360,640)} else {(640,360)};
+
                 let index=if guest_side {0} else if portrait {4} else {3};
                 let mut previous=None;
                 while !done.load(Ordering::Acquire) {
                     let frame=program.lock().unwrap().as_ref().and_then(|s|s.frame(index));
                     if let Some(f)=frame.filter(|f|Some(f.at)!=previous) {
                         previous=Some(f.at);
+                        let (w,h)=if guest_side {(640,360)} else {
+                            let scale=(1920.0/f.width.max(f.height) as f64).min(1080.0/f.width.min(f.height) as f64).min(1.0);
+                            (((f.width as f64*scale) as usize & !1).max(2),((f.height as f64*scale) as usize & !1).max(2))
+                        };
                         let mut rgb=Vec::with_capacity(w*h*3);
                         for y in 0..h {for x in 0..w {
                             let i=4*((y*f.height/h)*f.width+x*f.width/w);

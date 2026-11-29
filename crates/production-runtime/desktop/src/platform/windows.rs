@@ -86,8 +86,8 @@ impl Frame {
     pub fn guest(bgra: &[u8], width: usize, height: usize) -> Option<Self> {
         (width > 0
             && height > 0
-            && width <= 640
-            && height <= 360
+            && width.max(height) <= 1920
+            && width.min(height) <= 1080
             && bgra.len() == width * height * 4)
             .then(|| Self::new(bgra.to_vec(), width, height, host_time(), 0))
     }

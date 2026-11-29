@@ -76,7 +76,7 @@ impl Guest {
                         let mut header=[0u8;4];pipe.read_exact(&mut header)?;
                         (u16::from_le_bytes([header[0],header[1]]) as usize,u16::from_le_bytes([header[2],header[3]]) as usize)
                     }else{(160,90)};
-                    if !(1..=640).contains(&w)||!(1..=360).contains(&h){return Err(std::io::ErrorKind::InvalidData.into());}
+                    if w==0 || h==0 || w.max(h)>1920 || w.min(h)>1080{return Err(std::io::ErrorKind::InvalidData.into());}
                     let thumbnail=kind[0]==b'T';
                     if thumbnail && (w>160 || h>90){return Err(std::io::ErrorKind::InvalidData.into());}
                     let monitor=thumbnail || kind[0]==b'N';

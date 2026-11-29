@@ -129,10 +129,11 @@ async def receive(track, media):
                     media.speaker_blocks.append(pcm)
                 media.audio_frames += 1
         else:
-            pic=frame.to_image()
-            pic.thumbnail((640,360))
-            w,h=pic.size
-            out=av.VideoFrame.from_image(pic).to_ndarray(format='bgra')
+            w,h=frame.width,frame.height
+            if max(w,h)>1920 or min(w,h)>1080:
+                raise ValueError("Peer frame exceeds the supported Studio canvas")
+            media.received_size=(w,h)
+            out=frame.to_ndarray(format='bgra')
             pipe.write(b'W'+struct.pack('<HH',w,h)+out.tobytes())
             # The People panel can inspect this separately from the program slot.
             thumb=frame.reformat(width=160,height=90,format='nv12')
@@ -200,7 +201,7 @@ async def main():
             await asyncio.sleep(1)
             if pc.connectionState != 'connected':
                 continue
-            stats = dict(receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames)
+            stats = dict(receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
             ice = pc.getTransceivers()[0].sender.transport.transport
             # aiortc's public stats omit the nominated ICE candidate pair.
             for pair in ice._connection._nominated.values():
