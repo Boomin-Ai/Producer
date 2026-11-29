@@ -58,6 +58,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/production-runtime/desktop
+      - name: Install native build and updater-signing dependencies
+        run: brew install simde minisign
       - name: Prepare standalone native components
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,8 +86,8 @@ jobs:
         run: bash scripts/native-silicon-candidate.sh sign
       - name: Create candidate archive and private test feed
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PRODUCER_UPDATER_SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PRODUCER_UPDATER_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/native-delivery"
