@@ -606,7 +606,8 @@ mod workbench_toolbar_tests {
             let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
             let mut snapshot = handle.snapshot();
             let ws = &mut snapshot.project.workspace;
-            ws.apply(WorkspaceCommand::Place { panel: PanelId::Sources, edge, before: None }).unwrap();
+            for panel in ws.panels.values_mut() { panel.visible = false; }
+            ws.apply(WorkspaceCommand::Place { panel: PanelId::QuickControls, edge, before: None }).unwrap();
             ws.apply(WorkspaceCommand::Collapse { edge, collapsed: true }).unwrap();
             let mut state = Studio::new(root.path().into());
             state.live = Some(Live {
@@ -618,6 +619,9 @@ mod workbench_toolbar_tests {
             let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
             rt.frame(0.);
             rt.settle_all();
+            for name in ["inputs", "on-air", "publishing"] {
+                assert!(rt.find(&format!("quick-section-auto-{name}")).is_some());
+            }
             let key = format!("resize-{}", edge.key());
             let (x, y) = rt.find(&key).unwrap();
             rt.pointer_down(x, y);
@@ -1411,8 +1415,8 @@ fn dock(
         let composing = id == PanelId::Publish && s.publish.composing && s.quick_controls.publish.is_none();
         if id == PanelId::QuickControls && !edge.side() {
             let live = s.live.as_ref().unwrap();
-            let shortcuts = if edge == Edge::Bottom && !ws.docks[&edge].collapsed {
-                super::quick_controls::bottom_sections(s, live)
+            let shortcuts = if !ws.docks[&edge].collapsed {
+                super::quick_controls::expanded_rail(s, live, edge)
             } else {
                 super::quick_controls::rail(s, live)
             };
