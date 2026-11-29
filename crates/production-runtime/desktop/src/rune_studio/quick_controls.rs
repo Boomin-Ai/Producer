@@ -828,9 +828,9 @@ fn edit_shortcuts(s: &Studio, live: &Live, workspace: &Workspace, pins: &[QuickC
     list
 }
 
-fn section_header(section: &ShortcutSection) -> El {
-    row().key(format!("quick-section-{}", section.id)).items_center().gap(6.).min_w(0.)
-        .child(title(&section.name, 11., 600., MUTED).help(&section.name).max_w(175.))
+fn section_header(key: String, name: &str) -> El {
+    row().key(key).items_center().gap(6.).min_w(0.)
+        .child(title(name, 11., 600., MUTED).help(name).max_w(175.))
         .child(el().h(1.).grow(1.).fill(color(theme::TAB_BORDER)))
 }
 
@@ -902,32 +902,45 @@ fn section_column<'a>(s: &Studio, live: &Live, heading: El, controls: impl Itera
         .child(rows.min_h(0.).scroll(Default::default()))
 }
 
-pub(super) fn bottom_sections(s: &Studio, live: &Live) -> El {
-    let workspace = &live.snapshot.project.workspace;
-    let mut columns = row().key("shortcut-columns").w(0.).grow(1.).min_w(0.).h_full().gap(10.);
-    let heading = |name: &str| title(name, 11., 600., MUTED);
+fn grouped_shortcuts(
+    workspace: &Workspace, mut container: El, render: impl Fn(El, &[QuickControl]) -> El,
+) -> El {
     if workspace.shortcut_sections.is_empty() {
-        // Older rooms can have a flat list of pins. Group those visually without rewriting the room.
-        let group = |control: &QuickControl| match control {
-            QuickControl::Camera | QuickControl::Microphone | QuickControl::ScreenShare => "Inputs",
-            QuickControl::Layouts | QuickControl::Headline => "On air",
-            QuickControl::SaveClip | QuickControl::Publish => "Publishing",
-            QuickControl::Sound(_) => "Sounds",
-        };
-        for name in ["Inputs", "On air", "Publishing", "Sounds"] {
-            let mut controls = workspace.quick_controls.iter().filter(|pin| group(pin) == name).peekable();
-            if controls.peek().is_some() {
-                columns = columns.child(section_column(s, live, heading(name), controls));
+        // Display older rooms' flat pins in the same sections on every expanded dock.
+        let mut groups: [Vec<QuickControl>; 4] = Default::default();
+        for pin in &workspace.quick_controls {
+            let index = match pin {
+                QuickControl::Camera | QuickControl::Microphone | QuickControl::ScreenShare => 0,
+                QuickControl::Layouts | QuickControl::Headline => 1,
+                QuickControl::SaveClip | QuickControl::Publish => 2,
+                QuickControl::Sound(_) => 3,
+            };
+            groups[index].push(pin.clone());
+        }
+        for (name, pins) in ["Inputs", "On air", "Publishing", "Sounds"].into_iter().zip(groups) {
+            if !pins.is_empty() {
+                let key = format!("quick-section-auto-{}", name.to_lowercase().replace(' ', "-"));
+                container = container.child(render(section_header(key, name), &pins));
             }
         }
     } else {
         if !workspace.quick_controls.is_empty() {
-            columns = columns.child(section_column(s, live, heading("Unsectioned"), workspace.quick_controls.iter()));
+            let heading = section_header("quick-section-unsectioned".into(), "Unsectioned");
+            container = container.child(render(heading, &workspace.quick_controls));
         }
         for section in &workspace.shortcut_sections {
-            columns = columns.child(section_column(s, live, section_header(section), section.controls.iter()));
+            let heading = section_header(format!("quick-section-{}", section.id), &section.name);
+            container = container.child(render(heading, &section.controls));
         }
     }
+    container
+}
+
+pub(super) fn bottom_sections(s: &Studio, live: &Live) -> El {
+    let columns = row().key("shortcut-columns").w(0.).grow(1.).min_w(0.).h_full().gap(10.);
+    let columns = grouped_shortcuts(&live.snapshot.project.workspace, columns, |heading, pins| {
+        section_column(s, live, heading, pins.iter())
+    });
     row().key("bottom-shortcut-sections").w_full().h_full().min_h(0.).min_w(0.)
         .padding(3.).gap(6.).items_start().child(columns.scroll_x()).child(rail_tools())
 }
@@ -1045,12 +1058,9 @@ pub(super) fn panel(s: &Studio, width: f32) -> El {
         }
     } else {
         let columns = if workspace.shortcut_columns == ShortcutColumns::Two && width >= 220. { 2 } else { 1 };
-        list = list.child(shortcut_tiles(s, live, &workspace.quick_controls, columns));
-        for section in &workspace.shortcut_sections {
-            list = list.child(col().gap(6.)
-                .child(section_header(section))
-                .child(shortcut_tiles(s, live, &section.controls, columns)));
-        }
+        list = grouped_shortcuts(workspace, list, |heading, pins| {
+            col().gap(6.).child(heading).child(shortcut_tiles(s, live, pins, columns))
+        });
     }
     list.child(edit_button(s))
 }
