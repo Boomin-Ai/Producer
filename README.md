@@ -21,6 +21,18 @@ notarized), Windows, Linux · updates itself.
 > costs you a take, [open an issue](https://github.com/Boomin-Ai/producer/issues)
 > — that is exactly what this beta is for.
 
+## Inside Producer
+
+The Studio Sessions demo, captured in Producer Dev v0.5.52 on macOS. [Footage credits](site/shots/CREDITS.md)
+
+**Studio**
+
+![Studio Sessions in Producer, with landscape and portrait program monitors, Sources on the left, Set Controls on the right, and shortcuts along the bottom](docs/previews/rune-mac-studio.png)
+
+**Set Editor**
+
+![Set Editor showing the Two Up interview layout side by side in landscape and stacked in portrait, with the on-screen text fields open](docs/previews/rune-mac-set-editor.png)
+
 ## Fork interoperability
 
 The [Producer Protocol v1](protocol/v1/README.md) defines editable production packages, frozen signed revisions, creative reference sheets, and device-local execution. Run the signed Field Notes vector against a fork to check its media, timing, sound and credits.
