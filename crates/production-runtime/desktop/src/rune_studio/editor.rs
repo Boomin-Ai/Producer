@@ -543,7 +543,9 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             .disabled(!e.ready || dirty || e.saving));
     }
     header = header.child(button("close-editor", "Close", false, close));
-    root = root.child(theme::frosted(col(), 0.97).padding(10.).child(header));
+    let horizontal_rule = || el().w_full().h(1.).fill(color(theme::SEAM));
+    let vertical_rule = || el().w(1.).h_full().fill(color(theme::SEAM));
+    root = root.child(theme::frosted(col(), 0.97).padding(10.).child(header)).child(horizontal_rule());
     let wide = library_width > 0.;
     let mut layouts = row().key("set-layouts").min_w(0.).gap(5.);
     layouts = if wide { layouts.flex_wrap() } else { layouts.items_center() };
@@ -897,14 +899,14 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         });
     let mut body = if stacked { col() } else { row() };
     if wide {
-        body = body.child(layout_browser);
+        body = body.child(layout_browser).child(vertical_rule());
     } else {
-        root = root.child(layout_browser);
+        root = root.child(layout_browser).child(horizontal_rule());
     }
     body = if stacked {
-        body.child(center.h(h + 48.).min_h(h + 48.)).child(inspector_body.grow(1.))
+        body.child(center.h(h + 48.).min_h(h + 48.)).child(horizontal_rule()).child(inspector_body.grow(1.))
     } else {
-        body.child(center.grow(1.)).child(inspector_body.w(inspector))
+        body.child(center.grow(1.)).child(vertical_rule()).child(inspector_body.w(inspector))
     };
     root = root.child(body.grow(1.).min_h(0.));
     modal_frame(width, height, mw, mh, progress, root)
