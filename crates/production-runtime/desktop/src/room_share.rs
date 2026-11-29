@@ -199,13 +199,18 @@ pub fn admit(root: &Path, id: uuid::Uuid) -> Result<()> {
     let target=id.to_string();
     ensure!(roster["guests"].as_array().into_iter().flatten().any(|g|
         g["id"]==target && g["state"]=="waiting"),"Guest is no longer waiting in this studio");
-    let run=api(&binding,&token,"GET","rtc-control",None)?;
-    let run=&run["rtc"];
-    ensure!(run["state"]=="active","Start hosted guest media for this studio before admitting a guest");
-    let expected=json!({"run_id":run["run_id"],"control_revision":run["control_revision"],"host_lease_epoch":run["host_lease_epoch"]});
-    let mut url=api_origin()?.join(&format!("/v1/app/live/guests/{id}/admit"))?;
-    url.query_pairs_mut().append_pair("brandSlug",&binding.brand_slug);
-    let reply=crate::rtc_signaling::request("POST",url.as_str(),&token,Some(&json!({"rtc":{"request_id":uuid::Uuid::new_v4().to_string(),"expected":expected}})))?;
+    let mut url = api_origin()?.join(&format!("/v1/app/live/guests/{id}/admit"))?;
+    url.query_pairs_mut().append_pair("brandSlug", &binding.brand_slug);
+    let mut reply = crate::rtc_signaling::request("POST", url.as_str(), &token, None)?;
+    // Hosted rooms reject a context-free admit before changing the guest.
+    if reply["code"] == "rtc_control_context_required" {
+        let control = api(&binding, &token, "GET", "rtc-control", None)?;
+        let run = &control["rtc"];
+        ensure!(run["state"] == "active", "Start hosted guest media for this studio before admitting a guest");
+        let expected = json!({"run_id":run["run_id"], "control_revision":run["control_revision"], "host_lease_epoch":run["host_lease_epoch"]});
+        let body = json!({"rtc":{"request_id":uuid::Uuid::new_v4().to_string(),"expected":expected}});
+        reply = crate::rtc_signaling::request("POST", url.as_str(), &token, Some(&body))?;
+    }
     ensure!(reply["guest"]["id"]==target && reply["guest"]["status"]=="accepted","{}",reply["message"].as_str().unwrap_or("Guest admission was not confirmed"));
     Ok(())
 }
