@@ -939,7 +939,7 @@ impl Workspace {
                     } else {
                         40.
                     }
-                } else if !e.side() && self.at(e) == [PanelId::QuickControls] {
+                } else if e == Edge::Top && self.at(e) == [PanelId::QuickControls] {
                     42.
                 } else {
                     d.size
