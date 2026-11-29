@@ -328,25 +328,37 @@ pub struct Handle {
     pub closed: Arc<AtomicBool>,
     pub done: Arc<AtomicBool>,
 }
+#[derive(Debug)]
+pub(crate) struct RoomQueueFull;
+impl std::fmt::Display for RoomQueueFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Room control queue busy")
+    }
+}
+impl std::error::Error for RoomQueueFull {}
+
 impl Handle {
+    fn enqueue(&self, envelope: Envelope) -> Result<()> {
+        self.tx.try_send(envelope).map_err(|err| match err {
+            mpsc::TrySendError::Full(_) => anyhow::Error::new(RoomQueueFull),
+            mpsc::TrySendError::Disconnected(_) => {
+                let error = self.snapshot.try_lock().ok().and_then(|s| s.error.clone());
+                anyhow!("Room controls stopped. Reopen this studio.{}", error.map_or(String::new(), |e| format!(" {e}")))
+            }
+        })
+    }
     pub fn send(&self, command: RoomCommand) -> Result<()> {
-        self.tx
-            .try_send(Envelope {
-                command,
-                reply: None,
-            })
-            .map_err(|_| anyhow!("Room control queue busy"))
+        self.enqueue(Envelope { command, reply: None })
+    }
+    pub(crate) fn submit(&self, command: RoomCommand) -> Result<Receiver<serde_json::Value>> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue(Envelope { command, reply: Some(tx) })?;
+        Ok(rx)
     }
     pub fn request(&self, command: RoomCommand) -> Result<serde_json::Value> {
         let broadcast=matches!(command,RoomCommand::BroadcastStart|RoomCommand::BroadcastStop);
         let private_edit=matches!(command,RoomCommand::ApplyAuthoredDesign{..}|RoomCommand::SetMount{..}|RoomCommand::SetEditPreview{..}|RoomCommand::SetEditSave{..}|RoomCommand::SetBindSource{..});
-        let (tx, rx) = mpsc::sync_channel(1);
-        self.tx
-            .try_send(Envelope {
-                command,
-                reply: Some(tx),
-            })
-            .map_err(|_| anyhow!("Room control queue busy"))?;
+        let rx = self.submit(command)?;
         if broadcast{return rx.recv().map_err(Into::into)}
         rx.recv_timeout(Duration::from_secs(if private_edit { 45 } else { 8 })).map_err(Into::into)
     }
@@ -1825,6 +1837,7 @@ pub(crate) fn set_edit_project(project: &RoomProject, id: &str, draft: &producer
             Some(_) => bail!("The rtc-guest source name is already in use"),
         }
     }
+    if operations.is_empty() && next.production.sets.get(id) == Some(draft) { return Ok(next); }
     operations.push(commands::Operation::ReplaceSet { id: id.into(), value: draft.clone() });
     next.command(commands::Command::Transaction { operations })?;
     crate::render_graph::inspect(draft)?;
@@ -2144,10 +2157,18 @@ fn control(
                             let mut next = set_edit_project(&state.project, id, draft)?;
                             next.mount_set(Some(id.clone()), layout.clone())?;
                             let next = next.live_set()?;
-                            let prepared = prepare_publish(&root, next, 0., true, state.revision, &mut set_edit_cache)?;
-                            if let RenderOp::Publish { project, plan, visuals, .. } = &prepared {
-                                slots = editor_slot_bounds(project, plan, id);
-                                if set_edit.is_none() {set_edit=Some(start_prepared_preview(&handle,project.clone(),plan.clone(),visuals.clone(),handle.set_edit_media.clone())?);}
+                            let prepared = match &set_edit {
+                                Some(preview) => preview.render.prepare_layout(next, state.revision, &mut set_edit_cache, &root)?,
+                                None => prepare_publish(&root, next, 0., true, state.revision, &mut set_edit_cache)?,
+                            };
+                            match &prepared {
+                                RenderOp::Publish { project, plan, visuals, .. } | RenderOp::Layout { project, plan, visuals, .. } => {
+                                    slots = editor_slot_bounds(project, plan, id);
+                                    if set_edit.is_none() {
+                                        set_edit = Some(start_prepared_preview(&handle, project.clone(), plan.clone(), visuals.clone(), handle.set_edit_media.clone())?);
+                                    }
+                                }
+                                _ => unreachable!("layout preparation returns a layout or a publish"),
                             }
                             let preview = &set_edit.as_ref().unwrap().render;
                             preview.request(prepared)?;
@@ -2910,6 +2931,9 @@ fn control(
                 }
             };
             if let Some(tx) = envelope.reply {
+                if workspace_only {
+                    handle.snapshot.lock().unwrap().project.workspace.clone_from(&state.project.workspace);
+                }
                 let _ = tx.try_send(reply);
             }
         }
