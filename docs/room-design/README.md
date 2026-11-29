@@ -7,12 +7,12 @@ Workbench is the default Rune room appearance. The saved theme identifier is `cl
 | Surface | Treatment |
 |---|---|
 | Program and private preview | An opaque dark-charcoal well holds landscape and portrait at their authored aspect ratios. |
-| Room chrome | The room has a solid #0d0d0d backing. Docked glass uses a neutral charcoal gradient from #191919 to #151515. Docks meet the canvas at a one-point rule, with a seven-point resize target centered on it. |
-| Set editor and Quick Controller | The inspector and floating controller use a 97% charcoal tint and a 14-point backdrop blur over the room. Reduce Transparency or Increase Contrast gives them an opaque surface. Opening controls consumes no stage space. |
+| Room chrome | The room has a solid #08090a backing. Docked glass uses a dark steel gradient from #131517 to #0e1012. Docks meet the canvas at a one-point rule, with a seven-point resize target centered on it. |
+| Set editor and Quick Controller | The inspector and floating controller use a 97% dark steel tint and a 14-point backdrop blur over the room. Reduce Transparency or Increase Contrast gives them an opaque surface. Opening controls consumes no stage space. |
 | Layout switcher | The neutral selection outline identifies the current layout. A green, amber or red dot signals readiness across both orientations. Hover help and the accessible label explain the state. |
-| Actions and fields | Controls use #222222 at rest, #353535 on hover, and #3c3c3c when selected. Reserve signal colors for operational states such as recording, active connections, and errors. |
+| Actions and fields | Controls use #1c1f22 at rest, #2e3338 on hover, and #363c42 when selected. Reserve signal colors for operational states such as recording, active connections, and errors. |
 | Shortcuts | Top and bottom docks use a single horizontal row. Side docks support one or two columns. |
-| Outside the studio | Use a solid content surface for accounts, settings and library pages. Studio cards use #1c1c1c over the #181818 content surface. The navigation rail uses a 96–97% neutral tint over macOS glass. |
+| Outside the studio | Use a solid content surface for accounts, settings and library pages. Studio cards use #16181b over the #101214 content surface. The navigation rail uses a 96–97% dark steel tint over macOS glass. |
 
 The live toolbar and the floating Record control route through the same recording command. Private edit previews keep their own render state. A workspace rearrangement changes the stage allocation only when dock geometry changes.
 
