@@ -280,6 +280,19 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
     let phase = phase(rtc);
     let awaiting = live.handle.waiting_guests.lock().unwrap().clone();
     body = audience_controls(s, body.gap(8.));
+    for hand in &live.broadcast_view.0.audience_hands {
+        let id=hand.id.clone();
+        let name=hand.name.clone();
+        body=body.child(row().items_center().gap(6.)
+            .child(title(name,12.,550.,TEXT).grow(1.))
+            .child(button(format!("invite-viewer-{id}"),"Invite to stage",false,move |s|{
+                let Some(live)=s.live.as_ref() else {return;};
+                let media=live.handle.media.lock().unwrap().clone();
+                if let Some(media)=media {
+                    if let Err(e)=media.broadcast.invite_viewer(&id){s.error=e.to_string();}
+                }
+            })));
+    }
     if !awaiting.is_empty() {
         body = body.child(title(format!("{} waiting", awaiting.len()), 10., 550., MINT));
     }

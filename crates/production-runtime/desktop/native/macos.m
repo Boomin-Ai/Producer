@@ -1286,3 +1286,83 @@ void nr_setup_request(int kind) {
         completionHandler:^(BOOL allowed) { (void)allowed; }];
 }
 #endif
+
+// A private, bounded room-control socket for a native Boomin broadcast.
+// No camera or microphone permissions are needed to run audience admission.
+@interface NRBrandChannelSocket : NSObject
+@property(nonatomic,strong) NSURLSession *session;
+@property(nonatomic,strong) NSURLSessionWebSocketTask *socket;
+@property(nonatomic,strong) NSMutableArray<NSData *> *frames;
+@property(nonatomic) BOOL closed;
+- (void)receive;
+@end
+
+@implementation NRBrandChannelSocket
+- (void)receive {
+    __weak NRBrandChannelSocket *weakSelf = self;
+    [self.socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *error) {
+        NRBrandChannelSocket *self = weakSelf;
+        if (!self) return;
+        NSData *bytes = [message.string dataUsingEncoding:NSUTF8StringEncoding];
+        @synchronized (self) {
+            if (self.closed) return;
+            if (error || !bytes || bytes.length >= 32768 || self.frames.count >= 128) {
+                self.closed = YES;
+                return;
+            }
+            [self.frames addObject:bytes];
+        }
+        [self receive];
+    }];
+}
+@end
+
+void *nr_brand_socket_open(const char *address) {
+    @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:@(address)];
+        if (!url) return NULL;
+        NRBrandChannelSocket *channel = [NRBrandChannelSocket new];
+        channel.frames = [NSMutableArray new];
+        channel.session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+        channel.socket = [channel.session webSocketTaskWithURL:url];
+        [channel.socket resume];
+        [channel receive];
+        return (__bridge_retained void *)channel;
+    }
+}
+bool nr_brand_socket_send(void *opaque, const char *frame) {
+    @autoreleasepool {
+        NRBrandChannelSocket *channel = (__bridge NRBrandChannelSocket *)opaque;
+        @synchronized (channel) { if (channel.closed) return false; }
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block BOOL sent = NO;
+        [channel.socket sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:@(frame)]
+                  completionHandler:^(NSError *error) {
+            sent = error == nil;
+            dispatch_semaphore_signal(done);
+        }];
+        return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0 && sent;
+    }
+}
+int nr_brand_socket_receive(void *opaque, char *out, size_t size) {
+    @autoreleasepool {
+        NRBrandChannelSocket *channel = (__bridge NRBrandChannelSocket *)opaque;
+        @synchronized (channel) {
+            NSData *bytes = channel.frames.firstObject;
+            if (!bytes) return channel.closed ? -1 : 0;
+            if (bytes.length >= size) return -1;
+            memcpy(out, bytes.bytes, bytes.length);
+            out[bytes.length] = 0;
+            [channel.frames removeObjectAtIndex:0];
+            return 1;
+        }
+    }
+}
+void nr_brand_socket_close(void *opaque) {
+    @autoreleasepool {
+        NRBrandChannelSocket *channel = (__bridge_transfer NRBrandChannelSocket *)opaque;
+        @synchronized (channel) { channel.closed = YES; }
+        [channel.socket cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
+        [channel.session invalidateAndCancel];
+    }
+}

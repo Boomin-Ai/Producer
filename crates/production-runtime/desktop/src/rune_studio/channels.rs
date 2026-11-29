@@ -352,6 +352,21 @@ fn controls(s: &Studio, mut box_: El, preferences: bool, status: broadcast::Stat
             ));
         }
     }
+    if !managing && !status.active {
+        if let Some((show,_)) = s.live.as_ref().filter(|l|l.snapshot.program_kind=="show").and_then(|l|l.snapshot.program_segment.as_ref()) {
+            let show=show.clone();
+            box_=box_.child(button("start-brand-broadcast", "Go live on Boomin", true, move |s| {
+                let show=show.clone();
+                Channels::task(s, move |_,h| {
+                    let h=h.ok_or_else(||anyhow::anyhow!("Open a studio first"))?;
+                    let prepared=crate::brand_broadcast::Prepared::new(&h.root,&show)?;
+                    let reply=h.request(RoomCommand::BrandBroadcastStart(std::sync::Arc::new(prepared)))?;
+                    anyhow::ensure!(reply["ok"]==true,"{}",reply["error"].as_str().unwrap_or("Broadcast failed"));
+                    Ok(())
+                });
+            }));
+        }
+    }
     if !managing && (status.active || me.rows.iter().any(|r| r.enabled)) {
         box_ = box_.child(button(
             "confirm-broadcast",

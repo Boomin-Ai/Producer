@@ -308,11 +308,13 @@ struct State {
     init: [Option<Arc<[u8]>>; 2],
     ended: [bool; 2],
     error: Option<String>,
+    brand: Option<crate::brand_broadcast::Lease>,
 }
 #[derive(Default)]
 pub struct Broadcast(Mutex<State>);
 #[derive(Default, Clone, Serialize)]
 pub struct Status {
+    pub audience_hands: Vec<crate::brand_broadcast::Hand>,
     pub active: bool,
     pub elapsed: u64,
     pub destinations: Vec<(String, String)>,
@@ -331,6 +333,7 @@ impl Broadcast {
             if sender.error.is_some() || sender.frames.load(std::sync::atomic::Ordering::Relaxed) == 0 {
                 return false;
             }
+            if state.brand.is_some() { return true; }
             url::Url::parse(&sender.retry.row.server).ok()
                 .and_then(|url| url.host_str().map(str::to_owned))
                 .is_some_and(|host| ["producer.dev", "boomin.ai"].iter().any(|domain| {
@@ -344,13 +347,25 @@ impl Broadcast {
             .filter(|d| d.enabled)
             .collect();
         ensure!(!rows.is_empty(), "Enable a destination in Channels first");
-        let mut outputs = vec![];
-        let mut senders = vec![];
-        let tool: PathBuf = std::env::current_exe()?.with_file_name("ffmpeg");
-        ensure!(!self.active(), "A broadcast is already running");
+        let mut configured = Vec::new();
         for row in rows {
             let key = get_generic_password(SERVICE, &row.credential)
                 .with_context(|| format!("Unlock the stream key for {}", row.label))?;
+            configured.push((row, key));
+        }
+        self.begin_outputs(configured, None)
+    }
+    pub fn begin_brand(&self, prepared: &crate::brand_broadcast::Prepared) -> Result<(u64, Vec<usize>)> {
+        let destination = Destination { id:"boomin-brand".into(), label:"Boomin".into(),
+            server:prepared.server.clone(), vertical:false, enabled:true, credential:String::new() };
+        self.begin_outputs(vec![(destination, prepared.key.clone())], Some(prepared))
+    }
+    fn begin_outputs(&self, configured: Vec<(Destination,Vec<u8>)>, brand: Option<&crate::brand_broadcast::Prepared>) -> Result<(u64,Vec<usize>)> {
+        let mut outputs = vec![];
+        let mut senders = vec![];
+        let tool = std::env::current_exe()?.with_file_name("ffmpeg");
+        ensure!(!self.active(), "A broadcast is already running");
+        for (row,key) in configured {
             let output = usize::from(row.vertical);
             let track = outputs
                 .iter()
@@ -362,6 +377,7 @@ impl Broadcast {
             senders.push(Sender::spawn(&tool, &row, &key, track)?);
         }
         let mut state = self.0.lock().unwrap();
+        state.brand = brand.map(crate::brand_broadcast::Lease::open).transpose()?;
         state.epoch += 1;
         state.start = Some(Instant::now());
         state.init = Default::default();
@@ -373,6 +389,7 @@ impl Broadcast {
     pub fn end(&self, error: Option<String>) {
         let senders = {
             let mut s = self.0.lock().unwrap();
+            s.brand.take();
             s.start = None;
             s.init = Default::default();
             s.error = error;
@@ -398,6 +415,7 @@ impl Broadcast {
         }
         let mut senders = {
             let mut s = self.0.lock().unwrap();
+            s.brand.take();
             s.start = None;
             s.init = Default::default();
             std::mem::take(&mut s.senders)
@@ -413,6 +431,16 @@ impl Broadcast {
         {
             thread::sleep(std::time::Duration::from_millis(15));
         }
+    }
+    pub fn brand_stop_reason(&self,on_air:Option<&str>) -> Option<&'static str> {
+        let s=self.0.lock().unwrap();
+        let b=s.brand.as_ref()?;
+        if Some(b.show_key.as_str())!=on_air {return Some("Boomin stream ended because the on-air show changed");}
+        b.expired().then_some("Boomin stream ended because the channel could not confirm delivery")
+    }
+    pub fn invite_viewer(&self, id: &str) -> Result<()> {
+        let s = self.0.lock().unwrap();
+        s.brand.as_ref().context("The Boomin broadcast has ended")?.invite(id)
     }
     pub fn event(&self, epoch: u64, track: usize, kind: u32, bytes: &[u8]) {
         let mut s = self.0.lock().unwrap();
@@ -450,6 +478,10 @@ impl Broadcast {
         let mut s = self.0.lock().unwrap();
         if s.start.is_none() || s.error.is_some() {
             return;
+        }
+        if let Some(brand) = &s.brand {
+            let sending = s.senders.iter().any(|p| p.error.is_none() && p.frames.load(std::sync::atomic::Ordering::Relaxed)>0);
+            brand.set_sending(sending);
         }
         let init = s.init.clone();
         for p in &mut s.senders {
@@ -506,6 +538,7 @@ impl Broadcast {
             })
             .collect();
         Status {
+            audience_hands: s.brand.as_ref().map(|b| b.hands()).unwrap_or_default(),
             active: s.start.is_some(),
             elapsed,
             destinations,

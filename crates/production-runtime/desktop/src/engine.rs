@@ -104,6 +104,8 @@ pub enum RoomCommand {
     ClipsStatus,
     StudioAudio { command: crate::studio_audio::Command },
     BroadcastStart, BroadcastStop, BroadcastStatus,
+    #[serde(skip)]
+    BrandBroadcastStart(Arc<crate::brand_broadcast::Prepared>),
     ClipsConfigure { settings:crate::clips::Settings },
     ClipsEnable { enabled:bool },
     ClipsSave,
@@ -356,7 +358,7 @@ impl Handle {
         Ok(rx)
     }
     pub fn request(&self, command: RoomCommand) -> Result<serde_json::Value> {
-        let broadcast=matches!(command,RoomCommand::BroadcastStart|RoomCommand::BroadcastStop);
+        let broadcast=matches!(command,RoomCommand::BroadcastStart|RoomCommand::BrandBroadcastStart(_)|RoomCommand::BroadcastStop);
         let private_edit=matches!(command,RoomCommand::ApplyAuthoredDesign{..}|RoomCommand::SetMount{..}|RoomCommand::SetEditPreview{..}|RoomCommand::SetEditSave{..}|RoomCommand::SetBindSource{..});
         let rx = self.submit(command)?;
         if broadcast{return rx.recv().map_err(Into::into)}
@@ -1478,7 +1480,7 @@ fn apply(
         RoomCommand::TakePlace { .. } | RoomCommand::TakeRefresh => {
             unreachable!("Handled on control worker")
         }
-        RoomCommand::StudioAudio { .. } | RoomCommand::BroadcastStart | RoomCommand::BroadcastStop | RoomCommand::BroadcastStatus | RoomCommand::ClipsStatus | RoomCommand::ClipsConfigure{..} |
+        RoomCommand::StudioAudio { .. } | RoomCommand::BroadcastStart | RoomCommand::BrandBroadcastStart(_) | RoomCommand::BroadcastStop | RoomCommand::BroadcastStatus | RoomCommand::ClipsStatus | RoomCommand::ClipsConfigure{..} |
         RoomCommand::ClipsEnable{..} | RoomCommand::ClipsSave | RoomCommand::ClipsRename{..} => unreachable!("Handled on control worker"),
         RoomCommand::TakeList => unreachable!("Handled on control worker"),
         RoomCommand::TakeInspect { name } | RoomCommand::TakeRecover { name } => {
@@ -2040,7 +2042,13 @@ fn control(
     let mut requested_cameras = std::collections::BTreeMap::new();
     let mut broadcast_poll=Instant::now();
     while !handle.closed.load(Ordering::Acquire) {
-        if broadcast_poll.elapsed()>=Duration::from_millis(250){broadcast_poll=Instant::now();let media=handle.media.lock().unwrap().clone();if let Some(m)=media{m.broadcast.poll();}}
+        if broadcast_poll.elapsed()>=Duration::from_millis(250){broadcast_poll=Instant::now();let media=handle.media.lock().unwrap().clone();if let Some(m)=media{
+                let on_air=state.program_segment.as_ref().filter(|_|state.program_kind=="show").map(|(id,_)|id.as_str());
+                if let Some(reason)=m.broadcast.brand_stop_reason(on_air) {
+                    m.broadcast.end(Some(reason.into()));
+                    let _=render.request(RenderOp::StopBroadcast);
+                } else {m.broadcast.poll();}
+            }}
         if watch_weather && field_check.elapsed()>=Duration::from_millis(300) {
             field_check=Instant::now();
             let result=(|| -> Result<()> {
@@ -2588,13 +2596,16 @@ fn control(
                 }
                 continue;
             }
-            if matches!(envelope.command,RoomCommand::BroadcastStart|RoomCommand::BroadcastStop|RoomCommand::BroadcastStatus){
+            if matches!(envelope.command,RoomCommand::BroadcastStart|RoomCommand::BrandBroadcastStart(_)|RoomCommand::BroadcastStop|RoomCommand::BroadcastStatus){
                 let result=(||->Result<_>{
                     let media=handle.media.lock().unwrap().clone().context("Program renderer is starting")?;
                     match envelope.command {
-                        RoomCommand::BroadcastStart=>{
+                        RoomCommand::BroadcastStart | RoomCommand::BrandBroadcastStart(_) =>{
                             anyhow::ensure!(state.producer_rtc["role"]!="guest","Only the host can start streaming");
-                            let (epoch,outputs)=media.broadcast.begin(&crate::workspace_root(),&root)?;
+                            let (epoch,outputs)=if let RoomCommand::BrandBroadcastStart(ref prepared)=envelope.command {
+                                anyhow::ensure!(state.program_kind=="show" && state.program_segment.as_ref().is_some_and(|(s,_)|s==&prepared.show_key), "The on-air show changed");
+                                media.broadcast.begin_brand(prepared)?
+                            } else {media.broadcast.begin(&crate::workspace_root(),&root)?};
                             if let Err(e)=render.request(RenderOp::StartBroadcast(epoch,outputs)){
                                 media.broadcast.end(Some(e.to_string()));return Err(e);
                             }
