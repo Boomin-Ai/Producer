@@ -390,6 +390,8 @@ pub(super) fn controller_show<'a>(s: &'a Studio, snap: &'a Snapshot, set: &str) 
     let id = match selected {
         Some(sel) => sel.show.as_deref()?,
         None if snap.program_kind == "show" => snap.program_segment.as_ref()?.0.as_str(),
+        None if project.mounted_set.as_deref() == Some(set) =>
+            project.room_scenes.get(&project.active_scene)?.mounted_show.as_deref()?,
         None => return None,
     };
     project.production.shows.get(id).filter(|show| show.set == set).map(|_| id)
@@ -500,7 +502,11 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             }
         }).disabled(dirty || e.saving))
         .child(el().grow(1.));
-    let mounted = matches!(l.snapshot.program_kind.as_str(), "set" | "show") && p.mounted_set.as_ref() == Some(&e.id)
+    let selected_show = controller_show(s, &l.snapshot, &e.id);
+    let running_segment = l.snapshot.program_segment.as_ref().filter(|(id, _)|
+        l.snapshot.program_kind == "show" && Some(id.as_str()) == selected_show);
+    let mounted = (running_segment.is_some() || (selected_show.is_none() && l.snapshot.program_kind == "set"))
+        && p.mounted_set.as_ref() == Some(&e.id)
         && l.snapshot.program_layout.as_ref().unwrap_or(&p.output_layout_pair()) == &e.pair;
     if dirty {
         header = header.child(button("discard-set", "Discard edits", false, |s| {
@@ -535,13 +541,20 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         500.,
         if mounted { MINT } else { MUTED },
     ));
-    let mount = RoomCommand::SetMount {
-        id: Some(e.id.clone()),
-        layout: Some(e.pair.clone()),
-    };
     if !mounted {
-        header = header.child(command("show-set", "Show on output", true, mount)
-            .disabled(!e.ready || dirty || e.saving));
+        let action = if let Some((id, segment)) = running_segment {
+            Some(("Take shot", RoomCommand::ShowLayout {
+                show: id.clone(), segment: segment.clone(), layout: Some(e.pair.clone()),
+            }))
+        } else if let Some(id) = selected_show {
+            p.production.shows.get(id).and_then(|show| show.segments.first()).map(|first|
+                ("Take show", RoomCommand::RunSegment { show: id.into(), segment: first.id.clone(), paused: true, restart: true }))
+        } else {
+            Some(("Show on output", RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) }))
+        };
+        if let Some((label, cmd)) = action {
+            header = header.child(command("show-set", label, true, cmd).disabled(!e.ready || dirty || e.saving));
+        }
     }
     header = header.child(button("close-editor", "Close", false, close));
     let horizontal_rule = || el().w_full().h(1.).fill(color(theme::SEAM));
