@@ -3,6 +3,7 @@
 // so users never leave the site. Public handles use Boomin's anonymous identity;
 // published Sets are visibility-gated by the API. Other paths use static assets.
 
+import {showLanding} from "./appearances.js";
 import appleSiliconUpdate from "./updates/macos-arm64.json" with { type: "json" };
 
 const REPO = "Boomin-Ai/producer";
@@ -172,6 +173,8 @@ async function publicPage(req, route, pathname) {
   if (pathname !== route.canonical) return new Response(null, { status: 308, headers: { ...publicHeaders(), Location: `https://producer.dev${route.canonical}` } });
   if (["set-download", "set-preview", "set-og", "profile-og"].includes(route.kind)) return publicBinary(req, route);
   const fetched = await fetchPublic(publicApiPath(route));
+  // A public creator profile takes precedence over the editorial show address.
+  if (fetched.status === 404 && route.kind === "profile" && route.handle === "attniscurrency") return showLanding(req);
   if (fetched.status === 404) return publicNotFound(req);
   if (fetched.status !== 200) return unavailable(req);
   let payload;
