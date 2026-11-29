@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::DockControl;
 use crate::platform::ScreenCaptureTarget;
 use crate::studio_audio::{Bus, Command as Audio, DeckId, Kind};
 pub(super) fn glyph(name: &str, size: f32, c: u32) -> El {
@@ -541,6 +542,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if let Some((source, owner, anchor)) = &s.source {
         return completed.child(source_popout(s, source, ws.panels[owner].edge, anchor, w, h));
     }
+    if let Some(popover) = compact_set_popover(s, &ws, w, h) { return completed.child(popover); }
     if let Some(editor) = super::quick_controls::rail_editor(s, w, h) {
         return completed.child(editor);
     }
@@ -1173,10 +1175,78 @@ pub(super) fn list_add(id: PanelId) -> El {
     }
     ).size(24., 24.)
 }
+fn compact_set_strip(s: &Studio, snap: &Snapshot) -> El {
+    let p = &snap.project;
+    let mut rail = row().key("compact-set-strip").min_w(0.).items_center().h(32.).gap(5.);
+    let Some(target) = set_control_target(s, snap) else {
+        return rail.child(title("No set selected", 12., 500., MUTED));
+    };
+    let set = &p.production.sets[&target.key];
+    let show = target.show_id.and_then(|id| p.production.shows.get(id).map(|show| (id, show)));
+    let name = crate::model::set_label(target.show_id.unwrap_or(&target.key));
+    rail = rail.child(tool("edit-set", "settings", "Edit set", false, super::editor::open).size(26., 28.))
+        .child(title(format!("{} · {name}", if show.is_some() { "Show" } else { "Set" }), 12., 620., TEXT));
+    for control in DockControl::ALL {
+        if !p.workspace.dock_control_visible(&target.key, control) { continue; }
+        match control {
+            DockControl::PlayerOrLayouts => {
+                if let Some((id, show)) = show {
+                    if let Some(player) = show_player(s, snap, id, show, set, "rail-", true) {
+                        rail = rail.child(player);
+                    }
+                } else {
+                    rail = rail.child(layout_buttons(s, snap, &target, 120., LayoutPlacement::Rail));
+                }
+            }
+            _ => {
+                let owner = target.key.clone();
+                let active = s.compact_control.as_ref().is_some_and(|(set, item)| set == &owner && *item == control);
+                rail = rail.child(button(control.key(), control.label(), active, move |s| {
+                    s.compact_control = Some((owner.clone(), control));
+                    s.slot_picker = None;
+                }).h(26.));
+            }
+        }
+    }
+    rail.scroll_x()
+}
+
+fn compact_set_popover(s: &Studio, ws: &crate::workspace::Workspace, w: f32, h: f32) -> Option<El> {
+    let (owner, section) = s.compact_control.as_ref()?;
+    let panel = &ws.panels[&PanelId::Controls];
+    let dock = &ws.docks[&panel.edge];
+    if s.editing_docks || !panel.visible || dock.hidden || !dock.collapsed || !ws.dock_control_visible(owner, *section) {
+        return None;
+    }
+    let snap = &s.live.as_ref()?.snapshot;
+    let target = set_control_target(s, snap)?;
+    if &target.key != owner { return None; }
+    let width = (w - 16.).clamp(1., 330.);
+    let content = match section {
+        DockControl::Sources => {
+            let p = &snap.project;
+            let slots = crate::set_slots::for_pair(p, &p.production.sets[owner], &target.pair);
+            if slots.is_empty() && owner != "my-first-million" {
+                title("No sources in this layout", 12., 500., MUTED)
+            } else {
+                super::set_sources::rows(s, owner, &target.pair, &slots)
+            }
+        }
+        DockControl::PlayerOrLayouts => return None,
+        _ => set_controls_body(s, Edge::Right, width - 16., Some(*section)),
+    };
+    let close = |s: &mut Studio| { s.compact_control = None; s.slot_picker = None; };
+    Some(theme::overlay_surface(col()).key("compact-set-popover").role("dialog").label(section.label())
+        .w(width).max_h((h - 90.).max(48.)).padding(8.).radius(8.).gap(5.)
+        .anchored_fit(section.key(), dock_popover_side(panel.edge), rune::Align::Start, 4.)
+        .focus_return(section.key()).modal(true, close)
+        .child(content.min_h(0.).scroll(Default::default()))
+        .child(button("compact-set-close", "Done", false, close).self_start()))
+}
+
 fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
-    let p = &snap.project;
     let mut r = row().h(34.).items_center().gap(4.).min_w(0.);
     match id {
         PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
@@ -1189,21 +1259,7 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
                     |s| copy_link(s,crate::room_share::LinkKind::Audience,Some(PanelId::People),"audience-link")));
             }
         }
-        PanelId::Controls => {
-            let key = p.mounted_set.as_deref().unwrap_or(&p.scene);
-            r = r.child(
-                row()
-                    .key("edit-set")
-                    .gap(5.)
-                    .items_center()
-                    .role("button")
-                    .focusable(true)
-                    .label("Edit set")
-                    .child(glyph("panels", 14., MUTED))
-                    .child(title(crate::model::set_label(key), 12., 520., TEXT))
-                    .on_press(super::editor::open),
-            );
-        }
+        PanelId::Controls => return compact_set_strip(s, snap),
         PanelId::Assistant => return super::chat::compact(s),
         PanelId::QuickControls => return super::quick_controls::rail(s, l),
         PanelId::Clips => {
@@ -1319,7 +1375,7 @@ fn dock(
             if let Some(header) = super::panel_frame::header(s, id, frame.header, split_publish) { panel = panel.child(header); }
         }
         if ws.docks[&edge].collapsed {
-            if id == PanelId::QuickControls { panel = panel.padding(3.); }
+            if matches!(id, PanelId::Controls | PanelId::QuickControls) { panel = panel.padding(3.).gap(0.); }
             panel = panel.child(strip(s, id, edge));
         } else if composing {
             panel = panel.child(super::publish::inline_composer(s, split_publish));
@@ -1472,6 +1528,11 @@ fn show_clock(seconds: f64) -> String {
 
 pub(super) fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
     show: &producer_production_contract::Show, set: &producer_production_contract::Set, prefix: &str) -> Option<El> {
+    show_player(s, snap, show_id, show, set, prefix, false)
+}
+
+fn show_player(s: &Studio, snap: &Snapshot, show_id: &str, show: &producer_production_contract::Show,
+    set: &producer_production_contract::Set, prefix: &str, compact: bool) -> Option<El> {
     let segments = &show.segments;
     let active = snap.program_kind == "show" && snap.project.playing_segment.as_ref()
         .is_some_and(|(id, _)| id == show_id);
@@ -1526,8 +1587,13 @@ pub(super) fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
         .child(control("previous", "previous", "Previous segment", false, run(index.saturating_sub(1), !playing, false), active && index > 0))
         .child(control("play-pause", toggle.0, toggle.1, true, play, true))
         .child(control("next", "next-track", "Next segment", false, run((index + 1).min(segments.len()-1), !playing, false), active && index + 1 < segments.len()))
-        .child(control("restart", "restart", "Restart show from the first segment", false, run(0, false, true), active))
-        .child(el().min_w(0.).grow(1.))
+        .child(control("restart", "restart", "Restart show from the first segment", false, run(0, false, true), active));
+    if compact {
+        return Some(row().items_center().gap(4.).child(transport)
+            .child(title(current.title.clone(), 12., 600., TEXT))
+            .child(title(show_clock(elapsed), 11., 500., MUTED)));
+    }
+    let transport = transport.child(el().min_w(0.).grow(1.))
         .child(col().gap(1.).child(title("Show time", 9., 550., MUTED))
             .child(title(show_clock(if active { snap.show_elapsed } else { 0. }), 11., 650., TEXT)));
     let mut player = col().gap(7.).px(7.).py(6.).min_w(0.).radius(6.)
@@ -1778,12 +1844,15 @@ pub(super) fn layout_tile(
         .child(if thumbnail_above { caption.w_full() } else { caption.grow(1.) })
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum LayoutPlacement { Panel, Shortcut(usize), Rail }
+
 pub(super) fn layout_buttons(
     s: &Studio,
     snap: &Snapshot,
     target: &SetControlTarget<'_>,
     shot_area: f32,
-    shortcut_columns: Option<usize>,
+    placement: LayoutPlacement,
 ) -> El {
     let p = &snap.project;
     let SetControlTarget { key, pair, show_id, running, set_on_output } = target;
@@ -1792,9 +1861,10 @@ pub(super) fn layout_buttons(
     let set = &p.production.sets[key];
     let columns = ((shot_area + 5.) / 100.).floor().clamp(1., 4.);
     let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(50., 180.);
-    let compact = shortcut_columns.is_some();
+    let compact = !matches!(placement, LayoutPlacement::Panel);
     let thumb_width = if compact { 40. } else { shot_width - 10. };
-    let prefix = if compact { "quick-" } else { "" };
+    let in_rail = matches!(placement, LayoutPlacement::Rail);
+    let prefix = if in_rail { "rail-" } else if compact { "quick-" } else { "" };
     let cards = p.set_layout_choices(key).into_iter().map(|layout| {
         let k = key.clone();
         let scene = p.active_scene.clone();
@@ -1826,7 +1896,10 @@ pub(super) fn layout_buttons(
                 }
             })
     });
-    let Some(columns) = shortcut_columns else {
+    if in_rail {
+        return cards.fold(row().gap(4.).items_center(), |rail, card| rail.child(card.w(116.).min_w(116.).h(28.)));
+    }
+    let LayoutPlacement::Shortcut(columns) = placement else {
         return cards.fold(row().flex_wrap().gap(5.), |grid, card| grid.child(card));
     };
 
@@ -1848,6 +1921,476 @@ pub(super) fn layout_buttons(
     grid
 }
 
+fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockControl>) -> El {
+    let l = s.live.as_ref().unwrap();
+    let snap = &l.snapshot;
+    let p = &snap.project;
+    let mut b = col().gap(4.).min_w(0.);
+    if let Some(target) = set_control_target(s, snap) {
+        let SetControlTarget { key, pair, show_id, running, set_on_output } = &target;
+        let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
+        let on = running || set_on_output;
+        let set = &p.production.sets[key];
+        let shelf = !edge.side();
+        // Allow compact shelves to pan across the three panes once their controls
+        // reach their minimum usable widths. Each pane scrolls vertically on its own.
+        let padding = if theme::orbital() { 16. } else { 12. };
+        let usable = (width - padding - 26.).max(0.); // two seams and four 6-point gaps
+        let extra = (usable - 485.).max(0.);
+        let overview_width = 150. + extra * 0.25;
+        let center_width = 205. + extra * 0.35;
+        let end_width = 130. + extra * 0.40;
+        let header = set_controls_header(snap, show_id, key, pair, on, width, shelf);
+        if section == Some(DockControl::SetControls) { return header; }
+        let mut players = Vec::new();
+        if let Some((id, show)) = show_id.and_then(|id| p.production.shows.get(id).filter(|show| &show.set == key).map(|show| (id, show))) {
+            if let Some(player) = show_controller(s, snap, id, show, set, "") {
+                players.push(player);
+            }
+        }
+        let has_show = !players.is_empty();
+        b = b.gap(8.);
+        let shots_open = !s.folded_shots.contains(key);
+        let layout_open = section == Some(DockControl::LayoutControls) || s.expanded_layout_controls.contains(key);
+        let choices = p.set_layout_choices(key);
+        let active_shot = choices.iter().find(|choice| choice.pair == *pair)
+            .map(|choice| if key == "my-first-million" && pair.landscape == "landscape" { "Two hosts" } else { &choice.label }).unwrap_or("");
+        let owner = key.clone();
+        let mut shot_heading = row().items_center().h(27.).gap(3.).child(set_disclosure("set-shots-toggle", if has_show { "Shots" } else { "Layouts" },
+            if shots_open { "" } else { active_shot }, shots_open, move |s| {
+                if shots_open { s.folded_shots.insert(owner.clone()); } else { s.folded_shots.remove(&owner); }
+            }).grow(1.).min_w(0.));
+        if let Some((show, segment)) = p.playing_segment.clone().filter(|_| running && p.shot_override.is_some()) {
+            shot_heading = shot_heading.child(send_tool("follow-show-layout", "back", "Follow rundown", false,
+                RoomCommand::ShowLayout { show, segment, layout: None }).size(23., 23.));
+        }
+        let mut shots = col().min_w(0.).gap(4.).child(shot_heading);
+        let shot_area = if shelf {
+            if has_show { end_width } else { center_width }
+        } else { width - 20. };
+        let slots = crate::set_slots::for_pair(p, set, pair);
+        if shots_open {
+            shots = shots.child(layout_buttons(s, snap, &target, shot_area, LayoutPlacement::Panel));
+        }
+        let sources = super::set_sources::rows(s,key,pair,&slots);
+        let mut b = col().gap(5.);
+        let uses = |uniform: &str| {
+            on && pair.ids().iter().any(|id|set.output_graphs.get(*id).and_then(|g|set.graphs.get(g)).is_some_and(|g|g.passes.iter().any(|pass|matches!(pass,producer_production_contract::GraphPass::Fragment{shader,..} if shader.contains(uniform)))))
+        };
+        let cam = f32::from_bits(l.handle.host_zoom.load(Ordering::Relaxed));
+        let screen = f32::from_bits(l.handle.screen_zoom.load(Ordering::Relaxed));
+        if uses("frame.controls.x") {
+            b = b.child(slider("Camera zoom", (cam - 1.) / 2., |s, v| {
+                if let Some(l) = &s.live {
+                    l.handle
+                        .host_zoom
+                        .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
+                }
+            }));
+        }
+        if uses("frame.controls.z") {
+            b = b.child(slider("Screen Share zoom", (screen - 1.) / 2., |s, v| {
+                if let Some(l) = &s.live {
+                    l.handle
+                        .screen_zoom
+                        .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
+                }
+            }));
+        }
+        if uses("frame.screenPan") {
+            let [x, y] = l.handle.screen_pan();
+            let controls_width = if !shelf { width } else if has_show { overview_width } else { end_width };
+            let size = (controls_width - 24.).clamp(84., 144.);
+            let marker = size * 0.21;
+            let mut pad = el()
+                .key("window-position")
+                .role("slider")
+                .label("Window position").help("Click to position or drag the square")
+                .cursor(rune::Cursor::Crosshair)
+                .size(size, size).min_h(size).min_w(size)
+                .fill(color(SURFACE))
+                .border(1., color(0x344758));
+            for n in 1..4 {
+                let pos = n as f32 * size / 4.;
+                let grid = if n == 2 { theme::GRIP } else { 0x23333e };
+                pad = pad
+                    .child(el().absolute(pos, 0.).size(1., size).fill(color(grid)))
+                    .child(el().absolute(0., pos).size(size, 1.).fill(color(grid)));
+            }
+            let place = move |v: f32| (v.clamp(-2., 2.) + 2.) * 0.25 * (size - marker);
+            b = b.child(title(format!("Window position   X {:+.0}%   Y {:+.0}%", x*100., y*100.), 11., 500., MUTED))
+                .child(
+                    pad.child(
+                        el().key("window-position-marker").absolute(place(x), place(y))
+                            .size(marker, marker)
+                            .radius(4.).border(1.,color(MINT))
+                            .fill(color(0x419b86)),
+                    )
+                    .on_drag(move |s: &mut Studio, d, _| {
+                        if let Some(l) = &s.live {
+                            let current = l.handle.screen_pan();
+                            if matches!(d.phase, rune::Phase::Down) {
+                                let center = [place(current[0]) + marker/2., place(current[1]) + marker/2.];
+                                let inside = (d.x-center[0]).abs() <= marker/2. && (d.y-center[1]).abs() <= marker/2.;
+                                s.pan_grab = Some((current, if inside { [d.x-center[0], d.y-center[1]] } else { [0.,0.] }));
+                            }
+                            if let Some((initial, offset)) = s.pan_grab {
+                                let axis = |at: f32| 4. * ((at-marker/2.)/(size-marker)).clamp(0.,1.) - 2.;
+                                l.handle.set_screen_pan(if d.cancelled() { initial } else {
+                                    [axis(d.x-offset[0]), axis(d.y-offset[1])]
+                                });
+                            }
+                            if matches!(d.phase, rune::Phase::Up) { s.pan_grab = None; }
+                        }
+                    }),
+                )
+                .child(button("center-window", "Center window", false, |s| {
+                    if let Some(l) = &s.live {
+                        l.handle.set_screen_pan([0., 0.]);
+                    }
+                }));
+        }
+        if on
+            && pair
+                .ids()
+                .iter()
+                .any(|id| crate::headline::supports(set, id))
+        {
+            let rev = snap.program_revision;
+            let size = crate::headline::size(set);
+            let wrap = crate::headline::wrap(set);
+            let shown = crate::headline::visible(set);
+            let update = |size, wrap| RoomCommand::Headline {
+                id: key.clone(),
+                revision: rev,
+                text: None,
+                size,
+                wrap,
+            };
+            let k = key.clone();
+            b = b
+                .child(title("Headline", 12., 550., TEXT))
+                .child(field("headline", &s.headline, |s| { s.headline_notice = None; &mut s.headline }))
+                .child(
+                    row()
+                        .items_center()
+                        .gap(6.)
+                        .child(title("Text size", 12., 500., MUTED))
+                        .child(command(
+                            "headline-smaller",
+                            "−",
+                            false,
+                            update(
+                                Some(size.saturating_sub(4).max(crate::headline::MIN_SIZE)),
+                                None,
+                            ),
+                        ))
+                        .child(title(size.to_string(), 12., 500., TEXT))
+                        .child(command(
+                            "headline-larger",
+                            "+",
+                            false,
+                            update(Some((size + 4).min(crate::headline::MAX_SIZE)), None),
+                        )),
+                );
+            let mut wrapping = row().flex_wrap().gap(5.).items_center().child(title(
+                "Portrait wrap",
+                12.,
+                500.,
+                MUTED,
+            ));
+            for (id, label, opt) in [
+                ("auto", "Auto", crate::headline::Wrap::Auto),
+                ("one", "1 line", crate::headline::Wrap::OneLine),
+                ("two", "2 lines", crate::headline::Wrap::TwoLines),
+            ] {
+                wrapping = wrapping.child(command(
+                    format!("headline-wrap-{id}"),
+                    label,
+                    wrap == opt,
+                    update(None, Some(opt)),
+                ));
+            }
+            let stored = crate::headline::text(set).unwrap_or_default().to_owned();
+            let mut actions = row().gap(5.).child(button(
+                "headline-show",
+                if shown { "Update" } else { "Show" },
+                false,
+                move |s| {
+                    let draft = s.headline.text.trim();
+                    let value = if draft.is_empty() { stored.as_str() } else { draft };
+                    if value.trim().is_empty() || value.chars().count() > 96 {
+                        s.headline_notice = Some((k.clone(), "Enter a headline of 1–96 characters."));
+                        return;
+                    }
+                    let value = value.to_owned();
+                    s.headline_notice = None;
+                    s.send(RoomCommand::Headline {
+                        id: k.clone(),
+                        revision: rev,
+                        text: Some(value),
+                        size: None,
+                        wrap: None,
+                    })
+                },
+            ));
+            if shown {
+                actions = actions.child(command(
+                    "headline-hide",
+                    "Hide",
+                    false,
+                    RoomCommand::Headline {
+                        id: key.clone(),
+                        revision: rev,
+                        text: None,
+                        size: None,
+                        wrap: None,
+                    },
+                ));
+            }
+            b = b.child(wrapping).child(actions);
+            if let Some((owner, message)) = &s.headline_notice {
+                if owner == key {
+                    b = b.child(title(*message, 11., 500., 0xe9b666));
+                }
+            }
+        }
+        if set.theme.contains_key("marquee") {
+            let owner = key.clone();
+            b = b
+                .child(title("Next marquee", 12., 550., TEXT))
+                .child(field("marquee", &s.marquee, |s| &mut s.marquee))
+                .child(button("marquee-cue", "Cue", false, move |s| {
+                    s.marquee_cue = Some((owner.clone(), s.marquee.text.trim().into()))
+                }));
+            if let Some((_, cue)) = s.marquee_cue.as_ref().filter(|(id, _)| id == key) {
+                if let Ok(lines) = crate::marquee::lines(cue) {
+                    b = b.child(title(
+                        if cue.is_empty() {
+                            "Clear marquee".into()
+                        } else {
+                            lines.join(" ")
+                        },
+                        12.,
+                        500.,
+                        TEXT,
+                    ));
+                    if on {
+                        b = b.child(command(
+                            "marquee-reveal",
+                            "Reveal",
+                            false,
+                            RoomCommand::MarqueeReveal {
+                                id: key.clone(),
+                                revision: snap.program_revision,
+                                text: cue.clone(),
+                            },
+                        ));
+                    }
+                } else {
+                    b = b.child(title(
+                        "Shorten the cue to fit two lines.",
+                        11.,
+                        500.,
+                        MUTED,
+                    ));
+                }
+            }
+        }
+        if set.theme.contains_key("weather-desk") {
+            if let Some(selected) = snap.forecast_view {
+                let mut filters = row().gap(4.).flex_wrap();
+                for (view, label) in crate::weather::View::CHOICES {
+                    filters = filters.child(command(
+                        format!("weather-{label}"),
+                        label,
+                        view == selected,
+                        RoomCommand::ForecastView { view },
+                    ));
+                }
+                b = b.child(title("Forecast", 12., 500., MUTED)).child(filters);
+                for (slot, label) in [
+                    (crate::weather::CitySlot::Primary, "City"),
+                    (crate::weather::CitySlot::Comparison, "Compare with"),
+                ] {
+                    let name = snap.forecast_cities[slot as usize]
+                        .as_deref()
+                        .unwrap_or("Choose city");
+                    b = b.child(button(
+                        format!("city-slot-{label}"),
+                        format!("{label}    {name}"),
+                        false,
+                        move |s| {
+                            s.city_slot = if s.city_slot == Some(slot) {
+                                None
+                            } else {
+                                Some(slot)
+                            };
+                            s.city_query = TextEdit::new("");
+                            s.city_results.clear();
+                            s.city_searched.clear();
+                            s.city_worker = None;
+                        },
+                    ));
+                    if s.city_slot == Some(slot) {
+                        b = b
+                            .child(field("city-query", &s.city_query, |s| {
+                                &mut s.city_query
+                            }))
+                            .child(button("city-search", "Search", false, |s| {
+                                let q = s.city_query.text.trim().to_owned();
+                                let (tx, rx) = mpsc::channel();
+                                s.city_worker = Some(rx);
+                                s.city_searched = q.clone();
+                                s.city_results.clear();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(crate::weather::search(&q));
+                                });
+                            }));
+                        if s.city_query.text.trim() == s.city_searched {
+                            for (i, place) in s.city_results.iter().enumerate() {
+                                let loc = place.connection();
+                                b = b.child(button(
+                                    format!("city-result-{i}"),
+                                    place.label(),
+                                    false,
+                                    move |s| {
+                                        s.send(RoomCommand::ForecastCity {
+                                            slot,
+                                            location: loc.clone(),
+                                        });
+                                        s.city_slot = None;
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            b = b.child(command(
+                "camera-border-wave",
+                format!(
+                    "Camera border wave   {}",
+                    if snap.camera_border_wave { "On" } else { "Off" }
+                ),
+                snap.camera_border_wave,
+                RoomCommand::CameraBorderWave {
+                    enabled: !snap.camera_border_wave,
+                },
+            ));
+        }
+        if on && pair.has_flythrough(set) {
+            let playing = snap.set_motion_playing;
+            b = b.child(command(
+                "on-air-flythrough",
+                if playing {
+                    "Pause flythrough"
+                } else {
+                    "Play flythrough"
+                },
+                false,
+                RoomCommand::SetMotion {
+                    id: key.clone(),
+                    layout: pair.clone(),
+                    revision: snap.program_revision,
+                    playing: !playing,
+                },
+            ));
+        }
+        if on && set.theme.contains_key("quiz") {
+            let mut choices = row().flex_wrap().gap(4.);
+            for (v, id, label) in [
+                (0, "quiz-reset", "Reset"),
+                (1, "quiz-yes", "Reveal Yes"),
+                (-1, "quiz-no", "Reveal No"),
+            ] {
+                choices = choices.child(button(
+                    id,
+                    label,
+                    l.handle.quiz_answer.load(Ordering::Relaxed) == v,
+                    move |s| {
+                        if let Some(l) = &s.live {
+                            l.handle.quiz_answer.store(v, Ordering::Relaxed)
+                        }
+                    },
+                ));
+            }
+            b = b.child(choices);
+        }
+        if set.theme.contains_key("ipo-chart") && uses("frame.controls.y") {
+            let line = l.handle.ipo_line_chart.load(Ordering::Relaxed);
+            b = b.child(button(
+                "ipo-chart-mode",
+                if line { "Chart: Lines" } else { "Chart: Bars" },
+                line,
+                |s| {
+                    if let Some(l) = &s.live {
+                        l.handle.ipo_line_chart.fetch_xor(true, Ordering::Relaxed);
+                    }
+                },
+            ));
+        }
+        let mfm = key == "my-first-million";
+        let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+            || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
+            || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
+            || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
+        if layout_controls {
+            if mfm && layout_open {
+                use crate::model::MfmSubject;
+                let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
+                for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
+                    if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
+                        b = b.child(mfm_zoom_control(&pair, subject, framing[subject as usize]));
+                    }
+                }
+            }
+            if section == Some(DockControl::LayoutControls) { return b; }
+            let owner = key.clone();
+            let mut sections = col().gap(4.).min_w(0.).child(set_disclosure("set-layout-toggle", "Layout controls", "",
+                layout_open, move |s| {
+                    if layout_open { s.expanded_layout_controls.remove(&owner); } else { s.expanded_layout_controls.insert(owner.clone()); }
+                }));
+            if layout_open { sections = sections.child(b); }
+            shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
+        }
+        if section == Some(DockControl::LayoutControls) {
+            return title("This layout has no adjustable controls.", 12., 500., MUTED);
+        }
+        if shelf {
+            let pane = |key: &'static str, size: f32, content: El| {
+                col().key(key).w(size).min_w(size).h_full().min_h(0.)
+                    .child(content.w_full()).scroll(Default::default())
+            };
+            let seam = || el().w(1.).h_full().fill(color(theme::SEAM));
+            let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(6.);
+            if has_show {
+                let rundown = players.into_iter().fold(col().gap(6.), |column, player| column.child(player));
+                columns = columns
+                    .child(pane("set-overview-column", overview_width, col().gap(8.).child(header).child(sources)))
+                    .child(seam()).child(pane("set-segments-column", center_width, rundown))
+                    .child(seam()).child(pane("set-shots-column", end_width, shots));
+            } else {
+                columns = columns
+                    .child(pane("set-overview-column", overview_width, header))
+                    .child(seam()).child(pane("set-shots-column", center_width, shots))
+                    .child(seam()).child(pane("set-settings-column", end_width, sources));
+            }
+            return columns.scroll_x();
+        }
+        let stack = players.into_iter().fold(col().gap(8.).child(header), |column, player| column.child(player));
+        return stack.child(shots).child(sources);
+    } else {
+        b = b.child(title(
+            "No Sets in this studio",
+            12.,
+            500.,
+            MUTED,
+        ));
+    }
+    b
+}
+
 fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
@@ -1857,466 +2400,7 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
         PanelId::Scenes | PanelId::Sources => studio_list(snap, id, false),
         PanelId::Mixer => super::mixer::channels(s, false),
         PanelId::QuickControls => super::quick_controls::panel(s, width),
-        PanelId::Controls => {
-            if let Some(target) = set_control_target(s, snap) {
-                let SetControlTarget { key, pair, show_id, running, set_on_output } = &target;
-                let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
-                let on = running || set_on_output;
-                let set = &p.production.sets[key];
-                let shelf = !edge.side();
-                // Allow compact shelves to pan across the three panes once their controls
-                // reach their minimum usable widths. Each pane scrolls vertically on its own.
-                let padding = if theme::orbital() { 16. } else { 12. };
-                let usable = (width - padding - 26.).max(0.); // two seams and four 6-point gaps
-                let extra = (usable - 485.).max(0.);
-                let overview_width = 150. + extra * 0.25;
-                let center_width = 205. + extra * 0.35;
-                let end_width = 130. + extra * 0.40;
-                let header = set_controls_header(snap, show_id, key, pair, on, width, shelf);
-                let mut players = Vec::new();
-                if let Some((id, show)) = show_id.and_then(|id| p.production.shows.get(id).filter(|show| &show.set == key).map(|show| (id, show))) {
-                    if let Some(player) = show_controller(s, snap, id, show, set, "") {
-                        players.push(player);
-                    }
-                }
-                let has_show = !players.is_empty();
-                b = b.gap(8.);
-                let shots_open = !s.folded_shots.contains(key);
-                let layout_open = s.expanded_layout_controls.contains(key);
-                let choices = p.set_layout_choices(key);
-                let active_shot = choices.iter().find(|choice| choice.pair == *pair)
-                    .map(|choice| if key == "my-first-million" && pair.landscape == "landscape" { "Two hosts" } else { &choice.label }).unwrap_or("");
-                let owner = key.clone();
-                let mut shot_heading = row().items_center().h(27.).gap(3.).child(set_disclosure("set-shots-toggle", if has_show { "Shots" } else { "Layouts" },
-                    if shots_open { "" } else { active_shot }, shots_open, move |s| {
-                        if shots_open { s.folded_shots.insert(owner.clone()); } else { s.folded_shots.remove(&owner); }
-                    }).grow(1.).min_w(0.));
-                if let Some((show, segment)) = p.playing_segment.clone().filter(|_| running && p.shot_override.is_some()) {
-                    shot_heading = shot_heading.child(send_tool("follow-show-layout", "back", "Follow rundown", false,
-                        RoomCommand::ShowLayout { show, segment, layout: None }).size(23., 23.));
-                }
-                let mut shots = col().min_w(0.).gap(4.).child(shot_heading);
-                let shot_area = if shelf {
-                    if has_show { end_width } else { center_width }
-                } else { width - 20. };
-                let slots = crate::set_slots::for_pair(p, set, pair);
-                if shots_open {
-                    shots = shots.child(layout_buttons(s, snap, &target, shot_area, None));
-                }
-                let sources = super::set_sources::rows(s,key,pair,&slots);
-                let mut b = col().gap(5.);
-                let uses = |uniform: &str| {
-                    on && pair.ids().iter().any(|id|set.output_graphs.get(*id).and_then(|g|set.graphs.get(g)).is_some_and(|g|g.passes.iter().any(|pass|matches!(pass,producer_production_contract::GraphPass::Fragment{shader,..} if shader.contains(uniform)))))
-                };
-                let cam = f32::from_bits(l.handle.host_zoom.load(Ordering::Relaxed));
-                let screen = f32::from_bits(l.handle.screen_zoom.load(Ordering::Relaxed));
-                if uses("frame.controls.x") {
-                    b = b.child(slider("Camera zoom", (cam - 1.) / 2., |s, v| {
-                        if let Some(l) = &s.live {
-                            l.handle
-                                .host_zoom
-                                .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
-                        }
-                    }));
-                }
-                if uses("frame.controls.z") {
-                    b = b.child(slider("Screen Share zoom", (screen - 1.) / 2., |s, v| {
-                        if let Some(l) = &s.live {
-                            l.handle
-                                .screen_zoom
-                                .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
-                        }
-                    }));
-                }
-                if uses("frame.screenPan") {
-                    let [x, y] = l.handle.screen_pan();
-                    let controls_width = if !shelf { width } else if has_show { overview_width } else { end_width };
-                    let size = (controls_width - 24.).clamp(84., 144.);
-                    let marker = size * 0.21;
-                    let mut pad = el()
-                        .key("window-position")
-                        .role("slider")
-                        .label("Window position").help("Click to position or drag the square")
-                        .cursor(rune::Cursor::Crosshair)
-                        .size(size, size).min_h(size).min_w(size)
-                        .fill(color(SURFACE))
-                        .border(1., color(0x344758));
-                    for n in 1..4 {
-                        let pos = n as f32 * size / 4.;
-                        let grid = if n == 2 { theme::GRIP } else { 0x23333e };
-                        pad = pad
-                            .child(el().absolute(pos, 0.).size(1., size).fill(color(grid)))
-                            .child(el().absolute(0., pos).size(size, 1.).fill(color(grid)));
-                    }
-                    let place = move |v: f32| (v.clamp(-2., 2.) + 2.) * 0.25 * (size - marker);
-                    b = b.child(title(format!("Window position   X {:+.0}%   Y {:+.0}%", x*100., y*100.), 11., 500., MUTED))
-                        .child(
-                            pad.child(
-                                el().key("window-position-marker").absolute(place(x), place(y))
-                                    .size(marker, marker)
-                                    .radius(4.).border(1.,color(MINT))
-                                    .fill(color(0x419b86)),
-                            )
-                            .on_drag(move |s: &mut Studio, d, _| {
-                                if let Some(l) = &s.live {
-                                    let current = l.handle.screen_pan();
-                                    if matches!(d.phase, rune::Phase::Down) {
-                                        let center = [place(current[0]) + marker/2., place(current[1]) + marker/2.];
-                                        let inside = (d.x-center[0]).abs() <= marker/2. && (d.y-center[1]).abs() <= marker/2.;
-                                        s.pan_grab = Some((current, if inside { [d.x-center[0], d.y-center[1]] } else { [0.,0.] }));
-                                    }
-                                    if let Some((initial, offset)) = s.pan_grab {
-                                        let axis = |at: f32| 4. * ((at-marker/2.)/(size-marker)).clamp(0.,1.) - 2.;
-                                        l.handle.set_screen_pan(if d.cancelled() { initial } else {
-                                            [axis(d.x-offset[0]), axis(d.y-offset[1])]
-                                        });
-                                    }
-                                    if matches!(d.phase, rune::Phase::Up) { s.pan_grab = None; }
-                                }
-                            }),
-                        )
-                        .child(button("center-window", "Center window", false, |s| {
-                            if let Some(l) = &s.live {
-                                l.handle.set_screen_pan([0., 0.]);
-                            }
-                        }));
-                }
-                if on
-                    && pair
-                        .ids()
-                        .iter()
-                        .any(|id| crate::headline::supports(set, id))
-                {
-                    let rev = snap.program_revision;
-                    let size = crate::headline::size(set);
-                    let wrap = crate::headline::wrap(set);
-                    let shown = crate::headline::visible(set);
-                    let update = |size, wrap| RoomCommand::Headline {
-                        id: key.clone(),
-                        revision: rev,
-                        text: None,
-                        size,
-                        wrap,
-                    };
-                    let k = key.clone();
-                    b = b
-                        .child(title("Headline", 12., 550., TEXT))
-                        .child(field("headline", &s.headline, |s| { s.headline_notice = None; &mut s.headline }))
-                        .child(
-                            row()
-                                .items_center()
-                                .gap(6.)
-                                .child(title("Text size", 12., 500., MUTED))
-                                .child(command(
-                                    "headline-smaller",
-                                    "−",
-                                    false,
-                                    update(
-                                        Some(size.saturating_sub(4).max(crate::headline::MIN_SIZE)),
-                                        None,
-                                    ),
-                                ))
-                                .child(title(size.to_string(), 12., 500., TEXT))
-                                .child(command(
-                                    "headline-larger",
-                                    "+",
-                                    false,
-                                    update(Some((size + 4).min(crate::headline::MAX_SIZE)), None),
-                                )),
-                        );
-                    let mut wrapping = row().flex_wrap().gap(5.).items_center().child(title(
-                        "Portrait wrap",
-                        12.,
-                        500.,
-                        MUTED,
-                    ));
-                    for (id, label, opt) in [
-                        ("auto", "Auto", crate::headline::Wrap::Auto),
-                        ("one", "1 line", crate::headline::Wrap::OneLine),
-                        ("two", "2 lines", crate::headline::Wrap::TwoLines),
-                    ] {
-                        wrapping = wrapping.child(command(
-                            format!("headline-wrap-{id}"),
-                            label,
-                            wrap == opt,
-                            update(None, Some(opt)),
-                        ));
-                    }
-                    let stored = crate::headline::text(set).unwrap_or_default().to_owned();
-                    let mut actions = row().gap(5.).child(button(
-                        "headline-show",
-                        if shown { "Update" } else { "Show" },
-                        false,
-                        move |s| {
-                            let draft = s.headline.text.trim();
-                            let value = if draft.is_empty() { stored.as_str() } else { draft };
-                            if value.trim().is_empty() || value.chars().count() > 96 {
-                                s.headline_notice = Some((k.clone(), "Enter a headline of 1–96 characters."));
-                                return;
-                            }
-                            let value = value.to_owned();
-                            s.headline_notice = None;
-                            s.send(RoomCommand::Headline {
-                                id: k.clone(),
-                                revision: rev,
-                                text: Some(value),
-                                size: None,
-                                wrap: None,
-                            })
-                        },
-                    ));
-                    if shown {
-                        actions = actions.child(command(
-                            "headline-hide",
-                            "Hide",
-                            false,
-                            RoomCommand::Headline {
-                                id: key.clone(),
-                                revision: rev,
-                                text: None,
-                                size: None,
-                                wrap: None,
-                            },
-                        ));
-                    }
-                    b = b.child(wrapping).child(actions);
-                    if let Some((owner, message)) = &s.headline_notice {
-                        if owner == key {
-                            b = b.child(title(*message, 11., 500., 0xe9b666));
-                        }
-                    }
-                }
-                if set.theme.contains_key("marquee") {
-                    let owner = key.clone();
-                    b = b
-                        .child(title("Next marquee", 12., 550., TEXT))
-                        .child(field("marquee", &s.marquee, |s| &mut s.marquee))
-                        .child(button("marquee-cue", "Cue", false, move |s| {
-                            s.marquee_cue = Some((owner.clone(), s.marquee.text.trim().into()))
-                        }));
-                    if let Some((_, cue)) = s.marquee_cue.as_ref().filter(|(id, _)| id == key) {
-                        if let Ok(lines) = crate::marquee::lines(cue) {
-                            b = b.child(title(
-                                if cue.is_empty() {
-                                    "Clear marquee".into()
-                                } else {
-                                    lines.join(" ")
-                                },
-                                12.,
-                                500.,
-                                TEXT,
-                            ));
-                            if on {
-                                b = b.child(command(
-                                    "marquee-reveal",
-                                    "Reveal",
-                                    false,
-                                    RoomCommand::MarqueeReveal {
-                                        id: key.clone(),
-                                        revision: snap.program_revision,
-                                        text: cue.clone(),
-                                    },
-                                ));
-                            }
-                        } else {
-                            b = b.child(title(
-                                "Shorten the cue to fit two lines.",
-                                11.,
-                                500.,
-                                MUTED,
-                            ));
-                        }
-                    }
-                }
-                if set.theme.contains_key("weather-desk") {
-                    if let Some(selected) = snap.forecast_view {
-                        let mut filters = row().gap(4.).flex_wrap();
-                        for (view, label) in crate::weather::View::CHOICES {
-                            filters = filters.child(command(
-                                format!("weather-{label}"),
-                                label,
-                                view == selected,
-                                RoomCommand::ForecastView { view },
-                            ));
-                        }
-                        b = b.child(title("Forecast", 12., 500., MUTED)).child(filters);
-                        for (slot, label) in [
-                            (crate::weather::CitySlot::Primary, "City"),
-                            (crate::weather::CitySlot::Comparison, "Compare with"),
-                        ] {
-                            let name = snap.forecast_cities[slot as usize]
-                                .as_deref()
-                                .unwrap_or("Choose city");
-                            b = b.child(button(
-                                format!("city-slot-{label}"),
-                                format!("{label}    {name}"),
-                                false,
-                                move |s| {
-                                    s.city_slot = if s.city_slot == Some(slot) {
-                                        None
-                                    } else {
-                                        Some(slot)
-                                    };
-                                    s.city_query = TextEdit::new("");
-                                    s.city_results.clear();
-                                    s.city_searched.clear();
-                                    s.city_worker = None;
-                                },
-                            ));
-                            if s.city_slot == Some(slot) {
-                                b = b
-                                    .child(field("city-query", &s.city_query, |s| {
-                                        &mut s.city_query
-                                    }))
-                                    .child(button("city-search", "Search", false, |s| {
-                                        let q = s.city_query.text.trim().to_owned();
-                                        let (tx, rx) = mpsc::channel();
-                                        s.city_worker = Some(rx);
-                                        s.city_searched = q.clone();
-                                        s.city_results.clear();
-                                        std::thread::spawn(move || {
-                                            let _ = tx.send(crate::weather::search(&q));
-                                        });
-                                    }));
-                                if s.city_query.text.trim() == s.city_searched {
-                                    for (i, place) in s.city_results.iter().enumerate() {
-                                        let loc = place.connection();
-                                        b = b.child(button(
-                                            format!("city-result-{i}"),
-                                            place.label(),
-                                            false,
-                                            move |s| {
-                                                s.send(RoomCommand::ForecastCity {
-                                                    slot,
-                                                    location: loc.clone(),
-                                                });
-                                                s.city_slot = None;
-                                            },
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    b = b.child(command(
-                        "camera-border-wave",
-                        format!(
-                            "Camera border wave   {}",
-                            if snap.camera_border_wave { "On" } else { "Off" }
-                        ),
-                        snap.camera_border_wave,
-                        RoomCommand::CameraBorderWave {
-                            enabled: !snap.camera_border_wave,
-                        },
-                    ));
-                }
-                if on && pair.has_flythrough(set) {
-                    let playing = snap.set_motion_playing;
-                    b = b.child(command(
-                        "on-air-flythrough",
-                        if playing {
-                            "Pause flythrough"
-                        } else {
-                            "Play flythrough"
-                        },
-                        false,
-                        RoomCommand::SetMotion {
-                            id: key.clone(),
-                            layout: pair.clone(),
-                            revision: snap.program_revision,
-                            playing: !playing,
-                        },
-                    ));
-                }
-                if on && set.theme.contains_key("quiz") {
-                    let mut choices = row().flex_wrap().gap(4.);
-                    for (v, id, label) in [
-                        (0, "quiz-reset", "Reset"),
-                        (1, "quiz-yes", "Reveal Yes"),
-                        (-1, "quiz-no", "Reveal No"),
-                    ] {
-                        choices = choices.child(button(
-                            id,
-                            label,
-                            l.handle.quiz_answer.load(Ordering::Relaxed) == v,
-                            move |s| {
-                                if let Some(l) = &s.live {
-                                    l.handle.quiz_answer.store(v, Ordering::Relaxed)
-                                }
-                            },
-                        ));
-                    }
-                    b = b.child(choices);
-                }
-                if set.theme.contains_key("ipo-chart") && uses("frame.controls.y") {
-                    let line = l.handle.ipo_line_chart.load(Ordering::Relaxed);
-                    b = b.child(button(
-                        "ipo-chart-mode",
-                        if line { "Chart: Lines" } else { "Chart: Bars" },
-                        line,
-                        |s| {
-                            if let Some(l) = &s.live {
-                                l.handle.ipo_line_chart.fetch_xor(true, Ordering::Relaxed);
-                            }
-                        },
-                    ));
-                }
-                let mfm = key == "my-first-million";
-                let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
-                    || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
-                    || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
-                    || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
-                if layout_controls {
-                    if mfm && layout_open {
-                        use crate::model::MfmSubject;
-                        let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
-                        for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
-                            if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
-                                b = b.child(mfm_zoom_control(&pair, subject, framing[subject as usize]));
-                            }
-                        }
-                    }
-                    let owner = key.clone();
-                    let mut sections = col().gap(4.).min_w(0.).child(set_disclosure("set-layout-toggle", "Layout controls", "",
-                        layout_open, move |s| {
-                            if layout_open { s.expanded_layout_controls.remove(&owner); } else { s.expanded_layout_controls.insert(owner.clone()); }
-                        }));
-                    if layout_open { sections = sections.child(b); }
-                    shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
-                }
-                if shelf {
-                    let pane = |key: &'static str, size: f32, content: El| {
-                        col().key(key).w(size).min_w(size).h_full().min_h(0.)
-                            .child(content.w_full()).scroll(Default::default())
-                    };
-                    let seam = || el().w(1.).h_full().fill(color(theme::SEAM));
-                    let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(6.);
-                    if has_show {
-                        let rundown = players.into_iter().fold(col().gap(6.), |column, player| column.child(player));
-                        columns = columns
-                            .child(pane("set-overview-column", overview_width, col().gap(8.).child(header).child(sources)))
-                            .child(seam()).child(pane("set-segments-column", center_width, rundown))
-                            .child(seam()).child(pane("set-shots-column", end_width, shots));
-                    } else {
-                        columns = columns
-                            .child(pane("set-overview-column", overview_width, header))
-                            .child(seam()).child(pane("set-shots-column", center_width, shots))
-                            .child(seam()).child(pane("set-settings-column", end_width, sources));
-                    }
-                    return columns.scroll_x();
-                }
-                let stack = players.into_iter().fold(col().gap(8.).child(header), |column, player| column.child(player));
-                return stack.child(shots).child(sources);
-            } else {
-                b = b.child(title(
-                    "No Sets in this studio",
-                    12.,
-                    500.,
-                    MUTED,
-                ));
-            }
-            b
-        }
+        PanelId::Controls => set_controls_body(s, edge, width, None),
         PanelId::Clips => {
             if let Some((state, _)) = &l.clip_view {
                 b = b.child(

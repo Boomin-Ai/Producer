@@ -530,6 +530,8 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                 format!("{source} · {detail}")
             };
             let id = id.clone();
+            let owner = id.clone();
+            let related = project.production.shows.iter().filter(|(_, show)| show.set == owner);
             let template = id == "useful-information";
             let entry = card(
                 format!("select-{id}"),
@@ -547,11 +549,23 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                     super::editor::open_selection(s, id.clone(), pair.clone())
                 },
             );
-            cards.push(if template {
+            let entry = if template {
                 col().w(card_width).child(entry).child(button("clone-podcast-set", "Clone starter set", false, |s| {
                     s.send(RoomCommand::CloneSet { id: "useful-information".into() });
                 }))
-            } else { entry });
+            } else { entry };
+            let mut stack = col().w(card_width).child(entry);
+            for (show_id, show) in related {
+                let Some(first) = show.segments.first() else { continue };
+                let selection = super::editor::ControllerSelection::new(project.active_scene.clone(), show.set.clone(),
+                    SetLayoutPair { landscape: first.landscape.clone(), vertical: first.vertical.clone() }, Some(show_id.clone()));
+                let label = format!("Prepare {} · {} segments", crate::model::set_label(show_id), show.segments.len());
+                stack = stack.child(button(format!("related-show-{show_id}"), label, false, move |s| {
+                    super::editor::close(s);
+                    if s.editor.is_none() { s.set_selection = Some(selection.clone()); }
+                }));
+            }
+            cards.push(stack);
         }
         if cards.is_empty() {
             status = "No sets match your search.".into();

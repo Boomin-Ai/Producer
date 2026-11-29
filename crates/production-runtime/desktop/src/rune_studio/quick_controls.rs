@@ -466,7 +466,7 @@ fn layout_editor(s: &Studio, snap: &Snapshot, columns: usize) -> El {
             .self_start(),
         );
     }
-    editor.child(panels::layout_buttons(s, snap, &target, 0., Some(columns)))
+    editor.child(panels::layout_buttons(s, snap, &target, 0., panels::LayoutPlacement::Shortcut(columns)))
 }
 
 pub(super) fn open_publish(s: &mut Studio, file: Option<PathBuf>) {
