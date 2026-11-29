@@ -868,7 +868,7 @@ pub(super) fn popout(s: &Studio, workspace: &crate::workspace::Workspace) -> Opt
         rune::Side::Bottom
     };
     Some(
-        col()
+        super::theme::overlay_surface(col())
             .key("assistant-popout")
             .role("dialog")
             .label("Studio Assistant")
@@ -876,8 +876,6 @@ pub(super) fn popout(s: &Studio, workspace: &crate::workspace::Workspace) -> Opt
             .size(390., 580.)
             .radius(10.)
             .clip_rounded(10.)
-            .border(1., color(LINE))
-            .fill(color(PANEL))
             .modal(true, close_popout)
             .focus_return("assistant-open")
             .child(panel(s, true)),

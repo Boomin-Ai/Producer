@@ -28,6 +28,7 @@ pub(super) struct Library {
     local: BTreeMap<&'static str, rune::Image>,
     loading: Option<mpsc::Receiver<Result<Update>>>,
     notice: String,
+    posters: std::cell::RefCell<super::layout_posters::LayoutPosters>,
 }
 
 #[derive(Deserialize)]
@@ -83,9 +84,17 @@ impl Library {
         self.images = Some(images);
     }
 
-    pub(super) fn shot_image(&self, id: &str, set: &producer_production_contract::Set,
+    pub(super) fn shot_image(&self, live: &Live, id: &str, set: &producer_production_contract::Set,
+        draft: Option<(Instant, u64)>,
         landscape: &str, width: f32, height: f32) -> Option<El> {
-        {
+        let layout = set.layouts.get(landscape)?;
+        if !id.is_empty() && (set.output_graphs.contains_key(landscape) || needs_render(&layout.root)) {
+            if let Some(pixels) = self.posters.borrow_mut().request(live, id, set, landscape, draft) {
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fill));
+            }
+        }
+
+        if draft.is_none() {
             let shot = landscape.strip_suffix("-landscape").unwrap_or(landscape);
             let key = match (id, shot) {
                 ("my-first-million", "landscape") => "mfm-conversation".to_owned(),
@@ -96,13 +105,12 @@ impl Library {
                 return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fill));
             }
         }
-        let layout = set.layouts.get(landscape)?;
         Some(layout_thumbnail(&layout.root, width, height, width / layout.width.max(1) as f32,
             height / layout.height.max(1) as f32).clip_rounded(4.))
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.posters.get_mut().poll();
         while let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Ok(Ok(Update::Catalog(handle, entries))) => {
@@ -153,7 +161,7 @@ fn publisher_handle(value: &str) -> Option<String> {
     valid_segment(handle).then(|| handle.to_owned())
 }
 
-async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+pub(super) async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
@@ -256,6 +264,14 @@ fn collection(s: &mut Studio, choice: Collection) {
     }
 }
 
+// Source-only shots keep their source icon when disconnected. Artwork, text and
+// component-backed layouts use the same compositor as the studio.
+fn needs_render(node: &Node) -> bool {
+    matches!(&node.content, Content::Text { .. } | Content::Component { .. })
+        || node.style.as_ref().and_then(|s| s.fill.as_ref()).is_some_and(|p| !matches!(p, Paint::Solid { .. }))
+        || node.children.iter().any(needs_render)
+}
+
 fn ink(node: &Node) -> Option<Color> {
     let fill = node.style.as_ref()?.fill.as_ref()?;
     let ink = match fill {
@@ -341,7 +357,7 @@ fn card(
                         .items_center()
                         .gap(8.)
                         .child(title(name, 14., 650., TEXT).grow(1.))
-                        .child(title("↗", 13., 600., if active { MINT } else { MUTED })),
+                        .child(title("↗", 13., 600., if active { TEXT } else { MUTED })),
                 )
                 .child(title(subtitle, 11., 500., MUTED)),
         )
@@ -464,7 +480,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             let Some(set) = project.production.sets.get(&show.set) else { continue };
             let Some(first) = show.segments.first() else { continue };
             let pair = SetLayoutPair { landscape: first.landscape.clone(), vertical: first.vertical.clone() };
-            let image = library.shot_image(&show.set, set, &pair.landscape, card_width, card_width * 9. / 16.)
+            let image = library.shot_image(s.live.as_ref().unwrap(), &show.set, set, None, &pair.landscape, card_width, card_width * 9. / 16.)
                 .unwrap_or_else(|| placeholder(card_width, "panels"));
             let detail = format!("{} · {} {}", crate::model::set_label(&show.set), show.segments.len(),
                 if show.segments.len() == 1 { "segment" } else { "segments" });
@@ -494,20 +510,13 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                 continue;
             }
             let pair = project.default_set_selection(id);
-            let fallback = set.layouts.get(&pair.landscape).map_or_else(
-                || placeholder(card_width, "panels"),
-                |layout| {
-                    let height = card_width * 9. / 16.;
-                    layout_thumbnail(
-                        &layout.root,
-                        card_width,
-                        height,
-                        card_width / layout.width.max(1) as f32,
-                        height / layout.height.max(1) as f32,
-                    )
-                },
-            );
-            let image = artwork(card_width, library.local.get(id.as_str()), fallback);
+            let height = card_width * 9. / 16.;
+            let image = if let Some(image) = library.local.get(id.as_str()).filter(|image| image.size().is_some()) {
+                artwork(card_width, Some(image), el())
+            } else {
+                library.shot_image(s.live.as_ref().unwrap(), id, set, None, &pair.landscape, card_width, height)
+                    .unwrap_or_else(|| placeholder(card_width, "panels"))
+            };
             let source = if bundled { "Producer" } else { "This studio" };
             let count = project.set_layout_choices(id).len();
             let detail = if count == 1 {
@@ -521,6 +530,8 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                 format!("{source} · {detail}")
             };
             let id = id.clone();
+            let owner = id.clone();
+            let related = project.production.shows.iter().filter(|(_, show)| show.set == owner);
             let template = id == "useful-information";
             let entry = card(
                 format!("select-{id}"),
@@ -538,11 +549,23 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                     super::editor::open_selection(s, id.clone(), pair.clone())
                 },
             );
-            cards.push(if template {
+            let entry = if template {
                 col().w(card_width).child(entry).child(button("clone-podcast-set", "Clone starter set", false, |s| {
                     s.send(RoomCommand::CloneSet { id: "useful-information".into() });
                 }))
-            } else { entry });
+            } else { entry };
+            let mut stack = col().w(card_width).child(entry);
+            for (show_id, show) in related {
+                let Some(first) = show.segments.first() else { continue };
+                let selection = super::editor::ControllerSelection::new(project.active_scene.clone(), show.set.clone(),
+                    SetLayoutPair { landscape: first.landscape.clone(), vertical: first.vertical.clone() }, Some(show_id.clone()));
+                let label = format!("Prepare {} · {} segments", crate::model::set_label(show_id), show.segments.len());
+                stack = stack.child(button(format!("related-show-{show_id}"), label, false, move |s| {
+                    super::editor::close(s);
+                    if s.editor.is_none() { s.set_selection = Some(selection.clone()); }
+                }));
+            }
+            cards.push(stack);
         }
         if cards.is_empty() {
             status = "No sets match your search.".into();

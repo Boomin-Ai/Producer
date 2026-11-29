@@ -53,7 +53,7 @@ fi
 
 swiftc -O -swift-version 5 \
   -module-cache-path "${CLANG_MODULE_CACHE_PATH:-$OUT_DIR/module-cache}" \
-  -target "$(uname -m)-apple-macos13.0" \
+  -target "${PRODUCER_CAMERA_ARCH:-$(uname -m)}-apple-macos13.0" \
   -framework CoreMediaIO -framework CoreMedia -framework Foundation \
   -o "$BUNDLE/Contents/MacOS/$EXT_ID" \
   "$WORK"/*.swift

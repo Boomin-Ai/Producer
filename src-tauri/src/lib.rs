@@ -1,10 +1,12 @@
 mod assistant;
+#[path = "../../shared/desktop/boomin.rs"]
 mod boomin;
 mod builtin_audio;
 mod cache;
 mod chat;
 mod client;
 mod clips;
+#[path = "../../shared/desktop/clips_media.rs"]
 mod clips_media;
 mod dj;
 mod error;

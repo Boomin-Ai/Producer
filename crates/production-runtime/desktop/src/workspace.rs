@@ -193,6 +193,30 @@ pub enum DeskTheme {
     OrbitalGreen,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DockControl { PlayerOrLayouts, Sources, SetControls, LayoutControls }
+
+impl DockControl {
+    pub const ALL: [Self; 4] = [Self::PlayerOrLayouts, Self::Sources, Self::SetControls, Self::LayoutControls];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PlayerOrLayouts => "Show player or layouts",
+            Self::Sources => "Sources",
+            Self::SetControls => "Set controls",
+            Self::LayoutControls => "Layout controls",
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::PlayerOrLayouts => "dock-primary",
+            Self::Sources => "dock-control-sources",
+            Self::SetControls => "dock-set-controls",
+            Self::LayoutControls => "dock-layout-controls",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
@@ -205,6 +229,8 @@ pub struct Workspace {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shortcut_sections: Vec<ShortcutSection>,
     pub shortcut_columns: ShortcutColumns,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    hidden_dock_controls: BTreeMap<String, std::collections::BTreeSet<DockControl>>,
 }
 // The first native prototype wrote visibility flags. Upgrade in memory; do not
 // rewrite a user's project just because it was opened.
@@ -230,6 +256,8 @@ impl<'de> Deserialize<'de> for Workspace {
             shortcut_sections: Vec<ShortcutSection>,
             #[serde(default)]
             shortcut_columns: ShortcutColumns,
+            #[serde(default)]
+            hidden_dock_controls: BTreeMap<String, std::collections::BTreeSet<DockControl>>,
             sources: Option<bool>,
             controls: Option<bool>,
             timeline: Option<bool>,
@@ -238,6 +266,7 @@ impl<'de> Deserialize<'de> for Workspace {
         let w = Wire::deserialize(d)?;
         let mut out = Self::default();
         out.theme = w.theme;
+        out.hidden_dock_controls = w.hidden_dock_controls;
         match (w.panels, w.docks, w.order) {
             (Some(p), Some(d), Some(o))
                 if [w.sources, w.controls, w.timeline, w.timeline_top]
@@ -348,6 +377,7 @@ impl Default for Workspace {
             quick_controls: QuickControl::defaults(),
             shortcut_sections: Vec::new(),
             shortcut_columns: ShortcutColumns::default(),
+            hidden_dock_controls: Default::default(),
         }
     }
 }
@@ -356,6 +386,7 @@ impl Default for Workspace {
 pub enum WorkspaceCommand {
     SetTheme { theme: DeskTheme },
     SetHeader { panel: PanelId, mode: HeaderMode },
+    SetDockControl { set: String, control: DockControl, visible: bool },
     SetShortcutColumns { columns: ShortcutColumns },
     PinControl { control: QuickControl },
     UnpinControl { control: QuickControl },
@@ -656,6 +687,9 @@ impl Workspace {
         self.shortcut_sections.iter().position(|section| section.id == id)
             .ok_or_else(|| anyhow::anyhow!("Shortcut section unavailable"))
     }
+    pub fn dock_control_visible(&self, set: &str, control: DockControl) -> bool {
+        !self.hidden_dock_controls.get(set).is_some_and(|hidden| hidden.contains(&control))
+    }
     pub fn apply_studio(&mut self, command: WorkspaceCommand) -> Result<()> {
         use WorkspaceCommand::*;
         if matches!(command,
@@ -688,6 +722,16 @@ impl Workspace {
             WorkspaceCommand::SetTheme { theme } => next.theme = theme,
             WorkspaceCommand::SetHeader { panel, mode } => {
                 next.panels.get_mut(&panel).unwrap().header = mode;
+            }
+            WorkspaceCommand::SetDockControl { set, control, visible } => {
+                if visible {
+                    if let Some(hidden) = next.hidden_dock_controls.get_mut(&set) {
+                        hidden.remove(&control);
+                        if hidden.is_empty() { next.hidden_dock_controls.remove(&set); }
+                    }
+                } else {
+                    next.hidden_dock_controls.entry(set).or_default().insert(control);
+                }
             }
             WorkspaceCommand::SetShortcutColumns { columns } => next.shortcut_columns = columns,
             WorkspaceCommand::PinControl { control } => {
@@ -965,6 +1009,22 @@ impl Workspace {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compact_set_control_preferences_are_local_to_the_set_and_round_trip() {
+        let mut workspace = Workspace::default();
+        let set = "classic".to_owned();
+        let update = |visible| WorkspaceCommand::SetDockControl {
+            set: set.clone(), control: DockControl::Sources, visible,
+        };
+        let original = serde_json::to_value(&workspace).unwrap();
+        workspace.apply(update(false)).unwrap();
+        let mut restored: Workspace = serde_json::from_value(serde_json::to_value(workspace).unwrap()).unwrap();
+        assert!(!restored.dock_control_visible(&set, DockControl::Sources));
+        assert!(restored.dock_control_visible("another-set", DockControl::Sources));
+        restored.apply(update(true)).unwrap();
+        assert_eq!(original, serde_json::to_value(restored).unwrap());
+    }
+
     #[test]
     fn shortcut_sections_keep_named_sounds_and_moves_durable() {
         let mut workspace = Workspace::default();

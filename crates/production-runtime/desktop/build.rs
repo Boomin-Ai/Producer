@@ -11,10 +11,11 @@ fn main() {
         println!("cargo:rerun-if-changed=native/rehearsal_timing.inc");
         println!("cargo:rerun-if-changed=native/geometry.inc");
         if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
-            let shim = "../../../src-tauri/src/live/shim.m";
-            println!("cargo:rerun-if-changed={shim}");
+            let extension = "../../../shared/macos/virtual_camera_extension.m";
+            println!("cargo:rerun-if-changed={extension}");
+            println!("cargo:rerun-if-changed=../../../shared/macos/main_thread.h");
             println!("cargo:rerun-if-changed=native/virtual_camera.m");
-            cc::Build::new().file(shim).file("native/virtual_camera.m")
+            cc::Build::new().file(extension).file("native/virtual_camera.m")
                 .flag("-fobjc-arc").flag("-fblocks").flag("-Wno-deprecated-declarations")
                 .compile("producer_virtual_camera");
             for framework in ["SystemExtensions", "CoreMediaIO", "Security"] {

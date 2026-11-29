@@ -130,7 +130,8 @@ def check(binary, root):
     assert {"editor-output-0", "editor-output-1", "editor-fields"} <= editor.keys()
     for size in ("1150x720", "720x600"):
         modal = render(binary, profile, size, ["edit-set"])
-        assert {"studio-shell", "set-modal-backdrop", "set-editor", "set-layouts", "editor-inspector", "set-picker"} <= modal.keys()
+        assert "studio-shell" not in modal
+        assert {"set-modal-backdrop", "set-editor", "set-layouts", "editor-inspector", "set-picker"} <= modal.keys()
         x, y, w, h = modal["set-editor"]["rect"]
         assert x >= 16 and y >= 16
         preview = modal["editor-output-1"]["rect"]

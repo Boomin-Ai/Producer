@@ -13,6 +13,12 @@
 #import <stdatomic.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+int nr_opaque_controls_preferred(void) {
+    if (![NSThread isMainThread]) return 1;
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    return workspace.accessibilityDisplayShouldReduceTransparency || workspace.accessibilityDisplayShouldIncreaseContrast;
+}
+
 // Called only from the guest's explicit Join action on the AppKit main thread.
 bool nr_guest_join_name(char *out, size_t capacity) {
     NSAlert *alert=[NSAlert new];

@@ -61,8 +61,8 @@ pub(super) fn create_room(root: &Path, name: &str, starter: Option<Starter>) -> 
 }
 
 use super::{
-    button, col, color, el, field, row, title, El, Page, Studio, SurfaceFit, TextEdit, MINT, MUTED,
-    PANEL, TEXT,
+    button, col, color, el, field, row, theme, title, El, Page, Studio, SurfaceFit, TextEdit, MINT, MUTED,
+    PANEL, SURFACE, TEXT,
 };
 pub(super) fn starters(s: &Studio, width: f32) -> El {
     let available = (width - 48.).clamp(160., 854.);
@@ -118,7 +118,7 @@ pub(super) fn starters(s: &Studio, width: f32) -> El {
                         .w(card_width)
                         .radius(13.)
                         .clip_rounded(13.)
-                        .border(1., color(if starter == Starter::Classic { MINT } else { 0x263443 }))
+                        .border(1., color(if starter == Starter::Classic { TEXT } else { 0x263443 }))
                         .fill(color(0x101924))
                         .role("button")
                         .focusable(true)
@@ -164,7 +164,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
     let mut entries = Vec::new();
     if let Some(a) = account {
         for room in &a.rooms {
-            let path = crate::boomin_account::room_path(&s.base, &a.login.brand, room.id);
+            let path = crate::boomin_account::room_path(&s.base, &a.login.storage_brand, room.id);
             entries.push((
                 path,
                 room.title.clone().unwrap_or_else(|| "Studio".into()),
@@ -190,7 +190,8 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             .gap(5.)
             .padding(20.)
             .radius(16.)
-            .fill(color(0x101924))
+            .fill(color(theme::ROW))
+            .hover_fill(color(SURFACE))
             .border(1., color(if active || main { 0x197c64 } else { 0x263443 }))
             .key(format!("room-{i}"))
             .role("button")
@@ -223,6 +224,8 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
     tiles.push(
         col()
             .key("new")
+            .fill(color(theme::ROW))
+            .hover_fill(color(SURFACE))
             .w(tile_width)
             .h(109.)
             .padding(20.)
@@ -232,7 +235,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             .role("button")
             .label("New Studio")
             .focusable(true)
-            .child(title("+", 17., 550., MINT))
+            .child(title("+", 17., 550., TEXT))
             .child(title("New Studio", 16., 600., TEXT))
             .on_press(|s: &mut Studio| {
                 s.settings.reference = uuid::Uuid::new_v4().to_string();

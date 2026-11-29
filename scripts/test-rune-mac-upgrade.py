@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Exercise the released 0.5.5 updater against a private candidate and a real old bundle."""
+import argparse
+import contextlib
+import functools
+import http.server
+import json
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+import threading
+
+OLD_SOURCE = "8b67cdd382dd305707feef6bdac11e412cc57a01"
+OLD_VERSION = "0.5.5"
+DESKTOP = Path("crates/production-runtime/desktop")
+
+
+def old_file(name):
+    return subprocess.check_output(["git", "show", f"{OLD_SOURCE}:{name}"], text=True)
+
+
+def field(app, key):
+    return subprocess.check_output(
+        ["plutil", "-extract", key, "raw", app / "Contents/Info.plist"], text=True
+    ).strip()
+
+
+def provider_ids(app):
+    providers = app / "Contents/Library/SystemExtensions"
+    return sorted(
+        (field(p, "CFBundleIdentifier"), field(p, "OBSCameraDeviceUUID"))
+        for p in providers.glob("*.systemextension")
+        if not field(p, "CFBundleIdentifier").endswith("portrait-camera-extension")
+    )
+
+
+@contextlib.contextmanager
+def private_feed(root):
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=root)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def compat_source(base):
+    # Only transport addresses and the include location change. In particular,
+    # use the old client's embedded key, signature checks, Gatekeeper and swap.
+    source = old_file(str(DESKTOP / "src/native_update.rs"))
+    for old, new in [
+        ("https://producer.dev/updates/macos-arm64.json", f"{base}/macos-arm64.json"),
+        ("https://github.com/Boomin-Ai/Producer/releases/download", base),
+        ("../../../../src-tauri/tauri.conf.json", "old-updater-config.json"),
+    ]:
+        if source.count(old) != 1:
+            raise RuntimeError("Unexpected old updater source")
+        source = source.replace(old, new)
+    return "mod updater {\n" + source + "\n}\n" + """
+fn main() -> anyhow::Result<()> {
+    let app = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
+    let client = updater::Client::new()?;
+    let release = client.check("0.5.5")?.expect("candidate newer than old installation");
+    let update = client.prepare(&app, &release)?;
+    update.install()?;
+    anyhow::ensure!(update.install().is_err(), "repeat update unexpectedly succeeded");
+    Ok(())
+}
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("previous_archive", type=Path)
+    parser.add_argument("delivery", type=Path)
+    parser.add_argument("output", type=Path, help="new empty directory for isolated installation")
+    args = parser.parse_args()
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        parser.error("Run on Apple Silicon")
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    app = args.output / "Producer.app"
+    subprocess.run(["tar", "-xzf", args.previous_archive, "-C", args.output], check=True)
+    if field(app, "CFBundleShortVersionString") != OLD_VERSION:
+        raise RuntimeError("Unexpected previous install")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+    subprocess.run(["python3", "scripts/check-camera-bundle.py", app], check=True)
+    old_ids = provider_ids(app)
+    feed = args.delivery / "macos-arm64.json"
+    version = json.loads(feed.read_text())["version"]
+    name = f"Producer_{version}_aarch64.app.tar.gz"
+    # Use a Cargo example so this compiles with the repository's locked
+    # dependencies. The temporary directory keeps it out of shipped binaries.
+    examples = DESKTOP / "examples"
+    examples.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="upgrade_compat_", dir=examples) as project, \
+            tempfile.TemporaryDirectory() as web:
+        public = Path(web)
+        (public / "macos-arm64.json").symlink_to(feed.resolve())
+        archive = public / f"native-silicon-{version}" / name
+        archive.parent.mkdir()
+        archive.symlink_to((args.delivery / name).resolve())
+        example = Path(project)
+        with private_feed(public) as base:
+            (example / "main.rs").write_text(compat_source(base))
+            (example / "old-updater-config.json").write_text(old_file("src-tauri/tauri.conf.json"))
+            subprocess.run([
+                "cargo", "run", "--locked", "--manifest-path", DESKTOP / "Cargo.toml",
+                "--example", example.name, "--", app.resolve(),
+            ], check=True)
+    if field(app, "CFBundleShortVersionString") != version or provider_ids(app) != old_ids:
+        raise RuntimeError("Updated version or camera device identity mismatch")
+    subprocess.run(["python3", "scripts/check-camera-bundle.py", app], check=True)
+    subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+    print(f"Verified isolated {OLD_VERSION} to {version} upgrade and camera provider UUID {old_ids}")
+
+
+if __name__ == "__main__":
+    main()
