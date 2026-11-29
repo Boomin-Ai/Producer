@@ -7,10 +7,10 @@ Workbench is the default Rune room appearance. The saved theme identifier is `cl
 | Surface | Treatment |
 |---|---|
 | Program and private preview | An opaque dark-charcoal well holds landscape and portrait at their authored aspect ratios. |
-| Room chrome | The room has a solid #0c0d0f backing. Docked glass uses a cool charcoal gradient from #1a1b1f to #151619. Docks meet the canvas at a one-point rule, with a seven-point resize target centered on it. |
+| Room chrome | The room has a solid #0d0d0d backing. Docked glass uses a neutral charcoal gradient from #191919 to #151515. Docks meet the canvas at a one-point rule, with a seven-point resize target centered on it. |
 | Set editor and Quick Controller | The inspector and floating controller use a 97% charcoal tint and a 14-point backdrop blur over the room. Reduce Transparency or Increase Contrast gives them an opaque surface. Opening controls consumes no stage space. |
 | Layout switcher | The neutral selection outline identifies the current layout. A green, amber or red dot signals readiness across both orientations. Hover help and the accessible label explain the state. |
-| Actions and fields | Neutral filled segments show selection. Reserve signal colors for operational states such as recording, active connections, and errors. |
+| Actions and fields | Controls use #222222 at rest, #353535 on hover, and #3c3c3c when selected. Reserve signal colors for operational states such as recording, active connections, and errors. |
 | Shortcuts | Top and bottom docks use a single horizontal row. Side docks support one or two columns. |
 | Outside the studio | Use a solid content surface for accounts, settings and library pages. Limit translucency to the navigation surround. |
 
