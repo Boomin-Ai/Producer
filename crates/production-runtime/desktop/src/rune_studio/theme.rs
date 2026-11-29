@@ -22,6 +22,9 @@ pub(super) const SEAM: u32 = 0x202b35;
 pub(super) const GRIP: u32 = 0x47616d;
 pub(super) const GRIP_HOVER: u32 = 0x293b47;
 
+const DOCK_TOP: u32 = 0x191919;
+const DOCK_BOTTOM: u32 = 0x151515;
+
 thread_local! { static CURRENT: Cell<DeskTheme> = const { Cell::new(DeskTheme::Classic) }; }
 
 pub(super) fn with<T>(theme: DeskTheme, view: impl FnOnce() -> T) -> T {
@@ -65,21 +68,22 @@ pub(super) fn color(token: u32) -> Color {
         }
     } else {
         match token {
-            BG | 0x03070c => 0x0c0d0f,
-            PANEL | TOOL | 0x0b151f | 0x101923 | 0x101924 | 0x101a24 => 0x17181b,
+            BG | 0x03070c => 0x0d0d0d,
+            PANEL | TOOL | 0x0b151f | 0x101923 | 0x101924 | 0x101a24 => 0x181818,
             ROW | TRACK | 0x0e1c27 | 0x101c27 | 0x101e2b | 0x111c27
-                | 0x11212a | 0x12232e | 0x14202a | 0x181e25 => 0x1b1c20,
+                | 0x11212a | 0x12232e | 0x14202a | 0x181e25 => 0x1c1c1c,
             SURFACE | TRANSPORT | AVATAR | 0x111d28 | 0x16232e | 0x182731
-                | 0x192b38 => 0x222327,
+                | 0x192b38 => 0x222222,
             SEAM | TAB_BORDER | 0x21303c | 0x223542 | 0x23333e | 0x243240
                 | 0x24343e | 0x263443 | 0x263544 | 0x263744 | 0x263747
-                | 0x273745 | 0x273746 => 0x303237,
-            GRIP_HOVER | 0x294854 | 0x29475c => 0x33353a,
-            TRACK_SELECTED | TOOL_SELECTED | 0x17372f | 0x193a32 | 0x245047 | 0x265349 => 0x3a3c41,
+                | 0x273745 | 0x273746 => 0x323232,
+            GRIP_HOVER | 0x294854 | 0x29475c => 0x353535,
+            TRACK_SELECTED | TOOL_SELECTED | 0x17372f | 0x193a32 | 0x245047 | 0x265349 => 0x3c3c3c,
             TRANSPORT_BORDER | SLIDER_RAIL_COMPACT | 0x304151 | 0x314251
                 | 0x344758 | 0x344856 | 0x354657 => 0x444444,
             SELECTED_HOVER | SLIDER_RAIL => 0x505050,
             GRIP | 0x446077 | 0x52636f | 0x557787 | 0x64818f => 0x747474,
+            0x708491 => 0x838383,
             0x197c64 | 0x4c9a80 | 0x63b6a3 => 0xb9b9b9,
             MUTED | 0x94aab2 => 0xaaaaaa,
             SLIDER_VALUE | TOOL_ICON => 0xcecece,
@@ -106,7 +110,7 @@ fn opaque_controls() -> bool {
 // Docked chrome sits on a solid room backing. Only floating surfaces sample content underneath.
 pub(super) fn dock_surface(container: El) -> El {
     if orbital() || opaque_controls() { return container.fill(color(PANEL)); }
-    container.gradient(color(0x1a1b1f), color(0x151619))
+    container.gradient(color(DOCK_TOP), color(DOCK_BOTTOM))
 }
 
 pub(super) fn frosted(container: El, opacity: f32) -> El {
@@ -114,7 +118,7 @@ pub(super) fn frosted(container: El, opacity: f32) -> El {
     else if orbital() { container.backdrop_blur(9.).fill(color(PANEL).alpha(opacity)) }
     else {
         container.backdrop_blur(14.)
-            .gradient(color(0x1a1b1f).alpha(opacity), color(0x151619).alpha(opacity))
+            .gradient(color(DOCK_TOP).alpha(opacity), color(DOCK_BOTTOM).alpha(opacity))
     }
 }
 
@@ -128,14 +132,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_shell_keeps_secondary_text_legible_on_cool_charcoal() {
+    fn default_shell_keeps_secondary_text_legible_on_neutral_charcoal() {
         with(DeskTheme::Classic, || {
-            assert_eq!(color(BG).hex(), "#0c0d0fff");
+            assert_eq!(color(BG).hex(), "#0d0d0dff");
             let contrast = (color(MUTED).luminance() + 0.05) / (color(SURFACE).luminance() + 0.05);
             assert!(contrast >= 4.5);
-            for token in [BG, PANEL, ROW, SURFACE, TOOL_SELECTED, SEAM] {
+            for token in [BG, PANEL, ROW, SURFACE, TRANSPORT, TOOL_SELECTED, SEAM, GRIP_HOVER, DOCK_TOP, DOCK_BOTTOM] {
                 let ink = color(token);
-                assert!(ink.r <= ink.g && ink.g < ink.b);
+                assert!(ink.r == ink.g && ink.g == ink.b);
                 assert_eq!(ink.a, 1.);
             }
             assert_ne!(color(MINT), color(TOOL_SELECTED));
