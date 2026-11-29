@@ -23,8 +23,11 @@ fn verify_updater_key() {
     let config: serde_json::Value =
         serde_json::from_str(include_str!("tauri.conf.json")).expect("invalid Tauri config");
     let expected = STANDARD.encode(include_bytes!("../shared/updater/producer.pub"));
-    assert_eq!(config["plugins"]["updater"]["pubkey"].as_str(), Some(expected.as_str()),
-        "tauri.conf.json updater pubkey must match shared/updater/producer.pub");
+    assert_eq!(
+        config["plugins"]["updater"]["pubkey"].as_str(),
+        Some(expected.as_str()),
+        "tauri.conf.json updater pubkey must match shared/updater/producer.pub"
+    );
 }
 
 /// Window glass is part of the app shell, even when the OBS engine artifact
