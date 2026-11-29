@@ -3,7 +3,7 @@
 // so users never leave the site. Public handles use Boomin's anonymous identity;
 // published Sets are visibility-gated by the API. Other paths use static assets.
 
-import {guestAppearanceRoute, showLanding} from "./appearances.js";
+import {showLanding} from "./appearances.js";
 import appleSiliconUpdate from "./updates/macos-arm64.json" with { type: "json" };
 
 const REPO = "Boomin-Ai/producer";
@@ -323,9 +323,6 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 301);
     }
-
-    const appearance = await guestAppearanceRoute(req, env, url.pathname);
-    if (appearance) return appearance;
 
     if (url.pathname === "/inquiries") return acceptInquiry(req, env, ctx);
 
