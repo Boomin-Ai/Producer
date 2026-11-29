@@ -127,14 +127,14 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     }
     // Keep the captured tile and all drop targets in place until pointer-up.
     ws.apply_launch_visibility();
-    let [left, right, top, bottom] = ws.layout_extents(w, h - 79., s.editing_docks);
+    let [left, right, top, bottom] = ws.layout_extents(w, h - 74., s.editing_docks);
     let streaming = l.broadcast_view.0.active;
     let narrow_toolbar = w < if s.editing_docks { 940. } else { 740. };
     let room_title = p.production.title.as_str();
     let notice = if !s.error.is_empty() { Some(s.error.as_str()) } else { snap.error.as_deref() };
     let chrome = row()
         .key("studio-titlebar").w_full().fill(color(PANEL))
-        .h(44.)
+        .h(47.)
         .px(10.)
         .gap(if narrow_toolbar { 1. } else { 4. })
         .items_center()
@@ -204,25 +204,19 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     // The host window also serves the translucent out-of-room sidebar. Paint this
     // entire room before laying out docks, including resize handles and unoccupied seams.
     let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
-    let mut body = col().key("studio-dock-area").absolute(0., 47.)
-        .w_full().h((h - 74.).max(0.)).clip_rounded(0.).gap(3.);
-    let grip = |edge, size, collapsed| {
-        if s.editing_docks {
-            el().size(0., 0.)
-        } else {
-            grip(edge, size, collapsed)
-        }
+    let mut body = col().key("studio-dock-area").absolute(0., 48.)
+        .w_full().h((h - 74.).max(0.)).clip_rounded(0.);
+    let divider_width = if s.editing_docks { 0. } else { 1. };
+    let divider = |edge: Edge| {
+        let line = el().fill(color(theme::SEAM));
+        if edge.side() { line.w(divider_width).h_full() } else { line.h(divider_width).w_full() }
     };
     if top > 0. {
         body = body
             .child(dock(s, Edge::Top, w, w, &ws, [w, h]).h(top))
-            .child(grip(
-                Edge::Top,
-                top,
-                p.workspace.docks[&Edge::Top].collapsed,
-            ));
+            .child(divider(Edge::Top));
     }
-    let mut middle = row().grow(1.).min_h(0.).gap(4.);
+    let mut middle = row().grow(1.).min_h(0.);
     if left > 0. {
         middle = middle
             .child(
@@ -230,22 +224,18 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                     s,
                     Edge::Left,
                     left,
-                    (h - top - bottom - 79.).max(1.),
+                    (h - 74. - top - bottom).max(1.),
                     &ws,
                     [w, h],
                 )
                 .w(left),
             )
-            .child(grip(
-                Edge::Left,
-                left,
-                p.workspace.docks[&Edge::Left].collapsed,
-            ));
+            .child(divider(Edge::Left));
     }
     let mut views = row().w_full().justify_center().items_start().gap(8.);
     let view = p.canvas.view;
-    let side_inset = |extent| if extent > 0. { extent + 13. } else { 0. };
-    let available = (w - side_inset(left) - side_inset(right) - 8.).max(32.);
+    let dock_inset = |extent| if extent > 0. { extent + divider_width } else { 0. };
+    let available = (w - dock_inset(left) - dock_inset(right) - 8.).max(32.);
     let show_monitor_header = available >= 275. && h - top - bottom > 260.;
     let aspect = |width: u32, height: u32| width as f32 / height.max(1) as f32;
     let ratios = [
@@ -258,9 +248,6 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         CanvasView::Both => ratios[0] + ratios[1],
     };
     let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
-    // The dock area excludes 74 points of window chrome. Each horizontal dock adds
-    // a five-point resize handle and two three-point gaps, plus the stage's own insets.
-    let dock_inset = |extent: f32| if extent > 0. { extent + 11. } else { 0. };
     let stage_chrome = if show_monitor_header { 54. } else { 0. };
     let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
         .min((h - 82. - dock_inset(top) - dock_inset(bottom) - stage_chrome).max(40.));
@@ -376,17 +363,13 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     middle = middle.child(center.child(transport_overlay.child(bar)));
     if right > 0. {
         middle = middle
-            .child(grip(
-                Edge::Right,
-                right,
-                p.workspace.docks[&Edge::Right].collapsed,
-            ))
+            .child(divider(Edge::Right))
             .child(
                 dock(
                     s,
                     Edge::Right,
                     right,
-                    (h - top - bottom - 79.).max(1.),
+                    (h - 74. - top - bottom).max(1.),
                     &ws,
                     [w, h],
                 )
@@ -396,11 +379,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     body = body.child(middle);
     if bottom > 0. {
         body = body
-            .child(grip(
-                Edge::Bottom,
-                bottom,
-                p.workspace.docks[&Edge::Bottom].collapsed,
-            ))
+            .child(divider(Edge::Bottom))
             .child(dock(s, Edge::Bottom, w, w, &ws, [w, h]).h(bottom));
     }
     let mode = if cfg!(debug_assertions) { "Native Dev" } else { "Producer" };
@@ -409,9 +388,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let (health, ink) = super::channels::health(&l.broadcast_view.0);
     let seam = |y| el().absolute(0., y).w_full().h(1.).fill(color(theme::SEAM));
     let completed = shell.child(body).child(chrome.absolute(0., 0.))
-        .child(seam(44.)).child(seam((h - 25.).max(0.))).child(
-        row().key("studio-statusbar").absolute(0., (h - 24.).max(0.)).w_full().fill(color(PANEL))
-            .h(24.)
+        .child(seam(47.)).child(seam((h - 26.).max(0.))).child(
+        theme::dock_surface(row()).key("studio-statusbar").absolute(0., (h - 25.).max(0.)).w_full()
+            .h(25.)
             .px(10.)
             .items_center()
             .gap(10.)
@@ -433,6 +412,20 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .child(title(health, 10., 550., ink)),
     );
     let mut completed = completed;
+    if !s.editing_docks {
+        let middle_y = 48. + dock_inset(top);
+        let middle_h = (h - 74. - dock_inset(top) - dock_inset(bottom)).max(0.);
+        for (edge, size, x, y, length) in [
+            (Edge::Left, left, left - 3., middle_y, middle_h),
+            (Edge::Right, right, w - right - 4., middle_y, middle_h),
+            (Edge::Top, top, 0., 48. + top - 3., w),
+            (Edge::Bottom, bottom, 0., h - 26. - bottom - 4., w),
+        ] {
+            if size > 0. {
+                completed = completed.child(grip(edge, size, ws.docks[&edge].collapsed, length).absolute(x, y));
+            }
+        }
+    }
     if expanded {
         let width = (w - 20.).clamp(120., 410.);
         // Leave the room title bar and the floating transport accessible on short windows.
@@ -1292,8 +1285,7 @@ fn dock(
     if s.editing_docks {
         return edit_dock(s, ws, edge, length, width, viewport);
     }
-    let mut list = (if edge.side() { col() } else { row() })
-        .fill(color(PANEL));
+    let mut list = theme::dock_surface(if edge.side() { col() } else { row() });
     let mut visible = ws.clone();
     // A collapsed shelf reserves the timeline's space for the active controls.
     // Expanding the shelf reveals its transport. A dedicated timeline shelf keeps it.
@@ -2791,13 +2783,13 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
     let (rail, mark, cursor) = if edge.side() {
         (
             el().h(4.).w_full(),
-            el().size(24., 2.),
+            el().w_full().h(1.),
             rune::Cursor::ResizeNs,
         )
     } else {
         (
             el().w(4.).h_full(),
-            el().size(2., 16.),
+            el().w(1.).h_full(),
             rune::Cursor::ResizeEw,
         )
     };
@@ -2808,7 +2800,7 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
         .hit()
         .cursor(cursor)
         .hover_fill(color(theme::GRIP_HOVER))
-        .child(mark.radius(1.).fill(color(theme::GRIP)))
+        .child(mark.fill(color(theme::SEAM)))
         .on_drag(move |s: &mut Studio, d, _| {
             if d.cancelled() {
                 s.resize = None;
@@ -2831,7 +2823,7 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
             }
         })
 }
-fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
+fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
     let side = edge.side();
     let line = if side {
         el().w(2.).h(28.)
@@ -2839,9 +2831,9 @@ fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
         el().w(28.).h(2.)
     };
     let rail = if side {
-        el().w(5.).h_full()
+        el().w(7.).h(length)
     } else {
-        el().h(5.).w_full()
+        el().h(7.).w(length)
     };
     rail.key(format!("resize-{}", edge.key()))
         .role("separator")
@@ -2849,7 +2841,7 @@ fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
         .center().hit()
         .cursor(if side { rune::Cursor::ResizeEw } else { rune::Cursor::ResizeNs })
         .hover_fill(color(theme::GRIP_HOVER))
-        .child(line.radius(1.).fill(color(theme::GRIP)))
+        .hover_group().child(line.radius(1.).fill(color(theme::GRIP)).group_opacity(0., 1.))
         .on_drag(move |s: &mut Studio, d, _| {
             if matches!(d.phase, rune::Phase::Down) {
                 d.data = size;
@@ -2968,11 +2960,11 @@ fn toggle_docks(s: &mut Studio) {
     s.source = None;
 }
 fn panel_placement(ws: &crate::workspace::Workspace, panel: PanelId, x: f32, y: f32, w: f32, h: f32) -> Option<WorkspaceCommand> {
-    let bounds = ws.layout_extents(w, h - 79., true);
+    let bounds = ws.layout_extents(w, h - 74., true);
     let edge = crate::workspace::Workspace::drop_target(x, y, w, h, bounds)?;
     if !panel.accepts(edge) { return None; }
     let (coord, length) = if edge.side() {
-        (y - 48. - bounds[2], h - 79. - bounds[2] - bounds[3])
+        (y - 48. - bounds[2], h - 74. - bounds[2] - bounds[3])
     } else { (x, w) };
     Some(WorkspaceCommand::Place { panel, edge, before: ws.insertion_before(panel, edge, coord, length) })
 }
@@ -2985,7 +2977,7 @@ fn edit_dock(
     [w, h]: [f32; 2],
 ) -> El {
     let side = edge.side();
-    let bounds = s.live.as_ref().unwrap().snapshot.project.workspace.layout_extents(w, h - 79., true);
+    let bounds = s.live.as_ref().unwrap().snapshot.project.workspace.layout_extents(w, h - 74., true);
     let mut content = if side { col() } else { row() }
         .padding(2.)
         .min_w(0.)
@@ -3194,7 +3186,7 @@ fn dock_picker(
     );
     if let Some(id) = s.moving_panel {
         let length = if edge.side() {
-            h - 79. - extents[2] - extents[3]
+            h - 74. - extents[2] - extents[3]
         } else {
             w
         };
