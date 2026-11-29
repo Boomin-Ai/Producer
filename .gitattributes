@@ -24,6 +24,9 @@
 *.yml       text eol=lf
 *.onnx      binary
 
+# Both desktop apps use the exact LF bytes of the updater key.
+shared/updater/producer.pub text eol=lf
+
 # Preserve the vendored reference preprocessing implementation verbatim.
 src-tauri/src/live/vendor/pphumanseg/pphumanseg.py whitespace=-blank-at-eol
 
