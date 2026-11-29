@@ -1410,7 +1410,13 @@ fn dock(
         let split_publish = !edge.side() && span >= 480.;
         let composing = id == PanelId::Publish && s.publish.composing && s.quick_controls.publish.is_none();
         if id == PanelId::QuickControls && !edge.side() {
-            list = list.child(panel.padding(3.).gap(0.).child(super::quick_controls::rail(s, s.live.as_ref().unwrap())));
+            let live = s.live.as_ref().unwrap();
+            let shortcuts = if edge == Edge::Bottom && !ws.docks[&edge].collapsed {
+                super::quick_controls::bottom_sections(s, live)
+            } else {
+                super::quick_controls::rail(s, live)
+            };
+            list = list.child(panel.padding(3.).gap(0.).child(shortcuts));
             continue;
         }
         if !ws.docks[&edge].collapsed && !composing {

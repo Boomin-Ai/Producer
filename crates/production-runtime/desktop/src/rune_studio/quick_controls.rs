@@ -876,6 +876,11 @@ pub(super) fn rail(s: &Studio, live: &Live) -> El {
     }
     row().key("shortcut-rail").w_full().min_w(0.).h(34.).items_center().gap(4.)
         .child(strip.scroll_x())
+        .child(rail_tools())
+}
+
+fn rail_tools() -> El {
+    row().items_center().gap(4.)
         .child(button("rail-add-shortcut", "+", false, |s| {
             s.quick_controls.collapse();
             s.quick_controls.adding = true;
@@ -885,6 +890,46 @@ pub(super) fn rail(s: &Studio, live: &Live) -> El {
             s.quick_controls.editing = true;
         }).label("Edit shortcuts").help("Edit shortcuts"))
 
+}
+
+fn section_column<'a>(s: &Studio, live: &Live, heading: El, controls: impl Iterator<Item = &'a QuickControl>) -> El {
+    let mut rows = col().gap(4.);
+    for control in controls {
+        rows = rows.child(action(s, live, control, true).min_h(32.));
+    }
+    col().w(148.).min_w(148.).h_full().min_h(0.).gap(5.)
+        .child(heading)
+        .child(rows.min_h(0.).scroll(Default::default()))
+}
+
+pub(super) fn bottom_sections(s: &Studio, live: &Live) -> El {
+    let workspace = &live.snapshot.project.workspace;
+    let mut columns = row().key("shortcut-columns").w(0.).grow(1.).min_w(0.).h_full().gap(10.);
+    let heading = |name: &str| title(name, 11., 600., MUTED);
+    if workspace.shortcut_sections.is_empty() {
+        // Older rooms can have a flat list of pins. Group those visually without rewriting the room.
+        let group = |control: &QuickControl| match control {
+            QuickControl::Camera | QuickControl::Microphone | QuickControl::ScreenShare => "Inputs",
+            QuickControl::Layouts | QuickControl::Headline => "On air",
+            QuickControl::SaveClip | QuickControl::Publish => "Publishing",
+            QuickControl::Sound(_) => "Sounds",
+        };
+        for name in ["Inputs", "On air", "Publishing", "Sounds"] {
+            let mut controls = workspace.quick_controls.iter().filter(|pin| group(pin) == name).peekable();
+            if controls.peek().is_some() {
+                columns = columns.child(section_column(s, live, heading(name), controls));
+            }
+        }
+    } else {
+        if !workspace.quick_controls.is_empty() {
+            columns = columns.child(section_column(s, live, heading("Unsectioned"), workspace.quick_controls.iter()));
+        }
+        for section in &workspace.shortcut_sections {
+            columns = columns.child(section_column(s, live, section_header(section), section.controls.iter()));
+        }
+    }
+    row().key("bottom-shortcut-sections").w_full().h_full().min_h(0.).min_w(0.)
+        .padding(3.).gap(6.).items_start().child(columns.scroll_x()).child(rail_tools())
 }
 
 pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
@@ -1168,20 +1213,27 @@ mod rail_tests {
             let mic = rt.find("quick-mic").unwrap();
             let screen = rt.find("quick-screen").unwrap();
             let layouts = rt.find("quick-layouts").unwrap();
-            assert!(mic.0 < screen.0 && screen.0 < layouts.0);
-            assert!((mic.1 - screen.1).abs() < 2. && (mic.1 - layouts.1).abs() < 2., "Shortcuts must share one row on {edge:?}");
+            let is_bottom = edge == Edge::Bottom;
+            if is_bottom {
+                let camera = rt.find("quick-camera").unwrap();
+                assert!(camera.0 < mic.0 && mic.1 < screen.1 && screen.1 < layouts.1);
+                assert!((screen.0 - layouts.0).abs() < 1.);
+                let headings = [section, empty].map(|id| rt.find(&format!("quick-section-{id}")).unwrap());
+                assert!(headings[0].0 < headings[1].0 && (headings[0].1 - headings[1].1).abs() < 1.);
+            } else {
+                assert!(mic.0 < screen.0 && screen.0 < layouts.0);
+                assert!((mic.1 - screen.1).abs() < 2. && (mic.1 - layouts.1).abs() < 2.);
+            }
             rt.update(|s, _| s.live.as_mut().unwrap().snapshot.project.workspace.shortcut_columns = ShortcutColumns::One);
             rt.settle_all();
             rt.frame(0.15);
-            let mic = rt.find("quick-mic").unwrap();
-            let screen = rt.find("quick-screen").unwrap();
-            assert!(screen.0 > mic.0 && (screen.1 - mic.1).abs() < 2.);
             let panel_key = format!("dock-{}-{}", edge.key(), PanelId::QuickControls.key());
-            assert_eq!(rt.presented(&panel_key).unwrap().0[3], 42.);
+            let expected_height = if is_bottom { 170. } else { 42. };
+            assert_eq!(rt.presented(&panel_key).unwrap().0[3], expected_height);
             click(&mut rt, "rail-edit-shortcuts");
             assert!(rt.find("rail-shortcut-manager").is_some());
             assert!(rt.find("shortcuts-two-columns").is_none());
-            assert_eq!(rt.presented(&panel_key).unwrap().0[3], 42.);
+            assert_eq!(rt.presented(&panel_key).unwrap().0[3], expected_height);
             click(&mut rt, "rail-finish-edit");
             click(&mut rt,"quick-mic-settings");
             assert!(rt.find("shortcut-rail-editor").is_some());
