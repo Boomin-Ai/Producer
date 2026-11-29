@@ -262,7 +262,7 @@ fn camera(snap: &Snapshot, compact: bool, expanded: bool) -> El {
     } else {
         tile = tile.child(title(device, 10., 500., MUTED).max_w(124.));
     }
-    tile.hover_group().child(disclosure(expanded))
+    tile.hover_group().child(disclosure(expanded).group_opacity(0., 1.))
         .on_press(|s: &mut Studio| toggle(s, &QuickControl::Camera))
 }
 
@@ -284,29 +284,29 @@ fn mic(s: &Studio, compact: bool, expanded: bool) -> El {
         .on_press(|s: &mut Studio| toggle(s, &QuickControl::Microphone));
     row().hover_group().w_full().min_w(0.).h(32.).items_center().radius(6.).clip_rounded(6.).fill(color(surface))
         .child(talk)
-        .child(el().w(1.).h(14.).fill(color(theme::GRIP).alpha(0.5)))
-        .child(settings)
+        .child(el().w(1.).h(14.).fill(color(theme::GRIP).alpha(0.5)).group_opacity(0., 1.))
+        .child(settings.group_opacity(0., 1.))
 }
 
 fn disclosure(expanded: bool) -> El {
     panels::glyph(if expanded { "chevron-up" } else { "chevron-down" }, 11., MUTED)
-        .group_opacity(0., 1.)
 }
 
 fn with_settings(action: El, control: QuickControl, expanded: bool) -> El {
     let name = label(&control);
-    let settings_label = format!("{} {name} settings", if expanded { "Hide" } else { "Show" });
-    let settings = el().key(format!("quick-{}-settings", key(&control)))
-        .role("button").label(settings_label.clone()).help(settings_label).focusable(true)
-        .size(22., 32.).radius(8.).center().fill(color(SURFACE))
-        .hover_fill(color(theme::GRIP_HOVER)).press_fill(color(theme::ROW))
-        .focus_ring(2., 2., color(theme::SLIDER_VALUE))
-        .child(disclosure(expanded))
-        .on_press(move |s: &mut Studio| toggle(s, &control));
+    let settings = panels::tool(
+        &format!("quick-{}-settings", key(&control)),
+        if expanded { "chevron-up" } else { "chevron-down" },
+        &format!("{} {name} settings", if expanded { "Hide" } else { "Show" }),
+        false,
+        move |s| toggle(s, &control),
+    ).size(22., 32.)
+        .fill(color(SURFACE))
+        .hover_fill(color(theme::GRIP_HOVER));
     let settings = if expanded { settings.border(1., color(theme::GRIP)) } else { settings };
     row().hover_group().w_full().min_w(0.).gap(2.)
         .child(action.w(0.).grow(1.))
-        .child(settings)
+        .child(settings.group_opacity(0., 1.))
 }
 
 fn control_row(
@@ -563,7 +563,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
             } else if !compact {
                 tile = tile.child(title(status, 10., 500., MUTED));
             }
-            return tile.hover_group().child(disclosure(expanded))
+            return tile.hover_group().child(disclosure(expanded).group_opacity(0., 1.))
                 .on_press(|s: &mut Studio| toggle(s, &QuickControl::ScreenShare));
         }
         QuickControl::SaveClip => return with_settings(save_clip(live, compact), QuickControl::SaveClip, expanded),
@@ -612,7 +612,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
         unavailable,
     )
     .hover_group()
-    .child(disclosure(expanded))
+    .child(disclosure(expanded).group_opacity(0., 1.))
     .on_press(move |s: &mut Studio| toggle(s, &opened_control))
 }
 
@@ -644,7 +644,6 @@ fn expanded_editor(s: &Studio, live: &Live, control: &QuickControl, columns: usi
 }
 
 pub(super) fn column_picker(s: &Studio) -> El {
-    let horizontal = !s.live.as_ref().unwrap().snapshot.project.workspace.panels[&PanelId::QuickControls].edge.side();
     let current = s
         .live
         .as_ref()
@@ -656,18 +655,15 @@ pub(super) fn column_picker(s: &Studio) -> El {
     row()
         .gap(3.)
         .items_center()
-        .child(column_button(ShortcutColumns::One, current, horizontal))
-        .child(column_button(ShortcutColumns::Two, current, horizontal))
+        .child(column_button(ShortcutColumns::One, current))
+        .child(column_button(ShortcutColumns::Two, current))
 }
 
-fn column_button(columns: ShortcutColumns, current: ShortcutColumns, horizontal: bool) -> El {
+fn column_button(columns: ShortcutColumns, current: ShortcutColumns) -> El {
     let (key, text, label) = match columns {
         ShortcutColumns::One => ("shortcuts-one-column", "1 col", "One column"),
         ShortcutColumns::Two => ("shortcuts-two-columns", "2 col", "Two columns"),
     };
-    let (text, label) = if horizontal {
-        if columns == ShortcutColumns::One { ("1 row", "One row") } else { ("2 rows", "Two rows") }
-    } else { (text, label) };
     command(
         key,
         text,
@@ -870,32 +866,27 @@ fn edit_section(section: &ShortcutSection, index: usize, count: usize) -> El {
 
 pub(super) fn rail(s: &Studio, live: &Live) -> El {
     let workspace = &live.snapshot.project.workspace;
-    let edge = workspace.panels[&PanelId::QuickControls].edge;
-    let rows = if !workspace.docks[&edge].collapsed && workspace.shortcut_columns == ShortcutColumns::Two { 2 } else { 1 };
     let mut strip = row().key("shortcut-columns").w(0.).grow(1.).min_w(0.).items_center().gap(5.);
     let groups = std::iter::once((None, workspace.quick_controls.as_slice()))
         .chain(workspace.shortcut_sections.iter().map(|section| (Some(section), section.controls.as_slice())));
     for (section, controls) in groups {
         if let Some(section) = section {
-            strip = strip.child(section_header(section));
+            strip = strip.child(title(&section.name, 11., 600., MUTED)
+                .key(format!("quick-section-{}", section.id)).help(&section.name).max_w(175.));
         } else if !controls.is_empty() && !workspace.shortcut_sections.is_empty() {
             strip = strip.child(title("Unsectioned", 11., 600., MUTED));
         }
-        for chunk in controls.chunks(rows) {
-            let mut column = col().gap(4.);
-            for control in chunk {
-                let width = match control {
-                    QuickControl::Microphone => 118.,
-                    QuickControl::Sound(_) => 128.,
-                    QuickControl::ScreenShare | QuickControl::SaveClip => 115.,
-                    _ => 96.,
-                };
-                column = column.child(action(s, live, control, true).w(width).min_w(width));
-            }
-            strip = strip.child(column);
+        for control in controls {
+            let width = match control {
+                QuickControl::Microphone => 118.,
+                QuickControl::Sound(_) => 128.,
+                QuickControl::ScreenShare | QuickControl::SaveClip => 115.,
+                _ => 96.,
+            };
+            strip = strip.child(action(s, live, control, true).w(width).min_w(width));
         }
     }
-    row().key("shortcut-rail").h(if rows == 1 { 34. } else { 70. }).items_center().gap(4.)
+    row().key("shortcut-rail").w_full().min_w(0.).h(34.).items_center().gap(4.)
         .child(strip.scroll_x())
         .child(button("rail-add-shortcut", "+", false, |s| {
             s.quick_controls.collapse();
@@ -923,7 +914,7 @@ pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
             .role("dialog").label("Edit shortcuts").focus_return(anchor)
             .anchored_fit(anchor, panels::dock_popover_side(edge), rune::Align::End, 6.)
             .modal(true, |s: &mut Studio| { s.quick_controls.editing = false; s.quick_controls.adding = false; })
-            .child(row().items_center().gap(4.).child(column_picker(s)).child(el().grow(1.))
+            .child(row().items_center().gap(4.).child(el().grow(1.))
                 .child(button("rail-finish-edit", "Done", false, |s| {
                     s.quick_controls.editing = false;
                     s.quick_controls.adding = false;
@@ -1189,7 +1180,8 @@ mod rail_tests {
             let mic = rt.find("quick-mic").unwrap();
             let screen = rt.find("quick-screen").unwrap();
             let layouts = rt.find("quick-layouts").unwrap();
-            assert!(screen.1 > mic.1 && layouts.0 > mic.0, "Expected column-major shelf on {edge:?}");
+            assert!(mic.0 < screen.0 && screen.0 < layouts.0);
+            assert!((mic.1 - screen.1).abs() < 2. && (mic.1 - layouts.1).abs() < 2., "Shortcuts must share one row on {edge:?}");
             rt.update(|s, _| s.live.as_mut().unwrap().snapshot.project.workspace.shortcut_columns = ShortcutColumns::One);
             rt.settle_all();
             rt.frame(0.15);
@@ -1200,6 +1192,7 @@ mod rail_tests {
             assert_eq!(rt.presented(&panel_key).unwrap().0[3], 42.);
             click(&mut rt, "rail-edit-shortcuts");
             assert!(rt.find("rail-shortcut-manager").is_some());
+            assert!(rt.find("shortcuts-two-columns").is_none());
             assert_eq!(rt.presented(&panel_key).unwrap().0[3], 42.);
             click(&mut rt, "rail-finish-edit");
             click(&mut rt,"quick-mic-settings");
