@@ -22,8 +22,8 @@ pub(super) const SEAM: u32 = 0x202b35;
 pub(super) const GRIP: u32 = 0x47616d;
 pub(super) const GRIP_HOVER: u32 = 0x293b47;
 
-const DOCK_TOP: u32 = 0x191919;
-const DOCK_BOTTOM: u32 = 0x151515;
+const DOCK_TOP: u32 = 0x131517;
+const DOCK_BOTTOM: u32 = 0x0e1012;
 
 thread_local! { static CURRENT: Cell<DeskTheme> = const { Cell::new(DeskTheme::Classic) }; }
 
@@ -68,20 +68,20 @@ pub(super) fn color(token: u32) -> Color {
         }
     } else {
         match token {
-            BG | 0x03070c => 0x0d0d0d,
-            PANEL | TOOL | 0x0b151f | 0x101923 | 0x101924 | 0x101a24 => 0x181818,
+            BG | 0x03070c => 0x08090a,
+            PANEL | TOOL | 0x0b151f | 0x101923 | 0x101924 | 0x101a24 => 0x101214,
             ROW | TRACK | 0x0e1c27 | 0x101c27 | 0x101e2b | 0x111c27
-                | 0x11212a | 0x12232e | 0x14202a | 0x181e25 => 0x1c1c1c,
+                | 0x11212a | 0x12232e | 0x14202a | 0x181e25 => 0x16181b,
             SURFACE | TRANSPORT | AVATAR | 0x111d28 | 0x16232e | 0x182731
-                | 0x192b38 => 0x222222,
+                | 0x192b38 => 0x1c1f22,
             SEAM | TAB_BORDER | 0x21303c | 0x223542 | 0x23333e | 0x243240
                 | 0x24343e | 0x263443 | 0x263544 | 0x263744 | 0x263747
-                | 0x273745 | 0x273746 => 0x323232,
-            GRIP_HOVER | 0x294854 | 0x29475c => 0x353535,
-            TRACK_SELECTED | TOOL_SELECTED | 0x17372f | 0x193a32 | 0x245047 | 0x265349 => 0x3c3c3c,
+                | 0x273745 | 0x273746 => 0x2a2e32,
+            GRIP_HOVER | 0x294854 | 0x29475c => 0x2e3338,
+            TRACK_SELECTED | TOOL_SELECTED | 0x17372f | 0x193a32 | 0x245047 | 0x265349 => 0x363c42,
             TRANSPORT_BORDER | SLIDER_RAIL_COMPACT | 0x304151 | 0x314251
-                | 0x344758 | 0x344856 | 0x354657 => 0x444444,
-            SELECTED_HOVER | SLIDER_RAIL => 0x505050,
+                | 0x344758 | 0x344856 | 0x354657 => 0x40464b,
+            SELECTED_HOVER | SLIDER_RAIL => 0x4b5156,
             GRIP | 0x446077 | 0x52636f | 0x557787 | 0x64818f => 0x747474,
             0x708491 => 0x838383,
             0x197c64 | 0x4c9a80 | 0x63b6a3 => 0xb9b9b9,
@@ -132,14 +132,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_shell_keeps_secondary_text_legible_on_neutral_charcoal() {
+    fn default_shell_keeps_secondary_text_legible_on_dark_steel() {
         with(DeskTheme::Classic, || {
-            assert_eq!(color(BG).hex(), "#0d0d0dff");
+            assert_eq!(color(BG).hex(), "#08090aff");
             let contrast = (color(MUTED).luminance() + 0.05) / (color(SURFACE).luminance() + 0.05);
             assert!(contrast >= 4.5);
             for token in [BG, PANEL, ROW, SURFACE, TRANSPORT, TOOL_SELECTED, SEAM, GRIP_HOVER, DOCK_TOP, DOCK_BOTTOM] {
                 let ink = color(token);
-                assert!(ink.r == ink.g && ink.g == ink.b);
+                assert!(ink.r < ink.g && ink.g < ink.b);
                 assert_eq!(ink.a, 1.);
             }
             assert_ne!(color(MINT), color(TOOL_SELECTED));
