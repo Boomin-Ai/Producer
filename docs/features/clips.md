@@ -39,7 +39,7 @@ Implementation:
 - `src-tauri/src/live/replay.rs`: pinned OBS replay output, atomic signal
   receipts, owned hardware-preferred encoders and engine-thread lifecycle.
 - `src-tauri/src/clips.rs`: validated IPC, local job catalog and folder setting.
-- `src-tauri/src/clips_media.rs`: bounded finalized MP4 duration parsing.
+- `shared/desktop/clips_media.rs`: bounded finalized MP4 duration parsing.
 - `src/features/clips`: room-owned controller, full and compact dock UI.
 - Room CLI: `clips.status`, `clips.configure`, `clips.enable`, `clips.disable`,
   `clips.save`, `clips.list`, all behind the current host room/epoch boundary.
@@ -48,7 +48,7 @@ Implementation:
 Validation: `node scripts/test-clips-panel.mjs` exercises opt-in behavior,
 concurrent-save prevention, hidden/expanded dock lifetime, room exit, recent
 file durations and 140–800px widths. Rust duration tests can also run alone:
-`rustc --test src-tauri/src/clips_media.rs -o /tmp/clips-media-test`.
+`rustc --test shared/desktop/clips_media.rs -o /tmp/clips-media-test`.
 Native compilation, signed packaging, actual A/V decoding, full-recording
 concurrency and performance qualification are separate checks; browser mocks
 are not evidence of native capture working. Linux builds without an engine

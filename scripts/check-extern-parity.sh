@@ -108,6 +108,7 @@ defs["windows"] |= c_definitions("src-tauri/src/live/person_mask_win.c")
 defs["windows"] |= c_definitions("src-tauri/src/live/virtual_camera_win.c")
 # The macOS capture guard is a separate translation unit in build.rs.
 defs["macos"] |= c_definitions("src-tauri/src/live/capture_guard.m")
+defs["macos"] |= c_definitions("shared/macos/virtual_camera_extension.m")
 
 # ---- 3. diff --------------------------------------------------------------
 missing = {p: [] for p in SHIMS}

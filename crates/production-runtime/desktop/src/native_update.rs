@@ -68,13 +68,8 @@ impl Release {
 }
 
 fn key() -> Result<PublicKey> {
-    let config: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../src-tauri/tauri.conf.json"))?;
-    let encoded = config["plugins"]["updater"]["pubkey"]
-        .as_str()
-        .context("Missing Producer updater key")?;
-    let bytes = STANDARD.decode(encoded)?;
-    PublicKey::decode(std::str::from_utf8(&bytes)?).context("Invalid Producer updater key")
+    PublicKey::decode(include_str!("../../../../shared/updater/producer.pub"))
+        .context("Invalid Producer updater key")
 }
 
 pub(super) struct Client {
