@@ -38,6 +38,9 @@ fi
 
 echo "RESULT: PASS — one plugin list (${#ENGINE_PLUGINS[@]} plugins)"
 
+# The remaining comparison covers the Windows shim.
+if [[ ${1:-} == --macos ]]; then exit 0; fi
+
 # The virtual camera CLSID lives in two places by necessity (a CMake cache var
 # for the engine build, a C literal for the shim's registry probe). They must
 # agree or "Install cam" registers one filter and probes for another.

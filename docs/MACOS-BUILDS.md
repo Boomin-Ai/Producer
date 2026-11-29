@@ -91,3 +91,27 @@ modules, using OpenGL/x264. The Metal attempt fell back after 64.8 seconds.
 That candidate lacked native guest RTC; audio, recording, streaming and Metal
 were not qualified by this camera test. New production candidates must build
 with the production native guest feature and report their own acceptance.
+
+## Rune Apple Silicon candidate
+
+The native candidate builds a fresh `Producer.app` using the desktop target's
+macOS Info.plist and the root application artwork. It fetches the matching
+arm64 engine artifact for `engine/obs.lock`, builds the camera plugin and
+both system extensions from that lock's OBS revision, and stages the CEF
+helpers and recording muxer from the engine. RTC is built against the pinned
+WebRTC SDK. The FFmpeg and GitHub CLI downloads are checksum-verified.
+
+On a clean Mac runner with Rust, Xcode CLI tools, GitHub CLI, npm, simde,
+minisign, and access to the engine artifact, set `RUNNER_TEMP` to a scratch
+directory and `VERSION` to the native crate version. Run
+`bash scripts/native-silicon-candidate.sh build`, then `test`, then `compile`.
+The staged bundle is under `$RUNNER_TEMP/native-stage/Producer.app`. Intel Mac
+runners cross-compile this candidate for arm64. Exclude `src-tauri/` from this
+checkout to verify the independent build.
+
+The `sign` step signs the nested components and both camera providers, signs
+the host app with its installation entitlement, checks the profile and camera
+identities, and notarizes the app and DMG. Generation of an updater signature
+uses `scripts/sign-native-updater.sh ARCHIVE` with the existing signing key.
+It verifies the minisign signature against `shared/updater/producer.pub`
+before writing the base64 signature envelope expected by existing installs.
