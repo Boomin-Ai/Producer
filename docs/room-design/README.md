@@ -12,7 +12,7 @@ Workbench is the default Rune room appearance. The saved theme identifier is `cl
 | Layout switcher | The neutral selection outline identifies the current layout. A green, amber or red dot signals readiness across both orientations. Hover help and the accessible label explain the state. |
 | Actions and fields | Controls use #222222 at rest, #353535 on hover, and #3c3c3c when selected. Reserve signal colors for operational states such as recording, active connections, and errors. |
 | Shortcuts | Top and bottom docks use a single horizontal row. Side docks support one or two columns. |
-| Outside the studio | Use a solid content surface for accounts, settings and library pages. Limit translucency to the navigation surround. |
+| Outside the studio | Use a solid content surface for accounts, settings and library pages. Studio cards use #1c1c1c over the #181818 content surface. The navigation rail uses a 96–97% neutral tint over macOS glass. |
 
 The live toolbar and the floating Record control route through the same recording command. Private edit previews keep their own render state. A workspace rearrangement changes the stage allocation only when dock geometry changes.
 

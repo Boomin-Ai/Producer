@@ -190,7 +190,8 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             .gap(5.)
             .padding(20.)
             .radius(16.)
-            .fill(color(0x101924))
+            .fill(color(theme::ROW))
+            .hover_fill(color(SURFACE))
             .border(1., color(if active || main { 0x197c64 } else { 0x263443 }))
             .key(format!("room-{i}"))
             .role("button")
@@ -223,6 +224,8 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
     tiles.push(
         col()
             .key("new")
+            .fill(color(theme::ROW))
+            .hover_fill(color(SURFACE))
             .w(tile_width)
             .h(109.)
             .padding(20.)
