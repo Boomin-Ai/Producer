@@ -575,7 +575,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         } else {
             el().size(38., 38.)
                 .radius(19.)
-                .fill(color(0x384966))
+                .fill(color(theme::TOOL_SELECTED))
                 .center()
                 .child(icon("profile", false))
         };
@@ -640,7 +640,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         .fill(color(PANEL).alpha(0.25))
         .system_material(rune::SystemMaterial::Glass);
     let tint = el().key("shell-material-tint").absolute(0., 0.).w(sidebar_width + CONTENT_RADIUS).h_full()
-        .gradient(color(SURFACE).alpha(0.76), color(BG).alpha(0.84));
+        .gradient(color(PANEL).alpha(0.96), color(BG).alpha(0.97));
     let mut navigation = row().w(sidebar_width).h_full().child(rail);
     let mut sections = if narrow { row().gap(4.) } else { col().gap(4.) };
     if settings {
