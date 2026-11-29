@@ -125,11 +125,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if let Some(c) = &s.resize {
         let _ = ws.apply(c.clone());
     }
-    if let Some((panel, [x, y])) = s.drag_tile {
-        if let Some(command) = panel_placement(&p.workspace, panel, x, y, w, h) {
-            let _ = ws.apply(command);
-        }
-    }
+    // Keep the captured tile and all drop targets in place until pointer-up.
     ws.apply_launch_visibility();
     let [left, right, top, bottom] = ws.layout_extents(w, h - 79., s.editing_docks);
     let streaming = l.broadcast_view.0.active;
@@ -566,6 +562,48 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod workbench_toolbar_tests {
     use super::*;
+
+    #[test]
+    fn dragging_a_panel_keeps_the_empty_dock_and_source_tile_fixed_until_release() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        for (id, panel) in &mut snapshot.project.workspace.panels {
+            panel.visible = *id == PanelId::Sources;
+        }
+        let mut state = Studio::new(root.path().into());
+        state.editing_docks = true;
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+        rt.frame(0.);
+        rt.settle_all();
+        let bounds = |rt: &rune::Runtime<Studio>, key| rt.presented(key).unwrap().0;
+        let source = bounds(&rt, "panel-placeholder-sources");
+        let target = bounds(&rt, "add-panel-top");
+        let (sx, sy) = rt.find("panel-placeholder-sources").unwrap();
+        let (tx, ty) = rt.find("add-panel-top").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_move(sx + 10., sy);
+        rt.frame(0.05);
+        rt.pointer_move(tx, ty);
+        rt.frame(0.05);
+        assert!(rt.find("dragged-panel").is_some());
+        assert_eq!(bounds(&rt, "panel-placeholder-sources"), source);
+        assert_eq!(bounds(&rt, "add-panel-top"), target);
+        assert!(commands.try_recv().is_err());
+        rt.pointer_up(tx, ty);
+        rt.frame(0.05);
+        assert!(rt.find("dragged-panel").is_none());
+        assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+            command: WorkspaceCommand::Place { panel: PanelId::Sources, edge: Edge::Top, before: None }
+        }));
+        assert!(commands.try_recv().is_err());
+    }
 
     #[test]
     fn chrome_routes_recording_and_orientation_to_existing_engine_commands() {
@@ -2953,9 +2991,15 @@ fn edit_dock(
         .min_w(0.)
         .min_h(0.)
         .fill(color(PANEL));
-    if s.drop_edge == Some(edge) {
-        content = content.border(1., color(theme::SLIDER_VALUE));
-    }
+    let placement = s.drag_tile.and_then(|(panel, [x, y])| panel_placement(ws, panel, x, y, w, h));
+    let insert_before = match placement {
+        Some(WorkspaceCommand::Place { edge: target, before, .. }) if target == edge => Some(before),
+        _ => None,
+    };
+    let insertion_mark = || {
+        let line = el().key("dock-insertion-mark").absolute(0., 0.).fill(color(theme::SLIDER_VALUE));
+        if side { line.w_full().h(3.) } else { line.w(3.).h_full() }
+    };
     let spans = ws.panel_spans(edge, length, true);
     for (index, &(id, _, span)) in spans.iter().enumerate() {
         if index > 0 {
@@ -2977,7 +3021,10 @@ fn edit_dock(
             .fill(color(PANEL))
             .border(1., color(0x263443))
             .center()
-            .child(title(id.label(), 14., 500., MUTED))
+            .child(row().items_center().gap(6.)
+                .child(title("⠿", 14., 500., MUTED))
+                .child(title(id.label(), 14., 500., TEXT)))
+            .help(format!("Drag {} to a dock", id.label()))
             .cursor(rune::Cursor::Grab)
             .on_drag(move |s: &mut Studio, d, _| {
                 if d.cancelled() {
@@ -3036,6 +3083,9 @@ fn edit_dock(
                 .size(22., 22.)
                 .px(0.),
             );
+        if insert_before == Some(Some(id)) {
+            tile = tile.child(insertion_mark());
+        }
         content = content.child(tile.child(actions));
     }
     let dock_name = match edge {
@@ -3061,6 +3111,9 @@ fn edit_dock(
             };
             s.moving_panel = None;
         });
+    let add = if insert_before == Some(None) && !spans.is_empty() {
+        add.child(insertion_mark())
+    } else { add };
     if spans.is_empty() {
         content = content.center().border(1., color(0x14202a));
     } else {
@@ -3069,6 +3122,9 @@ fn edit_dock(
         } else {
             el().w(4.).h_full()
         });
+    }
+    if insert_before.is_some() {
+        content = content.border(1., color(theme::SLIDER_VALUE));
     }
     content.child(if side {
         add.w_full().h(28.)
@@ -3273,7 +3329,7 @@ fn dock_picker(
     Some(pane.scroll(Default::default()))
 }
 
-pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
+pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if s.release_show.open {
         if matches!(event.key, rune::Key::Escape) { super::release_show::close(s); return true; }
         return false;
@@ -3323,6 +3379,7 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::T
     }
     if s.editing_docks && matches!(event.key, rune::Key::Escape) {
         if s.drag_tile.take().is_some() {
+            tx.cancel_pointer();
             s.drop_edge = None;
             return true;
         }
