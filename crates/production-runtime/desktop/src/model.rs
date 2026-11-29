@@ -140,6 +140,9 @@ pub struct RoomScene {
     pub name: String,
     pub composition: Set,
     pub mounted_set: Option<String>,
+    /// Restores the controller without resuming the show clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mounted_show: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mounted_layout: Option<SetLayoutPair>,
 }
@@ -909,6 +912,9 @@ impl RoomProject {
         let opening = SetLayoutPair { landscape: segment.landscape.clone(), vertical: segment.vertical.clone() };
         self.mount_set(Some(set.clone()), Some(opening))?;
         self.scene = set;
+        if let Some(scene) = self.room_scenes.get_mut(&self.active_scene) {
+            scene.mounted_show = Some(show_id.to_owned());
+        }
         self.playing_segment = Some((show_id.into(), segment_id.into()));
         Ok(())
     }
@@ -1185,6 +1191,7 @@ impl RoomProject {
                 self.active_scene.clone(),
                 RoomScene {
                     name: "Studio".into(),
+                    mounted_show: None,
                     composition: Self::bare_composition(),
                     mounted_set: self.mounted_set.clone(),
                     mounted_layout: self.mounted_layout.clone(),
@@ -1380,6 +1387,9 @@ impl RoomProject {
         self.mounted_set = id;
         self.mounted_layout = selected;
         self.remember_scene_set();
+        if let Some(scene) = self.room_scenes.get_mut(&self.active_scene) {
+            scene.mounted_show = None;
+        }
         Ok(())
     }
 
