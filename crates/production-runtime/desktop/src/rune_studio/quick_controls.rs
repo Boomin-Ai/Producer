@@ -275,37 +275,25 @@ fn mic(s: &Studio, compact: bool, expanded: bool) -> El {
     let help = if on { "End Duce voice session" } else { "Talk to Duce" };
     let surface = if on { theme::TOOL_SELECTED } else { SURFACE };
     let talk = control_row("quick-mic", label, if on { "stop" } else { "mic" }, false, compact, None)
-        .w(0.).grow(1.).radius(0.).fill(color(surface))
         .label(help).help(help).on_press(super::voice::toggle);
-    let settings_label = if expanded { "Hide program mic settings" } else { "Show program mic settings" };
-    let settings = el().key("quick-mic-settings").role("button").focusable(true)
-        .size(26., 32.).center().label(settings_label).help(settings_label)
-        .hover_fill(color(theme::GRIP_HOVER)).child(disclosure(expanded))
-        .on_press(|s: &mut Studio| toggle(s, &QuickControl::Microphone));
-    row().hover_group().w_full().min_w(0.).h(32.).items_center().radius(6.).clip_rounded(6.).fill(color(surface))
-        .child(talk)
-        .child(el().w(1.).h(14.).fill(color(theme::GRIP).alpha(0.5)).group_opacity(0., 1.))
-        .child(settings.group_opacity(0., 1.))
+    with_settings(talk, QuickControl::Microphone, expanded, surface)
 }
 
 fn disclosure(expanded: bool) -> El {
     panels::glyph(if expanded { "chevron-up" } else { "chevron-down" }, 11., MUTED)
 }
 
-fn with_settings(action: El, control: QuickControl, expanded: bool) -> El {
-    let name = label(&control);
-    let settings = panels::tool(
-        &format!("quick-{}-settings", key(&control)),
-        if expanded { "chevron-up" } else { "chevron-down" },
-        &format!("{} {name} settings", if expanded { "Hide" } else { "Show" }),
-        false,
-        move |s| toggle(s, &control),
-    ).size(22., 32.)
-        .fill(color(SURFACE))
-        .hover_fill(color(theme::GRIP_HOVER));
-    let settings = if expanded { settings.border(1., color(theme::GRIP)) } else { settings };
-    row().hover_group().w_full().min_w(0.).gap(2.)
-        .child(action.w(0.).grow(1.))
+fn with_settings(action: El, control: QuickControl, expanded: bool, surface: u32) -> El {
+    let name = if control == QuickControl::Microphone { "program mic" } else { label(&control) };
+    let settings_label = format!("{} {name} settings", if expanded { "Hide" } else { "Show" });
+    let settings = el().key(format!("quick-{}-settings", key(&control))).role("button").focusable(true)
+        .size(26., 32.).center().label(&settings_label).help(settings_label)
+        .hover_fill(color(theme::GRIP_HOVER)).child(disclosure(expanded))
+        .on_press(move |s: &mut Studio| toggle(s, &control));
+    row().hover_group().w_full().min_w(0.).h(32.).items_center()
+        .radius(6.).clip_rounded(6.).fill(color(surface))
+        .child(action.w(0.).grow(1.).radius(0.).fill(color(surface)))
+        .child(el().w(1.).h(14.).fill(color(theme::GRIP).alpha(0.5)).group_opacity(0., 1.))
         .child(settings.group_opacity(0., 1.))
 }
 
@@ -566,7 +554,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
             return tile.hover_group().child(disclosure(expanded).group_opacity(0., 1.))
                 .on_press(|s: &mut Studio| toggle(s, &QuickControl::ScreenShare));
         }
-        QuickControl::SaveClip => return with_settings(save_clip(live, compact), QuickControl::SaveClip, expanded),
+        QuickControl::SaveClip => return with_settings(save_clip(live, compact), QuickControl::SaveClip, expanded, SURFACE),
         QuickControl::Publish => {
             let unavailable = (!s.publish.can_open_composer()).then_some("Publish is busy");
             let action = control_row(
@@ -578,7 +566,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
                 unavailable,
             )
             .on_press(|s: &mut Studio| open_publish(s, None));
-            return with_settings(action, QuickControl::Publish, expanded);
+            return with_settings(action, QuickControl::Publish, expanded, SURFACE);
         }
         QuickControl::Sound(id) => {
             let name = live.handle.studio_audio.sound_name(id);
