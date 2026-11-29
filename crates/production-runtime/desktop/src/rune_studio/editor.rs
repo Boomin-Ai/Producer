@@ -262,13 +262,14 @@ impl Editor {
         let mut edits = Vec::new();
         let Some(selected) = self.draft.layouts.get(layout) else { return };
         for f in &self.fields {
-            let mut node = &selected.root;
-            let mut path = vec![node.id.clone()];
-            for &index in &f.path {
-                node = &node.children[index];
-                path.push(node.id.clone());
-            }
+            let node = f.path.iter().fold(&selected.root, |node, &index| &node.children[index]);
             if matches!(&node.content, Content::Text { value, .. } if value != &f.input.text) {
+                let mut node = &selected.root;
+                let mut path = vec![node.id.clone()];
+                for &index in &f.path {
+                    node = &node.children[index];
+                    path.push(node.id.clone());
+                }
                 let field = node.style.as_ref().and_then(|s| s.text.as_ref()).and_then(|s| s.field.clone());
                 edits.push((path, field, f.input.text.clone()));
             }
@@ -343,6 +344,11 @@ impl Editor {
                             self.error.clear();
                             self.ready = self.due.is_none();
                             live.reviewing.store(true, Ordering::Release);
+                        }
+                        Err(e) if !self.saving && e.is::<crate::engine::RoomQueueFull>() => {
+                            // No command was accepted. Retry the newest draft after the queue drains.
+                            self.due = Some(Instant::now() + Duration::from_millis(250));
+                            self.ready = false;
                         }
                         Err(e) => {
                             self.error = e.to_string();
@@ -467,10 +473,10 @@ pub(super) fn back_to_editor(s: &mut Studio) {
     }
 }
 
-fn modal_frame(width: f32, height: f32, mw: f32, mh: f32, progress: f32, body: El) -> El {
+fn modal_frame(width: f32, height: f32, mw: f32, mh: f32, body: El) -> El {
     let frame = col().key("set-editor").role("dialog").label("Set editor")
-        .absolute((width - mw) / 2., (height - mh) / 2. + 12. * (1. - progress))
-        .opacity(progress).size(mw, mh).radius(14.).clip_rounded(14.)
+        .absolute((width - mw) / 2., (height - mh) / 2.)
+        .fill(color(PANEL)).size(mw, mh).radius(14.).clip_rounded(14.)
         .border(1., color(theme::SEAM)).padding(1.).hit().child(body);
     el().key("set-modal-backdrop").absolute(0., 0.).size(width, height).hit()
         .fill(Color::BLACK.alpha(0.45)).child(frame)
@@ -486,9 +492,8 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     let stacked = mw < 780.;
     let inspector = (mw * 0.24).clamp(226., 312.);
     let library_width = if mw >= 960. { 220. } else { 0. };
-    let progress = 1. - (1. - (e.opened.elapsed().as_secs_f32() / 0.24).clamp(0., 1.)).powi(3);
     if e.picker {
-        return modal_frame(width, height, mw, mh, progress, super::set_library::view(s, mw - 2., &e.id).fill(color(PANEL)));
+        return modal_frame(width, height, mw, mh, super::set_library::view(s, mw - 2., &e.id).fill(color(PANEL)));
     }
     let dirty = e.draft != e.saved;
     let mut root = col().w_full().h_full().min_h(0.);
@@ -692,7 +697,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     }
     center = center.center().child(monitors);
     if !e.error.is_empty() {
-        root = root.child(title(&e.error, 12., 500., 0xffadb3));
+        root = root.child(col().px(12.).py(5.).child(text(e.error.clone()).font(TextStyle::new(12., 500.)).color(color(0xffadb3)).wrap()));
     }
     if e.saving {
         root = root.child(title("Saving…", 12., 500., MUTED));
@@ -937,7 +942,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         body.child(center.grow(1.)).child(vertical_rule()).child(inspector_body.w(inspector))
     };
     root = root.child(body.grow(1.).min_h(0.));
-    modal_frame(width, height, mw, mh, progress, root)
+    modal_frame(width, height, mw, mh, root)
 }
 
 pub(super) fn source_name(p: &crate::model::RoomProject, id: &str) -> String {

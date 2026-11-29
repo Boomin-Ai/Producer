@@ -306,6 +306,7 @@ struct Studio {
     pending: Option<String>,
     quiet: bool,
     resize: Option<WorkspaceCommand>,
+    pending_resize: Option<(WorkspaceCommand, mpsc::Receiver<serde_json::Value>)>,
     editing_docks: bool,
     moving_panel: Option<PanelId>,
     drop_edge: Option<Edge>,
@@ -390,6 +391,7 @@ impl Studio {
             pending: None,
             quiet: std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some(),
             resize: None,
+            pending_resize: None,
             editing_docks: false,
             drag_tile: None,
             studio_panels: false,
@@ -519,6 +521,7 @@ impl Studio {
                 self.moving_panel = None;
                 self.panel_menu = None;
                 self.resize = None;
+                self.pending_resize = None;
                 self.drag_tile = None;
                 self.drop_edge = None;
                 self.city_worker = None;
@@ -543,6 +546,14 @@ impl Studio {
                 self.show_chat = false;
             }
             Err(e) => self.error = e.to_string(),
+        }
+    }
+    fn commit_resize(&mut self, command: WorkspaceCommand) {
+        self.resize = None;
+        let Some(live) = &self.live else { return };
+        match live.handle.submit(RoomCommand::Workspace { command: command.clone() }) {
+            Ok(reply) => self.pending_resize = Some((command, reply)),
+            Err(error) => self.error = error.to_string(),
         }
     }
     fn send(&mut self, c: RoomCommand) {
@@ -652,6 +663,21 @@ impl Studio {
                     self.editor = Some(editor);
                     self.show_chat = false;
                     changed_chat = true;
+                }
+            }
+            if let Some((_, reply)) = &self.pending_resize {
+                match reply.try_recv() {
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    result => {
+                        self.pending_resize = None;
+                        match result {
+                            Ok(reply) if reply["ok"] == true => {}
+                            Ok(reply) => self.error = reply["error"].as_str().unwrap_or("Dock resize failed").into(),
+                            Err(_) => self.error = "Room controls stopped before the dock was saved.".into(),
+                        }
+                        l.snapshot = l.handle.snapshot();
+                        changed_chat = true;
+                    }
                 }
             }
             match l.refresh() {
@@ -795,9 +821,7 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             return root.fill(color(BG)).child(panels::guest_stage(s));
         }
         if s.editor.is_some() {
-            return root
-                .child(panels::workspace(s, width, height).disabled(true))
-                .child(editor::view(s, width, height));
+            return root.child(editor::view(s, width, height));
         }
         if s.studio_settings == Some(settings::StudioSheet::DeskTheme) {
             return root

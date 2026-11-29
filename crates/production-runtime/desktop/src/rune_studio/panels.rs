@@ -123,6 +123,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let snap = &l.snapshot;
     let p = &snap.project;
     let mut ws = p.workspace.clone();
+    if let Some((command, _)) = &s.pending_resize { let _ = ws.apply(command.clone()); }
     if let Some(c) = &s.resize {
         let _ = ws.apply(c.clone());
     }
@@ -341,10 +342,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(record_button("transport-record", snap.recording, available < 270.));
     let mut center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).fill(color(BG));
     if show_monitor_header {
-        let orientations = controls::monitor_orientations("stage-view", "Monitor orientation", view);
         center = center.child(row().key("stage-monitor-header").h(36.).min_w(0.).items_center().gap(6.)
-            .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT).grow(1.))
-            .child(orientations));
+            .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT)));
     }
     center = center.child(col().key("stage-picture-well").w_full().h(0.).grow(1.).min_h(0.)
         .justify_center().child(views));
@@ -601,6 +600,46 @@ mod workbench_toolbar_tests {
     }
 
     #[test]
+    fn horizontal_dock_grips_expand_continuously_across_redraws() {
+        for (edge, direction) in [(Edge::Top, 1.), (Edge::Bottom, -1.)] {
+            let root = tempfile::tempdir().unwrap();
+            let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+            let mut snapshot = handle.snapshot();
+            let ws = &mut snapshot.project.workspace;
+            ws.apply(WorkspaceCommand::Place { panel: PanelId::Sources, edge, before: None }).unwrap();
+            ws.apply(WorkspaceCommand::Collapse { edge, collapsed: true }).unwrap();
+            let mut state = Studio::new(root.path().into());
+            state.live = Some(Live {
+                handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+                broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+                guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+                previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+            });
+            let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+            rt.frame(0.);
+            rt.settle_all();
+            let key = format!("resize-{}", edge.key());
+            let (x, y) = rt.find(&key).unwrap();
+            rt.pointer_down(x, y);
+            let mut previous = y;
+            for distance in [14., 18., 25., 35.] {
+                rt.pointer_move(x, y + distance * direction);
+                rt.frame(0.05);
+                let current = rt.find(&key).unwrap().1;
+                assert!((current - previous) * direction > 0., "{edge:?} at {distance}: {previous} -> {current}");
+                previous = current;
+            }
+            assert!(commands.try_recv().is_err());
+            rt.pointer_up(x, y + 35. * direction);
+            rt.frame(0.05);
+            assert_eq!(rt.find(&key).unwrap().1, previous);
+            assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+                command: WorkspaceCommand::ResizeDock { collapsed: false, size, .. }
+            } if (size - 183.).abs() < 0.01));
+        }
+    }
+
+    #[test]
     fn chrome_routes_recording_and_orientation_to_existing_engine_commands() {
         let root = tempfile::tempdir().unwrap();
         let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
@@ -626,7 +665,10 @@ mod workbench_toolbar_tests {
             click(&mut rt, key);
             assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Record { enabled: true }));
         }
-        click(&mut rt, "stage-view-portrait");
+        assert!(rt.find("stage-view-portrait").is_none());
+        click(&mut rt, "studio-settings");
+        click(&mut rt, "monitor-portrait");
+        click(&mut rt, "quick-settings-close");
         let change = commands.try_recv().unwrap().command;
         assert!(matches!(change, RoomCommand::CanvasView { view: CanvasView::Vertical }));
         assert!(change.changes_workspace_only(), "Monitor selection must preserve the current program and private preview");
@@ -2900,8 +2942,7 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
                 ratio: (d.data + delta / span).clamp(0.05, 0.95),
             };
             if matches!(d.phase, rune::Phase::Up) {
-                s.resize = None;
-                s.send(RoomCommand::Workspace { command: cmd });
+                s.commit_resize(cmd);
             } else {
                 s.resize = Some(cmd);
             }
@@ -2928,7 +2969,9 @@ fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
         .hover_group().child(line.radius(1.).fill(color(theme::GRIP)).group_opacity(0., 1.))
         .on_drag(move |s: &mut Studio, d, _| {
             if matches!(d.phase, rune::Phase::Down) {
-                d.data = size;
+                // Rune rebinds this handler as the dock redraws. Capture its starting
+                // mode with its extent so crossing the snap point cannot reverse it.
+                d.data = if collapsed { -size } else { size };
             }
             if d.cancelled() {
                 s.resize = None;
@@ -2940,10 +2983,9 @@ fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
                 Edge::Top => d.dy,
                 Edge::Bottom => -d.dy,
             };
-            let c = crate::workspace::Workspace::dock_drag(edge, d.data, collapsed, delta);
+            let c = crate::workspace::Workspace::dock_drag(edge, d.data.abs(), d.data.is_sign_negative(), delta);
             if matches!(d.phase, rune::Phase::Up) {
-                s.resize = None;
-                s.send(RoomCommand::Workspace { command: c });
+                s.commit_resize(c);
             } else {
                 s.resize = Some(c);
             }
