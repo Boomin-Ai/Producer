@@ -23,7 +23,6 @@ LIBOBS="${PRODUCER_OBS_SOURCE:-engine/obs-studio}/libobs"
 # Never hardcode the artifact hash — it changes with every obs.lock edit.
 source scripts/engine-lib.sh
 ART="${STAGE_DIR:-engine/artifacts/$(artifact_name)}"
-OUT="src-tauri/target/virtualcam-plugin/mac-virtualcam.plugin"
 # UUIDs must match the extension's Info.plist exactly — they are the device
 # identity both halves agree on.
 DEV_UUID="7626645E-4425-469E-9D8B-97E0FA59AC75"
@@ -31,6 +30,7 @@ SRC_UUID="A8D7B8AA-65AD-4D21-9C42-66480DBFA8E1"
 SINK_UUID="A3F16177-7044-4DD8-B900-72E2419F7A9A"
 
 WORK="$(mktemp -d)"
+OUT="$WORK/mac-virtualcam.plugin"
 trap 'rm -rf "$WORK"' EXIT
 cp "$SRC/obs-plugin/plugin-main.mm" "$SRC/obs-plugin/OBSDALMachServer.mm" \
    "$SRC/obs-plugin/OBSDALMachServer.h" "$SRC/obs-plugin/Defines.h" \
@@ -275,7 +275,7 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources/locale"
 SIMDE="${PRODUCER_SIMDE_INCLUDE:-$(brew --prefix)/include}"
 [[ -f "$SIMDE/simde/x86/sse2.h" ]] || { echo "FATAL: brew install simde first" >&2; exit 1; }
 
-clang++ -bundle -std=c++17 -fobjc-arc -ObjC++ \
+clang++ -arch "${PRODUCER_CAMERA_ARCH:-$(uname -m)}" -bundle -std=c++17 -fobjc-arc -ObjC++ \
   -mmacosx-version-min=13.0 \
   -include Foundation/Foundation.h \
   -include CoreVideo/CoreVideo.h -include IOSurface/IOSurface.h \

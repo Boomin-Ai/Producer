@@ -163,6 +163,14 @@ struct Field {
     label: String,
     input: TextEdit,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InspectorPage {
+    Layout,
+    Sources,
+    Fields,
+    Dock,
+}
+
 pub(super) struct Editor {
     id: String,
     saved: Set,
@@ -171,8 +179,10 @@ pub(super) struct Editor {
     output: usize,
     fields: Vec<Field>,
     opened: Instant,
+    draft_version: u64,
     picker: bool,
-    inspect_sources: bool,
+    inspector: InspectorPage,
+    layout_search: TextEdit,
     source_picker: Option<Vec<usize>>,
     due: Option<Instant>,
     bounds: crate::engine::SetSlotBounds,
@@ -188,8 +198,10 @@ impl Editor {
         let mut editor = Self {
             id, saved, draft, pair,
             opened: Instant::now(),
+            draft_version: 0,
             picker: false,
-            inspect_sources: false,
+            inspector: InspectorPage::Layout,
+            layout_search: TextEdit::new(""),
             output: 0,
             fields: vec![],
             source_picker: None,
@@ -235,6 +247,10 @@ impl Editor {
         }
     }
     fn changed(&mut self) {
+        self.draft_version = self.draft_version.wrapping_add(1);
+        self.refresh_preview();
+    }
+    fn refresh_preview(&mut self) {
         self.ready = false;
         self.due = Some(Instant::now() + Duration::from_millis(140));
     }
@@ -246,13 +262,14 @@ impl Editor {
         let mut edits = Vec::new();
         let Some(selected) = self.draft.layouts.get(layout) else { return };
         for f in &self.fields {
-            let mut node = &selected.root;
-            let mut path = vec![node.id.clone()];
-            for &index in &f.path {
-                node = &node.children[index];
-                path.push(node.id.clone());
-            }
+            let node = f.path.iter().fold(&selected.root, |node, &index| &node.children[index]);
             if matches!(&node.content, Content::Text { value, .. } if value != &f.input.text) {
+                let mut node = &selected.root;
+                let mut path = vec![node.id.clone()];
+                for &index in &f.path {
+                    node = &node.children[index];
+                    path.push(node.id.clone());
+                }
                 let field = node.style.as_ref().and_then(|s| s.text.as_ref()).and_then(|s| s.field.clone());
                 edits.push((path, field, f.input.text.clone()));
             }
@@ -328,6 +345,11 @@ impl Editor {
                             self.ready = self.due.is_none();
                             live.reviewing.store(true, Ordering::Release);
                         }
+                        Err(e) if !self.saving && e.is::<crate::engine::RoomQueueFull>() => {
+                            // No command was accepted. Retry the newest draft after the queue drains.
+                            self.due = Some(Instant::now() + Duration::from_millis(250));
+                            self.ready = false;
+                        }
                         Err(e) => {
                             self.error = e.to_string();
                             self.ready = false;
@@ -348,10 +370,10 @@ pub(super) fn open(s: &mut Studio) {
     let Some(l) = &s.live else {
         return;
     };
-    let p = &l.snapshot.project;
-    let Some((id, pair)) = selection(s, p) else {
+    let Some(target) = panels::set_control_target(s, &l.snapshot) else {
         return;
     };
+    let (id, pair) = (target.key, target.pair);
     open_selection(s, id, pair);
 }
 #[derive(Clone)]
@@ -374,6 +396,8 @@ pub(super) fn controller_show<'a>(s: &'a Studio, snap: &'a Snapshot, set: &str) 
     let id = match selected {
         Some(sel) => sel.show.as_deref()?,
         None if snap.program_kind == "show" => snap.program_segment.as_ref()?.0.as_str(),
+        None if project.mounted_set.as_deref() == Some(set) =>
+            project.room_scenes.get(&project.active_scene)?.mounted_show.as_deref()?,
         None => return None,
     };
     project.production.shows.get(id).filter(|show| show.set == set).map(|_| id)
@@ -449,28 +473,29 @@ pub(super) fn back_to_editor(s: &mut Studio) {
     }
 }
 
-fn modal_frame(width: f32, height: f32, mw: f32, mh: f32, progress: f32, body: El) -> El {
+fn modal_frame(width: f32, height: f32, mw: f32, mh: f32, body: El) -> El {
     let frame = col().key("set-editor").role("dialog").label("Set editor")
-        .absolute((width - mw) / 2., (height - mh) / 2. + 12. * (1. - progress))
-        .opacity(progress).size(mw, mh).radius(14.).clip_rounded(14.)
-        .border(1., color(0x354657)).padding(1.).fill(color(PANEL)).hit().child(body);
+        .absolute((width - mw) / 2., (height - mh) / 2.)
+        .fill(color(PANEL)).size(mw, mh).radius(14.).clip_rounded(14.)
+        .border(1., color(theme::SEAM)).padding(1.).hit().child(body);
     el().key("set-modal-backdrop").absolute(0., 0.).size(width, height).hit()
-        .backdrop_blur(6.).fill(rune::color::hex("#04070ab0").unwrap()).child(frame)
+        .fill(Color::BLACK.alpha(0.45)).child(frame)
 }
 
 pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let e = s.editor.as_ref().unwrap();
     let p = &l.snapshot.project;
-    let margin = if width < 850. { 16. } else { 48. };
-    let mw = (width - margin * 2.).clamp(1., 1250.);
-    let mh = (height - margin * 2.).clamp(1., 760.);
+    let margin = if width < 850. { 6. } else { 16. };
+    let mw = (width - margin * 2.).max(1.);
+    let mh = (height - margin * 2.).max(1.);
     let stacked = mw < 780.;
-    let inspector = (mw * 0.29).clamp(240., 324.);
-    let progress = 1. - (1. - (e.opened.elapsed().as_secs_f32() / 0.24).clamp(0., 1.)).powi(3);
+    let inspector = (mw * 0.24).clamp(226., 312.);
+    let library_width = if mw >= 960. { 220. } else { 0. };
     if e.picker {
-        return modal_frame(width, height, mw, mh, progress, super::set_library::view(s, mw - 2., &e.id));
+        return modal_frame(width, height, mw, mh, super::set_library::view(s, mw - 2., &e.id).fill(color(PANEL)));
     }
+    let dirty = e.draft != e.saved;
     let mut root = col().w_full().h_full().min_h(0.);
     let mut header = row().gap(8.).px(4.).flex_wrap().items_center()
         .child(title("Set editor", 19., 650., TEXT))
@@ -480,11 +505,15 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             if e.saved == e.draft && !e.saving {
                 e.picker = true;
             }
-        }).disabled(e.draft != e.saved || e.saving))
+        }).disabled(dirty || e.saving))
         .child(el().grow(1.));
-    let mounted = matches!(l.snapshot.program_kind.as_str(), "set" | "show") && p.mounted_set.as_ref() == Some(&e.id)
+    let selected_show = controller_show(s, &l.snapshot, &e.id);
+    let running_segment = l.snapshot.program_segment.as_ref().filter(|(id, _)|
+        l.snapshot.program_kind == "show" && Some(id.as_str()) == selected_show);
+    let mounted = (running_segment.is_some() || (selected_show.is_none() && l.snapshot.program_kind == "set"))
+        && p.mounted_set.as_ref() == Some(&e.id)
         && l.snapshot.program_layout.as_ref().unwrap_or(&p.output_layout_pair()) == &e.pair;
-    if e.draft != e.saved {
+    if dirty {
         header = header.child(button("discard-set", "Discard edits", false, |s| {
             let e = s.editor.as_mut().unwrap();
             if !e.saving {
@@ -494,7 +523,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             }
         }));
     }
-    if e.draft != e.saved {
+    if dirty {
         header = header.child(button("save-set", "Save set", true, |s| {
             if let (Some(l), Some(e)) = (&s.live, &mut s.editor) {
                 e.save(l.handle.clone());
@@ -504,7 +533,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     header = header.child(title(
         if e.saving {
             "Working…"
-        } else if e.draft != e.saved {
+        } else if dirty {
             "Unsaved changes"
         } else if mounted {
             "✓ On output"
@@ -517,44 +546,77 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         500.,
         if mounted { MINT } else { MUTED },
     ));
-    let mount = RoomCommand::SetMount {
-        id: Some(e.id.clone()),
-        layout: Some(e.pair.clone()),
-    };
     if !mounted {
-        header = header.child(command("show-set", "Show on output", true, mount)
-            .disabled(!e.ready || e.draft != e.saved || e.saving));
+        let action = if let Some((id, segment)) = running_segment {
+            Some(("Take shot", RoomCommand::ShowLayout {
+                show: id.clone(), segment: segment.clone(), layout: Some(e.pair.clone()),
+            }))
+        } else if let Some(id) = selected_show {
+            p.production.shows.get(id).and_then(|show| show.segments.first()).map(|first|
+                ("Take show", RoomCommand::RunSegment { show: id.into(), segment: first.id.clone(), paused: true, restart: true }))
+        } else {
+            Some(("Show on output", RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) }))
+        };
+        if let Some((label, cmd)) = action {
+            header = header.child(command("show-set", label, true, cmd).disabled(!e.ready || dirty || e.saving));
+        }
     }
     header = header.child(button("close-editor", "Close", false, close));
-    root = root.child(col().padding(12.).child(header));
-    let mut layouts = row()
-        .key("set-layouts").w_full().h(42.).items_center().px(14.).gap(6.)
-        .fill(color(0x101923))
-        .child(title("Layout", 11., 550., MUTED));
-    for choice in p.draft_layout_choices(&e.id, &e.draft) {
+    let horizontal_rule = || el().w_full().h(1.).fill(color(theme::SEAM));
+    let vertical_rule = || el().w(1.).h_full().fill(color(theme::SEAM));
+    root = root.child(theme::frosted(col(), 0.97).padding(10.).child(header)).child(horizontal_rule());
+    let wide = library_width > 0.;
+    let mut layouts = row().key("set-layouts").min_w(0.).gap(5.);
+    layouts = if wide { layouts.flex_wrap() } else { layouts.items_center() };
+    let choices = p.draft_layout_choices(&e.id, &e.draft);
+    let current_label = choices.iter().find(|choice| choice.pair == e.pair)
+        .map(|choice| choice.label.as_str()).unwrap_or(&e.pair.landscape).to_owned();
+    let query = e.layout_search.text.trim().to_lowercase();
+    // An edited draft must use its own composition for layout thumbnails.
+    let poster_id = if dirty && !e.ready { "" } else { e.id.as_str() };
+    let draft_version = dirty.then_some((e.opened, e.draft_version));
+    let mut visible = 0;
+    for choice in choices {
+        if wide && !query.is_empty() && !choice.label.to_lowercase().contains(&query) {
+            continue;
+        }
+        visible += 1;
         let pair = choice.pair;
-        layouts = layouts.child(button(
-            format!("editor-layout-{}", pair.landscape),
-            choice.label,
-            pair == e.pair,
-            move |s| {
+        let thumb_w = if wide { 85. } else { 42. };
+        let image = s.set_library.shot_image(l, poster_id, &e.draft, draft_version, &pair.landscape, thumb_w, thumb_w * 9. / 16.);
+        let status = panels::LayoutStatus::for_pair(&l.snapshot, &e.draft, &pair);
+        let key = format!("editor-layout-{}", pair.landscape);
+        layouts = layouts.child(panels::layout_tile(key, &choice.label, image, status, pair == e.pair, wide)
+            .w(if wide { 95. } else { 146. }).disabled(e.saving).on_press(move |s: &mut Studio| {
                 let e = s.editor.as_mut().unwrap();
-                if e.saving {
-                    return;
+                if !e.saving && e.pair != pair {
+                    e.text_changes();
+                    e.pair = pair.clone();
+                    e.fields();
+                    e.refresh_preview();
                 }
-                e.text_changes();
-                e.pair = pair.clone();
-                e.fields();
-                e.changed();
-            },
-        ));
+            }));
     }
+    if visible == 0 && wide {
+        layouts = layouts.child(title("No matching layouts", 12., 500., MUTED));
+    }
+    let layout_browser = if wide {
+        theme::frosted(col(), 0.97).key("editor-library").w(library_width).min_h(0.).padding(11.).gap(10.)
+            .child(title("Layouts", 14., 650., TEXT))
+            .child(text_input(&e.layout_search, TextStyle::new(12., 450.)).key("editor-layout-search")
+                .label("Search layouts").placeholder("Search layouts", color(MUTED)).px(6.).h(27.)
+                .radius(5.).fill(color(SURFACE)).color(color(TEXT))
+                .on_edit(|s: &mut Studio| &mut s.editor.as_mut().unwrap().layout_search))
+            .child(col().grow(1.).min_h(0.).scroll(Default::default()).child(layouts))
+    } else {
+        layouts.h(45.).px(8.).fill(color(PANEL)).scroll_x()
+    };
     let mut center = col().min_w(0.).min_h(0.).fill(color(BG));
     let ratios = [
         p.canvas.landscape.width as f32 / p.canvas.landscape.height.max(1) as f32,
         p.canvas.vertical.width as f32 / p.canvas.vertical.height.max(1) as f32,
     ];
-    let preview_width = if stacked { mw } else { mw - inspector };
+    let preview_width = if stacked { mw } else { mw - inspector - library_width };
     let h = ((preview_width - 50.).max(1.) / (ratios[0] + ratios[1]))
         .min((mh * if stacked { 0.31 } else { 0.70 }).max(1.))
         .max(1.);
@@ -562,8 +624,8 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     for (i, label) in ["Landscape", "Portrait"].iter().enumerate() {
         let mut screen = el()
             .size(h * ratios[i], h)
-            .fill(color(PANEL))
-            .border(1., color(if e.output == i { MINT } else { MUTED }))
+            .fill(color(BG))
+            .border(1., color(if e.output == i { theme::SLIDER_RAIL } else { theme::SEAM }))
             .native_surface(&l.surfaces[i], SurfaceFit::Fit);
         let layout_id = e.pair.ids()[i];
         if let (Some(layout), Some(bounds)) =
@@ -588,7 +650,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                                 .absolute(rect.x as f32 * sx, rect.y as f32 * sy)
                                 .size(rect.width as f32 * sx, rect.height as f32 * sy);
                             if selected {
-                                guide = guide.border(1., color(MINT));
+                                guide = guide.border(1., color(TEXT));
                             }
                             screen = std::mem::replace(&mut screen, el()).child(guide.on_press(
                                 move |s: &mut Studio| {
@@ -599,7 +661,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                                             e.output = i;
                                             e.fields();
                                         }
-                                        e.inspect_sources = true;
+                                        e.inspector = InspectorPage::Sources;
                                         e.source_picker = Some(path.clone());
                                     }
                                 },
@@ -621,7 +683,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                     *label,
                     11.,
                     550.,
-                    if e.output == i { MINT } else { MUTED },
+                    if e.output == i { TEXT } else { MUTED },
                 ))
                 .on_press(move |s: &mut Studio| {
                     let e = s.editor.as_mut().unwrap();
@@ -635,7 +697,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     }
     center = center.center().child(monitors);
     if !e.error.is_empty() {
-        root = root.child(title(&e.error, 12., 500., 0xffadb3));
+        root = root.child(col().px(12.).py(5.).child(text(e.error.clone()).font(TextStyle::new(12., 500.)).color(color(0xffadb3)).wrap()));
     }
     if e.saving {
         root = root.child(title("Saving…", 12., 500., MUTED));
@@ -646,7 +708,6 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         .min_h(0.)
         .gap(9.)
         .padding(13.)
-        .fill(color(PANEL))
         .child(title("On-screen text", 13., 600., TEXT));
     for (i, f) in e.fields.iter().enumerate() {
         fields = fields.child(
@@ -676,11 +737,11 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         .w_full()
         .padding(10.)
         .gap(7.)
-        .fill(color(PANEL))
         .child(title("Source assignments", 13., 600., TEXT));
     if e.fields.is_empty() {
         fields = fields.child(title("No text fields in this layout", 12., 500., MUTED));
     }
+    let mut framing = col().padding(12.).gap(8.).min_w(0.);
     let layout = e.pair.ids()[e.output];
     if let Some(auth) = e.draft.layouts.get(layout) {
         let mut slots = Vec::new();
@@ -689,6 +750,13 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                 slots.push((path.to_vec(), control_label(&n.id), source.clone(), *fit))
             }
         });
+        framing = framing.child(title(
+            format!("{}   ·   {} × {}", ["Landscape", "Portrait"][e.output], auth.width, auth.height),
+            12., 500., MUTED,
+        ));
+        if !slots.is_empty() {
+            framing = framing.child(title("Source framing", 13., 600., TEXT));
+        }
         if slots.is_empty() {
             sources = sources.child(title("No source slots in this layout", 12., 500., MUTED));
         }
@@ -701,7 +769,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                 .fill(color(0x111b25))
                 .radius(7.)
                 .gap(5.)
-                .child(title(label, 12., 550., MUTED).w(135.));
+                .child(title(&label, 12., 550., MUTED).w(135.));
             let picker = path.clone();
             line = line.child(button(
                 format!("editor-slot-{i}"),
@@ -736,6 +804,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                     },
                 ));
             }
+            framing = framing.child(title(&label, 12., 500., MUTED)).child(fits);
             sources = sources.child(line);
             if e.source_picker.as_ref() == Some(&path) {
                 let mut choices = col().gap(4.);
@@ -761,9 +830,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                         }));
                 }
                 sources = sources
-                    .child(choices)
-                    .child(title("Framing", 11., 500., MUTED))
-                    .child(fits);
+                    .child(choices);
                 if path.len() == 1 && auth.root.children[path[0]].id == "stage-guest" {
                     let index = path[0];
                     sources = sources.child(button(
@@ -828,21 +895,54 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             }));
         }
     }
-    let inspector_tabs = row().items_center().gap(5.).padding(9.)
-        .child(button("inspect-content", "Text", !e.inspect_sources, |s| s.editor.as_mut().unwrap().inspect_sources = false))
-        .child(button("inspect-sources", "Sources", e.inspect_sources, |s| s.editor.as_mut().unwrap().inspect_sources = true))
-        .child(el().grow(1.))
-        .child(title(["Landscape", "Portrait"][e.output], 11., 500., MUTED));
-    let inspector_body = col().key("editor-inspector").min_h(0.)
-        .fill(color(PANEL)).child(inspector_tabs)
-        .child(if e.inspect_sources { sources } else { fields }.grow(1.).min_h(0.).scroll(Default::default()));
-    root = root.child(layouts.scroll_x());
-    root = root.child(if stacked {
-        col().grow(1.).min_h(0.).child(center.h(h + 48.).min_h(h + 48.)).child(inspector_body.grow(1.))
+    let mut tabs = controls::segmented_group("Set inspector");
+    for (id, label, page) in [
+        ("inspect-layout", "Layout", InspectorPage::Layout),
+        ("inspect-sources", "Sources", InspectorPage::Sources),
+        ("inspect-content", "Fields", InspectorPage::Fields),
+        ("inspect-dock", "Dock", InspectorPage::Dock),
+    ] {
+        tabs = tabs.child(controls::segment(id, label, e.inspector == page, move |s| {
+            s.editor.as_mut().unwrap().inspector = page;
+        }));
+    }
+    let content = match e.inspector {
+        InspectorPage::Layout => framing,
+        InspectorPage::Sources => sources,
+        InspectorPage::Fields => fields,
+        InspectorPage::Dock => {
+            crate::workspace::DockControl::ALL.into_iter().fold(
+                col().padding(10.).gap(5.).child(title("Compact Set Controls", 13., 650., TEXT))
+                    .child(title("Saved for this set in this studio", 11., 500., MUTED)),
+                |panel, control| {
+                    let visible = p.workspace.dock_control_visible(&e.id, control);
+                    panel.child(command(format!("configure-{}", control.key()),
+                        format!("{}   {}", if visible { "✓" } else { "○" }, control.label()), visible,
+                        RoomCommand::Workspace { command: WorkspaceCommand::SetDockControl {
+                            set: e.id.clone(), control, visible: !visible,
+                        }}).checked(visible))
+                })
+        },
+    };
+    let inspector_body = theme::frosted(col(), 0.97).key("editor-inspector").min_h(0.).min_w(0.)
+        .child(col().padding(10.).gap(8.).child(tabs).child(title(current_label, 16., 630., TEXT)))
+        .child({
+            let content = content.grow(1.).min_h(0.).scroll(Default::default());
+            if e.saving { content.inert() } else { content }
+        });
+    let mut body = if stacked { col() } else { row() };
+    if wide {
+        body = body.child(layout_browser).child(vertical_rule());
     } else {
-        row().grow(1.).min_h(0.).child(center.grow(1.)).child(inspector_body.w(inspector))
-    });
-    modal_frame(width, height, mw, mh, progress, root)
+        root = root.child(layout_browser).child(horizontal_rule());
+    }
+    body = if stacked {
+        body.child(center.h(h + 48.).min_h(h + 48.)).child(horizontal_rule()).child(inspector_body.grow(1.))
+    } else {
+        body.child(center.grow(1.)).child(vertical_rule()).child(inspector_body.w(inspector))
+    };
+    root = root.child(body.grow(1.).min_h(0.));
+    modal_frame(width, height, mw, mh, root)
 }
 
 pub(super) fn source_name(p: &crate::model::RoomProject, id: &str) -> String {
@@ -869,4 +969,95 @@ pub(super) fn escape(s: &mut Studio) {
         }
     }
     close(s)
+}
+
+#[cfg(test)]
+mod workbench_tests {
+    use super::panels::LayoutStatus;
+    use crate::model::SetLayoutPair;
+    use producer_production_contract::{Role, Set, Source};
+
+    #[test]
+    fn layout_selection_is_private_in_wide_and_narrow_editors() {
+        use super::{view, Editor, Live, NativeSurface, RoomCommand, Studio, StudioPerformance};
+        use std::time::{Duration, Instant};
+
+        type View = fn(&Studio, &mut rune::Cx<Studio>) -> rune::El;
+        let sizes: [(f32, f32, View); 2] = [
+            (1330., 800., |s, _| view(s, 1330., 800.)),
+            (600., 570., |s, _| view(s, 600., 570.)),
+        ];
+        for (width, height, view) in sizes {
+            let root = tempfile::tempdir().unwrap();
+            let (handle, commands, _plan) = crate::engine::initial_room(root.path()).unwrap();
+            let mut snapshot = handle.snapshot();
+            let fixture: serde_json::Value =
+                serde_json::from_str(include_str!("../../starter-sets/classic.json")).unwrap();
+            let set: Set = serde_json::from_value(fixture["set"].clone()).unwrap();
+            snapshot.project.production.sets.insert("classic".into(), set.clone());
+            let mut studio = Studio::new(root.path().into());
+            studio.live = Some(Live {
+                handle, snapshot, performance: StudioPerformance::new(0),
+                clip_view: None, broadcast_view: Default::default(),
+                surfaces: std::array::from_fn(|_| NativeSurface::new()),
+                guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+                previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+            });
+            let mut editor = Editor::new("classic".into(), set.clone(), set, SetLayoutPair::default());
+            editor.opened = Instant::now() - Duration::from_secs(1);
+            studio.editor = Some(editor);
+            let mut rt = rune::Runtime::new(studio, view, (width, height), rune::Env::default());
+            rt.frame(0.);
+            let landscape = rt.presented("editor-output-0").unwrap().0;
+            let portrait = rt.presented("editor-output-1").unwrap().0;
+            let inspector = rt.presented("editor-inspector").unwrap().0;
+            assert!(landscape[0] >= 0. && portrait[0] + portrait[2] <= width);
+            assert!(inspector[2] > 0. && inspector[3] > 0.);
+            if width > 960. {
+                assert!(rt.find("editor-layout-search").is_some());
+                assert!(inspector[0] >= portrait[0] + portrait[2] - 1.);
+            } else {
+                assert!(rt.find("editor-layout-search").is_none());
+                assert!(inspector[1] >= portrait[1] + portrait[3] - 1.);
+            }
+            let (x, y) = rt.find("editor-layout-host-landscape").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            let editor = rt.state.editor.as_ref().unwrap();
+            assert_eq!(editor.pair.landscape, "host-landscape");
+            assert!(matches!(editor.preview(), RoomCommand::SetEditPreview { layout: Some(pair), .. }
+                if pair == editor.pair));
+            assert!(commands.try_recv().is_err(), "A private selection sent a command to the room");
+        }
+    }
+
+    #[test]
+    fn layout_readiness_reports_both_orientations_and_only_relevant_failures() {
+        let room = tempfile::tempdir().unwrap();
+        let (handle, _, _) = crate::engine::initial_room(room.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../starter-sets/classic.json")).unwrap();
+        let set: Set = serde_json::from_value(fixture["set"].clone()).unwrap();
+        let opening = SetLayoutPair {
+            landscape: "opening-landscape".into(),
+            vertical: "opening-vertical".into(),
+        };
+        let vertical_guest = SetLayoutPair {
+            landscape: opening.landscape.clone(),
+            vertical: "vertical".into(),
+        };
+        snapshot.project.production.sources.insert(
+            "rtc-guest".into(),
+            Source::Live { role: Role::Guest },
+        );
+        assert_eq!(LayoutStatus::for_pair(&snapshot, &set, &opening), LayoutStatus::Ready);
+        assert_eq!(LayoutStatus::for_pair(&snapshot, &set, &vertical_guest), LayoutStatus::NeedsSource);
+        snapshot.producer_rtc["phase"] = "failed".into();
+        assert_eq!(LayoutStatus::for_pair(&snapshot, &set, &vertical_guest), LayoutStatus::GuestFailed);
+        assert_eq!(LayoutStatus::for_pair(&snapshot, &set, &opening), LayoutStatus::Ready);
+        let missing = SetLayoutPair { vertical: "deleted".into(), ..opening };
+        assert_eq!(LayoutStatus::for_pair(&snapshot, &set, &missing), LayoutStatus::InvalidLayout);
+    }
 }

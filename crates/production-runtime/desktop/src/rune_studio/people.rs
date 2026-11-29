@@ -164,6 +164,13 @@ fn phase(rtc: &serde_json::Value) -> &str {
     rtc["phase"].as_str().unwrap_or("idle")
 }
 
+// WebRTC can begin connecting while the browser is still waiting for the host.
+// The pending signaling answer determines when the host can admit the guest.
+fn guest_waiting_for_admission(rtc: &serde_json::Value) -> bool {
+    rtc["admitReady"] == true
+        && !matches!(phase(rtc), "idle" | "connected" | "failed" | "ended" | "closed")
+}
+
 fn guest_status<'a>(people: &'a People, rtc: &'a serde_json::Value) -> Option<(&'a str, u32)> {
     let phase = phase(rtc);
     let terminal_message = match phase {
@@ -181,7 +188,7 @@ fn guest_status<'a>(people: &'a People, rtc: &'a serde_json::Value) -> Option<(&
     if phase == "connected" {
         return None;
     }
-    if matches!(phase, "gathering" | "waiting") && rtc["admitReady"] == true {
+    if guest_waiting_for_admission(rtc) {
         return Some(("Guest ready to join", MINT));
     }
     if let Some(Err(error)) = &people.invitation_result {
@@ -296,7 +303,7 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
     }
     if phase == "idle" && awaiting.is_empty() {
         body = body.child(empty_guest(s));
-    } else if matches!(phase, "gathering" | "waiting")
+    } else if !matches!(phase, "idle" | "connected" | "failed" | "ended" | "closed")
         && rtc["admitReady"] != true
         && rtc["linkReady"] == true
     {
@@ -305,7 +312,7 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
         );
     }
 
-    if matches!(phase, "gathering" | "waiting") && rtc["admitReady"] == true {
+    if guest_waiting_for_admission(rtc) {
         if let Some(name) = rtc["displayName"].as_str() {
             body = body.child(title(name, 12., 600., TEXT));
         }
@@ -496,16 +503,15 @@ fn guest_output(s: &Studio) -> El {
                 )),
         );
     }
-    let mut choices = row().gap(5.).flex_wrap();
+    let mut choices = controls::segmented_group("Guest orientation");
     for (label, vertical) in [("Landscape", false), ("Portrait", true)] {
         choices = choices.child(
-            button(
+            controls::segment(
                 format!("guest-output-{label}"),
                 label,
                 portrait == vertical,
                 move |s| s.people.portrait = vertical,
             )
-            .checked(portrait == vertical)
             .disabled(s.people.copying_invitation()),
         );
     }
@@ -517,7 +523,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
     let direct = crate::producer_rtc::Peer::can_host_direct(&live.handle.root);
     let status = s.people.hosting.as_ref();
     let hosted = status.is_some_and(|s| s.1) && s.people.checking.is_none();
-    let mut menu = col()
+    let mut menu = theme::overlay_surface(col())
         .key("people-connections-popout")
         .role("dialog")
         .label("People settings")
@@ -527,8 +533,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
         .padding(9.)
         .gap(4.)
         .radius(8.)
-        .fill(color(0x15202b))
-        .border(1., color(0x344755))
+        .focus_return("people-session")
         .modal(true, |s: &mut Studio| s.people_settings = false)
         .child(title("People settings", 13., 600., TEXT))
         .child(guest_output(s))
@@ -577,10 +582,14 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
                 .padding(7.)
                 .gap(3.)
                 .radius(5.)
-                .fill(color(if chosen { 0x203a38 } else { 0x15202b }))
-                .hover_fill(color(0x23343e))
+                .checked(chosen)
+                .fill(color(if chosen { SURFACE } else { PANEL }))
+                .border(1., color(if chosen { theme::SLIDER_RAIL } else { PANEL }))
+                .hover_fill(color(theme::GRIP_HOVER))
                 .disabled(!enabled)
-                .child(title(name, 12., 550., if enabled { TEXT } else { MUTED }))
+                .child(row().items_center().gap(6.)
+                    .child(title(name, 12., 550., if enabled { TEXT } else { MUTED }).grow(1.))
+                    .child(title(if chosen { "✓" } else { "" }, 12., 650., TEXT)))
                 .child(title(hint, 10., 450., MUTED))
                 .on_press(move |s: &mut Studio| {
                     s.people.route = route;
@@ -603,7 +612,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
         } else {
             "Open audience access"
         },
-        open,
+        false,
         move |s| {
             let (base, room, name) = (base.clone(), room.clone(), name.clone());
             s.room_task(move |root| {
@@ -791,6 +800,16 @@ mod tests {
             guest_orientation(CanvasView::Landscape, false, &connected),
             (true, true)
         );
+    }
+
+    #[test]
+    fn browser_answer_can_be_admitted_while_webrtc_is_connecting() {
+        let people = People::default();
+        let pending = json!({"phase":"connecting", "admitReady":true});
+        assert!(guest_waiting_for_admission(&pending));
+        assert_eq!(guest_status(&people, &pending), Some(("Guest ready to join", MINT)));
+        assert!(!guest_waiting_for_admission(&json!({"phase":"connecting", "admitReady":false})));
+        assert!(!guest_waiting_for_admission(&json!({"phase":"failed", "admitReady":true})));
     }
 
     #[test]

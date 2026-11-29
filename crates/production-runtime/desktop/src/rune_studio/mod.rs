@@ -10,6 +10,7 @@ mod monitor;
 mod network;
 mod panels;
 mod panel_frame;
+mod controls;
 mod theme;
 mod people;
 mod publish;
@@ -18,9 +19,11 @@ mod publish_options;
 mod publish_history;
 mod settings;
 mod set_library;
+mod layout_posters;
 mod set_sources;
 mod timeline;
 mod updates;
+mod release_show;
 use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
     model::CanvasView,
@@ -73,8 +76,10 @@ fn button(
         .px(8.)
         .h(28.)
         .center()
-        .fill(color(if active { 0x193a32 } else { SURFACE }))
-        .child(title(name, 11., 500., if active { MINT } else { TEXT }))
+        .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE }))
+        .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
+        .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
+        .child(title(name, 12., 500., TEXT))
         .on_press(f)
 }
 fn command(key: impl Into<String>, name: impl Into<String>, active: bool, c: RoomCommand) -> El {
@@ -92,6 +97,8 @@ fn field(
             "email" => "Boomin email",
             "code" => "Verification code",
             "studio-name" => "Studio name",
+            "profile-name" => "Workspace display name",
+            "profile-username" => "Public username",
             _ => key,
         })
         .placeholder(
@@ -109,6 +116,7 @@ fn field(
         .radius(5.)
         .fill(color(SURFACE))
         .color(color(TEXT))
+        .focus_ring(2., 1., color(theme::SLIDER_VALUE))
         .on_edit(get)
 }
 #[derive(PartialEq, Clone, Copy)]
@@ -280,6 +288,7 @@ struct RoomTransition {
 
 struct Studio {
     updates: updates::Updates,
+    release_show: release_show::Viewer,
     room_transition: Option<RoomTransition>,
     chat: chat::Chat,
     editor: Option<editor::Editor>,
@@ -297,6 +306,7 @@ struct Studio {
     pending: Option<String>,
     quiet: bool,
     resize: Option<WorkspaceCommand>,
+    pending_resize: Option<(WorkspaceCommand, mpsc::Receiver<serde_json::Value>)>,
     editing_docks: bool,
     moving_panel: Option<PanelId>,
     drop_edge: Option<Edge>,
@@ -337,6 +347,7 @@ struct Studio {
     headline: TextEdit,
     expanded_rundown: Option<String>,
     folded_shots: std::collections::BTreeSet<String>,
+    compact_control: Option<(String, crate::workspace::DockControl)>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
     slot_picker: Option<(String, String)>,
     headline_notice: Option<(String, &'static str)>,
@@ -370,6 +381,7 @@ impl Studio {
             base,
             page: Page::Studios,
             updates: Default::default(),
+            release_show: Default::default(),
             rooms: rooms.unwrap_or_default(),
             error,
             live: None,
@@ -379,6 +391,7 @@ impl Studio {
             pending: None,
             quiet: std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some(),
             resize: None,
+            pending_resize: None,
             editing_docks: false,
             drag_tile: None,
             studio_panels: false,
@@ -420,6 +433,7 @@ impl Studio {
             expanded_rundown: None,
             folded_shots: Default::default(),
             expanded_layout_controls: Default::default(),
+            compact_control: None,
             slot_picker: None,
             headline_notice: None,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -431,12 +445,14 @@ impl Studio {
     }
     fn open_remote(&mut self, brand: String, room: crate::boomin_account::RemoteRoom, starter: Option<Starter>) {
         let base = self.base.clone();
-        let path = crate::boomin_account::room_path(&base, &brand, room.id);
-        self.open_prepared(Some(path), move || crate::boomin_account::prepare_room(&base, &brand, &room, starter));
+        let Some(account) = &self.settings.account else { return };
+        if account.login.brand != brand { return; }
+        let storage = account.login.storage_brand.clone();
+        let path = crate::boomin_account::room_path(&base, &storage, room.id);
+        self.open_prepared(Some(path), move || crate::boomin_account::prepare_room(&base, &storage, &brand, &room, starter));
     }
     fn open_prepared(&mut self, existing: Option<PathBuf>, prepare: impl FnOnce() -> anyhow::Result<PathBuf> + Send + 'static) {
         if self.room_transition.is_some() { return; }
-        self.settings.profile_open = false;
         self.switch_notice = None;
         if let Some(l) = &self.live {
             if Some(&l.handle.root) == existing.as_ref() {
@@ -505,6 +521,7 @@ impl Studio {
                 self.moving_panel = None;
                 self.panel_menu = None;
                 self.resize = None;
+                self.pending_resize = None;
                 self.drag_tile = None;
                 self.drop_edge = None;
                 self.city_worker = None;
@@ -531,6 +548,14 @@ impl Studio {
             Err(e) => self.error = e.to_string(),
         }
     }
+    fn commit_resize(&mut self, command: WorkspaceCommand) {
+        self.resize = None;
+        let Some(live) = &self.live else { return };
+        match live.handle.submit(RoomCommand::Workspace { command: command.clone() }) {
+            Ok(reply) => self.pending_resize = Some((command, reply)),
+            Err(error) => self.error = error.to_string(),
+        }
+    }
     fn send(&mut self, c: RoomCommand) {
         if let Some(l) = &mut self.live {
             match l.handle.send(c) {
@@ -541,6 +566,7 @@ impl Studio {
     }
     fn setup(&mut self, wake: Waker) {
         self.updates.start();
+        if crate::native_update::installed_app().is_some() { self.release_show.start(&self.base); }
         if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
             self.open(self.dev_startup_studio());
         }
@@ -559,7 +585,7 @@ impl Studio {
         });
     }
     fn tick(&mut self, _: f64, _: &mut Tx) -> bool {
-        let update_changed = self.updates.poll();
+        let update_changed = self.updates.poll() | self.release_show.poll();
         if let Some(transition) = &self.room_transition {
             let result = match transition.result.try_recv() {
                 Ok(result) => result,
@@ -578,6 +604,8 @@ impl Studio {
         }
         let mut accounts =
             update_changed | self.settings.poll(&mut self.error) | self.channels.poll(&mut self.error) | self.people.poll();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        { accounts |= settings::poll_camera(self); }
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         accounts |= voice::poll(self);
         accounts |= people::poll_direct_invitation(self);
@@ -635,6 +663,21 @@ impl Studio {
                     self.editor = Some(editor);
                     self.show_chat = false;
                     changed_chat = true;
+                }
+            }
+            if let Some((_, reply)) = &self.pending_resize {
+                match reply.try_recv() {
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    result => {
+                        self.pending_resize = None;
+                        match result {
+                            Ok(reply) if reply["ok"] == true => {}
+                            Ok(reply) => self.error = reply["error"].as_str().unwrap_or("Dock resize failed").into(),
+                            Err(_) => self.error = "Room controls stopped before the dock was saved.".into(),
+                        }
+                        l.snapshot = l.handle.snapshot();
+                        changed_chat = true;
+                    }
                 }
             }
             match l.refresh() {
@@ -707,6 +750,8 @@ impl Drop for Studio {
 pub(super) fn run() {
     // Rune uses a function pointer to construct a fresh state for native and headless hosts.
     rune::App::new(AppSpec {
+        #[cfg(target_os = "macos")]
+        families: ("System Font, Inter", "ui-monospace"),
         setup: Some(Studio::setup),
         poll: Some(Studio::tick),
         on_key: Some(panels::layout_key),
@@ -769,15 +814,14 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .skip_delay(0.3));
     let width = cx.layout_size("app").map_or(1320., |v| v[0]);
     let height = cx.layout_size("app").map_or(820., |v| v[1]);
-    let root = col().key("app").w_full().h_full().gap(4.);
+    let root = col().key("app").w_full().h_full().fill(color(BG)).gap(4.);
+    if s.release_show.open { return root.child(release_show::view(s, width, height)); }
     if s.page == Page::Studio && s.live.is_some() {
         if s.live.as_ref().unwrap().snapshot.producer_rtc["role"] == "guest" {
             return root.fill(color(BG)).child(panels::guest_stage(s));
         }
         if s.editor.is_some() {
-            return root
-                .child(panels::workspace(s, width, height).disabled(true))
-                .child(editor::view(s, width, height));
+            return root.child(editor::view(s, width, height));
         }
         if s.studio_settings == Some(settings::StudioSheet::DeskTheme) {
             return root

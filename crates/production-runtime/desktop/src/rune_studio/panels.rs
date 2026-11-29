@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::DockControl;
 use crate::platform::ScreenCaptureTarget;
 use crate::studio_audio::{Bus, Command as Audio, DeckId, Kind};
 pub(super) fn glyph(name: &str, size: f32, c: u32) -> El {
@@ -8,7 +9,7 @@ pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut S
     let tint = if g == "record" {
         0xff5e69
     } else if on {
-        MINT
+        TEXT
     } else {
         theme::TOOL_ICON
     };
@@ -20,8 +21,9 @@ pub(super) fn tool(id: &str, g: &str, label: &str, on: bool, act: impl Fn(&mut S
         .size(33., 32.)
         .radius(8.)
         .center()
-        .fill(color(if on { theme::TOOL_SELECTED } else { theme::TOOL }))
+        .fill(if on { color(theme::TOOL_SELECTED) } else { Color::TRANSPARENT })
         .hover_fill(color(if on { theme::SELECTED_HOVER } else { 0x21303c }))
+        .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(glyph(g, 17., tint))
         .on_press(act)
 }
@@ -79,10 +81,41 @@ pub(super) fn copy_link(s: &mut Studio, kind: crate::room_share::LinkKind, panel
         s.room_task(copy);
     }
 }
+// Both recording entry points dispatch the same command and follow the engine's recording state.
+fn record_button(key: &str, recording: bool, compact: bool) -> El {
+    let label = if recording { "Stop recording" } else { "Start recording" };
+    let mark = el().size(14., 14.).radius(7.).center()
+        .border(1.4, color(0xff6672)).child(el().size(6., 6.)
+            .radius(if recording { 1. } else { 3. }).fill(color(0xff6672)));
+    let mut control = row().key(key.to_owned()).role("button").label(label).help(label)
+        .focusable(true).items_center().justify_center().h(28.).px(9.).gap(6.)
+        .radius(14.).continuous_corners().fill(color(theme::TOOL_SELECTED))
+        .hover_fill(color(theme::SELECTED_HOVER)).press_fill(color(theme::ROW))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE)).child(mark);
+    if !compact {
+        control = control.child(title(if recording { "Stop" } else { "Record" }, 12., 550., TEXT));
+    }
+    control.on_press(move |s: &mut Studio| s.send(RoomCommand::Record { enabled: !recording }))
+}
+
+fn broadcast_button(streaming: bool) -> El {
+    let label = if streaming { "Live" } else { "Go live" };
+    let mut control = row().key("broadcast").role("button").focusable(true)
+        .label(if streaming { "Manage live broadcast" } else { "Go live" })
+        .help("Broadcast controls").items_center().justify_center().px(11.).gap(5.).h(28.)
+        .radius(14.).continuous_corners().fill(color(TEXT))
+        .hover_fill(color(0xffffff)).press_fill(color(MUTED))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE));
+    if streaming {
+        control = control.child(el().size(6., 6.).radius(3.).fill(color(0xc23542)));
+    }
+    control.child(title(label, 12., 650., BG)).on_press(|s| super::channels::Channels::open(s, false))
+}
+
 pub(super) fn toolbar_dropdown(key: &'static str, anchor: &'static str, align: rune::Align, width: f32) -> El {
     let gap = if anchor == "activity-trigger" { 8. } else { 6. };
-    col().key(key).anchored_fit(anchor, rune::Side::Bottom, align, gap)
-        .w(width).corners([0., 0., 9., 9.]).fill(color(0x181e25))
+    theme::overlay_surface(col()).key(key).anchored_fit(anchor, rune::Side::Bottom, align, gap)
+        .focus_return(anchor).w(width).radius(10.).continuous_corners()
         .transition(rune::Transition::offset(0., -7.))
 }
 pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
@@ -90,30 +123,30 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let snap = &l.snapshot;
     let p = &snap.project;
     let mut ws = p.workspace.clone();
+    if let Some((command, _)) = &s.pending_resize { let _ = ws.apply(command.clone()); }
     if let Some(c) = &s.resize {
         let _ = ws.apply(c.clone());
     }
-    if let Some((panel, [x, y])) = s.drag_tile {
-        if let Some(command) = panel_placement(&p.workspace, panel, x, y, w, h) {
-            let _ = ws.apply(command);
-        }
-    }
+    // Keep the captured tile and all drop targets in place until pointer-up.
     ws.apply_launch_visibility();
-    let [left, right, top, bottom] = ws.layout_extents(w, h - 79., s.editing_docks);
+    let [left, right, top, bottom] = ws.layout_extents(w, h - 74., s.editing_docks);
     let streaming = l.broadcast_view.0.active;
-    let bar_fill = if cfg!(target_os = "macos") { color(BG).alpha(0.93) } else { color(BG) };
+    let narrow_toolbar = w < if s.editing_docks { 940. } else { 740. };
+    let room_title = p.production.title.as_str();
     let notice = if !s.error.is_empty() { Some(s.error.as_str()) } else { snap.error.as_deref() };
     let chrome = row()
-        .key("studio-titlebar").w_full()
-        .h(44.)
+        .key("studio-titlebar").w_full().fill(color(PANEL))
+        .h(47.)
         .px(10.)
-        .gap(5.)
+        .gap(if narrow_toolbar { 1. } else { 4. })
         .items_center()
-        .fill(bar_fill)
         .child(el().w(if cfg!(target_os = "macos") { 64. } else { 0. }).h_full().window_drag())
-        .child(tool("studios", "menu", "Studios", false, |s| {
+        .child(tool("studios", "studio", "Studios", false, |s| {
             s.page = Page::Studios
         }))
+        .child(if w >= 990. {
+            title("Producer", 12., 600., TEXT).px(5.).window_drag()
+        } else { el().size(0.,0.) })
         .child(
             tool(
                 "edit",
@@ -136,14 +169,19 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         } else { el().size(0., 0.) })
         .child(row().key("activity-trigger").focusable(true)
             .items_center().gap(6.).px(6.).h(28.).min_w(0.)
-            .max_w((w - if s.editing_docks { 600. } else { 470. }).clamp(64., 360.))
+            .max_w(if narrow_toolbar { 30. } else { (w * 0.16).min(200.) })
             .role("button").label("Activity")
             .help(if s.activity { "Hide studio activity" } else { "Show studio activity" })
             .radius(5.).hover_fill(color(0x21303c))
-            .child(glyph("activity", 17., if notice.is_some() { MINT } else { MUTED }))
-            .child(title(notice.unwrap_or("Activity"), 12., 500., if notice.is_some() { TEXT } else { MUTED }))
+            .child(glyph("activity", 17., if notice.is_some() { 0xe9b666 } else { MUTED }))
+            .child(if narrow_toolbar { el().size(0., 0.) } else { title(notice.unwrap_or("Activity"), 12., 500., if notice.is_some() { TEXT } else { MUTED }) })
             .on_press(|s: &mut Studio| s.activity = !s.activity))
-        .child(el().key("titlebar-drag-space").grow(1.).h_full().window_drag())
+        .child(row().key("titlebar-drag-space").grow(1.).shrink().h_full().items_center()
+            .justify_center().window_drag()
+            .child(title(room_title, 14., 600., TEXT).shrink().help_when_truncated(room_title)))
+        .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
+            copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");
+        }).disabled(s.people.busy()))
         .child(tool(
             "studio-link",
             "link",
@@ -163,53 +201,24 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             super::settings::open_output,
         ))
         .child(el().w(1.).h(18.).fill(color(0x263443)))
-        .child(send_tool(
-            "record",
-            "record",
-            if snap.recording { "Stop recording" } else { "Start recording" },
-            snap.recording,
-            RoomCommand::Record {
-                enabled: !snap.recording,
-            },
-        ))
-        .child(tool(
-            "broadcast",
-            "live",
-            "Broadcast controls",
-            streaming,
-            |s| super::channels::Channels::open(s, false),
-        ));
-    // Rune hosts each material below its Metal surface. The bars paint their tint above it.
-    let bar_material = |key, y, height| el().key(key).absolute(0., y).w_full().h(height)
-        .fill(color(BG)).system_material(rune::SystemMaterial::Sidebar);
-    let shell = col()
-        .key("studio-shell")
-        .w_full()
-        .h_full()
-        .gap(3.)
-        .child(bar_material("studio-titlebar-material", 0., 44.))
-        .child(bar_material("studio-statusbar-material", (h - 24.).max(0.), 24.))
-        .child(el().absolute(0., 44.).w_full().h((h - 68.).max(0.)).fill(color(BG)));
-    // Keep dock content inside the opaque center, including during live resizing.
-    let mut body = col().key("studio-dock-area").absolute(0., 47.)
-        .w_full().h((h - 74.).max(0.)).clip_rounded(0.).gap(3.);
-    let grip = |edge, size, collapsed| {
-        if s.editing_docks {
-            el().size(0., 0.)
-        } else {
-            grip(edge, size, collapsed)
-        }
+        .child(record_button("record", snap.recording, narrow_toolbar))
+        .child(broadcast_button(streaming));
+    // The host window also serves the translucent out-of-room sidebar. Paint this
+    // entire room before laying out docks, including resize handles and unoccupied seams.
+    let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
+    let mut body = col().key("studio-dock-area").absolute(0., 48.)
+        .w_full().h((h - 74.).max(0.)).clip_rounded(0.);
+    let divider_width = if s.editing_docks { 0. } else { 1. };
+    let divider = |edge: Edge| {
+        let line = el().fill(color(theme::SEAM));
+        if edge.side() { line.w(divider_width).h_full() } else { line.h(divider_width).w_full() }
     };
     if top > 0. {
         body = body
             .child(dock(s, Edge::Top, w, w, &ws, [w, h]).h(top))
-            .child(grip(
-                Edge::Top,
-                top,
-                p.workspace.docks[&Edge::Top].collapsed,
-            ));
+            .child(divider(Edge::Top));
     }
-    let mut middle = row().grow(1.).min_h(0.).gap(4.);
+    let mut middle = row().grow(1.).min_h(0.);
     if left > 0. {
         middle = middle
             .child(
@@ -217,21 +226,19 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                     s,
                     Edge::Left,
                     left,
-                    (h - top - bottom - 79.).max(1.),
+                    (h - 74. - top - bottom).max(1.),
                     &ws,
                     [w, h],
                 )
                 .w(left),
             )
-            .child(grip(
-                Edge::Left,
-                left,
-                p.workspace.docks[&Edge::Left].collapsed,
-            ));
+            .child(divider(Edge::Left));
     }
-    let mut views = row().items_start().gap(8.);
+    let mut views = row().w_full().justify_center().items_start().gap(8.);
     let view = p.canvas.view;
-    let available = (w - left - right - 28.).max(32.);
+    let dock_inset = |extent| if extent > 0. { extent + divider_width } else { 0. };
+    let available = (w - dock_inset(left) - dock_inset(right) - 8.).max(32.);
+    let show_monitor_header = available >= 275. && h - top - bottom > 260.;
     let aspect = |width: u32, height: u32| width as f32 / height.max(1) as f32;
     let ratios = [
         aspect(p.canvas.landscape.width, p.canvas.landscape.height),
@@ -243,9 +250,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         CanvasView::Both => ratios[0] + ratios[1],
     };
     let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
-    let detail_height = if expanded { (h - top - bottom - 179.).clamp(72., 240.) } else { 0. };
+    let stage_chrome = if show_monitor_header { 54. } else { 0. };
     let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
-        .min((h - top - bottom - 147. - detail_height).max(40.));
+        .min((h - 82. - dock_inset(top) - dock_inset(bottom) - stage_chrome).max(40.));
     for (i, name) in ["Landscape output", "Portrait output"]
         .into_iter()
         .enumerate()
@@ -256,30 +263,30 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         ) {
             continue;
         }
-        views = views.child(
+        let width = frame_height * ratios[i];
+        let mut group = col().w(width);
+        if show_monitor_header {
+            group = group.child(title(if i == 0 { "Landscape" } else { "Portrait" }, 10., 550., MUTED).h(18.));
+        }
+        views = views.child(group.child(
             el().key(format!("monitor-{i}"))
                 .role("img")
                 .label(name)
-                .size(frame_height * ratios[i], frame_height)
-                .border(1., color(0x263544))
-                .fill(color(0x03070c))
+                .size(width, frame_height).fill(Color::BLACK)
                 .native_surface(&l.surfaces[i], SurfaceFit::Fit),
-        );
+        ));
     }
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
-    let mut bar = row().key("program-transport").items_center().flex_wrap().gap(4.);
-    bar = if expanded {
-        bar.w_full().px(9.).py(6.).fill(color(theme::TRANSPORT))
-    } else {
-        bar.self_center().justify_center().padding(3.).radius(10.).border(1., color(theme::TRANSPORT_BORDER))
-            .fill(color(PANEL)).max_w((w - left - right - 20.).max(120.))
-    };
+    let bar = theme::frosted(row(), 0.97).key("program-transport").items_center().flex_wrap().gap(4.)
+        .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
+        .border(1., color(theme::TRANSPORT_BORDER))
+        .max_w((w - left - right - 20.).max(120.));
     let mut bar = bar
         .child(send_tool(
             "mic",
-            "mic",
+            if snap.audio_frames > 0 && !mic.1 { "mic" } else { "mic-off" },
             if snap.audio_frames == 0 { "Enable microphone" } else if mic.1 { "Unmute microphone" } else { "Mute microphone" },
             snap.audio_frames > 0 && !mic.1,
             if snap.audio_frames == 0 {
@@ -331,26 +338,19 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             RoomCommand::Monitor { preview: false },
         ).help("View the current program output"));
     }
-    let record_command = RoomCommand::Record { enabled: !snap.recording };
-    let record_label = if snap.recording { "Stop recording" } else { "Record" };
-    let bar = if expanded {
-        bar.child(el().grow(1.).min_w(0.))
-            .child(row().key("transport-record").role("button").focusable(true).label(record_label)
-                .items_center().gap(5.).h(29.).px(8.).radius(6.).fill(color(PANEL)).hover_fill(color(SURFACE))
-                .child(glyph("record", 14., 0xff5e69)).child(title(record_label, 11., 600., TEXT))
-                .on_press(move |s: &mut Studio| s.send(record_command.clone())))
-    } else {
-        bar.child(send_tool("transport-record", "record",
-            if snap.recording { "Stop recording" } else { "Start recording" }, snap.recording, record_command))
-    };
-    let mut center = col()
-        .grow(1.)
-        .min_w(0.)
-        .padding(4.)
-        .child(views)
-        .child(el().grow(1.));
+    let bar = bar.child(el().w(1.).h(18.).fill(color(theme::TRANSPORT_BORDER)))
+        .child(record_button("transport-record", snap.recording, available < 270.));
+    let mut center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).fill(color(BG));
+    if show_monitor_header {
+        center = center.child(row().key("stage-monitor-header").h(36.).min_w(0.).items_center().gap(6.)
+            .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT)));
+    }
+    center = center.child(col().key("stage-picture-well").w_full().h(0.).grow(1.).min_h(0.)
+        .justify_center().child(views));
+    let mut transport_overlay = col().absolute(0., 0.).w_full().h_full()
+        .items_center().justify_end().padding(4.).gap(4.);
     if snap.previewing {
-        center = center.child(
+        transport_overlay = transport_overlay.child(
             command(
                 "take",
                 "Send timeline to output",
@@ -360,28 +360,16 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .self_center(),
         );
     }
-    let controller = if expanded {
-        let width = available.clamp(80., 430.);
-        col().key("expanded-quick-controller").self_center().w(width).min_h(0.)
-            .radius(10.).clip_rounded(10.).border(1., color(theme::TRANSPORT_BORDER))
-            .gradient(color(SURFACE).alpha(0.97), color(PANEL).alpha(0.96))
-            .child(super::settings::quick_settings(s, width - 2., detail_height))
-            .child(bar)
-    } else { bar };
-    middle = middle.child(center.child(controller));
+    middle = middle.child(center.child(transport_overlay.child(bar)));
     if right > 0. {
         middle = middle
-            .child(grip(
-                Edge::Right,
-                right,
-                p.workspace.docks[&Edge::Right].collapsed,
-            ))
+            .child(divider(Edge::Right))
             .child(
                 dock(
                     s,
                     Edge::Right,
                     right,
-                    (h - top - bottom - 79.).max(1.),
+                    (h - 74. - top - bottom).max(1.),
                     &ws,
                     [w, h],
                 )
@@ -391,11 +379,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     body = body.child(middle);
     if bottom > 0. {
         body = body
-            .child(grip(
-                Edge::Bottom,
-                bottom,
-                p.workspace.docks[&Edge::Bottom].collapsed,
-            ))
+            .child(divider(Edge::Bottom))
             .child(dock(s, Edge::Bottom, w, w, &ws, [w, h]).h(bottom));
     }
     let mode = if cfg!(debug_assertions) { "Native Dev" } else { "Producer" };
@@ -404,9 +388,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let (health, ink) = super::channels::health(&l.broadcast_view.0);
     let seam = |y| el().absolute(0., y).w_full().h(1.).fill(color(theme::SEAM));
     let completed = shell.child(body).child(chrome.absolute(0., 0.))
-        .child(seam(44.)).child(seam((h - 25.).max(0.))).child(
-        row().key("studio-statusbar").absolute(0., (h - 24.).max(0.)).w_full().fill(bar_fill)
-            .h(24.)
+        .child(seam(47.)).child(seam((h - 26.).max(0.))).child(
+        theme::dock_surface(row()).key("studio-statusbar").absolute(0., (h - 25.).max(0.)).w_full()
+            .h(25.)
             .px(10.)
             .items_center()
             .gap(10.)
@@ -429,6 +413,31 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     );
     let mut completed = completed;
     if !s.editing_docks {
+        let middle_y = 48. + dock_inset(top);
+        let middle_h = (h - 74. - dock_inset(top) - dock_inset(bottom)).max(0.);
+        for (edge, size, x, y, length) in [
+            (Edge::Left, left, left - 3., middle_y, middle_h),
+            (Edge::Right, right, w - right - 4., middle_y, middle_h),
+            (Edge::Top, top, 0., 48. + top - 3., w),
+            (Edge::Bottom, bottom, 0., h - 26. - bottom - 4., w),
+        ] {
+            if size > 0. {
+                completed = completed.child(grip(edge, size, ws.docks[&edge].collapsed, length).absolute(x, y));
+            }
+        }
+    }
+    if expanded {
+        let width = (w - 20.).clamp(120., 410.);
+        // Leave the room title bar and the floating transport accessible on short windows.
+        let height = (h - dock_inset(bottom) - 132.).clamp(110., 390.);
+        completed = completed.child(theme::overlay_surface(col()).key("expanded-quick-controller")
+            .anchored_fit("program-transport", rune::Side::Top, rune::Align::Center, 6.)
+            .role("dialog").label("Studio settings").focus_return("studio-settings")
+            .w(width).h(height).radius(12.).clip_rounded(12.)
+            .continuous_corners()
+            .child(super::settings::quick_settings(s, width - 2., height - 2.)));
+    }
+    if !s.editing_docks {
         for edge in Edge::ALL {
             let dock = &ws.docks[&edge];
             if !ws.at(edge).is_empty() && (dock.hidden || (edge.side() && dock.collapsed)) {
@@ -442,6 +451,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                     el().key(format!("reopen-dock-{}", edge.key()))
                         .role("button")
                         .label(format!("Open {} dock", edge.key()))
+                        .help(format!("Open {} dock", edge.key()))
+                        .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
                         .absolute(x, y)
                         .size(width, height)
                         .radius(5.)
@@ -530,6 +541,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if let Some((source, owner, anchor)) = &s.source {
         return completed.child(source_popout(s, source, ws.panels[owner].edge, anchor, w, h));
     }
+    if let Some(popover) = compact_set_popover(s, &ws, w, h) { return completed.child(popover); }
     if let Some(editor) = super::quick_controls::rail_editor(s, w, h) {
         return completed.child(editor);
     }
@@ -539,6 +551,134 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         completed.child(panel)
     } else {
         completed
+    }
+}
+#[cfg(test)]
+mod workbench_toolbar_tests {
+    use super::*;
+
+    #[test]
+    fn dragging_a_panel_keeps_the_empty_dock_and_source_tile_fixed_until_release() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        for (id, panel) in &mut snapshot.project.workspace.panels {
+            panel.visible = *id == PanelId::Sources;
+        }
+        let mut state = Studio::new(root.path().into());
+        state.editing_docks = true;
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+        rt.frame(0.);
+        rt.settle_all();
+        let bounds = |rt: &rune::Runtime<Studio>, key| rt.presented(key).unwrap().0;
+        let source = bounds(&rt, "panel-placeholder-sources");
+        let target = bounds(&rt, "add-panel-top");
+        let (sx, sy) = rt.find("panel-placeholder-sources").unwrap();
+        let (tx, ty) = rt.find("add-panel-top").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_move(sx + 10., sy);
+        rt.frame(0.05);
+        rt.pointer_move(tx, ty);
+        rt.frame(0.05);
+        assert!(rt.find("dragged-panel").is_some());
+        assert_eq!(bounds(&rt, "panel-placeholder-sources"), source);
+        assert_eq!(bounds(&rt, "add-panel-top"), target);
+        assert!(commands.try_recv().is_err());
+        rt.pointer_up(tx, ty);
+        rt.frame(0.05);
+        assert!(rt.find("dragged-panel").is_none());
+        assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+            command: WorkspaceCommand::Place { panel: PanelId::Sources, edge: Edge::Top, before: None }
+        }));
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn horizontal_dock_grips_expand_continuously_across_redraws() {
+        for (edge, direction) in [(Edge::Top, 1.), (Edge::Bottom, -1.)] {
+            let root = tempfile::tempdir().unwrap();
+            let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+            let mut snapshot = handle.snapshot();
+            let ws = &mut snapshot.project.workspace;
+            for panel in ws.panels.values_mut() { panel.visible = false; }
+            ws.apply(WorkspaceCommand::Place { panel: PanelId::QuickControls, edge, before: None }).unwrap();
+            ws.apply(WorkspaceCommand::Collapse { edge, collapsed: true }).unwrap();
+            let mut state = Studio::new(root.path().into());
+            state.live = Some(Live {
+                handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+                broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+                guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+                previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+            });
+            let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+            rt.frame(0.);
+            rt.settle_all();
+            for name in ["inputs", "on-air", "publishing"] {
+                assert!(rt.find(&format!("quick-section-auto-{name}")).is_some());
+            }
+            let key = format!("resize-{}", edge.key());
+            let (x, y) = rt.find(&key).unwrap();
+            rt.pointer_down(x, y);
+            let mut previous = y;
+            for distance in [14., 18., 25., 35.] {
+                rt.pointer_move(x, y + distance * direction);
+                rt.frame(0.05);
+                let current = rt.find(&key).unwrap().1;
+                assert!((current - previous) * direction > 0., "{edge:?} at {distance}: {previous} -> {current}");
+                previous = current;
+            }
+            assert!(commands.try_recv().is_err());
+            rt.pointer_up(x, y + 35. * direction);
+            rt.frame(0.05);
+            assert_eq!(rt.find(&key).unwrap().1, previous);
+            assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+                command: WorkspaceCommand::ResizeDock { collapsed: false, size, .. }
+            } if (size - 183.).abs() < 0.01));
+        }
+    }
+
+    #[test]
+    fn chrome_routes_recording_and_orientation_to_existing_engine_commands() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        for panel in snapshot.project.workspace.panels.values_mut() { panel.visible = false; }
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 580., 520.), (580., 520.), rune::Env::default());
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.15);
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!((0.0..580.).contains(&x), "{key} escaped narrow window at {x}");
+            rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.05);
+        };
+        for key in ["record", "transport-record"] {
+            click(&mut rt, key);
+            assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Record { enabled: true }));
+        }
+        assert!(rt.find("stage-view-portrait").is_none());
+        click(&mut rt, "studio-settings");
+        click(&mut rt, "monitor-portrait");
+        click(&mut rt, "quick-settings-close");
+        let change = commands.try_recv().unwrap().command;
+        assert!(matches!(change, RoomCommand::CanvasView { view: CanvasView::Vertical }));
+        assert!(change.changes_workspace_only(), "Monitor selection must preserve the current program and private preview");
+        click(&mut rt, "broadcast");
+        assert!(rt.find("channels-sheet").is_some());
+        assert!(commands.try_recv().is_err(), "Opening Go live should only present destination confirmation");
     }
 }
 pub(super) fn slot_ready(snap: &crate::engine::Snapshot, id: &str) -> bool {
@@ -617,7 +757,7 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
     };
     let width = 300_f32.min(w - 16.);
     let max_h = (h - 96.).clamp(96., 420.);
-    col()
+    theme::overlay_surface(col())
         .key("source-popout")
         .role("dialog")
         .label(heading)
@@ -628,8 +768,6 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
         .padding(9.)
         .gap(6.)
         .radius(9.)
-        .fill(color(0x0b151f))
-        .border(1., color(0x354657))
         .hit()
         .child(
             row()
@@ -724,12 +862,12 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
                         .px(8.)
                         .h(32.)
                         .radius(5.)
-                        .fill(color(if current { 0x18382f } else { SURFACE }))
+                        .fill(color(if current { theme::ROW } else { SURFACE }))
                         .child(title(name, 12., 550., TEXT))
                         .child(el().grow(1.))
-                        .child(title(label, 10., 500., if current { MINT } else { MUTED }))
+                        .child(title(label, 10., 500., if current { TEXT } else { MUTED }))
                         .opacity(if disabled && !current { 0.55 } else { 1. })
-                        .hover_fill(color(if disabled { if current { 0x18382f } else { SURFACE } } else { theme::GRIP_HOVER }))
+                        .hover_fill(color(if disabled { if current { theme::ROW } else { SURFACE } } else { theme::GRIP_HOVER }))
                         .disabled(disabled)
                         .on_press(move |s: &mut Studio| {
                             let command = if restoring {
@@ -1083,10 +1221,78 @@ pub(super) fn list_add(id: PanelId) -> El {
     }
     ).size(24., 24.)
 }
+fn compact_set_strip(s: &Studio, snap: &Snapshot) -> El {
+    let p = &snap.project;
+    let mut rail = row().key("compact-set-strip").min_w(0.).items_center().h(32.).gap(5.);
+    let Some(target) = set_control_target(s, snap) else {
+        return rail.child(title("No set selected", 12., 500., MUTED));
+    };
+    let set = &p.production.sets[&target.key];
+    let show = target.show_id.and_then(|id| p.production.shows.get(id).map(|show| (id, show)));
+    let name = crate::model::set_label(target.show_id.unwrap_or(&target.key));
+    rail = rail.child(tool("edit-set", "settings", "Edit set", false, super::editor::open).size(26., 28.))
+        .child(title(format!("{} · {name}", if show.is_some() { "Show" } else { "Set" }), 12., 620., TEXT));
+    for control in DockControl::ALL {
+        if !p.workspace.dock_control_visible(&target.key, control) { continue; }
+        match control {
+            DockControl::PlayerOrLayouts => {
+                if let Some((id, show)) = show {
+                    if let Some(player) = show_player(s, snap, id, show, set, "rail-", true) {
+                        rail = rail.child(player);
+                    }
+                } else {
+                    rail = rail.child(layout_buttons(s, snap, &target, 120., LayoutPlacement::Rail));
+                }
+            }
+            _ => {
+                let owner = target.key.clone();
+                let active = s.compact_control.as_ref().is_some_and(|(set, item)| set == &owner && *item == control);
+                rail = rail.child(button(control.key(), control.label(), active, move |s| {
+                    s.compact_control = Some((owner.clone(), control));
+                    s.slot_picker = None;
+                }).h(26.));
+            }
+        }
+    }
+    rail.scroll_x()
+}
+
+fn compact_set_popover(s: &Studio, ws: &crate::workspace::Workspace, w: f32, h: f32) -> Option<El> {
+    let (owner, section) = s.compact_control.as_ref()?;
+    let panel = &ws.panels[&PanelId::Controls];
+    let dock = &ws.docks[&panel.edge];
+    if s.editing_docks || !panel.visible || dock.hidden || !dock.collapsed || !ws.dock_control_visible(owner, *section) {
+        return None;
+    }
+    let snap = &s.live.as_ref()?.snapshot;
+    let target = set_control_target(s, snap)?;
+    if &target.key != owner { return None; }
+    let width = (w - 16.).clamp(1., 330.);
+    let content = match section {
+        DockControl::Sources => {
+            let p = &snap.project;
+            let slots = crate::set_slots::for_pair(p, &p.production.sets[owner], &target.pair);
+            if slots.is_empty() && owner != "my-first-million" {
+                title("No sources in this layout", 12., 500., MUTED)
+            } else {
+                super::set_sources::rows(s, owner, &target.pair, &slots)
+            }
+        }
+        DockControl::PlayerOrLayouts => return None,
+        _ => set_controls_body(s, Edge::Right, width - 16., Some(*section)),
+    };
+    let close = |s: &mut Studio| { s.compact_control = None; s.slot_picker = None; };
+    Some(theme::overlay_surface(col()).key("compact-set-popover").role("dialog").label(section.label())
+        .w(width).max_h((h - 90.).max(48.)).padding(8.).radius(8.).gap(5.)
+        .anchored_fit(section.key(), dock_popover_side(panel.edge), rune::Align::Start, 4.)
+        .focus_return(section.key()).modal(true, close)
+        .child(content.min_h(0.).scroll(Default::default()))
+        .child(button("compact-set-close", "Done", false, close).self_start()))
+}
+
 fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
-    let p = &snap.project;
     let mut r = row().h(34.).items_center().gap(4.).min_w(0.);
     match id {
         PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
@@ -1099,21 +1305,7 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
                     |s| copy_link(s,crate::room_share::LinkKind::Audience,Some(PanelId::People),"audience-link")));
             }
         }
-        PanelId::Controls => {
-            let key = p.mounted_set.as_deref().unwrap_or(&p.scene);
-            r = r.child(
-                row()
-                    .key("edit-set")
-                    .gap(5.)
-                    .items_center()
-                    .role("button")
-                    .focusable(true)
-                    .label("Edit set")
-                    .child(glyph("panels", 14., MUTED))
-                    .child(title(crate::model::set_label(key), 12., 520., TEXT))
-                    .on_press(super::editor::open),
-            );
-        }
+        PanelId::Controls => return compact_set_strip(s, snap),
         PanelId::Assistant => return super::chat::compact(s),
         PanelId::QuickControls => return super::quick_controls::rail(s, l),
         PanelId::Clips => {
@@ -1195,7 +1387,7 @@ fn dock(
     if s.editing_docks {
         return edit_dock(s, ws, edge, length, width, viewport);
     }
-    let mut list = if edge.side() { col() } else { row() };
+    let mut list = theme::dock_surface(if edge.side() { col() } else { row() });
     let mut visible = ws.clone();
     // A collapsed shelf reserves the timeline's space for the active controls.
     // Expanding the shelf reveals its transport. A dedicated timeline shelf keeps it.
@@ -1221,11 +1413,21 @@ fn dock(
         let mut panel = super::panel_frame::surface(id, frame);
         let split_publish = !edge.side() && span >= 480.;
         let composing = id == PanelId::Publish && s.publish.composing && s.quick_controls.publish.is_none();
+        if id == PanelId::QuickControls && !edge.side() {
+            let live = s.live.as_ref().unwrap();
+            let shortcuts = if !ws.docks[&edge].collapsed {
+                super::quick_controls::expanded_rail(s, live, edge)
+            } else {
+                super::quick_controls::rail(s, live)
+            };
+            list = list.child(panel.padding(3.).gap(0.).child(shortcuts));
+            continue;
+        }
         if !ws.docks[&edge].collapsed && !composing {
             if let Some(header) = super::panel_frame::header(s, id, frame.header, split_publish) { panel = panel.child(header); }
         }
         if ws.docks[&edge].collapsed {
-            if id == PanelId::QuickControls { panel = panel.padding(3.); }
+            if matches!(id, PanelId::Controls | PanelId::QuickControls) { panel = panel.padding(3.).gap(0.); }
             panel = panel.child(strip(s, id, edge));
         } else if composing {
             panel = panel.child(super::publish::inline_composer(s, split_publish));
@@ -1378,6 +1580,11 @@ fn show_clock(seconds: f64) -> String {
 
 pub(super) fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
     show: &producer_production_contract::Show, set: &producer_production_contract::Set, prefix: &str) -> Option<El> {
+    show_player(s, snap, show_id, show, set, prefix, false)
+}
+
+fn show_player(s: &Studio, snap: &Snapshot, show_id: &str, show: &producer_production_contract::Show,
+    set: &producer_production_contract::Set, prefix: &str, compact: bool) -> Option<El> {
     let segments = &show.segments;
     let active = snap.program_kind == "show" && snap.project.playing_segment.as_ref()
         .is_some_and(|(id, _)| id == show_id);
@@ -1411,7 +1618,7 @@ pub(super) fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
         .on_press(move |s: &mut Studio| s.expanded_rundown = (!expanded).then(|| id.clone()));
     let status = if !active { "READY" } else if finished { "FINISHED" } else if playing { "PLAYING" } else { "PAUSED" };
     let mut summary = row().items_center().gap(7.);
-    if let Some(image) = s.set_library.shot_image(&show.set, set, &current.landscape, 54., 31.) { summary = summary.child(image); }
+    if let Some(image) = s.set_library.shot_image(s.live.as_ref().unwrap(), &show.set, set, None, &current.landscape, 54., 31.) { summary = summary.child(image); }
     summary = summary.child(col().min_w(0.).gap(2.).grow(1.)
         .child(title(status, 9., 650., if playing { MINT } else { MUTED }))
         .child(title(current.title.clone(), 13., 650., TEXT)));
@@ -1432,8 +1639,13 @@ pub(super) fn show_controller(s: &Studio, snap: &Snapshot, show_id: &str,
         .child(control("previous", "previous", "Previous segment", false, run(index.saturating_sub(1), !playing, false), active && index > 0))
         .child(control("play-pause", toggle.0, toggle.1, true, play, true))
         .child(control("next", "next-track", "Next segment", false, run((index + 1).min(segments.len()-1), !playing, false), active && index + 1 < segments.len()))
-        .child(control("restart", "restart", "Restart show from the first segment", false, run(0, false, true), active))
-        .child(el().min_w(0.).grow(1.))
+        .child(control("restart", "restart", "Restart show from the first segment", false, run(0, false, true), active));
+    if compact {
+        return Some(row().items_center().gap(4.).child(transport)
+            .child(title(current.title.clone(), 12., 600., TEXT))
+            .child(title(show_clock(elapsed), 11., 500., MUTED)));
+    }
+    let transport = transport.child(el().min_w(0.).grow(1.))
         .child(col().gap(1.).child(title("Show time", 9., 550., MUTED))
             .child(title(show_clock(if active { snap.show_elapsed } else { 0. }), 11., 650., TEXT)));
     let mut player = col().gap(7.).px(7.).py(6.).min_w(0.).radius(6.)
@@ -1519,8 +1731,9 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
             .child(title(label, 11., 600., if running { MINT } else { TEXT }))
             .child(title(show_clock(snap.show_elapsed), 11., 600., TEXT).key("set-show-time"))
             .child(title("·", 11., 500., MUTED));
-    } else if show_id.is_some() {
-        status = status.child(title("Ready", 11., 600., TEXT)).child(title("·", 11., 500., MUTED));
+    } else if let Some(set) = project.production.sets.get(key) {
+        let (dot, state) = LayoutStatus::for_pair(snap, set, pair).appearance();
+        status = status.child(el().size(6., 6.).radius(3.).fill(color(dot)).label(state).help(state));
     }
     status = status.child(title(if on { "On output" } else { "Prepared" }, 10., 500., MUTED));
 
@@ -1623,21 +1836,87 @@ pub(super) fn set_control_target<'a>(s: &'a Studio, snap: &'a Snapshot) -> Optio
     Some(SetControlTarget { key, pair, show_id, running, set_on_output })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutStatus {
+    Ready,
+    NeedsSource,
+    GuestFailed,
+    InvalidLayout,
+}
+
+impl LayoutStatus {
+    pub(super) fn for_pair(snap: &Snapshot, set: &producer_production_contract::Set, pair: &crate::model::SetLayoutPair) -> Self {
+        if !pair.exists_in(set) {
+            return Self::InvalidLayout;
+        }
+        let mut status = Self::Ready;
+        for slot in crate::set_slots::for_pair(&snap.project, set, pair) {
+            if !slot_ready(snap, &slot.source) {
+                if matches!(snap.project.production.sources.get(&slot.source), Some(
+                    producer_production_contract::Source::Live { role: producer_production_contract::Role::Guest }
+                )) && snap.producer_rtc["phase"] == "failed" {
+                    return Self::GuestFailed;
+                }
+                status = Self::NeedsSource;
+            }
+        }
+        status
+    }
+
+    fn appearance(self) -> (u32, &'static str) {
+        match self {
+            Self::Ready => (MINT, "Ready"),
+            Self::NeedsSource => (0xe9b666, "Needs source"),
+            Self::GuestFailed => (0xf27a78, "Guest connection failed"),
+            Self::InvalidLayout => (0xf27a78, "Layout unavailable"),
+        }
+    }
+}
+
+// The outline identifies the selected layout. The dot reports readiness independently.
+pub(super) fn layout_tile(
+    id: String, name: &str, thumbnail: Option<El>, status: LayoutStatus, selected: bool,
+    thumbnail_above: bool,
+) -> El {
+    let (dot, status_text) = status.appearance();
+    let caption = row().min_w(0.).items_center().gap(5.)
+        .child(title(name, 11., if selected { 620. } else { 500. }, TEXT).grow(1.).min_w(0.).truncate())
+        .child(el().size(6., 6.).radius(3.).fill(color(dot)));
+    let mut tile = if thumbnail_above { col() } else { row().items_center().h(34.) };
+    if let Some(image) = thumbnail {
+        tile = tile.child(image);
+    }
+    let description = format!("{name} · {status_text}");
+    tile.key(id).role("button").label(&description).help(description)
+        .focusable(true).checked(selected).focus_selected(selected)
+        .min_w(0.).gap(5.).padding(4.).radius(6.)
+        .border(1., color(if selected { TEXT } else { theme::SEAM }))
+        .hover_fill(color(theme::GRIP_HOVER)).press_fill(color(theme::ROW))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE))
+        .child(if thumbnail_above { caption.w_full() } else { caption.grow(1.) })
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LayoutPlacement { Panel, Shortcut(usize), Rail }
+
 pub(super) fn layout_buttons(
     s: &Studio,
     snap: &Snapshot,
     target: &SetControlTarget<'_>,
     shot_area: f32,
-    shortcut_columns: Option<usize>,
+    placement: LayoutPlacement,
 ) -> El {
     let p = &snap.project;
     let SetControlTarget { key, pair, show_id, running, set_on_output } = target;
     let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
     let on = running || set_on_output;
     let set = &p.production.sets[key];
-    let columns = ((shot_area + 5.) / 128.).floor().clamp(1., 4.);
-    let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(76., 230.);
-    let prefix = if shortcut_columns.is_some() { "quick-" } else { "" };
+    let columns = ((shot_area + 5.) / 100.).floor().clamp(1., 4.);
+    let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(50., 180.);
+    let compact = !matches!(placement, LayoutPlacement::Panel);
+    let thumb_width = if compact { 40. } else { shot_width - 10. };
+    let in_rail = matches!(placement, LayoutPlacement::Rail);
+    let prefix = if in_rail { "rail-" } else if compact { "quick-" } else { "" };
     let cards = p.set_layout_choices(key).into_iter().map(|layout| {
         let k = key.clone();
         let scene = p.active_scene.clone();
@@ -1646,37 +1925,16 @@ pub(super) fn layout_buttons(
         let selected_show = show_id.map(str::to_owned);
         let active = chosen == *pair;
         let snap_directed = snap.active_host_shot.is_some();
-        let ready = crate::set_slots::for_pair(p, set, &chosen)
-            .iter().all(|slot| slot_ready(snap, &slot.source));
-        let label = format!("{} · {}", layout.label, if ready { "Ready" } else { "Needs source" });
-        let label_text = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts".into() } else { layout.label };
-        let thumbnail = s.set_library.shot_image(key, set, &chosen.landscape, 40., 23.);
-        let mut item = row().key(format!("{prefix}layout-{}", chosen.landscape)).min_w(0.)
-            .role("button").label(&label).help(&label).focusable(true)
-            .gap(4.).px(4.).items_center().radius(5.)
-            .border(1., color(if active { MINT } else { theme::SLIDER_RAIL_COMPACT }))
-            .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE })).hover_fill(color(theme::SELECTED_HOVER));
-        if let Some(image) = thumbnail {
-            item = item.h(34.).child(image)
-                .child(title(label_text, 11., 580., TEXT).grow(1.));
-            if shortcut_columns.is_none() {
-                item = item.w(shot_width);
-            }
+        let name = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts" } else { &layout.label };
+        let thumbnail = s.set_library.shot_image(s.live.as_ref().unwrap(), key, set, None, &chosen.landscape, thumb_width, thumb_width * 9. / 16.);
+        let status = LayoutStatus::for_pair(snap, set, &chosen);
+        let mut item = layout_tile(format!("{prefix}layout-{}", chosen.landscape), name, thumbnail, status, active, !compact);
+        if compact {
+            item = item.disabled(active && !running && (!set_on_output || !snap_directed));
         } else {
-            let label = title(label_text, 11., 550., if active { MINT } else { TEXT });
-            item = if shortcut_columns.is_some() {
-                item.h(34.).child(label.grow(1.))
-            } else {
-                item.h(28.).child(label)
-            };
+            item = item.w(shot_width);
         }
-        if shortcut_columns.is_some() {
-            let already_selected = active && !running && (!set_on_output || !snap_directed);
-            item = if already_selected { item.disabled(true).hover_fill(color(theme::TOOL_SELECTED)) }
-                else { item.hover_fill(color(theme::GRIP_HOVER)) };
-        }
-        item.child(el().size(6.,6.).radius(3.).fill(color(if ready { MINT } else { 0xe9b666 })))
-            .on_press(move |s: &mut Studio| {
+        item.on_press(move |s: &mut Studio| {
                 if let Some((show, segment)) = &show_segment {
                     s.send(RoomCommand::ShowLayout { show: show.clone(), segment: segment.clone(), layout: Some(chosen.clone()) });
                 } else if set_on_output && (!active || snap_directed) {
@@ -1690,7 +1948,10 @@ pub(super) fn layout_buttons(
                 }
             })
     });
-    let Some(columns) = shortcut_columns else {
+    if in_rail {
+        return cards.fold(row().gap(4.).items_center(), |rail, card| rail.child(card.w(116.).min_w(116.).h(28.)));
+    }
+    let LayoutPlacement::Shortcut(columns) = placement else {
         return cards.fold(row().flex_wrap().gap(5.), |grid, card| grid.child(card));
     };
 
@@ -1712,6 +1973,476 @@ pub(super) fn layout_buttons(
     grid
 }
 
+fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockControl>) -> El {
+    let l = s.live.as_ref().unwrap();
+    let snap = &l.snapshot;
+    let p = &snap.project;
+    let mut b = col().gap(4.).min_w(0.);
+    if let Some(target) = set_control_target(s, snap) {
+        let SetControlTarget { key, pair, show_id, running, set_on_output } = &target;
+        let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
+        let on = running || set_on_output;
+        let set = &p.production.sets[key];
+        let shelf = !edge.side();
+        // Allow compact shelves to pan across the three panes once their controls
+        // reach their minimum usable widths. Each pane scrolls vertically on its own.
+        let padding = if theme::orbital() { 16. } else { 12. };
+        let usable = (width - padding - 26.).max(0.); // two seams and four 6-point gaps
+        let extra = (usable - 485.).max(0.);
+        let overview_width = 150. + extra * 0.25;
+        let center_width = 205. + extra * 0.35;
+        let end_width = 130. + extra * 0.40;
+        let header = set_controls_header(snap, show_id, key, pair, on, width, shelf);
+        if section == Some(DockControl::SetControls) { return header; }
+        let mut players = Vec::new();
+        if let Some((id, show)) = show_id.and_then(|id| p.production.shows.get(id).filter(|show| &show.set == key).map(|show| (id, show))) {
+            if let Some(player) = show_controller(s, snap, id, show, set, "") {
+                players.push(player);
+            }
+        }
+        let has_show = !players.is_empty();
+        b = b.gap(8.);
+        let shots_open = !s.folded_shots.contains(key);
+        let layout_open = section == Some(DockControl::LayoutControls) || s.expanded_layout_controls.contains(key);
+        let choices = p.set_layout_choices(key);
+        let active_shot = choices.iter().find(|choice| choice.pair == *pair)
+            .map(|choice| if key == "my-first-million" && pair.landscape == "landscape" { "Two hosts" } else { &choice.label }).unwrap_or("");
+        let owner = key.clone();
+        let mut shot_heading = row().items_center().h(27.).gap(3.).child(set_disclosure("set-shots-toggle", if has_show { "Shots" } else { "Layouts" },
+            if shots_open { "" } else { active_shot }, shots_open, move |s| {
+                if shots_open { s.folded_shots.insert(owner.clone()); } else { s.folded_shots.remove(&owner); }
+            }).grow(1.).min_w(0.));
+        if let Some((show, segment)) = p.playing_segment.clone().filter(|_| running && p.shot_override.is_some()) {
+            shot_heading = shot_heading.child(send_tool("follow-show-layout", "back", "Follow rundown", false,
+                RoomCommand::ShowLayout { show, segment, layout: None }).size(23., 23.));
+        }
+        let mut shots = col().min_w(0.).gap(4.).child(shot_heading);
+        let shot_area = if shelf {
+            if has_show { end_width } else { center_width }
+        } else { width - 20. };
+        let slots = crate::set_slots::for_pair(p, set, pair);
+        if shots_open {
+            shots = shots.child(layout_buttons(s, snap, &target, shot_area, LayoutPlacement::Panel));
+        }
+        let sources = super::set_sources::rows(s,key,pair,&slots);
+        let mut b = col().gap(5.);
+        let uses = |uniform: &str| {
+            on && pair.ids().iter().any(|id|set.output_graphs.get(*id).and_then(|g|set.graphs.get(g)).is_some_and(|g|g.passes.iter().any(|pass|matches!(pass,producer_production_contract::GraphPass::Fragment{shader,..} if shader.contains(uniform)))))
+        };
+        let cam = f32::from_bits(l.handle.host_zoom.load(Ordering::Relaxed));
+        let screen = f32::from_bits(l.handle.screen_zoom.load(Ordering::Relaxed));
+        if uses("frame.controls.x") {
+            b = b.child(slider("Camera zoom", (cam - 1.) / 2., |s, v| {
+                if let Some(l) = &s.live {
+                    l.handle
+                        .host_zoom
+                        .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
+                }
+            }));
+        }
+        if uses("frame.controls.z") {
+            b = b.child(slider("Screen Share zoom", (screen - 1.) / 2., |s, v| {
+                if let Some(l) = &s.live {
+                    l.handle
+                        .screen_zoom
+                        .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
+                }
+            }));
+        }
+        if uses("frame.screenPan") {
+            let [x, y] = l.handle.screen_pan();
+            let controls_width = if !shelf { width } else if has_show { overview_width } else { end_width };
+            let size = (controls_width - 24.).clamp(84., 144.);
+            let marker = size * 0.21;
+            let mut pad = el()
+                .key("window-position")
+                .role("slider")
+                .label("Window position").help("Click to position or drag the square")
+                .cursor(rune::Cursor::Crosshair)
+                .size(size, size).min_h(size).min_w(size)
+                .fill(color(SURFACE))
+                .border(1., color(0x344758));
+            for n in 1..4 {
+                let pos = n as f32 * size / 4.;
+                let grid = if n == 2 { theme::GRIP } else { 0x23333e };
+                pad = pad
+                    .child(el().absolute(pos, 0.).size(1., size).fill(color(grid)))
+                    .child(el().absolute(0., pos).size(size, 1.).fill(color(grid)));
+            }
+            let place = move |v: f32| (v.clamp(-2., 2.) + 2.) * 0.25 * (size - marker);
+            b = b.child(title(format!("Window position   X {:+.0}%   Y {:+.0}%", x*100., y*100.), 11., 500., MUTED))
+                .child(
+                    pad.child(
+                        el().key("window-position-marker").absolute(place(x), place(y))
+                            .size(marker, marker)
+                            .radius(4.).border(1.,color(MINT))
+                            .fill(color(0x419b86)),
+                    )
+                    .on_drag(move |s: &mut Studio, d, _| {
+                        if let Some(l) = &s.live {
+                            let current = l.handle.screen_pan();
+                            if matches!(d.phase, rune::Phase::Down) {
+                                let center = [place(current[0]) + marker/2., place(current[1]) + marker/2.];
+                                let inside = (d.x-center[0]).abs() <= marker/2. && (d.y-center[1]).abs() <= marker/2.;
+                                s.pan_grab = Some((current, if inside { [d.x-center[0], d.y-center[1]] } else { [0.,0.] }));
+                            }
+                            if let Some((initial, offset)) = s.pan_grab {
+                                let axis = |at: f32| 4. * ((at-marker/2.)/(size-marker)).clamp(0.,1.) - 2.;
+                                l.handle.set_screen_pan(if d.cancelled() { initial } else {
+                                    [axis(d.x-offset[0]), axis(d.y-offset[1])]
+                                });
+                            }
+                            if matches!(d.phase, rune::Phase::Up) { s.pan_grab = None; }
+                        }
+                    }),
+                )
+                .child(button("center-window", "Center window", false, |s| {
+                    if let Some(l) = &s.live {
+                        l.handle.set_screen_pan([0., 0.]);
+                    }
+                }));
+        }
+        if on
+            && pair
+                .ids()
+                .iter()
+                .any(|id| crate::headline::supports(set, id))
+        {
+            let rev = snap.program_revision;
+            let size = crate::headline::size(set);
+            let wrap = crate::headline::wrap(set);
+            let shown = crate::headline::visible(set);
+            let update = |size, wrap| RoomCommand::Headline {
+                id: key.clone(),
+                revision: rev,
+                text: None,
+                size,
+                wrap,
+            };
+            let k = key.clone();
+            b = b
+                .child(title("Headline", 12., 550., TEXT))
+                .child(field("headline", &s.headline, |s| { s.headline_notice = None; &mut s.headline }))
+                .child(
+                    row()
+                        .items_center()
+                        .gap(6.)
+                        .child(title("Text size", 12., 500., MUTED))
+                        .child(command(
+                            "headline-smaller",
+                            "−",
+                            false,
+                            update(
+                                Some(size.saturating_sub(4).max(crate::headline::MIN_SIZE)),
+                                None,
+                            ),
+                        ))
+                        .child(title(size.to_string(), 12., 500., TEXT))
+                        .child(command(
+                            "headline-larger",
+                            "+",
+                            false,
+                            update(Some((size + 4).min(crate::headline::MAX_SIZE)), None),
+                        )),
+                );
+            let mut wrapping = row().flex_wrap().gap(5.).items_center().child(title(
+                "Portrait wrap",
+                12.,
+                500.,
+                MUTED,
+            ));
+            for (id, label, opt) in [
+                ("auto", "Auto", crate::headline::Wrap::Auto),
+                ("one", "1 line", crate::headline::Wrap::OneLine),
+                ("two", "2 lines", crate::headline::Wrap::TwoLines),
+            ] {
+                wrapping = wrapping.child(command(
+                    format!("headline-wrap-{id}"),
+                    label,
+                    wrap == opt,
+                    update(None, Some(opt)),
+                ));
+            }
+            let stored = crate::headline::text(set).unwrap_or_default().to_owned();
+            let mut actions = row().gap(5.).child(button(
+                "headline-show",
+                if shown { "Update" } else { "Show" },
+                false,
+                move |s| {
+                    let draft = s.headline.text.trim();
+                    let value = if draft.is_empty() { stored.as_str() } else { draft };
+                    if value.trim().is_empty() || value.chars().count() > 96 {
+                        s.headline_notice = Some((k.clone(), "Enter a headline of 1–96 characters."));
+                        return;
+                    }
+                    let value = value.to_owned();
+                    s.headline_notice = None;
+                    s.send(RoomCommand::Headline {
+                        id: k.clone(),
+                        revision: rev,
+                        text: Some(value),
+                        size: None,
+                        wrap: None,
+                    })
+                },
+            ));
+            if shown {
+                actions = actions.child(command(
+                    "headline-hide",
+                    "Hide",
+                    false,
+                    RoomCommand::Headline {
+                        id: key.clone(),
+                        revision: rev,
+                        text: None,
+                        size: None,
+                        wrap: None,
+                    },
+                ));
+            }
+            b = b.child(wrapping).child(actions);
+            if let Some((owner, message)) = &s.headline_notice {
+                if owner == key {
+                    b = b.child(title(*message, 11., 500., 0xe9b666));
+                }
+            }
+        }
+        if set.theme.contains_key("marquee") {
+            let owner = key.clone();
+            b = b
+                .child(title("Next marquee", 12., 550., TEXT))
+                .child(field("marquee", &s.marquee, |s| &mut s.marquee))
+                .child(button("marquee-cue", "Cue", false, move |s| {
+                    s.marquee_cue = Some((owner.clone(), s.marquee.text.trim().into()))
+                }));
+            if let Some((_, cue)) = s.marquee_cue.as_ref().filter(|(id, _)| id == key) {
+                if let Ok(lines) = crate::marquee::lines(cue) {
+                    b = b.child(title(
+                        if cue.is_empty() {
+                            "Clear marquee".into()
+                        } else {
+                            lines.join(" ")
+                        },
+                        12.,
+                        500.,
+                        TEXT,
+                    ));
+                    if on {
+                        b = b.child(command(
+                            "marquee-reveal",
+                            "Reveal",
+                            false,
+                            RoomCommand::MarqueeReveal {
+                                id: key.clone(),
+                                revision: snap.program_revision,
+                                text: cue.clone(),
+                            },
+                        ));
+                    }
+                } else {
+                    b = b.child(title(
+                        "Shorten the cue to fit two lines.",
+                        11.,
+                        500.,
+                        MUTED,
+                    ));
+                }
+            }
+        }
+        if set.theme.contains_key("weather-desk") {
+            if let Some(selected) = snap.forecast_view {
+                let mut filters = row().gap(4.).flex_wrap();
+                for (view, label) in crate::weather::View::CHOICES {
+                    filters = filters.child(command(
+                        format!("weather-{label}"),
+                        label,
+                        view == selected,
+                        RoomCommand::ForecastView { view },
+                    ));
+                }
+                b = b.child(title("Forecast", 12., 500., MUTED)).child(filters);
+                for (slot, label) in [
+                    (crate::weather::CitySlot::Primary, "City"),
+                    (crate::weather::CitySlot::Comparison, "Compare with"),
+                ] {
+                    let name = snap.forecast_cities[slot as usize]
+                        .as_deref()
+                        .unwrap_or("Choose city");
+                    b = b.child(button(
+                        format!("city-slot-{label}"),
+                        format!("{label}    {name}"),
+                        false,
+                        move |s| {
+                            s.city_slot = if s.city_slot == Some(slot) {
+                                None
+                            } else {
+                                Some(slot)
+                            };
+                            s.city_query = TextEdit::new("");
+                            s.city_results.clear();
+                            s.city_searched.clear();
+                            s.city_worker = None;
+                        },
+                    ));
+                    if s.city_slot == Some(slot) {
+                        b = b
+                            .child(field("city-query", &s.city_query, |s| {
+                                &mut s.city_query
+                            }))
+                            .child(button("city-search", "Search", false, |s| {
+                                let q = s.city_query.text.trim().to_owned();
+                                let (tx, rx) = mpsc::channel();
+                                s.city_worker = Some(rx);
+                                s.city_searched = q.clone();
+                                s.city_results.clear();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(crate::weather::search(&q));
+                                });
+                            }));
+                        if s.city_query.text.trim() == s.city_searched {
+                            for (i, place) in s.city_results.iter().enumerate() {
+                                let loc = place.connection();
+                                b = b.child(button(
+                                    format!("city-result-{i}"),
+                                    place.label(),
+                                    false,
+                                    move |s| {
+                                        s.send(RoomCommand::ForecastCity {
+                                            slot,
+                                            location: loc.clone(),
+                                        });
+                                        s.city_slot = None;
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            b = b.child(command(
+                "camera-border-wave",
+                format!(
+                    "Camera border wave   {}",
+                    if snap.camera_border_wave { "On" } else { "Off" }
+                ),
+                snap.camera_border_wave,
+                RoomCommand::CameraBorderWave {
+                    enabled: !snap.camera_border_wave,
+                },
+            ));
+        }
+        if on && pair.has_flythrough(set) {
+            let playing = snap.set_motion_playing;
+            b = b.child(command(
+                "on-air-flythrough",
+                if playing {
+                    "Pause flythrough"
+                } else {
+                    "Play flythrough"
+                },
+                false,
+                RoomCommand::SetMotion {
+                    id: key.clone(),
+                    layout: pair.clone(),
+                    revision: snap.program_revision,
+                    playing: !playing,
+                },
+            ));
+        }
+        if on && set.theme.contains_key("quiz") {
+            let mut choices = row().flex_wrap().gap(4.);
+            for (v, id, label) in [
+                (0, "quiz-reset", "Reset"),
+                (1, "quiz-yes", "Reveal Yes"),
+                (-1, "quiz-no", "Reveal No"),
+            ] {
+                choices = choices.child(button(
+                    id,
+                    label,
+                    l.handle.quiz_answer.load(Ordering::Relaxed) == v,
+                    move |s| {
+                        if let Some(l) = &s.live {
+                            l.handle.quiz_answer.store(v, Ordering::Relaxed)
+                        }
+                    },
+                ));
+            }
+            b = b.child(choices);
+        }
+        if set.theme.contains_key("ipo-chart") && uses("frame.controls.y") {
+            let line = l.handle.ipo_line_chart.load(Ordering::Relaxed);
+            b = b.child(button(
+                "ipo-chart-mode",
+                if line { "Chart: Lines" } else { "Chart: Bars" },
+                line,
+                |s| {
+                    if let Some(l) = &s.live {
+                        l.handle.ipo_line_chart.fetch_xor(true, Ordering::Relaxed);
+                    }
+                },
+            ));
+        }
+        let mfm = key == "my-first-million";
+        let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+            || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
+            || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
+            || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
+        if layout_controls {
+            if mfm && layout_open {
+                use crate::model::MfmSubject;
+                let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
+                for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
+                    if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
+                        b = b.child(mfm_zoom_control(&pair, subject, framing[subject as usize]));
+                    }
+                }
+            }
+            if section == Some(DockControl::LayoutControls) { return b; }
+            let owner = key.clone();
+            let mut sections = col().gap(4.).min_w(0.).child(set_disclosure("set-layout-toggle", "Layout controls", "",
+                layout_open, move |s| {
+                    if layout_open { s.expanded_layout_controls.remove(&owner); } else { s.expanded_layout_controls.insert(owner.clone()); }
+                }));
+            if layout_open { sections = sections.child(b); }
+            shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
+        }
+        if section == Some(DockControl::LayoutControls) {
+            return title("This layout has no adjustable controls.", 12., 500., MUTED);
+        }
+        if shelf {
+            let pane = |key: &'static str, size: f32, content: El| {
+                col().key(key).w(size).min_w(size).h_full().min_h(0.)
+                    .child(content.w_full()).scroll(Default::default())
+            };
+            let seam = || el().w(1.).h_full().fill(color(theme::SEAM));
+            let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(6.);
+            if has_show {
+                let rundown = players.into_iter().fold(col().gap(6.), |column, player| column.child(player));
+                columns = columns
+                    .child(pane("set-overview-column", overview_width, col().gap(8.).child(header).child(sources)))
+                    .child(seam()).child(pane("set-segments-column", center_width, rundown))
+                    .child(seam()).child(pane("set-shots-column", end_width, shots));
+            } else {
+                columns = columns
+                    .child(pane("set-overview-column", overview_width, header))
+                    .child(seam()).child(pane("set-shots-column", center_width, shots))
+                    .child(seam()).child(pane("set-settings-column", end_width, sources));
+            }
+            return columns.scroll_x();
+        }
+        let stack = players.into_iter().fold(col().gap(8.).child(header), |column, player| column.child(player));
+        return stack.child(shots).child(sources);
+    } else {
+        b = b.child(title(
+            "No Sets in this studio",
+            12.,
+            500.,
+            MUTED,
+        ));
+    }
+    b
+}
+
 fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
@@ -1721,466 +2452,7 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
         PanelId::Scenes | PanelId::Sources => studio_list(snap, id, false),
         PanelId::Mixer => super::mixer::channels(s, false),
         PanelId::QuickControls => super::quick_controls::panel(s, width),
-        PanelId::Controls => {
-            if let Some(target) = set_control_target(s, snap) {
-                let SetControlTarget { key, pair, show_id, running, set_on_output } = &target;
-                let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
-                let on = running || set_on_output;
-                let set = &p.production.sets[key];
-                let shelf = !edge.side();
-                // Allow compact shelves to pan across the three panes once their controls
-                // reach their minimum usable widths. Each pane scrolls vertically on its own.
-                let padding = if theme::orbital() { 16. } else { 12. };
-                let usable = (width - padding - 26.).max(0.); // two seams and four 6-point gaps
-                let extra = (usable - 485.).max(0.);
-                let overview_width = 150. + extra * 0.25;
-                let center_width = 205. + extra * 0.35;
-                let end_width = 130. + extra * 0.40;
-                let header = set_controls_header(snap, show_id, key, pair, on, width, shelf);
-                let mut players = Vec::new();
-                if let Some((id, show)) = show_id.and_then(|id| p.production.shows.get(id).filter(|show| &show.set == key).map(|show| (id, show))) {
-                    if let Some(player) = show_controller(s, snap, id, show, set, "") {
-                        players.push(player);
-                    }
-                }
-                let has_show = !players.is_empty();
-                b = b.gap(8.);
-                let shots_open = !s.folded_shots.contains(key);
-                let layout_open = s.expanded_layout_controls.contains(key);
-                let choices = p.set_layout_choices(key);
-                let active_shot = choices.iter().find(|choice| choice.pair == *pair)
-                    .map(|choice| if key == "my-first-million" && pair.landscape == "landscape" { "Two hosts" } else { &choice.label }).unwrap_or("");
-                let owner = key.clone();
-                let mut shot_heading = row().items_center().h(27.).gap(3.).child(set_disclosure("set-shots-toggle", if has_show { "Shots" } else { "Layouts" },
-                    if shots_open { "" } else { active_shot }, shots_open, move |s| {
-                        if shots_open { s.folded_shots.insert(owner.clone()); } else { s.folded_shots.remove(&owner); }
-                    }).grow(1.).min_w(0.));
-                if let Some((show, segment)) = p.playing_segment.clone().filter(|_| running && p.shot_override.is_some()) {
-                    shot_heading = shot_heading.child(send_tool("follow-show-layout", "back", "Follow rundown", false,
-                        RoomCommand::ShowLayout { show, segment, layout: None }).size(23., 23.));
-                }
-                let mut shots = col().min_w(0.).gap(4.).child(shot_heading);
-                let shot_area = if shelf {
-                    if has_show { end_width } else { center_width }
-                } else { width - 20. };
-                let slots = crate::set_slots::for_pair(p, set, pair);
-                if shots_open {
-                    shots = shots.child(layout_buttons(s, snap, &target, shot_area, None));
-                }
-                let sources = super::set_sources::rows(s,key,pair,&slots);
-                let mut b = col().gap(5.);
-                let uses = |uniform: &str| {
-                    on && pair.ids().iter().any(|id|set.output_graphs.get(*id).and_then(|g|set.graphs.get(g)).is_some_and(|g|g.passes.iter().any(|pass|matches!(pass,producer_production_contract::GraphPass::Fragment{shader,..} if shader.contains(uniform)))))
-                };
-                let cam = f32::from_bits(l.handle.host_zoom.load(Ordering::Relaxed));
-                let screen = f32::from_bits(l.handle.screen_zoom.load(Ordering::Relaxed));
-                if uses("frame.controls.x") {
-                    b = b.child(slider("Camera zoom", (cam - 1.) / 2., |s, v| {
-                        if let Some(l) = &s.live {
-                            l.handle
-                                .host_zoom
-                                .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
-                        }
-                    }));
-                }
-                if uses("frame.controls.z") {
-                    b = b.child(slider("Screen Share zoom", (screen - 1.) / 2., |s, v| {
-                        if let Some(l) = &s.live {
-                            l.handle
-                                .screen_zoom
-                                .store((1. + v * 2.).to_bits(), Ordering::Relaxed);
-                        }
-                    }));
-                }
-                if uses("frame.screenPan") {
-                    let [x, y] = l.handle.screen_pan();
-                    let controls_width = if !shelf { width } else if has_show { overview_width } else { end_width };
-                    let size = (controls_width - 24.).clamp(84., 144.);
-                    let marker = size * 0.21;
-                    let mut pad = el()
-                        .key("window-position")
-                        .role("slider")
-                        .label("Window position").help("Click to position or drag the square")
-                        .cursor(rune::Cursor::Crosshair)
-                        .size(size, size).min_h(size).min_w(size)
-                        .fill(color(SURFACE))
-                        .border(1., color(0x344758));
-                    for n in 1..4 {
-                        let pos = n as f32 * size / 4.;
-                        let grid = if n == 2 { theme::GRIP } else { 0x23333e };
-                        pad = pad
-                            .child(el().absolute(pos, 0.).size(1., size).fill(color(grid)))
-                            .child(el().absolute(0., pos).size(size, 1.).fill(color(grid)));
-                    }
-                    let place = move |v: f32| (v.clamp(-2., 2.) + 2.) * 0.25 * (size - marker);
-                    b = b.child(title(format!("Window position   X {:+.0}%   Y {:+.0}%", x*100., y*100.), 11., 500., MUTED))
-                        .child(
-                            pad.child(
-                                el().key("window-position-marker").absolute(place(x), place(y))
-                                    .size(marker, marker)
-                                    .radius(4.).border(1.,color(MINT))
-                                    .fill(color(0x419b86)),
-                            )
-                            .on_drag(move |s: &mut Studio, d, _| {
-                                if let Some(l) = &s.live {
-                                    let current = l.handle.screen_pan();
-                                    if matches!(d.phase, rune::Phase::Down) {
-                                        let center = [place(current[0]) + marker/2., place(current[1]) + marker/2.];
-                                        let inside = (d.x-center[0]).abs() <= marker/2. && (d.y-center[1]).abs() <= marker/2.;
-                                        s.pan_grab = Some((current, if inside { [d.x-center[0], d.y-center[1]] } else { [0.,0.] }));
-                                    }
-                                    if let Some((initial, offset)) = s.pan_grab {
-                                        let axis = |at: f32| 4. * ((at-marker/2.)/(size-marker)).clamp(0.,1.) - 2.;
-                                        l.handle.set_screen_pan(if d.cancelled() { initial } else {
-                                            [axis(d.x-offset[0]), axis(d.y-offset[1])]
-                                        });
-                                    }
-                                    if matches!(d.phase, rune::Phase::Up) { s.pan_grab = None; }
-                                }
-                            }),
-                        )
-                        .child(button("center-window", "Center window", false, |s| {
-                            if let Some(l) = &s.live {
-                                l.handle.set_screen_pan([0., 0.]);
-                            }
-                        }));
-                }
-                if on
-                    && pair
-                        .ids()
-                        .iter()
-                        .any(|id| crate::headline::supports(set, id))
-                {
-                    let rev = snap.program_revision;
-                    let size = crate::headline::size(set);
-                    let wrap = crate::headline::wrap(set);
-                    let shown = crate::headline::visible(set);
-                    let update = |size, wrap| RoomCommand::Headline {
-                        id: key.clone(),
-                        revision: rev,
-                        text: None,
-                        size,
-                        wrap,
-                    };
-                    let k = key.clone();
-                    b = b
-                        .child(title("Headline", 12., 550., TEXT))
-                        .child(field("headline", &s.headline, |s| { s.headline_notice = None; &mut s.headline }))
-                        .child(
-                            row()
-                                .items_center()
-                                .gap(6.)
-                                .child(title("Text size", 12., 500., MUTED))
-                                .child(command(
-                                    "headline-smaller",
-                                    "−",
-                                    false,
-                                    update(
-                                        Some(size.saturating_sub(4).max(crate::headline::MIN_SIZE)),
-                                        None,
-                                    ),
-                                ))
-                                .child(title(size.to_string(), 12., 500., TEXT))
-                                .child(command(
-                                    "headline-larger",
-                                    "+",
-                                    false,
-                                    update(Some((size + 4).min(crate::headline::MAX_SIZE)), None),
-                                )),
-                        );
-                    let mut wrapping = row().flex_wrap().gap(5.).items_center().child(title(
-                        "Portrait wrap",
-                        12.,
-                        500.,
-                        MUTED,
-                    ));
-                    for (id, label, opt) in [
-                        ("auto", "Auto", crate::headline::Wrap::Auto),
-                        ("one", "1 line", crate::headline::Wrap::OneLine),
-                        ("two", "2 lines", crate::headline::Wrap::TwoLines),
-                    ] {
-                        wrapping = wrapping.child(command(
-                            format!("headline-wrap-{id}"),
-                            label,
-                            wrap == opt,
-                            update(None, Some(opt)),
-                        ));
-                    }
-                    let stored = crate::headline::text(set).unwrap_or_default().to_owned();
-                    let mut actions = row().gap(5.).child(button(
-                        "headline-show",
-                        if shown { "Update" } else { "Show" },
-                        false,
-                        move |s| {
-                            let draft = s.headline.text.trim();
-                            let value = if draft.is_empty() { stored.as_str() } else { draft };
-                            if value.trim().is_empty() || value.chars().count() > 96 {
-                                s.headline_notice = Some((k.clone(), "Enter a headline of 1–96 characters."));
-                                return;
-                            }
-                            let value = value.to_owned();
-                            s.headline_notice = None;
-                            s.send(RoomCommand::Headline {
-                                id: k.clone(),
-                                revision: rev,
-                                text: Some(value),
-                                size: None,
-                                wrap: None,
-                            })
-                        },
-                    ));
-                    if shown {
-                        actions = actions.child(command(
-                            "headline-hide",
-                            "Hide",
-                            false,
-                            RoomCommand::Headline {
-                                id: key.clone(),
-                                revision: rev,
-                                text: None,
-                                size: None,
-                                wrap: None,
-                            },
-                        ));
-                    }
-                    b = b.child(wrapping).child(actions);
-                    if let Some((owner, message)) = &s.headline_notice {
-                        if owner == key {
-                            b = b.child(title(*message, 11., 500., 0xe9b666));
-                        }
-                    }
-                }
-                if set.theme.contains_key("marquee") {
-                    let owner = key.clone();
-                    b = b
-                        .child(title("Next marquee", 12., 550., TEXT))
-                        .child(field("marquee", &s.marquee, |s| &mut s.marquee))
-                        .child(button("marquee-cue", "Cue", false, move |s| {
-                            s.marquee_cue = Some((owner.clone(), s.marquee.text.trim().into()))
-                        }));
-                    if let Some((_, cue)) = s.marquee_cue.as_ref().filter(|(id, _)| id == key) {
-                        if let Ok(lines) = crate::marquee::lines(cue) {
-                            b = b.child(title(
-                                if cue.is_empty() {
-                                    "Clear marquee".into()
-                                } else {
-                                    lines.join(" ")
-                                },
-                                12.,
-                                500.,
-                                TEXT,
-                            ));
-                            if on {
-                                b = b.child(command(
-                                    "marquee-reveal",
-                                    "Reveal",
-                                    false,
-                                    RoomCommand::MarqueeReveal {
-                                        id: key.clone(),
-                                        revision: snap.program_revision,
-                                        text: cue.clone(),
-                                    },
-                                ));
-                            }
-                        } else {
-                            b = b.child(title(
-                                "Shorten the cue to fit two lines.",
-                                11.,
-                                500.,
-                                MUTED,
-                            ));
-                        }
-                    }
-                }
-                if set.theme.contains_key("weather-desk") {
-                    if let Some(selected) = snap.forecast_view {
-                        let mut filters = row().gap(4.).flex_wrap();
-                        for (view, label) in crate::weather::View::CHOICES {
-                            filters = filters.child(command(
-                                format!("weather-{label}"),
-                                label,
-                                view == selected,
-                                RoomCommand::ForecastView { view },
-                            ));
-                        }
-                        b = b.child(title("Forecast", 12., 500., MUTED)).child(filters);
-                        for (slot, label) in [
-                            (crate::weather::CitySlot::Primary, "City"),
-                            (crate::weather::CitySlot::Comparison, "Compare with"),
-                        ] {
-                            let name = snap.forecast_cities[slot as usize]
-                                .as_deref()
-                                .unwrap_or("Choose city");
-                            b = b.child(button(
-                                format!("city-slot-{label}"),
-                                format!("{label}    {name}"),
-                                false,
-                                move |s| {
-                                    s.city_slot = if s.city_slot == Some(slot) {
-                                        None
-                                    } else {
-                                        Some(slot)
-                                    };
-                                    s.city_query = TextEdit::new("");
-                                    s.city_results.clear();
-                                    s.city_searched.clear();
-                                    s.city_worker = None;
-                                },
-                            ));
-                            if s.city_slot == Some(slot) {
-                                b = b
-                                    .child(field("city-query", &s.city_query, |s| {
-                                        &mut s.city_query
-                                    }))
-                                    .child(button("city-search", "Search", false, |s| {
-                                        let q = s.city_query.text.trim().to_owned();
-                                        let (tx, rx) = mpsc::channel();
-                                        s.city_worker = Some(rx);
-                                        s.city_searched = q.clone();
-                                        s.city_results.clear();
-                                        std::thread::spawn(move || {
-                                            let _ = tx.send(crate::weather::search(&q));
-                                        });
-                                    }));
-                                if s.city_query.text.trim() == s.city_searched {
-                                    for (i, place) in s.city_results.iter().enumerate() {
-                                        let loc = place.connection();
-                                        b = b.child(button(
-                                            format!("city-result-{i}"),
-                                            place.label(),
-                                            false,
-                                            move |s| {
-                                                s.send(RoomCommand::ForecastCity {
-                                                    slot,
-                                                    location: loc.clone(),
-                                                });
-                                                s.city_slot = None;
-                                            },
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    b = b.child(command(
-                        "camera-border-wave",
-                        format!(
-                            "Camera border wave   {}",
-                            if snap.camera_border_wave { "On" } else { "Off" }
-                        ),
-                        snap.camera_border_wave,
-                        RoomCommand::CameraBorderWave {
-                            enabled: !snap.camera_border_wave,
-                        },
-                    ));
-                }
-                if on && pair.has_flythrough(set) {
-                    let playing = snap.set_motion_playing;
-                    b = b.child(command(
-                        "on-air-flythrough",
-                        if playing {
-                            "Pause flythrough"
-                        } else {
-                            "Play flythrough"
-                        },
-                        false,
-                        RoomCommand::SetMotion {
-                            id: key.clone(),
-                            layout: pair.clone(),
-                            revision: snap.program_revision,
-                            playing: !playing,
-                        },
-                    ));
-                }
-                if on && set.theme.contains_key("quiz") {
-                    let mut choices = row().flex_wrap().gap(4.);
-                    for (v, id, label) in [
-                        (0, "quiz-reset", "Reset"),
-                        (1, "quiz-yes", "Reveal Yes"),
-                        (-1, "quiz-no", "Reveal No"),
-                    ] {
-                        choices = choices.child(button(
-                            id,
-                            label,
-                            l.handle.quiz_answer.load(Ordering::Relaxed) == v,
-                            move |s| {
-                                if let Some(l) = &s.live {
-                                    l.handle.quiz_answer.store(v, Ordering::Relaxed)
-                                }
-                            },
-                        ));
-                    }
-                    b = b.child(choices);
-                }
-                if set.theme.contains_key("ipo-chart") && uses("frame.controls.y") {
-                    let line = l.handle.ipo_line_chart.load(Ordering::Relaxed);
-                    b = b.child(button(
-                        "ipo-chart-mode",
-                        if line { "Chart: Lines" } else { "Chart: Bars" },
-                        line,
-                        |s| {
-                            if let Some(l) = &s.live {
-                                l.handle.ipo_line_chart.fetch_xor(true, Ordering::Relaxed);
-                            }
-                        },
-                    ));
-                }
-                let mfm = key == "my-first-million";
-                let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
-                    || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
-                    || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
-                    || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
-                if layout_controls {
-                    if mfm && layout_open {
-                        use crate::model::MfmSubject;
-                        let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
-                        for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
-                            if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
-                                b = b.child(mfm_zoom_control(&pair, subject, framing[subject as usize]));
-                            }
-                        }
-                    }
-                    let owner = key.clone();
-                    let mut sections = col().gap(4.).min_w(0.).child(set_disclosure("set-layout-toggle", "Layout controls", "",
-                        layout_open, move |s| {
-                            if layout_open { s.expanded_layout_controls.remove(&owner); } else { s.expanded_layout_controls.insert(owner.clone()); }
-                        }));
-                    if layout_open { sections = sections.child(b); }
-                    shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
-                }
-                if shelf {
-                    let pane = |key: &'static str, size: f32, content: El| {
-                        col().key(key).w(size).min_w(size).h_full().min_h(0.)
-                            .child(content.w_full()).scroll(Default::default())
-                    };
-                    let seam = || el().w(1.).h_full().fill(color(theme::SEAM));
-                    let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(6.);
-                    if has_show {
-                        let rundown = players.into_iter().fold(col().gap(6.), |column, player| column.child(player));
-                        columns = columns
-                            .child(pane("set-overview-column", overview_width, col().gap(8.).child(header).child(sources)))
-                            .child(seam()).child(pane("set-segments-column", center_width, rundown))
-                            .child(seam()).child(pane("set-shots-column", end_width, shots));
-                    } else {
-                        columns = columns
-                            .child(pane("set-overview-column", overview_width, header))
-                            .child(seam()).child(pane("set-shots-column", center_width, shots))
-                            .child(seam()).child(pane("set-settings-column", end_width, sources));
-                    }
-                    return columns.scroll_x();
-                }
-                let stack = players.into_iter().fold(col().gap(8.).child(header), |column, player| column.child(player));
-                return stack.child(shots).child(sources);
-            } else {
-                b = b.child(title(
-                    "No Sets in this studio",
-                    12.,
-                    500.,
-                    MUTED,
-                ));
-            }
-            b
-        }
+        PanelId::Controls => set_controls_body(s, edge, width, None),
         PanelId::Clips => {
             if let Some((state, _)) = &l.clip_view {
                 b = b.child(
@@ -2647,13 +2919,13 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
     let (rail, mark, cursor) = if edge.side() {
         (
             el().h(4.).w_full(),
-            el().size(24., 2.),
+            el().w_full().h(1.),
             rune::Cursor::ResizeNs,
         )
     } else {
         (
             el().w(4.).h_full(),
-            el().size(2., 16.),
+            el().w(1.).h_full(),
             rune::Cursor::ResizeEw,
         )
     };
@@ -2664,7 +2936,7 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
         .hit()
         .cursor(cursor)
         .hover_fill(color(theme::GRIP_HOVER))
-        .child(mark.radius(1.).fill(color(theme::GRIP)))
+        .child(mark.fill(color(theme::SEAM)))
         .on_drag(move |s: &mut Studio, d, _| {
             if d.cancelled() {
                 s.resize = None;
@@ -2680,14 +2952,13 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
                 ratio: (d.data + delta / span).clamp(0.05, 0.95),
             };
             if matches!(d.phase, rune::Phase::Up) {
-                s.resize = None;
-                s.send(RoomCommand::Workspace { command: cmd });
+                s.commit_resize(cmd);
             } else {
                 s.resize = Some(cmd);
             }
         })
 }
-fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
+fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
     let side = edge.side();
     let line = if side {
         el().w(2.).h(28.)
@@ -2695,9 +2966,9 @@ fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
         el().w(28.).h(2.)
     };
     let rail = if side {
-        el().w(5.).h_full()
+        el().w(7.).h(length)
     } else {
-        el().h(5.).w_full()
+        el().h(7.).w(length)
     };
     rail.key(format!("resize-{}", edge.key()))
         .role("separator")
@@ -2705,10 +2976,12 @@ fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
         .center().hit()
         .cursor(if side { rune::Cursor::ResizeEw } else { rune::Cursor::ResizeNs })
         .hover_fill(color(theme::GRIP_HOVER))
-        .child(line.radius(1.).fill(color(theme::GRIP)))
+        .hover_group().child(line.radius(1.).fill(color(theme::GRIP)).group_opacity(0., 1.))
         .on_drag(move |s: &mut Studio, d, _| {
             if matches!(d.phase, rune::Phase::Down) {
-                d.data = size;
+                // Rune rebinds this handler as the dock redraws. Capture its starting
+                // mode with its extent so crossing the snap point cannot reverse it.
+                d.data = if collapsed { -size } else { size };
             }
             if d.cancelled() {
                 s.resize = None;
@@ -2720,10 +2993,9 @@ fn grip(edge: Edge, size: f32, collapsed: bool) -> El {
                 Edge::Top => d.dy,
                 Edge::Bottom => -d.dy,
             };
-            let c = crate::workspace::Workspace::dock_drag(edge, d.data, collapsed, delta);
+            let c = crate::workspace::Workspace::dock_drag(edge, d.data.abs(), d.data.is_sign_negative(), delta);
             if matches!(d.phase, rune::Phase::Up) {
-                s.resize = None;
-                s.send(RoomCommand::Workspace { command: c });
+                s.commit_resize(c);
             } else {
                 s.resize = Some(c);
             }
@@ -2824,11 +3096,11 @@ fn toggle_docks(s: &mut Studio) {
     s.source = None;
 }
 fn panel_placement(ws: &crate::workspace::Workspace, panel: PanelId, x: f32, y: f32, w: f32, h: f32) -> Option<WorkspaceCommand> {
-    let bounds = ws.layout_extents(w, h - 79., true);
+    let bounds = ws.layout_extents(w, h - 74., true);
     let edge = crate::workspace::Workspace::drop_target(x, y, w, h, bounds)?;
     if !panel.accepts(edge) { return None; }
     let (coord, length) = if edge.side() {
-        (y - 48. - bounds[2], h - 79. - bounds[2] - bounds[3])
+        (y - 48. - bounds[2], h - 74. - bounds[2] - bounds[3])
     } else { (x, w) };
     Some(WorkspaceCommand::Place { panel, edge, before: ws.insertion_before(panel, edge, coord, length) })
 }
@@ -2841,15 +3113,21 @@ fn edit_dock(
     [w, h]: [f32; 2],
 ) -> El {
     let side = edge.side();
-    let bounds = s.live.as_ref().unwrap().snapshot.project.workspace.layout_extents(w, h - 79., true);
+    let bounds = s.live.as_ref().unwrap().snapshot.project.workspace.layout_extents(w, h - 74., true);
     let mut content = if side { col() } else { row() }
         .padding(2.)
         .min_w(0.)
         .min_h(0.)
-        .fill(color(BG));
-    if s.drop_edge == Some(edge) {
-        content = content.border(1., color(MINT));
-    }
+        .fill(color(PANEL));
+    let placement = s.drag_tile.and_then(|(panel, [x, y])| panel_placement(ws, panel, x, y, w, h));
+    let insert_before = match placement {
+        Some(WorkspaceCommand::Place { edge: target, before, .. }) if target == edge => Some(before),
+        _ => None,
+    };
+    let insertion_mark = || {
+        let line = el().key("dock-insertion-mark").absolute(0., 0.).fill(color(theme::SLIDER_VALUE));
+        if side { line.w_full().h(3.) } else { line.w(3.).h_full() }
+    };
     let spans = ws.panel_spans(edge, length, true);
     for (index, &(id, _, span)) in spans.iter().enumerate() {
         if index > 0 {
@@ -2871,7 +3149,10 @@ fn edit_dock(
             .fill(color(PANEL))
             .border(1., color(0x263443))
             .center()
-            .child(title(id.label(), 14., 500., MUTED))
+            .child(row().items_center().gap(6.)
+                .child(title("⠿", 14., 500., MUTED))
+                .child(title(id.label(), 14., 500., TEXT)))
+            .help(format!("Drag {} to a dock", id.label()))
             .cursor(rune::Cursor::Grab)
             .on_drag(move |s: &mut Studio, d, _| {
                 if d.cancelled() {
@@ -2897,7 +3178,7 @@ fn edit_dock(
                 }
             });
         if s.drag_tile.is_some_and(|(dragged, _)| dragged == id) {
-            tile = tile.fill(color(0x132a2c)).border(1., color(MINT));
+            tile = tile.fill(color(theme::TOOL_SELECTED)).border(1., color(theme::SLIDER_VALUE));
         }
         tile = if side { tile.h(0.) } else { tile.w(0.) };
         let actions = row()
@@ -2913,6 +3194,7 @@ fn edit_dock(
                     };
                     s.panel_menu = s.moving_panel.map(|_| edge);
                 })
+                .label(format!("Move {}", id.label())).help(format!("Move {}", id.label()))
                 .size(22., 22.)
                 .px(0.),
             )
@@ -2925,20 +3207,29 @@ fn edit_dock(
                         },
                     })
                 })
+                .label(format!("Hide {}", id.label())).help(format!("Hide {}", id.label()))
                 .size(22., 22.)
                 .px(0.),
             );
+        if insert_before == Some(Some(id)) {
+            tile = tile.child(insertion_mark());
+        }
         content = content.child(tile.child(actions));
     }
-    let add = el()
+    let dock_name = match edge {
+        Edge::Left => "Left dock", Edge::Right => "Right dock",
+        Edge::Top => "Top dock", Edge::Bottom => "Bottom dock",
+    };
+    let add = row()
         .key(format!("add-panel-{}", edge.key()))
         .role("button")
-        .label("Add panel")
-        .focusable(true)
-        .center()
-        .border(1., color(0x14202a))
-        .radius(5.)
-        .child(title("Add panel", 10., 500., MUTED))
+        .label(format!("Add a panel to the {}", dock_name.to_lowercase()))
+        .help(format!("Add a panel to the {}", dock_name.to_lowercase()))
+        .focusable(true).items_center().justify_center().gap(4.)
+        .border(1., color(theme::TAB_BORDER)).hover_fill(color(SURFACE))
+        .focus_ring(2., 2., color(theme::SLIDER_VALUE)).radius(5.)
+        .child(title("+", 13., 550., TEXT))
+        .child(title(dock_name, 11., 550., TEXT))
         .on_press(move |s: &mut Studio| {
             s.studio_panels = false;
             s.panel_menu = if s.panel_menu == Some(edge) && s.moving_panel.is_none() {
@@ -2948,6 +3239,9 @@ fn edit_dock(
             };
             s.moving_panel = None;
         });
+    let add = if insert_before == Some(None) && !spans.is_empty() {
+        add.child(insertion_mark())
+    } else { add };
     if spans.is_empty() {
         content = content.center().border(1., color(0x14202a));
     } else {
@@ -2956,6 +3250,9 @@ fn edit_dock(
         } else {
             el().w(4.).h_full()
         });
+    }
+    if insert_before.is_some() {
+        content = content.border(1., color(theme::SLIDER_VALUE));
     }
     content.child(if side {
         add.w_full().h(28.)
@@ -2970,16 +3267,15 @@ fn dock_picker(
     extents: [f32; 4],
 ) -> Option<El> {
     if s.studio_panels {
-        let mut menu = col()
-            .key("studio-panels")
+        let mut menu = theme::overlay_surface(col())
+            .key("studio-panels").role("dialog").label("Studio panels")
+            .focus_return("panels-menu").modal(true, |s: &mut Studio| s.studio_panels = false)
             .absolute(8., 48.)
             .w(260.)
             .max_h((h - 100.).max(64.))
             .padding(8.)
             .gap(3.)
             .radius(8.)
-            .fill(color(PANEL))
-            .border(1., color(0x263443))
             .child(button(
                 "close-studio-panels",
                 "Studio panels   ×",
@@ -3026,7 +3322,7 @@ fn dock_picker(
     );
     if let Some(id) = s.moving_panel {
         let length = if edge.side() {
-            h - 79. - extents[2] - extents[3]
+            h - 74. - extents[2] - extents[3]
         } else {
             w
         };
@@ -3041,7 +3337,7 @@ fn dock_picker(
                 Edge::Top => (offset + span - 176., 76.),
                 Edge::Bottom => (offset + span - 176., h - 50. - extents[3] + 28.),
             };
-            let height = 320_f32.min((h - 80.).max(80.));
+            let height = 392_f32.min((h - 80.).max(80.));
             r = [
                 x.clamp(6., (w - 182.).max(6.)),
                 y.clamp(48., (h - height - 24.).max(48.)),
@@ -3050,16 +3346,20 @@ fn dock_picker(
             ];
         }
     }
-    let mut pane = col()
-        .key("dock-panel-picker")
+    let origin = s.moving_panel.map_or_else(
+        || format!("add-panel-{}", edge.key()), |id| format!("move-{}", id.key()));
+    let mut pane = theme::overlay_surface(col())
+        .key("dock-panel-picker").role("dialog").label("Dock placement")
+        .focus_return(origin).modal(true, |s: &mut Studio| {
+            s.panel_menu = None;
+            s.moving_panel = None;
+        })
         .absolute(r[0], r[1])
         .w(r[2])
         .max_h(r[3])
         .padding(6.)
         .gap(4.)
-        .radius(9.)
-        .border(1., color(0x344856))
-        .fill(color(0x111c27));
+        .radius(9.);
     let mut head = row()
         .items_center()
         .child(title(
@@ -3086,6 +3386,24 @@ fn dock_picker(
                 pane = pane.child(command(format!("panel-header-{}", name.to_lowercase()), name,
                     ws.panels[&id].header == mode,
                     RoomCommand::Workspace { command: WorkspaceCommand::SetHeader { panel:id, mode } }));
+            }
+            let neighbors = ws.at(edge);
+            if neighbors.len() > 1 {
+                if let Some(index) = neighbors.iter().position(|panel| *panel == id) {
+                    let positions = if edge.side() { ["Move up", "Move down"] } else { ["Move left", "Move right"] };
+                    let mut order = row().gap(3.);
+                    for (earlier, label) in [(true, positions[0]), (false, positions[1])] {
+                        let before = if earlier { index.checked_sub(1).map(|i| neighbors[i]) }
+                            else { neighbors.get(index + 2).copied() };
+                        let allowed = if earlier { index > 0 } else { index + 1 < neighbors.len() };
+                        order = order.child(command(
+                            format!("place-{}", if earlier { "earlier" } else { "later" }),
+                            label, false, RoomCommand::Workspace {
+                                command: WorkspaceCommand::Place { panel: id, edge, before },
+                            }).label(format!("{label} in the {} dock", edge.key())).disabled(!allowed).grow(1.));
+                    }
+                    pane = pane.child(order);
+                }
             }
             pane = pane.child(title("Move to", 11., 550., MUTED));
         }
@@ -3120,9 +3438,9 @@ fn dock_picker(
                 col()
                     .key(format!("add-{}-{}", edge.key(), id.key()))
                     .role("button")
-                    .label(id.label())
-                    .padding(5.)
-                    .fill(color(SURFACE))
+                    .label(format!("Add {} to the {} dock", id.label(), edge.key()))
+                    .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
+                    .padding(5.).fill(color(SURFACE)).hover_fill(color(theme::GRIP_HOVER))
                     .radius(4.)
                     .child(title(id.label(), 13., 600., TEXT))
                     .child(title(subtitle, 10., 500., MUTED))
@@ -3139,7 +3457,11 @@ fn dock_picker(
     Some(pane.scroll(Default::default()))
 }
 
-pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
+pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if s.release_show.open {
+        if matches!(event.key, rune::Key::Escape) { super::release_show::close(s); return true; }
+        return false;
+    }
     if s.updates.open && matches!(event.key, rune::Key::Escape) {
         s.updates.open = false;
         return true;
@@ -3151,10 +3473,7 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::T
         }
         return false;
     }
-    if s.settings.profile_open && s.page != Page::Studio && matches!(event.key, rune::Key::Escape) {
-        s.settings.profile_open = false;
-        return true;
-    }
+
     if super::quick_controls::publish_open(s) && matches!(event.key, rune::Key::Escape) {
         super::quick_controls::dismiss_publish(s);
         return true;
@@ -3188,6 +3507,7 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, _: &mut rune::T
     }
     if s.editing_docks && matches!(event.key, rune::Key::Escape) {
         if s.drag_tile.take().is_some() {
+            tx.cancel_pointer();
             s.drop_edge = None;
             return true;
         }

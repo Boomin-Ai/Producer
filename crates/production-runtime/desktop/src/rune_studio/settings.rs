@@ -1,7 +1,10 @@
 use super::*;
 use crate::boomin_account::{self, Account, Action, Login, Outcome};
 pub(super) struct Settings {
-    pub(super) profile_open: bool,
+    profile_name: TextEdit,
+    username: TextEdit,
+    saving_profile: bool,
+    profile_saved: bool,
     pub(super) created: Option<(String, boomin_account::RemoteRoom)>,
     pub(super) reference: String,
     section: Section,
@@ -14,6 +17,8 @@ pub(super) struct Settings {
     workspace_name: TextEdit,
     pub(super) login_panel: PanelId,
     choosing_workspace: bool,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    virtual_camera: CameraAvailability,
     pub(super) account: Option<Account>,
     pick: Option<(Login, Vec<(String, String)>)>,
     pending: Option<mpsc::Receiver<Result<Outcome, String>>>,
@@ -22,7 +27,10 @@ pub(super) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            profile_open: false,
+            profile_name: TextEdit::new(""),
+            username: TextEdit::new(""),
+            saving_profile: false,
+            profile_saved: false,
             created: None,
             reference: String::new(),
             section: Section::App,
@@ -35,6 +43,8 @@ impl Default for Settings {
             workspace_name: TextEdit::new(""),
             login_panel: PanelId::Publish,
             choosing_workspace: false,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            virtual_camera: CameraAvailability::default(),
             account: None,
             pick: None,
             pending: None,
@@ -51,6 +61,8 @@ impl Settings {
         if self.pending.is_some() {
             return;
         }
+        self.saving_profile = matches!(&action, Action::SaveProfile(..));
+        self.profile_saved = false;
         self.auth_error.clear();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -73,6 +85,7 @@ impl Settings {
             Err(_) => Err("Boomin account operation interrupted".into()),
         };
         self.pending = None;
+        let saving_profile = std::mem::take(&mut self.saving_profile);
         let result = result.map(|outcome| match outcome {
             Outcome::Created(a, id) => {
                 self.created = a
@@ -96,6 +109,11 @@ impl Settings {
                     p
                 });
                 self.choosing_workspace = false;
+                let workspace_name = a.brands.iter().find(|(slug, _)| slug == &a.login.brand)
+                    .map_or(a.login.brand.as_str(), |(_, name)| name.as_str());
+                self.profile_name = TextEdit::new(workspace_name);
+                self.username = TextEdit::new(&a.login.brand);
+                self.profile_saved = saving_profile;
                 self.account = Some(a);
                 self.pick = None;
                 self.code_sent = false;
@@ -119,10 +137,7 @@ impl Settings {
 }
 pub(super) fn account(s: &Studio) -> El {
     let prefs = &s.settings;
-    let mut body = col()
-        .padding(18.)
-        .gap(7.)
-        .child(title("Boomin account", 18., 650., TEXT));
+    let mut body = col().padding(12.).gap(8.);
     if prefs.pending.is_some() {
         body = body.child(title("Connecting…", 13., 450., MUTED));
     } else if let Some((login, brands)) = &prefs.pick {
@@ -208,10 +223,9 @@ pub(super) fn account_form(s: &Studio) -> El {
 }
 
 pub(super) fn panel_account(s: &Studio, panel: PanelId) -> El {
-    if s.settings.login_panel != panel || s.settings.profile_open || s.pending_link.is_some() {
+    if s.settings.login_panel != panel || s.pending_link.is_some() {
         return button(format!("{}-login", panel.key()), "Sign in or sign up", false, move |s| {
             s.settings.login_panel = panel;
-            s.settings.profile_open = false;
         });
     }
     account_form(s).padding(9.).radius(8.).fill(color(theme::ROW))
@@ -245,19 +259,51 @@ pub(super) fn open_output(s: &mut Studio) {
     }
 }
 
-fn output(s: &Studio) -> El {
-    let mut body = col().key("output-settings").gap(10.);
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(Default)]
+struct CameraAvailability {
+    pending: Option<mpsc::Receiver<(String, bool)>>,
+    checked: Option<Instant>,
+    current: Option<(String, bool)>,
+}
+
+// The system-extension probe can enumerate devices and dispatch to AppKit. Keep it out of layout.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(super) fn poll_camera(s: &mut Studio) -> bool {
+    let visible = s.settings.section == Section::Output && (s.page == Page::Settings ||
+        (s.page == Page::Studio && s.studio_settings == Some(StudioSheet::Preferences)));
+    let probe = &mut s.settings.virtual_camera;
+    if let Some(rx) = &probe.pending {
+        let result = match rx.try_recv() {
+            Ok(status) => status,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => ("Virtual camera status unavailable".into(), false),
+        };
+        probe.pending = None;
+        probe.checked = Some(Instant::now());
+        let changed = probe.current.as_ref() != Some(&result);
+        probe.current = Some(result);
+        return visible && changed;
+    }
+    if visible && probe.checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
+        let (tx, rx) = mpsc::channel();
+        probe.pending = Some(rx);
+        let wake = s.settings.wake.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::virtual_camera::install_status());
+            if let Some(wake) = wake { wake(); }
+        });
+    }
+    false
+}
+
+fn output(s: &Studio, compact: bool) -> El {
+    let detail = |label: &str, value: &str| detail(label, value, compact);
+    let mut body = col().key("output-settings").gap(if compact { 6. } else { 10. });
     if let Some(live) = &s.live {
         let current = live.snapshot.project.canvas.view;
-        let mut choices = row().gap(5.).flex_wrap();
-        for (key, label, view) in [
-            ("monitor-landscape", "Landscape", CanvasView::Landscape),
-            ("monitor-portrait", "Portrait", CanvasView::Vertical),
-            ("monitor-both", "Both", CanvasView::Both),
-        ] {
-            choices = choices.child(command(key, label, current == view, RoomCommand::CanvasView { view }));
-        }
-        body = body.child(title("Studio monitors", 14., 650., TEXT)).child(choices);
+        let choices = controls::monitor_orientations("monitor", "Studio monitors", current);
+        body = body.child(title("Studio monitors", if compact { 12. } else { 14. }, 600., TEXT)).child(choices.self_start());
     }
     body = body.child(detail("Video", "H.264 · 30 fps"))
         .child(detail("Program audio", "AAC · 48 kHz stereo"))
@@ -267,7 +313,8 @@ fn output(s: &Studio) -> El {
         ));
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let (status, can_install) = crate::virtual_camera::install_status();
+        let (status, can_install) = s.settings.virtual_camera.current.as_ref()
+            .map_or(("Checking virtual camera…", false), |(status, install)| (status.as_str(), *install));
         body = body
             .child(title("Virtual camera", 18., 650., TEXT))
             .child(title(status, 13., 450., MUTED));
@@ -301,6 +348,7 @@ fn output(s: &Studio) -> El {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
+    Profile,
     App,
     Integrations,
     Output,
@@ -309,6 +357,7 @@ enum Section {
 impl Section {
     fn labels(self) -> (&'static str, &'static str) {
         match self {
+            Self::Profile => ("Profile", "Public username and workspace"),
             Self::App => ("App", "Version and shortcuts"),
             Self::Integrations => ("Integrations", "Live destinations"),
             Self::Output => ("Output", "Encoder and program formats"),
@@ -332,7 +381,7 @@ fn rail_button(
         .label(label)
         .focusable(true);
     let base = if selected {
-        base.fill(color(theme::TOOL_SELECTED)).border(1., color(MINT).alpha(0.48))
+        base.fill(color(theme::TOOL_SELECTED)).border(1., color(theme::SLIDER_VALUE).alpha(0.48))
     } else {
         base
     };
@@ -340,19 +389,19 @@ fn rail_button(
 }
 
 fn icon(name: &str, selected: bool) -> El {
-    rune::icon(glyphs::glyph(name), 18.).color(color(if selected { MINT } else { TEXT }))
+    rune::icon(glyphs::glyph(name), 18.).color(color(if selected { TEXT } else { MUTED }))
 }
 
-fn detail(label: &str, value: &str) -> El {
+fn detail(label: &str, value: &str, compact: bool) -> El {
     col()
         .w_full()
         .child(
             row()
-                .h(50.)
+                .h(if compact { 29. } else { 50. })
                 .items_center()
-                .child(title(label, 14., 500., TEXT))
+                .child(title(label, if compact { 12. } else { 14. }, 500., TEXT))
                 .child(el().grow(1.))
-                .child(title(value, 14., 450., MUTED)),
+                .child(title(value, if compact { 12. } else { 14. }, 450., MUTED).help_when_truncated(value)),
         )
         .child(el().w_full().h(1.).fill(color(theme::SEAM)))
 }
@@ -364,13 +413,13 @@ fn layout_preferences(s: &Studio) -> El {
     let current = live.snapshot.project.workspace.theme;
     let mut choices = row().w_full().gap(8.);
     for (key, label, preset) in [
-        ("classic", "Classic", DeskTheme::Classic),
+        ("classic", "Workbench", DeskTheme::Classic),
         ("orbital", "Orbital Green", DeskTheme::OrbitalGreen),
     ] {
         let selected = current == preset;
         let preview = theme::with(preset, || {
             let sidebar = || col().w(20.).h_full().gap(3.)
-                .child(el().w_full().h(5.).radius(2.).fill(color(MINT)))
+                .child(el().w_full().h(5.).radius(2.).fill(color(theme::SLIDER_VALUE)))
                 .child(el().w_full().grow(1.).radius(2.).fill(color(SURFACE)));
             row().w_full().h(46.).padding(6.).gap(4.).radius(5.).fill(color(BG))
                 .child(sidebar())
@@ -379,12 +428,12 @@ fn layout_preferences(s: &Studio) -> El {
         });
         let mut footer = row().items_center().gap(4.)
             .child(title(label, 12., 600., TEXT).grow(1.));
-        if selected { footer = footer.child(title("✓", 13., 650., MINT)); }
+        if selected { footer = footer.child(title("✓", 13., 650., TEXT)); }
         choices = choices.child(col().key(format!("desk-theme-{key}"))
             .role("button").label(label).focusable(true).focus_selected(selected)
             .w(0.).min_w(0.).grow(1.).padding(7.).gap(5.).radius(7.)
             .fill(color(SURFACE)).hover_fill(color(theme::SELECTED_HOVER))
-            .border(1., color(if selected { MINT } else { theme::TRANSPORT_BORDER }))
+            .border(1., color(if selected { theme::SLIDER_VALUE } else { theme::TRANSPORT_BORDER }))
             .child(preview).child(footer)
             .on_press(move |s: &mut Studio| s.send(RoomCommand::Workspace {
                 command: WorkspaceCommand::SetTheme { theme: preset },
@@ -393,12 +442,53 @@ fn layout_preferences(s: &Studio) -> El {
     body.child(choices).child(title("Saved for this studio", 11., 450., MUTED))
 }
 
+fn profile(s: &Studio) -> El {
+    let prefs = &s.settings;
+    let mut body = col().key("producer-profile").min_w(0.).w_full().max_w(510.).gap(8.)
+        .child(title("Producer profile", 19., 650., TEXT));
+    let Some(account) = &prefs.account else { return body.child(account_form(s)) };
+    let name = prefs.profile_name.text.trim();
+    let username = prefs.username.text.trim().to_ascii_lowercase();
+    let changed_handle = username != account.login.brand;
+    let current_name = account.brands.iter().find(|(slug, _)| slug == &account.login.brand)
+        .map_or(account.login.brand.as_str(), |(_, name)| name.as_str());
+    let changed = changed_handle || name != current_name;
+    let valid = boomin_account::valid_username(&username);
+    let pending = prefs.pending.is_some();
+    body = body.child(title("Workspace display name", 12., 550., TEXT))
+        .child(field("profile-name", &prefs.profile_name, |s| &mut s.settings.profile_name).disabled(pending))
+        .child(title("Public username", 12., 550., TEXT))
+        .child(row().items_center().gap(6.).child(title("producer.dev/", 13., 500., MUTED))
+            .child(field("profile-username", &prefs.username, |s| &mut s.settings.username)
+                .grow(1.).w(0.).disabled(pending)));
+    if changed_handle {
+        body = body.child(title(if valid {
+            "Changing your username changes the public links to your profile and Sets."
+        } else {
+            "Use up to 80 lowercase letters, numbers and single hyphens."
+        }, 12., 450., MUTED).wrap());
+    }
+    let login = account.login.clone();
+    body = body.child(button("save-producer-profile", if prefs.saving_profile { "Saving…" } else { "Save profile" },
+        changed && valid && !pending && !name.is_empty(), move |s| {
+            let prefs = &mut s.settings;
+            prefs.dispatch(s.base.clone(), Action::SaveProfile(login.clone(),
+                prefs.profile_name.text.trim().to_owned(), prefs.username.text.trim().to_ascii_lowercase()));
+        }).disabled(!changed || !valid || name.is_empty() || pending).self_start());
+    if prefs.profile_saved && !changed { body = body.child(title("Profile saved", 12., 500., TEXT)); }
+    body.child(account_form(s))
+}
+
 fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
+    let detail = |label: &str, value: &str| detail(label, value, narrow);
     let body = col().w_full().padding(if narrow { 6. } else { 40. }).gap(if narrow { 5. } else { 8. });
     match s.settings.section {
+        Section::Profile => body.child(profile(s)),
         Section::App => {
             let mut body = body.child(detail("Workspace", name))
                 .child(detail("Build", env!("CARGO_PKG_VERSION")))
+                .child(button("release-show-replay", "What’s new · Issues with Producer", false,
+                    |s| s.release_show.enter()).self_start())
                 .child(button("protocol-guide", "Explore the Producer Protocol", false, |s| {
                     let installed = std::env::current_exe().ok().and_then(|exe|
                         exe.parent()?.parent().map(|contents| contents.join("Resources/protocol/v1/index.html")));
@@ -417,24 +507,29 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
             }
             body
         }
-        Section::Output => body.child(output(s)),
+        Section::Output => body.child(output(s, narrow)),
         Section::Integrations => body.child(channels::preferences(s)),
     }
 }
 
 pub(super) fn quick_settings(s: &Studio, width: f32, height: f32) -> El {
     let name = s.settings.account.as_ref().map_or("Local workspace", |a| a.name.as_str());
-    let mut tabs = row().flex_wrap().gap(3.).items_center();
+    let mut tabs = controls::segmented_group("Studio settings").w_full();
     for section in [Section::App, Section::Integrations, Section::Output] {
         let label = section.labels().0;
-        tabs = tabs.child(button(format!("prefs-{label}"), label, s.settings.section == section, move |s| {
-            s.settings.section = section;
-            if section == Section::Integrations { channels::Channels::preferences(s); }
-        }).h(24.));
+        tabs = tabs.child(controls::segment(format!("prefs-{label}"), label,
+            s.settings.section == section, move |s| {
+                s.settings.section = section;
+                if section == Section::Integrations { channels::Channels::preferences(s); }
+            }));
     }
-    col().key("quick-settings-details").label("Studio settings").w(width).h(height)
-        .min_h(0.).gap(5.).px(9.).py(6.)
-        .child(row().flex_wrap().items_center().gap(6.).child(title("Studio settings", 13., 650., TEXT).grow(1.)).child(tabs))
+    col().key("quick-settings-details").w(width).h(height).min_h(0.).gap(8.).padding(12.)
+        .child(row().items_center().gap(8.)
+            .child(panels::glyph("settings", 15., MUTED))
+            .child(title("Studio settings", 14., 600., TEXT).grow(1.))
+            .child(button("quick-settings-close", "Close", false, |s| s.studio_settings = None)
+                .focus_return("studio-settings")))
+        .child(tabs)
         .child(col().h(0.).grow(1.).min_h(0.).w_full().child(preferences(s, name, true))
             .scroll(Default::default()))
 }
@@ -480,7 +575,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         } else {
             el().size(38., 38.)
                 .radius(19.)
-                .fill(color(0x384966))
+                .fill(color(theme::TOOL_SELECTED))
                 .center()
                 .child(icon("profile", false))
         };
@@ -497,11 +592,12 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         };
         rail = rail.child(rail_button(
             "profile",
-            "Workspace account",
+            "Profile settings",
             avatar,
             false,
             |s| {
-                s.settings.profile_open = true;
+                s.settings.section = Section::Profile;
+                s.page = Page::Settings;
             },
         ));
     }
@@ -544,11 +640,11 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         .fill(color(PANEL).alpha(0.25))
         .system_material(rune::SystemMaterial::Glass);
     let tint = el().key("shell-material-tint").absolute(0., 0.).w(sidebar_width + CONTENT_RADIUS).h_full()
-        .gradient(color(SURFACE).alpha(0.76), color(BG).alpha(0.84));
+        .gradient(color(PANEL).alpha(0.96), color(BG).alpha(0.97));
     let mut navigation = row().w(sidebar_width).h_full().child(rail);
     let mut sections = if narrow { row().gap(4.) } else { col().gap(4.) };
     if settings {
-        for section in [Section::App, Section::Integrations, Section::Output] {
+        for section in [Section::Profile, Section::App, Section::Integrations, Section::Output] {
             let (label, help) = section.labels();
             let mut item = col()
                 .key(format!("prefs-{label}"))
@@ -625,44 +721,47 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
     } else {
         content = content.child(catalog::studios(s, width - 72.));
     }
-    let root = row()
+    row()
         .key("app")
         .w_full()
         .h_full()
         .child(backdrop)
         .child(tint)
         .child(navigation)
-        .child(content);
-    if !s.settings.profile_open || settings {
-        return root;
+        .child(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_profile_opens_from_the_avatar_and_offers_sign_in() {
+        let scratch = tempfile::tempdir().unwrap();
+        let studio = Studio::new(scratch.path().into());
+        let mut rt = rune::Runtime::new(studio, |s, _| shell(s, 980., 640.),
+            (980., 640.), rune::Env::default());
+        rt.frame(0.);
+        let (x, y) = rt.find("profile").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert!(rt.find("producer-profile").is_some());
+        assert!(rt.find("send-code").is_some());
+        assert!(rt.find("profile-sheet").is_none());
+        rt.update(|s, _| {
+            let login = serde_json::from_value(json!({"brand":"studio-one","key":"fixture","production":false})).unwrap();
+            s.settings.account = Some(Account {
+                login, name: "Operator".into(), email: "operator@example.test".into(),
+                method: "Email".into(), two_factor: None, avatar: None, rooms: vec![],
+                brands: vec![("studio-one".into(), "Studio One".into())],
+            });
+            s.settings.profile_name = TextEdit::new("Studio One");
+            s.settings.username = TextEdit::new("studio-one");
+        });
+        rt.frame(0.1);
+        assert!(rt.find("profile-name").is_some() && rt.find("profile-username").is_some());
+        assert!(rt.find("save-producer-profile").is_some());
+        assert!(rt.find("send-code").is_none());
     }
-    root.child(
-        el().absolute(0., 0.)
-            .w_full()
-            .h_full()
-            .key("dismiss-profile")
-            .on_press(|s: &mut Studio| s.settings.profile_open = false),
-    )
-    .child(
-        col()
-            .key("profile-sheet")
-            .absolute(78., 46.)
-            .w((width - 90.).clamp(120., 312.))
-            .h((height - 60.).clamp(80., if s.settings.choosing_workspace || s.settings.account.is_none() {380.} else {230.})).min_h(0.).clip_rounded(12.)
-            .radius(12.)
-            .fill(color(PANEL))
-            .border(1., color(0x263443))
-            .child(
-                row()
-                    .px(16.)
-                    .h(42.)
-                    .items_center()
-                    .child(title(name, 14., 650., TEXT))
-                    .child(el().grow(1.))
-                    .child(button("close-profile", "Close", false, |s| {
-                        s.settings.profile_open = false
-                    })),
-            )
-            .child(account(s).min_h(0.).grow(1.).scroll(Default::default())),
-    )
 }

@@ -4,6 +4,8 @@ set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'This setup target is for macOS; see CONTRIBUTING.md for other platforms.' >&2; exit 1; }
 source "$(dirname "${BASH_SOURCE[0]}")/engine-lib.sh"
 ARCH="$(uname -m)"
+# An Intel build runner can cross-package the locked Apple Silicon artifact.
+if [[ ${1:-} == --arm64 ]]; then ARCH=arm64; shift; fi
 NAME="$(artifact_name macos "$ARCH")"
 STAGE="$ARTIFACT_DIR/$NAME"
 if [[ ${1:-} == --print-path ]]; then printf '%s\n' "$STAGE"; exit 0; fi

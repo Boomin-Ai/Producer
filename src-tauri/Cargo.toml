@@ -26,6 +26,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # The transparent/vibrancy window is macOS-only by design, so the feature that
 # unlocks it is too. Pairs with macOSPrivateApi in tauri.macos.conf.json.
 [build-dependencies]
+base64 = "0.22"
+serde_json = "1"
 tauri-build = { version = "2", features = [] }
 cc = "1"
 

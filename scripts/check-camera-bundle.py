@@ -39,7 +39,13 @@ assert profile['Entitlements'].get('com.apple.developer.system-extension.install
 assert entitlements(app).get('com.apple.developer.system-extension.install') is True, 'Final signature lost install entitlement'
 assert ext_info['CMIOExtension']['CMIOExtensionMachServiceName'] == team + '.' + ext_id, 'Wrong camera service'
 plugin = plist(contents / 'PlugIns' / 'mac-virtualcam.plugin' / 'Contents' / 'Info.plist')
-assert plugin['OBSCameraDeviceUUID'] == ext_info['OBSCameraDeviceUUID'], 'Camera plugin/device UUID mismatch'
+# Already installed clients and registered devices rely on these stable IDs.
+for field, expected in {
+    'OBSCameraDeviceUUID': '7626645E-4425-469E-9D8B-97E0FA59AC75',
+    'OBSCameraSourceUUID': 'A8D7B8AA-65AD-4D21-9C42-66480DBFA8E1',
+    'OBSCameraSinkUUID': 'A3F16177-7044-4DD8-B900-72E2419F7A9A',
+}.items():
+    assert plugin[field] == ext_info[field] == expected, f'Camera identity mismatch: {field}'
 assert plugin.get('ProducerMirrorSupported') is True, 'Virtual camera plugin lacks native mirror support'
 with tempfile.TemporaryDirectory(prefix='producer-camera-signing-') as tmp:
     prefix = str(pathlib.Path(tmp) / 'cert')

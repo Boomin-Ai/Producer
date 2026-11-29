@@ -26,7 +26,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/production-runtime/desktop
-      - name: Prepare signed production bundle and build RTC helper
+      - name: Install camera headers and updater signer
+        run: brew install simde minisign
+      - name: Assemble native bundle and build camera and RTC helpers
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/native-silicon-candidate.sh build
@@ -47,8 +49,8 @@ jobs:
         run: bash scripts/native-silicon-candidate.sh sign
       - name: Verify and sign the notarized updater archive
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PRODUCER_UPDATER_SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PRODUCER_UPDATER_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/native-delivery"
@@ -61,8 +63,7 @@ jobs:
           xcrun stapler validate "$app"
           spctl -a -t exec "$app"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
-          npm install --prefix "$RUNNER_TEMP/signer" --no-save @tauri-apps/cli@2.11.5
-          "$RUNNER_TEMP/signer/node_modules/.bin/tauri" signer sign "$archive" --password "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" >/dev/null
+          bash scripts/sign-native-updater.sh "$archive"
           test -s "$archive.sig"
           (cd "$out" && shasum -a 256 *.dmg *.tar.gz *.sig > SHA256SUMS)
           python3 scripts/native-silicon-update-feed.py "$VERSION" "$out" "$out/macos-arm64.json"

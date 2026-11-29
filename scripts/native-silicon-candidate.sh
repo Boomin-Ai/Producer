@@ -15,13 +15,39 @@ fi
 verify() { printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -; }
 case "${1:?build or sign}" in
 build)
-  mkdir -p "$stage" "$out"
-  # Preserve the production camera and native helpers from the qualified Silicon bundle.
-  old=Producer_0.4.93_aarch64.app.tar.gz
-  gh release download v0.4.93 --repo Boomin-Ai/producer --pattern "$old" --dir "$RUNNER_TEMP"
-  verify b94d251164694c13e7596e8000f98a7914896186fc2638a615e5e1aca610551c "$RUNNER_TEMP/$old"
-  tar -xzf "$RUNNER_TEMP/$old" -C "$stage"
-  codesign --verify --deep --strict "$app"
+  [[ ! -e "$app" ]] || { echo "Expected an empty native-stage directory" >&2; exit 1; }
+  mkdir -p "$bin" "$app/Contents/Resources" "$out"
+  cp "$desktop/macos/Info.plist" "$app/Contents/"
+  iconset="$RUNNER_TEMP/Producer.iconset"
+  mkdir -p "$iconset"
+  for points in 16 32 128 256 512; do
+    sips -z "$points" "$points" app-icon.png --out "$iconset/icon_${points}x${points}.png" >/dev/null
+    pixels=$((points * 2))
+    sips -z "$pixels" "$pixels" app-icon.png --out "$iconset/icon_${points}x${points}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
+
+  bash scripts/prepare-macos-engine.sh --arm64
+  engine="$(bash scripts/prepare-macos-engine.sh --arm64 --print-path)"
+  # Build the active/retired providers and their matching plugin from precisely
+  # the same OBS revision as the engine, including this checkout's camera patches.
+  export PRODUCER_CAMERA_ARCH=arm64
+  export PRODUCER_OBS_SOURCE="$RUNNER_TEMP/native-camera-source"
+  pin="$(python3 -c 'import json; print(json.load(open("engine/obs.lock"))["obs"]["commit"])')"
+  upstream="$(python3 -c 'import json; print(json.load(open("engine/obs.lock"))["obs"]["repo"])')"
+  git init -q "$PRODUCER_OBS_SOURCE"
+  git -C "$PRODUCER_OBS_SOURCE" remote add origin "$upstream"
+  git -C "$PRODUCER_OBS_SOURCE" sparse-checkout set --cone libobs plugins/mac-virtualcam
+  git -C "$PRODUCER_OBS_SOURCE" fetch --depth=1 --filter=blob:none origin "$pin"
+  git -C "$PRODUCER_OBS_SOURCE" checkout --detach FETCH_HEAD
+  [[ "$(git -C "$PRODUCER_OBS_SOURCE" rev-parse HEAD)" == "$pin" ]]
+  bash scripts/build-camera-extension.sh
+  bash scripts/build-retired-camera-extension.sh
+  bash scripts/build-virtualcam-plugin.sh --stage "$engine"
+  bash scripts/assemble-engine-bundle.sh "$app" "$engine" --stage-only
+  for provider in "$app"/Contents/Library/SystemExtensions/*.systemextension/Contents/MacOS/*; do
+    [[ "$(lipo -archs "$provider")" == arm64 ]]
+  done
   bash scripts/engine-closure.sh "$app/Contents"
   gh release download webrtc-89d790b --repo livekit/rust-sdks --pattern webrtc-mac-arm64-release.zip --dir "$RUNNER_TEMP"
   verify 9f25fea48588deac18d68e120d18b33af7ef10f921f74b7c57f66b642262c348 "$RUNNER_TEMP/webrtc-mac-arm64-release.zip"
@@ -75,8 +101,6 @@ compile)
   for exe in producer producer-core producer-rtc gh ffmpeg; do [[ "$(lipo -archs "$bin/$exe")" == arm64 ]]; done
   plutil -replace CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$VERSION" "$app/Contents/Info.plist"
-  plutil -replace LSMinimumSystemVersion -string 13.0 "$app/Contents/Info.plist"
-  plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"Producer guest invitation","CFBundleURLSchemes":["producer-rtc"]}]' "$app/Contents/Info.plist"
   ;;
 sign)
   umask 077
@@ -94,7 +118,8 @@ sign)
   for exe in producer-core producer-rtc gh ffmpeg; do
     bash scripts/codesign-with-retry.sh --force --options runtime --timestamp --sign "$SIGN_IDENT" "$bin/$exe"
   done
-  bash scripts/codesign-with-retry.sh --force --options runtime --timestamp --entitlements .github/macos/producer.entitlements --sign "$SIGN_IDENT" "$app"
+  engine="$(bash scripts/prepare-macos-engine.sh --arm64 --print-path)"
+  CODESIGN_IDENT="$SIGN_IDENT" bash scripts/sign-macos-engine-bundle.sh "$app" "$engine" .github/macos/producer.entitlements
   codesign --verify --deep --strict "$app"
   python3 scripts/check-camera-bundle.py "$app"
   bash scripts/check-no-qt.sh "$app"

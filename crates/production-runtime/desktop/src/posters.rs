@@ -177,8 +177,16 @@ fn with_review_renderer<T>(
 ) -> Result<T> {
     use std::sync::{Mutex, OnceLock};
     static WORKER: OnceLock<Mutex<Option<ReviewRenderer>>> = OnceLock::new();
-    let mut worker = WORKER
-        .get_or_init(Default::default)
+    with_renderer_slot(WORKER.get_or_init(Default::default), room, sizes, f)
+}
+
+fn with_renderer_slot<T>(
+    slot: &std::sync::Mutex<Option<ReviewRenderer>>,
+    room: &Path,
+    sizes: [producer_native_media::boundary::OutputSize; 2],
+    f: impl FnOnce(&mut ReviewRenderer) -> Result<T>,
+) -> Result<T> {
+    let mut worker = slot
         .lock()
         .map_err(|_| anyhow::anyhow!("Private renderer stopped"))?;
     if worker
@@ -199,6 +207,38 @@ fn with_review_renderer<T>(
     }
     let renderer = worker.as_mut().context("Private renderer unavailable")?;
     f(renderer)
+}
+
+/// Compile at the authored canvas dimensions, then rasterize the same draw list
+/// directly into a small, disconnected GPU target owned by the layout browser.
+pub(crate) fn layout_thumbnail(
+    room: &Path, mut project: model::RoomProject, id: &str, landscape: &str,
+) -> Result<image::RgbaImage> {
+    use producer_native_media::boundary::OutputSize;
+    use std::sync::{Mutex, OnceLock};
+
+    static THUMBNAILS: OnceLock<Mutex<Option<ReviewRenderer>>> = OnceLock::new();
+    let pair = project.set_layout_choices(id).into_iter()
+        .find(|c| c.pair.landscape == landscape).context("Unknown layout thumbnail")?.pair;
+    project.mount_set(Some(id.to_owned()), Some(pair))?;
+    let live = project.live_set()?;
+    let plan = live.compile()?;
+    let size = live.canvas.landscape;
+    let ratio = 288.0 / f64::from(size.width.max(size.height).max(1));
+    let dimension = |v: u32| ((f64::from(v) * ratio / 2.).round() as u32 * 2).max(64);
+    let target = OutputSize { width: dimension(size.width), height: dimension(size.height) };
+    let scratch = tempfile::tempdir()?;
+    with_renderer_slot(THUMBNAILS.get_or_init(Default::default), room, [target; 2], |r| {
+        let prepared = r.cache.prepare(&live, &plan)?;
+        r.generation += 1;
+        let sample = FrameSample {
+            live: 2., timeline: 2., set_motion: 2., progress: None, fixture_time: 2.,
+            host: false, guest: false, pictures: None,
+        };
+        capture_outputs(&r.native, &live, &plan, &prepared, scratch.path(), r.generation,
+            engine::camera_border_wave(room)?, 0, sample, &[target])
+    })?;
+    Ok(image::open(scratch.path().join("landscape.png"))?.into_rgba8())
 }
 
 pub(crate) fn inspect_pair(
@@ -453,6 +493,22 @@ pub(crate) fn capture_sample(
     max_dimension: u32,
     sample: FrameSample<'_>,
 ) -> Result<()> {
+    let targets = [project.canvas.landscape, project.canvas.vertical];
+    capture_outputs(native, project, plan, visuals, out, generation, wave, max_dimension, sample, &targets)
+}
+
+fn capture_outputs(
+    native: &platform::NativeRoom,
+    project: &model::RoomProject,
+    plan: &producer_production_core::compile::Plan,
+    visuals: &visuals::Visuals,
+    out: &Path,
+    generation: u64,
+    wave: bool,
+    max_dimension: u32,
+    sample: FrameSample<'_>,
+    targets: &[producer_native_media::boundary::OutputSize],
+) -> Result<()> {
     let mut frames = std::array::from_fn(|_| None);
     let picture = |guest| match sample.pictures {
         Some(pictures) => Ok(pictures[usize::from(guest)].clone()),
@@ -470,7 +526,7 @@ pub(crate) fn capture_sample(
     seq.evaluate_into(model::time(sample.timeline)?, &mut samples)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     std::fs::create_dir_all(out)?;
-    for (i, (_, size)) in project.output_layouts().into_iter().enumerate() {
+    for (i, ((_, size), target)) in project.output_layouts().into_iter().zip(targets).enumerate() {
         let mut draws = Vec::new();
         visuals.draw_transition(
             plan,
@@ -494,8 +550,8 @@ pub(crate) fn capture_sample(
         ensure!(
             native.target.render(
                 i,
-                size.width,
-                size.height,
+                target.width,
+                target.height,
                 &draws,
                 &frames,
                 &visuals.text,
@@ -572,4 +628,46 @@ pub fn filmstrip(args: &[String]) -> Result<()> {
         serde_json::to_string_pretty(&report)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::*;
+    use producer_production_contract::{Asset, AssetKind};
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn authored_image_fill_is_rasterized_into_a_small_layout_poster() {
+        let room = tempfile::tempdir().unwrap();
+        let assets = room.path().join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        let img = image::RgbImage::from_pixel(16, 16, image::Rgb([215, 38, 28]));
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let bytes = png.into_inner();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        std::fs::write(assets.join(format!("{digest}.png")), bytes).unwrap();
+        let mut room_project = model::RoomProject::demo();
+        room_project.production.assets.insert("card-image".into(), Asset {
+            hash: digest, kind: AssetKind::Image, available: None,
+        });
+        let layout = |orientation: &str, width: u32, height: u32| {
+            let frame = serde_json::json!({"x":0,"y":0,"width":width,"height":height});
+            serde_json::json!({"orientation":orientation,"width":width,"height":height,"root":{
+                "id":"stage","frame":frame,"content":{"kind":"group"},"children":[{
+                    "id":"art","frame":frame,"content":{"kind":"group"},
+                    "style":{"fill":{"kind":"image","asset":"card-image","fit":"cover"}}
+                }]
+            }})
+        };
+        room_project.production.sets.insert("poster-set".into(), serde_json::from_value(
+            serde_json::json!({"canvasFit":"contain","layouts":{
+                "landscape":layout("landscape",1280,720), "vertical":layout("vertical",720,1280)
+            }})).unwrap());
+        let poster = layout_thumbnail(room.path(), room_project, "poster-set", "landscape").unwrap();
+        assert_eq!(poster.dimensions(), (288, 162));
+        let [r,g,b,_] = poster.get_pixel(144, 81).0;
+        assert!(r > 130 && r.saturating_sub(g) > 70 && r.saturating_sub(b) > 70,
+            "Expected the authored red artwork, got {r}, {g}, {b}");
+    }
 }

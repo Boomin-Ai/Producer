@@ -12,7 +12,22 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(have_engine)");
     link_window_vibrancy_macos();
     link_live_engine();
+    verify_updater_key();
     tauri_build::build()
+}
+
+// The Tauri bundler requires an inline base64 key. Fail the build if it drifts
+// from the signing identity trusted by the native shell and existing installs.
+fn verify_updater_key() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("tauri.conf.json")).expect("invalid Tauri config");
+    let expected = STANDARD.encode(include_bytes!("../shared/updater/producer.pub"));
+    assert_eq!(
+        config["plugins"]["updater"]["pubkey"].as_str(),
+        Some(expected.as_str()),
+        "tauri.conf.json updater pubkey must match shared/updater/producer.pub"
+    );
 }
 
 /// Window glass is part of the app shell, even when the OBS engine artifact
@@ -105,6 +120,8 @@ fn link_live_engine_macos() {
 
     // AppKit/AVFoundation shim (M-L6 preview + TCC + device lookup).
     println!("cargo:rerun-if-changed=src/live/shim.m");
+    println!("cargo:rerun-if-changed=../shared/macos/main_thread.h");
+    println!("cargo:rerun-if-changed=../shared/macos/virtual_camera_extension.m");
     println!("cargo:rerun-if-changed=src/live/capture_guard.m");
     println!("cargo:rerun-if-changed=src/live/studio_window_capture.m");
     println!("cargo:rerun-if-changed=src/live/studio_preview.m");
@@ -114,6 +131,7 @@ fn link_live_engine_macos() {
     println!("cargo:rerun-if-changed=src/live/obs_min.h");
     cc::Build::new()
         .file("src/live/shim.m")
+        .file("../shared/macos/virtual_camera_extension.m")
         .file("src/live/capture_guard.m")
         .file("src/live/person_mask.m")
         .file("src/live/source_appearance.c")

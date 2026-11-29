@@ -13,6 +13,8 @@ pub(super) struct Updates {
     prepared: Option<Prepared>,
     _previous_bundle: Option<Prepared>,
     error: Option<String>,
+    cover: Option<crate::studio_presets::AuthoredStudio>,
+    loading_cover: Option<mpsc::Receiver<Option<crate::studio_presets::AuthoredStudio>>>,
     pub(super) open: bool,
 }
 
@@ -26,6 +28,13 @@ impl Updates {
             return false;
         }
         let mut changed = false;
+        if let Some(rx) = &self.loading_cover {
+            match rx.try_recv() {
+                Ok(cover) => { self.cover = cover; self.loading_cover = None; changed = true; }
+                Err(mpsc::TryRecvError::Disconnected) => self.loading_cover = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Some(check) = &self.check {
             match check.try_recv() {
                 Ok(result) => {
@@ -33,6 +42,9 @@ impl Updates {
                     if let Ok(candidate) = result {
                         if self.candidate != candidate {
                             self.candidate = candidate;
+                            self.cover = None;
+                            self.loading_cover = self.candidate.as_ref().filter(|_| self.open)
+                                .map(|r| super::release_show::load(r.version.clone()));
                             self.error = None;
                             if let Some(previous) = self.prepared.take() {
                                 std::thread::spawn(move || drop(previous));
@@ -114,8 +126,10 @@ pub(super) fn available(s: &Studio) -> bool {
 }
 
 pub(super) fn toggle(s: &mut Studio) {
-    s.settings.profile_open = false;
     s.updates.open = !s.updates.open;
+    if s.updates.open && s.updates.cover.is_none() && s.updates.loading_cover.is_none() {
+        s.updates.loading_cover = s.updates.candidate.as_ref().map(|r| super::release_show::load(r.version.clone()));
+    }
 }
 
 pub(super) fn popover(root: El, s: &Studio, width: f32, height: f32, live: bool) -> El {
@@ -124,7 +138,14 @@ pub(super) fn popover(root: El, s: &Studio, width: f32, height: f32, live: bool)
     };
     let version = format!("Producer {}", candidate.version);
     let left = if live { 12. } else { 61. };
-    let mut sheet = col()
+    let sheet_width = (width - left - 12.).clamp(200., 308.);
+    let cover = s.updates.cover.as_ref().filter(|_| height >= 470.).and_then(|episode| {
+        let layout = episode.set.layouts.get(&episode.show.segments.first()?.landscape)?;
+        let scale = ((sheet_width - 26.) / layout.width as f32).min(158. / layout.height as f32);
+        Some(super::release_show::stage(layout, scale))
+    });
+    let cover_height = if cover.is_some() { 166. } else { 0. };
+    let mut sheet = theme::overlay_surface(col())
         .key("update-details")
         .role("dialog")
         .label("Producer update")
@@ -133,12 +154,10 @@ pub(super) fn popover(root: El, s: &Studio, width: f32, height: f32, live: bool)
         } else {
             "producer-update"
         })
-        .absolute(left, (height - 220.).max(8.))
-        .w((width - left - 12.).clamp(200., 308.))
+        .absolute(left, (height - 220. - cover_height).max(8.))
+        .w(sheet_width)
         .padding(13.)
         .gap(9.)
-        .fill(color(PANEL))
-        .border(1., color(theme::TRANSPORT_BORDER))
         .radius(12.)
         .child(
             title(version.clone(), 15., 650., TEXT)
@@ -146,6 +165,7 @@ pub(super) fn popover(root: El, s: &Studio, width: f32, height: f32, live: bool)
                 .label(version),
         );
 
+    if let Some(cover) = cover { sheet = sheet.child(cover); }
     if let Some(error) = &s.updates.error {
         sheet = sheet
             .child(

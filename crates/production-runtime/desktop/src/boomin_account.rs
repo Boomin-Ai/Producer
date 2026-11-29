@@ -23,6 +23,10 @@ pub struct Login {
     key: String,
     production: bool,
     pub brand: String,
+    #[serde(default)]
+    brand_id: Option<Uuid>,
+    #[serde(default)]
+    pub storage_brand: String,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Choice {
@@ -59,6 +63,7 @@ pub enum Action {
     Verify(String, String),
     Switch(Login, String),
     FirstWorkspace(Login, String),
+    SaveProfile(Login, String, String),
     SignOut,
     Create(Login, String, String),
 }
@@ -103,6 +108,8 @@ fn production_login() -> Result<Option<Login>> {
         Some(Login {
             key: v["id"].as_str()?.into(),
             production: true,
+            brand_id: None,
+            storage_brand: String::new(),
             brand: v["brand_slug"].as_str()?.into(),
         })
     }))
@@ -285,26 +292,75 @@ pub(crate) async fn remote_image(raw: &str, square: bool) -> Result<image::RgbaI
     };
     Ok(preview.into_rgba8())
 }
+#[derive(Deserialize)]
+struct WorkspaceIdentity {
+    id: Uuid,
+    slug: String,
+    name: String,
+}
+
+fn storage_namespace(base: &Path, id: Uuid, original_slug: &str) -> Result<String> {
+    // Studio paths historically hashed the public slug. Remember the original namespace by immutable ID.
+    let path = base.join("workspace-locations").join(format!("{id}.json"));
+    match fs::read(&path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            save_json(&path, &original_slug)?;
+            Ok(original_slug.to_owned())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(crate) fn valid_username(slug: &str) -> bool {
+    !slug.is_empty() && slug.len() <= 80 && slug.split('-').all(|part|
+        !part.is_empty() && part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+}
+
+fn refresh_binding(path: &Path, room: Uuid, slug: &str) -> Result<()> {
+    let path = path.join("boomin/room-binding.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut binding: Value = serde_json::from_slice(&bytes)?;
+    if binding["nativeAccount"] == true && binding["roomId"] == room.to_string() && binding["brandSlug"] != slug {
+        binding["brandSlug"] = json!(slug);
+        save_json(&path, &binding)?;
+    }
+    Ok(())
+}
+
 async fn resolve(
     base: &Path,
     login: Login,
     token: &str,
     selected: Option<String>,
 ) -> Result<Outcome> {
-    let brands = boomin::list_brands(API, token).await?;
-    if brands.is_empty() { return Ok(Outcome::Pick(login, brands)); }
+    let client = http()?;
+    #[derive(Deserialize)]
+    struct Directory { brands: Vec<WorkspaceIdentity> }
+    let directory: Directory = client.get(format!("{API}/v1/app/brands")).bearer_auth(token)
+        .send().await?.error_for_status()?.json().await?;
+    let brands: Vec<_> = directory.brands.iter().map(|b| (b.slug.clone(), b.name.clone())).collect();
+    let found = if let Some(selected) = selected {
+        directory.brands.iter().find(|b| b.slug == selected)
+    } else if let Some(id) = login.brand_id {
+        directory.brands.iter().find(|b| b.id == id)
+    } else {
+        directory.brands.iter().find(|b| b.slug == login.brand)
+            .or_else(|| (directory.brands.len() == 1).then(|| &directory.brands[0]))
+    };
+    let Some(workspace) = found else { return Ok(Outcome::Pick(login, brands)); };
     let mut login = login;
-    if let Some(slug) = selected {
-        login.brand = slug;
+    login.brand_id = Some(workspace.id);
+    login.storage_brand = storage_namespace(base, workspace.id, &workspace.slug)?;
+    login.brand = workspace.slug.clone();
+    let a = account(&client, login.clone(), token, brands).await?;
+    for room in &a.rooms {
+        refresh_binding(&room_path(base, &login.storage_brand, room.id), room.id, &login.brand)?;
     }
-    if !brands.iter().any(|b| b.0 == login.brand) {
-        if brands.len() == 1 {
-            login.brand = brands[0].0.clone();
-        } else {
-            return Ok(Outcome::Pick(login, brands));
-        }
-    }
-    let a = account(&http()?, login.clone(), token, brands).await?;
     save_json(
         &state(base),
         &Choice {
@@ -314,6 +370,21 @@ async fn resolve(
     )?;
     Ok(Outcome::Authenticated(a))
 }
+async fn update_public_profile(client: &reqwest::Client, api: &str, token: &str, id: Uuid, name: &str, slug: &str) -> Result<()> {
+    let response = client.patch(format!("{api}/v1/app/brands/{id}")).bearer_auth(token)
+        .json(&json!({"name": name.trim(), "slug": slug})).send().await?;
+    match response.status().as_u16() {
+        403 => anyhow::bail!("Only a workspace administrator can edit this profile"),
+        409 => anyhow::bail!("That username is already taken"),
+        400 | 422 => anyhow::bail!("That username is invalid or reserved"),
+        _ => {}
+    }
+    let receipt: Value = response.error_for_status()?.json().await?;
+    ensure!(receipt["brand"]["id"] == id.to_string() && receipt["brand"]["slug"] == slug,
+        "Could not verify the saved profile. Reopen settings to refresh it.");
+    Ok(())
+}
+
 pub fn run(base: &Path, action: Action) -> Result<Outcome> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -342,6 +413,8 @@ pub fn run(base: &Path, action: Action) -> Result<Outcome> {
                     key: Uuid::new_v4().to_string(),
                     production: false,
                     brand: String::new(),
+                    brand_id: None,
+                    storage_brand: String::new(),
                 };
                 set_generic_password(VAULT, &login.key, t.as_bytes())?;
                 let old = choice(base)?.login;
@@ -376,6 +449,14 @@ pub fn run(base: &Path, action: Action) -> Result<Outcome> {
                 let t = l.token()?;
                 resolve(base, l, &t, Some(slug)).await
             }
+            Action::SaveProfile(login, name, slug) => {
+                ensure!(!name.trim().is_empty() && valid_username(&slug), "Enter a workspace name and a valid username");
+                let id = login.brand_id.context("Reconnect this workspace before saving its profile")?;
+                let token = login.token()?;
+                let client = http()?;
+                update_public_profile(&client, API, &token, id, &name, &slug).await?;
+                resolve(base, login, &token, None).await
+            }
             Action::SignOut => {
                 let old = choice(base)?.login;
                 save_json(&state(base), &Choice::default())?;
@@ -401,9 +482,9 @@ pub fn room_path(base: &Path, brand: &str, id: Uuid) -> PathBuf {
         .join(id.to_string())
 }
 pub fn prepare_room(
-    base: &Path, brand: &str, room: &RemoteRoom, starter: Option<crate::studio_presets::Starter>,
+    base: &Path, storage_brand: &str, brand: &str, room: &RemoteRoom, starter: Option<crate::studio_presets::Starter>,
 ) -> Result<PathBuf> {
-    let path = room_path(base, brand, room.id);
+    let path = room_path(base, storage_brand, room.id);
     if path.join("room.json").is_file() {
         return Ok(path);
     }
@@ -442,10 +523,59 @@ pub fn prepare_room(
 mod tests {
     use super::*;
     #[test]
+    fn public_profile_rename_keeps_studio_files_and_updates_its_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let key = storage_namespace(root.path(), id, "original").unwrap();
+        let room = Uuid::new_v4();
+        let path = room_path(root.path(), &key, room);
+        let binding = path.join("boomin/room-binding.json");
+        save_json(&binding, &json!({"roomId":room, "nativeAccount":true, "brandSlug":"original"})).unwrap();
+        assert_eq!(key, storage_namespace(root.path(), id, "renamed").unwrap());
+        refresh_binding(&path, room, "renamed").unwrap();
+        let updated: Value = serde_json::from_slice(&fs::read(binding).unwrap()).unwrap();
+        assert_eq!(updated["brandSlug"], "renamed");
+        assert!(valid_username("my-studio"));
+        assert!(!valid_username("my/path"));
+    }
+
+    #[test]
+    fn public_profile_save_accepts_only_a_confirmed_workspace_update() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let id = Uuid::new_v4();
+        for status in [200, 403, 409, 422] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut start = String::new();
+                reader.read_line(&mut start).unwrap();
+                assert!(start.starts_with(&format!("PATCH /v1/app/brands/{id} ")));
+                let mut length = 0;
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap();
+                    if line.is_empty() { break; }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length: ") { length = n.parse().unwrap(); }
+                }
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes).unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"slug":"my-studio", "name":"My Studio"}));
+                let payload = json!({"brand":{"id":id,"slug":"my-studio"}}).to_string();
+                write!(socket, "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).unwrap();
+            });
+            let res = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+                .block_on(update_public_profile(&http().unwrap(), &format!("http://{address}"), "test", id, "My Studio", "my-studio"));
+            assert_eq!(status == 200, res.is_ok());
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
     fn reopening_and_signout_preserve_local_room_edits() {
         let root = tempfile::tempdir().unwrap();
         let room:RemoteRoom=serde_json::from_value(json!({"id":"71111111-2222-4333-8444-555555555555","title":"Main Stage","is_default":true})).unwrap();
-        let first = prepare_room(root.path(), "brand-a", &room, None).unwrap();
+        let first = prepare_room(root.path(), "brand-a", "brand-a", &room, None).unwrap();
         let mut project: crate::model::RoomProject =
             serde_json::from_slice(&fs::read(first.join("room.json")).unwrap()).unwrap();
         assert_eq!(project.room, room.id.to_string());
@@ -453,7 +583,7 @@ mod tests {
         assert_eq!(project.mounted_set.as_deref(), Some("classic"));
         project.production.title = "My local edit".into();
         save_json(&first.join("room.json"), &project).unwrap();
-        assert_eq!(first, prepare_room(root.path(), "brand-a", &room, None).unwrap());
+        assert_eq!(first, prepare_room(root.path(), "brand-a", "brand-a", &room, None).unwrap());
         assert_ne!(first, room_path(root.path(), "brand-b", room.id));
         let v: Value = serde_json::from_slice(&fs::read(first.join("room.json")).unwrap()).unwrap();
         assert_eq!(v["production"]["title"], "My local edit");

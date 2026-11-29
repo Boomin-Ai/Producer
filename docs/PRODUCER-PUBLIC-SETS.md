@@ -15,7 +15,7 @@ Producer uses the selected **Boomin brand workspace’s handle**, backed by `bra
 
 Plural `/sets/<slug>` links redirect to canonical singular `/set/<slug>`. Unknown/private/withdrawn publications return 404 instead of the landing-page fallback. Existing guest, audience, static asset and installer routes keep their precedence.
 
-Boomin’s existing account/workspace setup claims the handle. Its settings remain the place to manage it. New claims and renames share the reserved-route policy. Existing conflicting legacy handles are not silently renamed. **Changing a handle changes its public URLs**; old-handle redirects/tombstones are not implemented. This release does not promise permanent handle aliases.
+In Producer, open your avatar or Settings → Profile to edit the workspace display name and claim its public username. Workspace administrators can save changes through the existing account service. New claims and renames share the reserved-route policy. Existing conflicting legacy handles are not silently renamed. **Changing a handle changes its public URLs**; old-handle redirects/tombstones are not implemented. This release does not promise permanent handle aliases.
 
 ## Publishing from Producer
 

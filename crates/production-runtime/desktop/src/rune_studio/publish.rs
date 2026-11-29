@@ -1045,8 +1045,8 @@ fn new_button(s: &Studio) -> El {
     row().key("publish-new").role("button").label("New post").focusable(true)
         .items_center().gap(5.).px(8.).h(28.).radius(6.)
         .fill(color(theme::TOOL_SELECTED)).hover_fill(color(theme::SELECTED_HOVER))
-        .child(publish_icon("plus", 14., MINT))
-        .child(title("New post", 11., 650., MINT))
+        .child(publish_icon("plus", 14., TEXT))
+        .child(title("New post", 12., 600., TEXT))
         .on_press(new_post).disabled(s.publish.scope.is_none() || s.publish.staging.is_some())
 }
 pub(super) fn shortcut_composer(s: &Studio) -> El {
@@ -1080,7 +1080,7 @@ pub(super) fn inline_composer(s: &Studio, wide: bool) -> El {
                     s.quick_controls.publish = None;
                 }).size(28., 28.))
                 .child(el().size(27., 27.).radius(6.).center().fill(color(theme::TOOL_SELECTED))
-                    .child(publish_icon("edit", 15., MINT)))
+                    .child(publish_icon("edit", 15., TEXT)))
                 .child(title("New post", 15., 650., TEXT)),
         )
         .child(content)
@@ -1420,7 +1420,7 @@ fn delivery(s: &Studio, wide: bool) -> El {
     let label = if p.staging.is_some() { "Saving…" } else if busy { "Working…" } else if p.scheduled { "Schedule post" } else { "Publish now" };
     actions = actions.child(row().key("publish-submit").role("button").label(label)
         .focusable(true).h(30.).px(10.).gap(5.).items_center().radius(6.)
-        .fill(color(if disabled { SURFACE } else { MINT }))
+        .fill(color(if disabled { SURFACE } else { TEXT }))
         .opacity(if disabled { 0.5 } else { 1. })
         .child(publish_icon("send", 14., if disabled { MUTED } else { BG }))
         .child(title(label, 11., 650., if disabled { MUTED } else { BG }))

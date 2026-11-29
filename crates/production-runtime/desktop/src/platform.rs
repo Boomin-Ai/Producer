@@ -121,7 +121,12 @@ impl Drop for TextCache {
         unsafe { nr_text_cache_release(self.0.as_ptr()) }
     }
 }
+pub fn opaque_controls_preferred() -> bool {
+    unsafe { nr_opaque_controls_preferred() != 0 }
+}
+
 unsafe extern "C" {
+    fn nr_opaque_controls_preferred() -> i32;
     fn nr_device_registry_id(room: *mut c_void) -> u64;
     fn nr_create(
         ctx: *mut c_void,

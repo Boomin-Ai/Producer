@@ -31,7 +31,7 @@ mod host_director;
 mod show_playback;
 mod studio_presets;
 mod boomin_account;
-#[path = "../../../../src-tauri/src/boomin.rs"]
+#[path = "../../../../shared/desktop/boomin.rs"]
 mod boomin;
 mod error {
     #[derive(Debug, thiserror::Error)]
@@ -43,7 +43,7 @@ mod error {
     }
     pub type EngineResult<T> = Result<T, EngineError>;
 }
-#[path = "../../../../src-tauri/src/clips_media.rs"]
+#[path = "../../../../shared/desktop/clips_media.rs"]
 mod clips_media;
 mod engine;
 mod ipc;
