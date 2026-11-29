@@ -61,8 +61,8 @@ pub(super) fn create_room(root: &Path, name: &str, starter: Option<Starter>) -> 
 }
 
 use super::{
-    button, col, color, el, field, row, title, El, Page, Studio, SurfaceFit, TextEdit, MINT, MUTED,
-    PANEL, TEXT,
+    button, col, color, el, field, row, theme, title, El, Page, Studio, SurfaceFit, TextEdit, MINT, MUTED,
+    PANEL, SURFACE, TEXT,
 };
 pub(super) fn starters(s: &Studio, width: f32) -> El {
     let available = (width - 48.).clamp(160., 854.);
