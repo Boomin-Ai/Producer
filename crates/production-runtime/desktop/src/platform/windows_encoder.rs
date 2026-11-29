@@ -22,12 +22,13 @@ fn emit(shared:&Shared,dest:Destination,id:u64,track:u32,kind:u32,bytes:&[u8],sp
         Destination::Stream=>{shared.broadcast.event(id,track as usize,kind,bytes);true}
     }
 }
-fn read_events(mut pipe:impl Read,shared:Weak<Shared>,dest:Destination,id:u64,track:u32)->Result<()> {
+fn read_events(mut pipe:impl Read,shared:Weak<Shared>,dest:Destination,id:u64,track:u32, returned:&mpsc::Sender<usize>)->Result<()> {
     loop {
         let mut header=[0;6];pipe.read_exact(&mut header)?;
         let kind=header[0] as u32;
         let len=u32::from_le_bytes(header[1..5].try_into()?) as usize;
         let count=header[5] as usize;
+        if kind==4 && count==0 && len<3 { let _=returned.send(len); continue; }
         ensure!(len<=producer_native_media::recording::MAX_SEGMENT_BYTES && count<=2 && kind<=2,"Invalid encoder result");
         let mut spans=[NativeSpan::default();2];
         for s in &mut spans[..count] {
@@ -50,7 +51,14 @@ impl Encoder {
         let exe=std::env::current_exe()?.with_file_name("rtc").join("producer-rtc.exe");
         let mut enc=Self{dest,id,inputs:vec![],workers:vec![]};
         for (index,track) in tracks.into_iter().enumerate(){
-            let mut child=Command::new(&exe).args(["--encode",&track.width.to_string(),&track.height.to_string(),&u8::from(track.audio).to_string()]).creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("Open Studio encoder")?;
+            let slot_bytes=track.width as usize*track.height as usize*4;
+            let file=tempfile::NamedTempFile::new()?;
+            file.as_file().set_len((slot_bytes.max(1)*3) as u64)?;
+            // Each slot has one writer; the child acknowledges it after copying the frame.
+            let mut mapping=unsafe { memmap2::MmapMut::map_mut(file.as_file())? };
+            let (returned,available)=mpsc::channel();
+            for slot in 0..3 {returned.send(slot)?;}
+            let mut child=Command::new(&exe).env("PRODUCER_FRAME_MAP",file.path()).args(["--encode",&track.width.to_string(),&track.height.to_string(),&u8::from(track.audio).to_string()]).creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("Open Studio encoder")?;
             let mut input=child.stdin.take().unwrap();let mut output=child.stdout.take().unwrap();
 
             let owner=Arc::downgrade(shared);let monitor=owner.clone();
@@ -59,7 +67,7 @@ impl Encoder {
                     let mut ready=[0;5];
                     output.read_exact(&mut ready).context("Initialize Studio encoder")?;
                     ensure!(&ready==b"READY","Invalid encoder startup");
-                    read_events(output,owner,dest,id,index as u32)
+                    read_events(output,owner,dest,id,index as u32,&returned)
                 })();
                 if let Err(e)=result{
                     if let Some(s)=monitor.upgrade(){emit(&s,dest,id,index as u32,3,e.to_string().as_bytes(),Default::default(),0);}
@@ -68,10 +76,16 @@ impl Encoder {
             let(tx,rx)=mpsc::sync_channel::<Block>(128);
             enc.inputs.push((track.source,tx));
             enc.workers.push(thread::spawn(move||{
+                let _file=file;
                 let mut samples=0i64;let mut video=0;
                 for block in rx {
                     if track.width>0 && video*1600<=samples {
-                        let result=if let Some(frame)=block.frame {packet(&mut input,b'V',video,frame.width as u32,frame.height as u32,&frame.bgra)}
+                        let result=if let Some(frame)=block.frame {if frame.bgra.len()<=slot_bytes {
+                                let Ok(slot)=available.recv_timeout(std::time::Duration::from_secs(5)) else { break };
+                                let start=slot*slot_bytes;
+                                mapping[start..start+frame.bgra.len()].copy_from_slice(&frame.bgra);
+                                packet(&mut input,b'M',video,frame.width as u32,frame.height as u32,&[slot as u8])
+                            }else{packet(&mut input,b'V',video,frame.width as u32,frame.height as u32,&frame.bgra)}}
                             else {packet(&mut input,b'V',video,2,2,&[0;16])};
                         if result.is_err(){break}video+=1;
                     }

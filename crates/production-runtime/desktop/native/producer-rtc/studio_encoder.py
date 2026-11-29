@@ -2,6 +2,9 @@
 Output records contain init/media bytes plus timestamp spans for the take journal.
 """
 import io
+import mmap
+import os
+from contextlib import ExitStack
 import struct
 import sys
 from fractions import Fraction
@@ -97,7 +100,11 @@ def encode(source, dest, width, height, audio):
     except av.FFmpegError:
         if writer.init or writer.pending: raise
         container,video,sound=open_container("libx264")
-    with container:
+    with container, ExitStack() as resources:
+        mapping=None
+        if path := os.getenv("PRODUCER_FRAME_MAP"):
+            file=resources.enter_context(open(path,"rb"))
+            mapping=resources.enter_context(mmap.mmap(file.fileno(),0,access=mmap.ACCESS_READ))
         while tag := source.read(1):
             pts, w, h, size = struct.unpack("<qIII",source.read(20))
             if size > 128*1024*1024:
@@ -111,7 +118,15 @@ def encode(source, dest, width, height, audio):
                 frame.sample_rate=48000
                 frame.time_base=Fraction(1,48000)
                 stream=sound
-            elif tag == b"V" and video:
+            elif tag in (b"V",b"M") and video:
+                if tag==b"M":
+                    slot,=data
+                    span=width*height*4
+                    if slot>=3 or w*h*4>span or mapping is None:
+                        raise ValueError("Invalid shared frame")
+                    data=mapping[slot*span:slot*span+w*h*4]
+                    dest.write(struct.pack("<BIB",4,slot,0))
+                    dest.flush()
                 frame=av.VideoFrame.from_ndarray(np.frombuffer(data,dtype=np.uint8).reshape(h,w,4),format="bgra")
                 if frame.width!=width or frame.height!=height or frame.format.name!=video.pix_fmt:
                     frame=frame.reformat(width,height,format=video.pix_fmt)
