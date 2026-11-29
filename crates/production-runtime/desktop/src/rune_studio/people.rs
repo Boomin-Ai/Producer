@@ -164,6 +164,13 @@ fn phase(rtc: &serde_json::Value) -> &str {
     rtc["phase"].as_str().unwrap_or("idle")
 }
 
+// WebRTC can begin connecting while the browser is still waiting for the host.
+// The pending signaling answer determines when the host can admit the guest.
+fn guest_waiting_for_admission(rtc: &serde_json::Value) -> bool {
+    rtc["admitReady"] == true
+        && !matches!(phase(rtc), "idle" | "connected" | "failed" | "ended" | "closed")
+}
+
 fn guest_status<'a>(people: &'a People, rtc: &'a serde_json::Value) -> Option<(&'a str, u32)> {
     let phase = phase(rtc);
     let terminal_message = match phase {
@@ -181,7 +188,7 @@ fn guest_status<'a>(people: &'a People, rtc: &'a serde_json::Value) -> Option<(&
     if phase == "connected" {
         return None;
     }
-    if matches!(phase, "gathering" | "waiting") && rtc["admitReady"] == true {
+    if guest_waiting_for_admission(rtc) {
         return Some(("Guest ready to join", MINT));
     }
     if let Some(Err(error)) = &people.invitation_result {
@@ -296,7 +303,7 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
     }
     if phase == "idle" && awaiting.is_empty() {
         body = body.child(empty_guest(s));
-    } else if matches!(phase, "gathering" | "waiting")
+    } else if !matches!(phase, "idle" | "connected" | "failed" | "ended" | "closed")
         && rtc["admitReady"] != true
         && rtc["linkReady"] == true
     {
@@ -305,7 +312,7 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
         );
     }
 
-    if matches!(phase, "gathering" | "waiting") && rtc["admitReady"] == true {
+    if guest_waiting_for_admission(rtc) {
         if let Some(name) = rtc["displayName"].as_str() {
             body = body.child(title(name, 12., 600., TEXT));
         }
@@ -793,6 +800,16 @@ mod tests {
             guest_orientation(CanvasView::Landscape, false, &connected),
             (true, true)
         );
+    }
+
+    #[test]
+    fn browser_answer_can_be_admitted_while_webrtc_is_connecting() {
+        let people = People::default();
+        let pending = json!({"phase":"connecting", "admitReady":true});
+        assert!(guest_waiting_for_admission(&pending));
+        assert_eq!(guest_status(&people, &pending), Some(("Guest ready to join", MINT)));
+        assert!(!guest_waiting_for_admission(&json!({"phase":"connecting", "admitReady":false})));
+        assert!(!guest_waiting_for_admission(&json!({"phase":"failed", "admitReady":true})));
     }
 
     #[test]
