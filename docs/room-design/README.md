@@ -11,7 +11,7 @@ Workbench is the default Rune room appearance. The saved theme identifier is `cl
 | Set editor and Quick Controller | The inspector and floating controller use a 97% dark steel tint and a 14-point backdrop blur over the room. Reduce Transparency or Increase Contrast gives them an opaque surface. Opening controls consumes no stage space. |
 | Layout switcher | The neutral selection outline identifies the current layout. A green, amber or red dot signals readiness across both orientations. Hover help and the accessible label explain the state. |
 | Actions and fields | Controls use #1c1f22 at rest, #2e3338 on hover, and #363c42 when selected. Reserve signal colors for operational states such as recording, active connections, and errors. |
-| Shortcuts | The expanded bottom dock shows one column per section, with shortcuts stacked beneath its heading. The compact bottom dock and the top dock use a single horizontal row. Side docks support one or two columns. |
+| Shortcuts | The expanded bottom dock shows one column per section, with shortcuts stacked beneath its heading. The compact bottom dock and the top dock use a single horizontal row. Side docks stack section headings vertically. The one- or two-column setting applies within each section. |
 | Outside the studio | Use a solid content surface for accounts, settings and library pages. Studio cards use #16181b over the #101214 content surface. The navigation rail uses a 96–97% dark steel tint over macOS glass. |
 
 The live toolbar and the floating Record control route through the same recording command. Private edit previews keep their own render state. A workspace rearrangement changes the stage allocation only when dock geometry changes.
