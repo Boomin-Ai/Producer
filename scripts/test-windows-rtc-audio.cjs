@@ -76,6 +76,19 @@ async function main() {
       const source=ctx.createMediaStreamSource(document.querySelector('#program').srcObject);
       source.connect(analysis);window.audio.source=source;
     });
+    const stageImage=await page.evaluate(()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=1920;canvas.height=1080;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#12305c';ctx.fillRect(0,0,1920,1080);
+      ctx.fillStyle='white';ctx.font='64px sans-serif';ctx.fillText('Producer 1080p return',96,144);
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    });
+    send({frame:stageImage});
+    await page.waitForFunction(()=>{
+      const player=document.querySelector('#program');
+      return player.videoWidth===1920 && player.videoHeight===1080;
+    });
     const readings=[];
     for(const enabled of [true,false,true]) {
       send({microphone:enabled});
@@ -91,7 +104,7 @@ async function main() {
       readings.push({enabled,browserDb,windowsDb,passed:enabled?browserDb>-50&&windowsDb>-50:browserDb< -65&&windowsDb< -65});
     }
     await page.screenshot({path:report.replace(/\.json$/,'-guest.png')});
-    const result={protocol:offer.protocol,windowsToneHz:541,chromeToneHz:913,readings};
+    const result={protocol:offer.protocol,decodedGuestSize:[1920,1080],windowsToneHz:541,chromeToneHz:913,readings};
     fs.writeFileSync(report,JSON.stringify(result,null,2));console.log(result);
     if(!readings.every(r=>r.passed)) throw Error('Bidirectional audio check failed');
   } finally {peer.kill(); await browser.close();}
