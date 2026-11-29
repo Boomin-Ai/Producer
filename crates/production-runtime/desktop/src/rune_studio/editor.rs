@@ -168,6 +168,7 @@ enum InspectorPage {
     Layout,
     Sources,
     Fields,
+    Dock,
 }
 
 pub(super) struct Editor {
@@ -881,6 +882,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         ("inspect-layout", "Layout", InspectorPage::Layout),
         ("inspect-sources", "Sources", InspectorPage::Sources),
         ("inspect-content", "Fields", InspectorPage::Fields),
+        ("inspect-dock", "Dock", InspectorPage::Dock),
     ] {
         tabs = tabs.child(controls::segment(id, label, e.inspector == page, move |s| {
             s.editor.as_mut().unwrap().inspector = page;
@@ -890,6 +892,19 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         InspectorPage::Layout => framing,
         InspectorPage::Sources => sources,
         InspectorPage::Fields => fields,
+        InspectorPage::Dock => {
+            crate::workspace::DockControl::ALL.into_iter().fold(
+                col().padding(10.).gap(5.).child(title("Compact Set Controls", 13., 650., TEXT))
+                    .child(title("Saved for this set in this studio", 11., 500., MUTED)),
+                |panel, control| {
+                    let visible = p.workspace.dock_control_visible(&e.id, control);
+                    panel.child(command(format!("configure-{}", control.key()),
+                        format!("{}   {}", if visible { "✓" } else { "○" }, control.label()), visible,
+                        RoomCommand::Workspace { command: WorkspaceCommand::SetDockControl {
+                            set: e.id.clone(), control, visible: !visible,
+                        }}).checked(visible))
+                })
+        },
     };
     let inspector_body = theme::frosted(col(), 0.97).key("editor-inspector").min_h(0.).min_w(0.)
         .child(col().padding(10.).gap(8.).child(tabs).child(title(current_label, 16., 630., TEXT)))

@@ -346,6 +346,7 @@ struct Studio {
     headline: TextEdit,
     expanded_rundown: Option<String>,
     folded_shots: std::collections::BTreeSet<String>,
+    compact_control: Option<(String, crate::workspace::DockControl)>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
     slot_picker: Option<(String, String)>,
     headline_notice: Option<(String, &'static str)>,
@@ -430,6 +431,7 @@ impl Studio {
             expanded_rundown: None,
             folded_shots: Default::default(),
             expanded_layout_controls: Default::default(),
+            compact_control: None,
             slot_picker: None,
             headline_notice: None,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
