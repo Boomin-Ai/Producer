@@ -10,6 +10,7 @@ pub(super) enum Route {
 }
 #[derive(Default)]
 pub(super) struct People {
+    pub(super) monkey_status: (crate::monkey::Phase, u32, bool),
     route: Route,
     hosting: Option<(String, bool)>,
     checking: Option<mpsc::Receiver<(String, bool)>>,
@@ -274,12 +275,80 @@ fn empty_guest(s: &Studio) -> El {
             true, guest_link).disabled(s.people.busy()).w_full())
 }
 
+fn monkey_card(s: &Studio) -> El {
+    use crate::monkey::{Action, Phase};
+    let live = s.live.as_ref().unwrap();
+    let (phase, id, audio) = live.handle.monkey.status();
+    let open = |s: &mut Studio| { if let Some(l) = &s.live { l.handle.monkey.open(); } };
+    if phase == Phase::Closed {
+        let label = if live.handle.monkey.remembered() { "Open Monkey" } else { "Connect Monkey" };
+        return button("monkey-open", label, false, open);
+    }
+    let snap = &live.snapshot;
+    let project = &snap.project;
+    let contestant_slot = matches!(snap.program_kind.as_str(), "set" | "show")
+        && project.mounted_set.as_ref().and_then(|id| project.production.sets.get(id))
+            .zip(snap.program_layout.as_ref().or(project.mounted_layout.as_ref()))
+            .is_some_and(|(set, pair)| crate::set_slots::for_pair(project, set, pair)
+                .iter().any(|slot| slot.source == "rtc-guest"));
+    let available = contestant_slot && matches!(live.snapshot.producer_rtc["phase"].as_str(), None | Some("idle" | "failed" | "ended" | "closed"))
+        && live.snapshot.project.rtc_video_slot().is_some();
+    let info = match phase {
+        Phase::LobbyLoading => "Open Monkey to continue",
+        Phase::Ready => "Ready to match",
+        Phase::Starting => "Starting matchmaking…",
+        Phase::Leaving => "Leaving matchmaking…",
+        Phase::Waiting => "Waiting for a match",
+        Phase::Preview if !contestant_slot => "Choose a shot with a guest slot",
+        Phase::Preview if !available => "Guest slot unavailable",
+        Phase::Preview => "Backstage",
+        Phase::Taking => "Connecting picture…",
+        Phase::OnAir if audio => "On air",
+        Phase::OnAir => "On air · waiting for audio",
+        Phase::Skipping => "Finding next guest…",
+        Phase::SkipFailed => "Still connected · retry Next in Monkey",
+        Phase::CameraOff => "Backstage · waiting for camera",
+        Phase::NoPicture => "No picture received · retry Take",
+        Phase::Unavailable => "Connection interrupted · reopen Monkey",
+        Phase::Closed => unreachable!(),
+    };
+    let action = move |s: &mut Studio, op| {
+        if let Some(l) = &s.live {
+            if op == Action::Take && l.handle.rtc_feed.lock().unwrap().is_some() { return; }
+            l.handle.monkey.control(op, id);
+        }
+    };
+    let mut card = col().key("monkey-card").padding(8.).gap(6.).radius(8.).fill(color(SURFACE))
+        .child(row().items_center().gap(4.).child(title("Monkey", 12., 650., TEXT).grow(1.))
+            .child(button("monkey-window", "Open", false, open))
+            .child(button("monkey-disconnect", "Close", false, |s| {
+                if let Some(l) = &s.live { l.handle.monkey.close(); }
+            })))
+        .child(title(info, 11., 500., if phase == Phase::OnAir { MINT } else { MUTED }));
+    let mut controls = row().gap(4.).flex_wrap();
+    if id != 0 {
+        let on = matches!(phase, Phase::OnAir | Phase::Taking);
+        controls = controls
+            .child(button("monkey-stage", if on { "Take off air" } else { "Take contestant" }, !on,
+                move |s| action(s, if on { Action::Off } else { Action::Take })).disabled(matches!(phase, Phase::Skipping | Phase::CameraOff) || (!on && !available)))
+            .child(button("monkey-next", "Next guest", false, move |s| action(s, Action::Next)).disabled(phase == Phase::Skipping));
+    }
+    if matches!(phase, Phase::Ready | Phase::Starting) {
+        card = card.child(controls.child(button("monkey-start", "Start", true, move |s| action(s, Action::Start))
+            .disabled(phase == Phase::Starting)));
+    } else if !matches!(phase, Phase::LobbyLoading | Phase::Unavailable) {
+        card = card.child(controls.child(button("monkey-quit", "Quit", false, move |s| action(s, Action::Quit))
+            .disabled(phase == Phase::Leaving)));
+    }
+    card
+}
+
 pub(super) fn panel(s: &Studio, mut body: El) -> El {
     let live = s.live.as_ref().unwrap();
     let rtc = &live.snapshot.producer_rtc;
     let phase = phase(rtc);
     let awaiting = live.handle.waiting_guests.lock().unwrap().clone();
-    body = audience_controls(s, body.gap(8.));
+    body = audience_controls(s, body.gap(8.)).child(monkey_card(s));
     if let Some(error) = &live.broadcast_view.0.guest_error {
         body = body.child(title(error, 12., 500., 0xe9b666));
     }

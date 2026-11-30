@@ -51,6 +51,7 @@ mod ipc;
 mod model;
 mod native_update;
 mod set_slots;
+mod monkey;
 mod platform;
 mod presentation;
 mod recording;

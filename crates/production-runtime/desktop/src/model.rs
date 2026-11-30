@@ -118,9 +118,32 @@ pub struct SetLayoutChoice {
     pub pair: SetLayoutPair,
 }
 
+/// A catalog read uses only persisted Program state; it never opens a studio engine.
+pub(crate) fn saved_studio(root: &std::path::Path) -> Option<(String, Option<String>)> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Summary {
+        mounted_set: Option<String>,
+        last_output_set: Option<String>,
+        playing_segment: Option<(String, String)>,
+        production: Production,
+    }
+    #[derive(Deserialize)]
+    struct Production { title: String, shows: BTreeMap<String, ShowSet> }
+    #[derive(Deserialize)]
+    struct ShowSet { set: String }
+    let file = std::fs::File::open(root.join("room.json")).ok()?;
+    let saved: Summary = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+    let set = saved.last_output_set.or_else(|| saved.playing_segment.and_then(|(id, _)| saved.production.shows.get(&id).map(|s| s.set.clone()))
+        .or(saved.mounted_set)).map(|id| set_label(&id));
+    Some((saved.production.title, set))
+}
+
 pub fn set_label(id: &str) -> String {
-    if id == "studio" {
-        return "Native Studio".into();
+    match id {
+        "studio" => return "Native Studio".into(),
+        "game-show-studio" => return "Game Show".into(),
+        _ => {}
     }
     id.split(['-', '_'])
         .filter(|word| !word.is_empty())
@@ -215,6 +238,8 @@ pub struct RoomProject {
     pub room_scenes: BTreeMap<String, RoomScene>,
     #[serde(default = "default_active_scene")]
     pub active_scene: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_set: Option<String>,
     #[serde(default = "default_mounted_set")]
     pub mounted_set: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -556,6 +581,7 @@ impl RoomProject {
             playing_segment: None,
             shot_override: None,
             rendering_show: false,
+            last_output_set: None,
             mounted_set: default_mounted_set(),
             mounted_layout: None,
             version: 1,

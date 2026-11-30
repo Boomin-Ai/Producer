@@ -29,11 +29,11 @@ def check(binary, output):
             return {node["key"]: node for node in json.loads(tree.read_text())["elements"]
                     if node.get("key")}
 
-        def prepare(set_id, edge="right"):
+        def prepare(set_id, edge="right", show=None):
             project = json.loads(project_file.read_text())
             pair = {"landscape": "landscape", "vertical": "vertical"}
             project.update(scene=set_id, mountedSet=set_id, mountedLayout=pair)
-            project["roomScenes"][project["activeScene"]].update(mountedSet=set_id, mountedLayout=pair)
+            project["roomScenes"][project["activeScene"]].update(mountedSet=set_id, mountedLayout=pair, mountedShow=show)
             for name, panel in project["workspace"]["panels"].items():
                 panel["visible"] = name == "controls"
             project["workspace"]["panels"]["controls"].update(edge=edge, header="hidden")
@@ -52,6 +52,12 @@ def check(binary, output):
         library = ["edit-set", "set-picker"]
         prepare("classic")
         controller(render("classic-set"))
+        prepare("classic", show="classic")
+        controller(render("prepared-classic-host", ["layout-host-landscape"]), "classic")
+        project = json.loads(project_file.read_text())
+        assert project["mountedLayout"] == {"landscape": "host-landscape", "vertical": "host-vertical"}
+        assert project["roomScenes"][project["activeScene"]]["mountedShow"] == "classic"
+        prepare("classic")
         for show in ("classic", "native-show", "my-first-million"):
             controller(render(f"show-{show}", library + ["library-shows", f"prepare-show-{show}"]), show)
         started = render("running-show", library + ["library-shows", "prepare-show-native-show",

@@ -50,10 +50,23 @@ def check(binary, root):
         x, y, width, height = result[key]["rect"]
         assert 72 <= x and 0 <= y and y + height <= 44
     browsing = render(binary, seed, "1150x720", ["studios"])
-    assert {"room-0", "close-active-room"} <= browsing.keys()
-    closed = render(binary, seed, "1150x720", ["studios", "close-active-room"])
-    assert "room-0" in closed and "close-active-room" not in closed
-    reopened = render(binary, seed, "1150x720", ["studios", "close-active-room", "room-0"])
+    assert {"room-0", "manage-studio-0"} <= browsing.keys()
+    card = browsing["studio-card-0"]["rect"]
+    for steps, controls in [
+        ([], ["rename-studio", "stop-studio"]),
+        (["rename-studio"], ["studio-new-name", "save-studio-name", "cancel-studio-action"]),
+        (["stop-studio"], ["confirm-stop-studio", "cancel-studio-action"]),
+    ]:
+        editing = render(binary, seed, "1150x720", ["studios", "manage-studio-0", *steps])
+        assert editing["studio-card-0"]["rect"] == card
+        assert editing["new"]["rect"] == browsing["new"]["rect"]
+        for key in controls:
+            x, y, w, h = editing[key]["rect"]
+            left, top, width, height = card
+            assert left <= x and top <= y and x+w <= left+width and y+h <= top+height, key
+    closed = render(binary, seed, "1150x720", ["studios", "manage-studio-0", "stop-studio", "confirm-stop-studio"])
+    assert "room-0" in closed and "confirm-stop-studio" not in closed
+    reopened = render(binary, seed, "1150x720", ["studios", "manage-studio-0", "stop-studio", "confirm-stop-studio", "room-0"])
     assert "studio-shell" in reopened
 
     project = (seed / "room.json").read_text()

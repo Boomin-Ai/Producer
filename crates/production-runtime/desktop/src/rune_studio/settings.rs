@@ -55,6 +55,7 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub(super) fn busy(&self) -> bool { self.pending.is_some() }
     pub fn restore(&mut self, base: PathBuf, wake: Waker) {
         self.wake = Some(wake);
         self.dispatch(base, Action::Restore);

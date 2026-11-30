@@ -47,8 +47,12 @@ impl Starter {
             Self::Classic => "Classic",
             Self::AtmosphereAerie => "Atmosphere Aerie",
             Self::Pilot => "Pilot Studio",
-            Self::GameShow => "Game Show Studio",
+            Self::GameShow => "Game Show",
         }
+    }
+
+    pub(crate) fn is_show(self) -> bool {
+        matches!(self, Self::Classic | Self::GameShow)
     }
 
     pub(crate) fn description(self) -> &'static str {
@@ -64,8 +68,8 @@ impl Starter {
     pub(crate) fn art(self) -> &'static [u8] {
         match self {
             Self::Clips => include_bytes!("../starter-studios/clips.jpg"),
-            Self::Classic => include_bytes!("../starter-sets/previews/classic.jpg"),
-            Self::AtmosphereAerie => include_bytes!("../starter-sets/previews/atmosphere-aerie.jpg"),
+            Self::Classic => include_bytes!("../starter-studios/classic.jpg"),
+            Self::AtmosphereAerie => include_bytes!("../starter-studios/atmosphere-aerie.jpg"),
             Self::Pilot => include_bytes!("../starter-studios/pilot.jpg"),
             Self::GameShow => include_bytes!("../starter-studios/game-show.jpg"),
         }
@@ -117,36 +121,55 @@ impl Starter {
         workspace
     }
 
-    pub(crate) fn apply(self, project: &mut RoomProject) -> Result<()> {
-        let studio = match self {
+    fn authored(self, project: &mut RoomProject) -> Result<AuthoredStudio> {
+        match self {
             Self::Classic => {
                 crate::starter_sets::register_classic_skyline(project);
-                classic()?
-            },
-            Self::AtmosphereAerie => crate::starter_sets::aerie(project)?,
+                classic()
+            }
+            Self::AtmosphereAerie => crate::starter_sets::aerie(project),
             _ => {
                 let mut catalog: BTreeMap<String, AuthoredStudio> =
                     serde_json::from_slice(include_bytes!("../starter-studios/catalog.json"))?;
-                catalog.remove(self.key()).context("Starter studio is missing")?
+                catalog.remove(self.key()).context("Starter studio is missing")
             }
-        };
+        }
+    }
+
+    pub(crate) fn apply(self, project: &mut RoomProject) -> Result<()> {
+        let studio = self.authored(project)?;
         let id = studio.show.set.clone();
         if matches!(self, Self::Classic | Self::GameShow) {
             project.production.sources.entry("rtc-guest".into()).or_insert(Source::Live { role: Role::Guest });
         }
         project.production.sets.insert(id.clone(), studio.set);
-        project.production.shows.insert(id.clone(), studio.show);
+        if self.is_show() {
+            project.production.shows.insert(id.clone(), studio.show);
+        }
         project.workspace = self.workspace();
         if self == Self::Clips {
             project.canvas.view = CanvasView::Vertical;
         }
         project.scene = id.clone();
-        project.mount_set(Some(id), None)?;
+        project.mount_set(Some(id.clone()), None)?;
         if let Some(scene) = project.room_scenes.get_mut(&project.active_scene) {
+            scene.mounted_show = self.is_show().then_some(id);
             scene.name = "Main".into();
         }
         Ok(())
     }
+}
+
+/// Compare a saved design with the shipped composition before using its packaged posters.
+pub(crate) fn stock_sets() -> &'static BTreeMap<String, Set> {
+    static STOCK: std::sync::OnceLock<BTreeMap<String, Set>> = std::sync::OnceLock::new();
+    STOCK.get_or_init(|| {
+        Starter::ALL.into_iter().map(|starter| {
+            let mut project = RoomProject::demo();
+            let authored = starter.authored(&mut project).expect("valid bundled starter");
+            (authored.show.set, authored.set.with_output_graphs())
+        }).collect()
+    })
 }
 
 #[cfg(test)]
@@ -163,6 +186,9 @@ mod tests {
             let mut room = RoomProject::demo();
             starter.apply(&mut room).unwrap();
             assert_eq!(room.mounted_set.as_deref(), Some(room.scene.as_str()));
+            assert_eq!(room.room_scenes[&room.active_scene].mounted_show.is_some(), starter.is_show());
+            assert_eq!(room.production.shows.contains_key(&room.scene), starter.is_show());
+            assert!(room.playing_segment.is_none());
             assert_eq!(room.canvas.view == CanvasView::Vertical, starter == Starter::Clips);
             for panel in [focus, Controls, Sources] {
                 assert!(room.workspace.visible(panel), "{starter:?} missing {panel:?}");

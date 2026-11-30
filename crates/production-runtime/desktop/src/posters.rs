@@ -212,33 +212,37 @@ fn with_renderer_slot<T>(
 /// Compile at the authored canvas dimensions, then rasterize the same draw list
 /// directly into a small, disconnected GPU target owned by the layout browser.
 pub(crate) fn layout_thumbnail(
-    room: &Path, mut project: model::RoomProject, id: &str, landscape: &str,
+    room: &Path, mut project: model::RoomProject, id: &str, landscape: &str, max_dimension: u32,
 ) -> Result<image::RgbaImage> {
     use producer_native_media::boundary::OutputSize;
     use std::sync::{Mutex, OnceLock};
 
     static THUMBNAILS: OnceLock<Mutex<Option<ReviewRenderer>>> = OnceLock::new();
     let pair = project.set_layout_choices(id).into_iter()
-        .find(|c| c.pair.landscape == landscape).context("Unknown layout thumbnail")?.pair;
+        .find(|c| c.pair.ids().contains(&landscape)).context("Unknown layout thumbnail")?.pair;
+    let portrait = landscape == pair.vertical;
     project.mount_set(Some(id.to_owned()), Some(pair))?;
     let live = project.live_set()?;
     let plan = live.compile()?;
-    let size = live.canvas.landscape;
-    let ratio = 288.0 / f64::from(size.width.max(size.height).max(1));
-    let dimension = |v: u32| ((f64::from(v) * ratio / 2.).round() as u32 * 2).max(64);
-    let target = OutputSize { width: dimension(size.width), height: dimension(size.height) };
+    let small = |size: OutputSize| {
+        let ratio = f64::from(max_dimension) / f64::from(size.width.max(size.height).max(1));
+        let dimension = |v: u32| ((f64::from(v) * ratio / 2.).round() as u32 * 2).max(64);
+        OutputSize { width: dimension(size.width), height: dimension(size.height) }
+    };
+    let targets = [small(live.canvas.landscape), small(live.canvas.vertical)];
     let scratch = tempfile::tempdir()?;
-    with_renderer_slot(THUMBNAILS.get_or_init(Default::default), room, [target; 2], |r| {
+    with_renderer_slot(THUMBNAILS.get_or_init(Default::default), room, targets, |r| {
         let prepared = r.cache.prepare(&live, &plan)?;
         r.generation += 1;
+        let (pictures, screen) = preview_pictures()?;
         let sample = FrameSample {
             live: 2., timeline: 2., set_motion: 2., progress: None, fixture_time: 2.,
-            host: false, guest: false, pictures: None,
+            host: true, guest: true, pictures: Some(pictures), screen: Some(screen),
         };
         capture_outputs(&r.native, &live, &plan, &prepared, scratch.path(), r.generation,
-            engine::camera_border_wave(room)?, 0, sample, &[target])
+            engine::camera_border_wave(room)?, 0, sample, &targets[..if portrait { 2 } else { 1 }])
     })?;
-    Ok(image::open(scratch.path().join("landscape.png"))?.into_rgba8())
+    Ok(image::open(scratch.path().join(if portrait { "portrait.png" } else { "landscape.png" }))?.into_rgba8())
 }
 
 pub(crate) fn inspect_pair(
@@ -370,6 +374,22 @@ pub(crate) fn authored_pairs(
 
 // Distinct BGRA charts expose swapped roles, stretching, cropping and UV displacement.
 // Motion derives solely from the requested time. The private renderer never opens a device.
+type Picture = std::sync::Arc<platform::Frame>;
+fn preview_pictures() -> Result<&'static ([Picture; 2], Picture)> {
+    static FRAMES: std::sync::OnceLock<([Picture; 2], Picture)> = std::sync::OnceLock::new();
+    if let Some(frames) = FRAMES.get() { return Ok(frames); }
+    let decode = |bytes: &[u8]| -> Result<_> {
+        let mut image = image::load_from_memory(bytes)?.into_rgba8();
+        for px in image.pixels_mut() { px.0.swap(0, 2); }
+        Ok(std::sync::Arc::new(platform::Frame::guest(image.as_raw(), image.width() as usize, image.height() as usize)
+            .context("Unable to allocate layout preview image")?))
+    };
+    let frames = [decode(include_bytes!("../starter-studios/layouts/host.jpg"))?,
+        decode(include_bytes!("../starter-studios/layouts/guest.jpg"))?];
+    let screen = decode(include_bytes!("../starter-studios/layouts/screen.jpg"))?;
+    Ok(FRAMES.get_or_init(|| (frames, screen)))
+}
+
 fn test_picture(guest: bool, time: f64) -> Result<std::sync::Arc<platform::Frame>> {
     // The standard rehearsal always samples at two seconds. Retain its two immutable
     // surfaces in the private process; arbitrary cue times still get their own pixels.
@@ -457,6 +477,7 @@ pub(crate) fn capture_prepared(
         host: fixtures,
         guest: fixtures,
         pictures: None,
+        screen: None,
     };
     capture_sample(
         native,
@@ -479,6 +500,7 @@ pub(crate) struct FrameSample<'a> {
     pub fixture_time: f64,
     pub host: bool,
     pub guest: bool,
+    pub screen: Option<&'a std::sync::Arc<platform::Frame>>,
     pub pictures: Option<&'a [std::sync::Arc<platform::Frame>; 2]>,
 }
 
@@ -517,6 +539,7 @@ fn capture_outputs(
     if sample.host {
         frames[0] = Some(picture(false)?);
     }
+    frames[1] = sample.screen.cloned();
     if let Some(slot) = project.rtc_video_slot().filter(|_| sample.guest) {
         frames[slot] = Some(picture(true)?);
     }
@@ -664,7 +687,7 @@ mod thumbnail_tests {
             serde_json::json!({"canvasFit":"contain","layouts":{
                 "landscape":layout("landscape",1280,720), "vertical":layout("vertical",720,1280)
             }})).unwrap());
-        let poster = layout_thumbnail(room.path(), room_project, "poster-set", "landscape").unwrap();
+        let poster = layout_thumbnail(room.path(), room_project, "poster-set", "landscape", 288).unwrap();
         assert_eq!(poster.dimensions(), (288, 162));
         let [r,g,b,_] = poster.get_pixel(144, 81).0;
         assert!(r > 130 && r.saturating_sub(g) > 70 && r.saturating_sub(b) > 70,
