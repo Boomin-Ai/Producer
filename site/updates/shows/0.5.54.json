@@ -1,0 +1,592 @@
+{
+  "set": {
+    "layouts": {
+      "landscape": {
+        "orientation": "landscape",
+        "width": 1280,
+        "height": 720,
+        "root": {
+          "id": "stage",
+          "frame": {
+            "x": 0,
+            "y": 0,
+            "width": 1280,
+            "height": 720
+          },
+          "content": {
+            "kind": "group"
+          },
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "ink": {
+                "color": "#102421",
+                "opacity": 1
+              }
+            }
+          },
+          "children": [
+            {
+              "id": "series",
+              "frame": {
+                "x": 66,
+                "y": 48,
+                "width": 1148,
+                "height": 60
+              },
+              "content": {
+                "kind": "text",
+                "value": "Producer for Apple Silicon",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 38,
+                  "weight": 700,
+                  "ink": {
+                    "color": "#C1F478",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "rule",
+              "frame": {
+                "x": 66,
+                "y": 122,
+                "width": 1148,
+                "height": 2
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#667F6D",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "headline",
+              "frame": {
+                "x": 66,
+                "y": 161,
+                "width": 1148,
+                "height": 130
+              },
+              "content": {
+                "kind": "text",
+                "value": "Studio Browser",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 74,
+                  "weight": 780,
+                  "ink": {
+                    "color": "#F1F2D8",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "explanation",
+              "frame": {
+                "x": 66,
+                "y": 268,
+                "width": 1148,
+                "height": 85
+              },
+              "content": {
+                "kind": "text",
+                "value": "Open the globe in the studio toolbar to browse the web or sign in to Monkey.",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 32,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#BED0C3",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "desk",
+              "frame": {
+                "x": 66,
+                "y": 399,
+                "width": 1148,
+                "height": 220
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#1E3931",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "section-0",
+              "frame": {
+                "x": 86.0,
+                "y": 418,
+                "width": 1100.0,
+                "height": 44
+              },
+              "content": {
+                "kind": "text",
+                "value": "Also in this update",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 27,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#C1F478",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "tile-0-0",
+              "frame": {
+                "x": 86.0,
+                "y": 476,
+                "width": 1096.0,
+                "height": 49
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#345448",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "label-0-0",
+              "frame": {
+                "x": 98.0,
+                "y": 484,
+                "width": 1078.0,
+                "height": 38
+              },
+              "content": {
+                "kind": "text",
+                "value": "Camera reconnect indicators",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 22,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#F1F2D8",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "tile-0-1",
+              "frame": {
+                "x": 86.0,
+                "y": 538,
+                "width": 1096.0,
+                "height": 49
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#345448",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "label-0-1",
+              "frame": {
+                "x": 98.0,
+                "y": 546,
+                "width": 1078.0,
+                "height": 38
+              },
+              "content": {
+                "kind": "text",
+                "value": "Studio cards and shot previews",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 22,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#F1F2D8",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "footer",
+              "frame": {
+                "x": 66,
+                "y": 651,
+                "width": 1148,
+                "height": 48
+              },
+              "content": {
+                "kind": "text",
+                "value": "Producer 0.5.54",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 24,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#BED0C3",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "vertical": {
+        "orientation": "vertical",
+        "width": 720,
+        "height": 1280,
+        "root": {
+          "id": "stage",
+          "frame": {
+            "x": 0,
+            "y": 0,
+            "width": 720,
+            "height": 1280
+          },
+          "content": {
+            "kind": "group"
+          },
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "ink": {
+                "color": "#102421",
+                "opacity": 1
+              }
+            }
+          },
+          "children": [
+            {
+              "id": "series",
+              "frame": {
+                "x": 56,
+                "y": 48,
+                "width": 608,
+                "height": 60
+              },
+              "content": {
+                "kind": "text",
+                "value": "Producer for Apple Silicon",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 38,
+                  "weight": 700,
+                  "ink": {
+                    "color": "#C1F478",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "rule",
+              "frame": {
+                "x": 56,
+                "y": 122,
+                "width": 608,
+                "height": 2
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#667F6D",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "headline",
+              "frame": {
+                "x": 56,
+                "y": 161,
+                "width": 608,
+                "height": 130
+              },
+              "content": {
+                "kind": "text",
+                "value": "Studio Browser",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 55,
+                  "weight": 780,
+                  "ink": {
+                    "color": "#F1F2D8",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "explanation",
+              "frame": {
+                "x": 56,
+                "y": 285,
+                "width": 608,
+                "height": 155
+              },
+              "content": {
+                "kind": "text",
+                "value": "Open the globe in the studio toolbar to browse the web or sign in to Monkey.",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 31,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#BED0C3",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "desk",
+              "frame": {
+                "x": 56,
+                "y": 530,
+                "width": 608,
+                "height": 370
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#1E3931",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "section-0",
+              "frame": {
+                "x": 76.0,
+                "y": 549,
+                "width": 560.0,
+                "height": 44
+              },
+              "content": {
+                "kind": "text",
+                "value": "Also in this update",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 27,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#C1F478",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "tile-0-0",
+              "frame": {
+                "x": 76.0,
+                "y": 607,
+                "width": 556.0,
+                "height": 49
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#345448",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "label-0-0",
+              "frame": {
+                "x": 88.0,
+                "y": 615,
+                "width": 538.0,
+                "height": 38
+              },
+              "content": {
+                "kind": "text",
+                "value": "Camera reconnect indicators",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 22,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#F1F2D8",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "tile-0-1",
+              "frame": {
+                "x": 76.0,
+                "y": 669,
+                "width": 556.0,
+                "height": 49
+              },
+              "content": {
+                "kind": "group"
+              },
+              "style": {
+                "fill": {
+                  "kind": "solid",
+                  "ink": {
+                    "color": "#345448",
+                    "opacity": 1
+                  }
+                }
+              }
+            },
+            {
+              "id": "label-0-1",
+              "frame": {
+                "x": 88.0,
+                "y": 677,
+                "width": 538.0,
+                "height": 38
+              },
+              "content": {
+                "kind": "text",
+                "value": "Studio cards and shot previews",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 22,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#F1F2D8",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            },
+            {
+              "id": "footer",
+              "frame": {
+                "x": 56,
+                "y": 1211,
+                "width": 608,
+                "height": 48
+              },
+              "content": {
+                "kind": "text",
+                "value": "Producer 0.5.54",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "style": {
+                "text": {
+                  "fontSize": 24,
+                  "weight": 550,
+                  "ink": {
+                    "color": "#BED0C3",
+                    "opacity": 1
+                  },
+                  "align": "left"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "show": {
+    "set": "issues-with-producer",
+    "authority": "local",
+    "segments": [
+      {
+        "id": "browser",
+        "title": "Studio Browser",
+        "landscape": "landscape",
+        "vertical": "vertical"
+      }
+    ]
+  }
+}
