@@ -310,9 +310,27 @@ impl Drop for Frame {
     }
 }
 impl Frame {
+    // Private host-to-RTC pipe: two little-endian u16 dimensions, followed by tightly packed NV12.
+    pub fn write_stage_packet(&self, packet: &mut Vec<u8>) -> bool {
+        extern "C" {
+            fn nr_monitor_planes(pixel: *mut c_void, w: usize, h: usize, y: *mut u8, uv: *mut u8) -> i32;
+        }
+        let (w, h) = (self.width, self.height);
+        if !Self::valid_stage_size(w, h) { return false; }
+        packet.resize(4 + w * h * 3 / 2, 0);
+        packet[..2].copy_from_slice(&(w as u16).to_le_bytes());
+        packet[2..4].copy_from_slice(&(h as u16).to_le_bytes());
+        let (y, uv) = packet[4..].split_at_mut(w * h);
+        unsafe { nr_monitor_planes(self.ptr.as_ptr(), w, h, y.as_mut_ptr(), uv.as_mut_ptr()) >= 0 }
+    }
+
+    pub fn valid_stage_size(w: usize, h: usize) -> bool {
+        (2..=4096).contains(&w) && (2..=4096).contains(&h) && (w | h) % 2 == 0 && w * h <= 8_847_360
+    }
+
     pub fn stage(nv12:&[u8],width:usize,height:usize)->Option<Self>{
         extern "C" {fn nr_stage_surface(bytes:*const u8,w:usize,h:usize)->*mut c_void;}
-        if !(2..=640).contains(&width)||!(2..=360).contains(&height)||(width|height)%2!=0||nv12.len()!=width*height*3/2{return None;}
+        if !Self::valid_stage_size(width, height) || nv12.len()!=width*height*3/2{return None;}
         let ptr=NonNull::new(unsafe{nr_stage_surface(nv12.as_ptr(),width,height)})?;
         Some(Self{ptr,at:host_time(),generation:0,width,height})
     }
@@ -1182,6 +1200,43 @@ impl Drop for MovieAudio {
 mod tests {
     use super::{align_audio_start, trim_capture_overlap, Frame, Shared};
     use std::{sync::{mpsc, Arc}, thread, time::Duration};
+
+    #[test]
+    fn broadcast_can_start_while_preview_frames_are_retained() {
+        use super::{Draw, NativeRoom, OutputSize, TextCache};
+        let mut native = NativeRoom::new().unwrap();
+        let size = OutputSize { width: 640, height: 360 };
+        native.prepare([size, size]).unwrap();
+        let cache = TextCache::with_graphs(&[], &[]).unwrap();
+        let draws = [Draw::solid([0., 0., 1., 1.], [1.; 4])];
+        let inputs = std::array::from_fn(|_| None);
+        let render = |generation| native.target.render(
+            0, size.width, size.height, &draws, &inputs, &cache, super::host_time(), generation,
+        );
+        let mut retained = Vec::new();
+        for generation in 1..=3 {
+            assert!(render(generation));
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(frame) = native.shared.frame(3).filter(|f| f.generation == generation) {
+                    retained.push(frame);
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "Preview did not render");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        native.start_broadcast(1, &[0], [size, size]).unwrap();
+        // AVAssetWriter starts on its own queue. Keep ticking the renderer
+        // as the room does, then require a completed frame from the GPU.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while native.shared.frame(3).is_none_or(|f| f.generation != 4) {
+            assert!(std::time::Instant::now() < deadline, "The live encoder could not get its first landscape frame");
+            render(4);
+            thread::sleep(Duration::from_millis(33));
+        }
+        native.stop_broadcast();
+    }
 
     #[test]
     fn camera_grade_changes_only_the_selected_source_pixels() {

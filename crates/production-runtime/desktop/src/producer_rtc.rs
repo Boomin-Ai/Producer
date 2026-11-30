@@ -102,7 +102,6 @@ impl Peer {
         if rehearsal {command.arg("--rehearsal");} else {command.arg("--camera");}
         if let Some(fd)=stage_fd {
             command.env("PRODUCER_STAGE_RETURN_FD",fd.to_string());
-            if portrait { command.env("PRODUCER_STAGE_PORTRAIT","1"); }
         }
         unsafe { command.pre_exec(move ||{
             if libc::fcntl(fd,libc::F_SETFD,0)<0 { return Err(std::io::Error::last_os_error()); }
@@ -127,19 +126,30 @@ impl Peer {
             let health=peer.observed.clone();
             // This dedicated writer can block during helper startup. Ending the peer closes its socket.
             std::thread::Builder::new().name("producer-stage-return".into()).spawn(move || {
-                let (width, height, bus_index) = if portrait {(360,640,4)} else {(640,360,3)};
-                let mut pixels=vec![0u8;width*height*3/2];
-                let mut sent=0u64;
+                let bus_index = if portrait { 4 } else { 3 };
+                let mut packet = Vec::new();
+                let mut sent = 0u64;
                 while !done.load(Ordering::Acquire) {
-                    let tick=Instant::now();
-                    let frame=program.lock().unwrap().as_ref().and_then(|m|m.frame(bus_index));
-                    if let Some(f)=frame {
-                        extern "C" {fn nr_stage_copy(frame:*mut std::ffi::c_void,out:*mut u8,width:usize,height:usize)->bool;}
-                        if unsafe{nr_stage_copy(f.ptr.as_ptr(),pixels.as_mut_ptr(),width,height)} {
-                            if sink.write_all(&pixels).is_err(){health.lock().unwrap().status["stageReturn"]=json!("closed");break;}
-                            sent+=1;
-                            if sent%30==1 {health.lock().unwrap().status["stageReturnFrames"]=json!(sent);}
-                        } else {health.lock().unwrap().status["stageReturn"]=json!("unsupported surface");}
+                    let tick = Instant::now();
+                    let frame = program.lock().unwrap().as_ref().and_then(|m| m.frame(bus_index));
+                    if let Some(frame) = frame {
+                        let (width, height) = (frame.width, frame.height);
+                        if frame.write_stage_packet(&mut packet) {
+                            // Release the encoder-pool surface before the socket can block.
+                            drop(frame);
+                            if sink.write_all(&packet).is_err() {
+                                health.lock().unwrap().status["stageReturn"] = json!("closed");
+                                break;
+                            }
+                            sent += 1;
+                            if sent % 30 == 1 {
+                                let mut observed = health.lock().unwrap();
+                                observed.status["stageReturnFrames"] = json!(sent);
+                                observed.status["stageReturnSize"] = json!({"width":width,"height":height});
+                            }
+                        } else {
+                            health.lock().unwrap().status["stageReturn"] = json!("unsupported surface");
+                        }
                     }
                     std::thread::sleep(Duration::from_millis(33).saturating_sub(tick.elapsed()));
                 }

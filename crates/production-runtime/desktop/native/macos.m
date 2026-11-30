@@ -869,7 +869,17 @@ int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *d
         // Five active HD renders, three 30 Hz frames retained for 95 ms,
         // and two buffers for the encoder and callback handoff. CoreVideo
         // enforces the bound across all consumers of this orientation.
-        if(CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,r->_pool[output],(__bridge CFDictionaryRef)@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(pairedHD && atomic_load(&r->_pairedHDWriter) ? 14 : pairedHD ? 10 : 3)},&result)!=kCVReturnSuccess){timing(r,-2,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
+        // The streaming and clip encoders retain program buffers independently
+        // of a recording. Give their selected outputs room for the next frame
+        // even when preview or a previous encoder still owns the idle buffers.
+        unsigned encodedOutputs = 0;
+        if (atomic_load(&r->_liveWriter->_recordEnabled))
+            encodedOutputs |= atomic_load(&r->_liveWriter->_programMask);
+        if (atomic_load(&r->_clipWriter->_recordEnabled))
+            encodedOutputs |= atomic_load(&r->_clipWriter->_programMask);
+        int poolLimit = pairedHD && atomic_load(&r->_pairedHDWriter) ? 14
+                      : pairedHD || (encodedOutputs & (1u << output)) ? 10 : 3;
+        if(CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,r->_pool[output],(__bridge CFDictionaryRef)@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(poolLimit)},&result)!=kCVReturnSuccess){timing(r,-2,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         CVBufferSetAttachment(result,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_601_4,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
@@ -1123,40 +1133,6 @@ int nr_monitor_planes(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *y, ui
     return result;
 }
 
-// Immutable, Metal-readable surface for the fixed-size Native Dev guest fixture.
-// Pack the chosen program canvas for the guest return on its dedicated worker.
-bool nr_stage_copy(CVPixelBufferRef frame, uint8_t *out, size_t width, size_t height) {
-    OSType fmt=CVPixelBufferGetPixelFormatType(frame);
-    if ((fmt!=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange && fmt!=kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
-        CVPixelBufferGetPlaneCount(frame)!=2 || CVPixelBufferLockBaseAddress(frame,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) return false;
-    size_t w=CVPixelBufferGetWidth(frame),h=CVPixelBufferGetHeight(frame);
-    bool ok=w>=2 && h>=2;
-    if(ok) {
-        double scale=fmin((double)width/w,(double)height/h);
-        size_t dw=MAX(2,MIN(width,lround(w*scale))) & ~1u, dh=MAX(2,MIN(height,lround(h*scale))) & ~1u;
-        size_t left=((width-dw)/2)&~1u,top=((height-dh)/2)&~1u;
-        for(size_t plane=0;plane<2;plane++) {
-            const uint8_t *src=CVPixelBufferGetBaseAddressOfPlane(frame,plane);
-            if(!src){ok=false;break;}
-            size_t step=plane?2:1, rows=dh/step, stride=CVPixelBufferGetBytesPerRowOfPlane(frame,plane);
-            uint8_t *dest=out+(plane?width*height:0);
-            if(dw!=width || dh!=height) memset(dest,plane?128:16,width*(height/step));
-            size_t sh=CVPixelBufferGetHeightOfPlane(frame,plane),sw=CVPixelBufferGetWidthOfPlane(frame,plane);
-            for(size_t y=0;y<rows;y++) {
-                const uint8_t *row=src+(y*sh/rows)*stride;
-                uint8_t *line=dest+(y+top/step)*width+left;
-                for(size_t x=0;x<dw/step;x++){
-                    size_t sx=x*sw/(dw/step)*step;
-                    line[x*step]=row[sx];
-                    if(plane) line[x*step+1]=row[sx+1];
-                }
-            }
-        }
-    }
-    CVPixelBufferUnlockBaseAddress(frame,kCVPixelBufferLock_ReadOnly);
-    return ok;
-}
-
 CVPixelBufferRef nr_stage_surface(const uint8_t *nv12,size_t w,size_t h) {
     @autoreleasepool {
         NSDictionary *opts=@{(id)kCVPixelBufferMetalCompatibilityKey:@YES,(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
@@ -1286,3 +1262,83 @@ void nr_setup_request(int kind) {
         completionHandler:^(BOOL allowed) { (void)allowed; }];
 }
 #endif
+
+// A private, bounded room-control socket for a native Boomin broadcast.
+// No camera or microphone permissions are needed to run audience admission.
+@interface NRBrandChannelSocket : NSObject
+@property(nonatomic,strong) NSURLSession *session;
+@property(nonatomic,strong) NSURLSessionWebSocketTask *socket;
+@property(nonatomic,strong) NSMutableArray<NSData *> *frames;
+@property(nonatomic) BOOL closed;
+- (void)receive;
+@end
+
+@implementation NRBrandChannelSocket
+- (void)receive {
+    __weak NRBrandChannelSocket *weakSelf = self;
+    [self.socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *error) {
+        NRBrandChannelSocket *self = weakSelf;
+        if (!self) return;
+        NSData *bytes = [message.string dataUsingEncoding:NSUTF8StringEncoding];
+        @synchronized (self) {
+            if (self.closed) return;
+            if (error || !bytes || bytes.length >= 32768 || self.frames.count >= 128) {
+                self.closed = YES;
+                return;
+            }
+            [self.frames addObject:bytes];
+        }
+        [self receive];
+    }];
+}
+@end
+
+void *nr_brand_socket_open(const char *address) {
+    @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:@(address)];
+        if (!url) return NULL;
+        NRBrandChannelSocket *channel = [NRBrandChannelSocket new];
+        channel.frames = [NSMutableArray new];
+        channel.session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+        channel.socket = [channel.session webSocketTaskWithURL:url];
+        [channel.socket resume];
+        [channel receive];
+        return (__bridge_retained void *)channel;
+    }
+}
+bool nr_brand_socket_send(void *opaque, const char *frame) {
+    @autoreleasepool {
+        NRBrandChannelSocket *channel = (__bridge NRBrandChannelSocket *)opaque;
+        @synchronized (channel) { if (channel.closed) return false; }
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block BOOL sent = NO;
+        [channel.socket sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:@(frame)]
+                  completionHandler:^(NSError *error) {
+            sent = error == nil;
+            dispatch_semaphore_signal(done);
+        }];
+        return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0 && sent;
+    }
+}
+int nr_brand_socket_receive(void *opaque, char *out, size_t size) {
+    @autoreleasepool {
+        NRBrandChannelSocket *channel = (__bridge NRBrandChannelSocket *)opaque;
+        @synchronized (channel) {
+            NSData *bytes = channel.frames.firstObject;
+            if (!bytes) return channel.closed ? -1 : 0;
+            if (bytes.length >= size) return -1;
+            memcpy(out, bytes.bytes, bytes.length);
+            out[bytes.length] = 0;
+            [channel.frames removeObjectAtIndex:0];
+            return 1;
+        }
+    }
+}
+void nr_brand_socket_close(void *opaque) {
+    @autoreleasepool {
+        NRBrandChannelSocket *channel = (__bridge_transfer NRBrandChannelSocket *)opaque;
+        @synchronized (channel) { channel.closed = YES; }
+        [channel.socket cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
+        [channel.session invalidateAndCancel];
+    }
+}

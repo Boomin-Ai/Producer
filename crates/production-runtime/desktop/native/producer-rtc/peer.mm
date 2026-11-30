@@ -31,6 +31,22 @@
 #include <unistd.h>
 #include <vector>
 
+static bool readStageBytes(int fd, uint8_t *bytes, size_t length) {
+    while (length) {
+        ssize_t n = read(fd, bytes, length);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        bytes += n;
+        length -= n;
+    }
+    return true;
+}
+
+static bool validStageSize(int width, int height) {
+    return width >= 2 && height >= 2 && width <= 4096 && height <= 4096 &&
+           !((width | height) & 1) && width * height <= 8847360;
+}
+
 static int programFD = -1;
 static std::atomic_int rehearsalWarmPermille{0}, rehearsalToneHz{0};
 static std::atomic_int rehearsalHz{541};
@@ -157,7 +173,10 @@ static void fail(NSString *reason) { emit(@{@"phase":@"failed", @"reason":reason
     // Size for the upright picture before handing it to the bounded room reader.
     const bool quarterTurn=frame.rotation==90 || frame.rotation==270;
     const int maxWidth=quarterTurn?360:640, maxHeight=quarterTurn?640:360;
-    if (b.width>maxWidth || b.height>maxHeight || ((b.width|b.height)&1)) {
+    if (self.stageMonitor && !validStageSize(b.width, b.height)) {
+        dispatch_semaphore_signal(self.videoBudget); return;
+    }
+    if (!self.stageMonitor && (b.width>maxWidth || b.height>maxHeight || ((b.width|b.height)&1))) {
         const double scale=std::min({1.0,double(maxWidth)/b.width,double(maxHeight)/b.height});
         const int w=std::max(2,int(b.width*scale)&~1), h=std::max(2,int(b.height*scale)&~1);
         RTCMutableI420Buffer *scaled=[[RTCMutableI420Buffer alloc] initWithWidth:w height:h];
@@ -314,22 +333,28 @@ int main(int argc, const char **argv) { @autoreleasepool {
     peer.mic.isEnabled=![args containsObject:@"--start-muted"];
     emit(@{@"microphoneEnabled":@(peer.mic.isEnabled)});
     peer.source=[peer.factory videoSource];
-    const bool portrait=getenv("PRODUCER_STAGE_PORTRAIT")!=nullptr;
-    const int stageWidth=portrait?360:640,stageHeight=portrait?640:360;
-    [peer.source adaptOutputFormatToWidth:stageWidth height:stageHeight fps:30];
+    const char *stageFD = getenv("PRODUCER_STAGE_RETURN_FD");
+    if (!stageFD) [peer.source adaptOutputFormatToWidth:640 height:360 fps:30];
     peer.video=[peer.factory videoTrackWithSource:peer.source trackId:@"studio-camera"];
     [peer.pc addTrack:peer.mic streamIds:@[@"producer"]]; [peer.pc addTrack:peer.video streamIds:@[@"producer"]];
-    if(getenv("PRODUCER_STAGE_RETURN_FD")) {
-        int fd=atoi(getenv("PRODUCER_STAGE_RETURN_FD"));
+    if (stageFD) {
+        int fd = atoi(stageFD);
         RTCVideoCapturer *capture=[[RTCVideoCapturer alloc] initWithDelegate:peer.source];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            std::vector<uint8_t> nv12(stageWidth*stageHeight*3/2);
+            std::vector<uint8_t> nv12;
+            int lastWidth = 0, lastHeight = 0;
             while(true) { @autoreleasepool {
-                size_t n=0;
-                while(n<nv12.size()) {
-                    ssize_t got=read(fd,nv12.data()+n,nv12.size()-n);
-                    if(got<=0) return;
-                    n+=got;
+                uint8_t header[4];
+                if (!readStageBytes(fd, header, sizeof(header))) return;
+                int stageWidth = header[0] | (header[1] << 8);
+                int stageHeight = header[2] | (header[3] << 8);
+                if (!validStageSize(stageWidth, stageHeight)) return;
+                nv12.resize(size_t(stageWidth) * stageHeight * 3 / 2);
+                if (!readStageBytes(fd, nv12.data(), nv12.size())) return;
+                if (stageWidth != lastWidth || stageHeight != lastHeight) {
+                    [peer.source adaptOutputFormatToWidth:stageWidth height:stageHeight fps:30];
+                    lastWidth = stageWidth;
+                    lastHeight = stageHeight;
                 }
                 RTCMutableI420Buffer *b=[[RTCMutableI420Buffer alloc] initWithWidth:stageWidth height:stageHeight];
                 libyuv::NV12ToI420(nv12.data(),stageWidth,nv12.data()+stageWidth*stageHeight,stageWidth,b.mutableDataY,b.strideY,b.mutableDataU,b.strideU,b.mutableDataV,b.strideV,stageWidth,stageHeight);

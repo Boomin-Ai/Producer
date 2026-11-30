@@ -6,11 +6,11 @@ use std::{fs, path::Path};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Binding {
+pub(super) struct Binding {
     #[serde(default)]
     native_account: bool,
-    room_id: String,
-    brand_slug: String,
+    pub(super) room_id: String,
+    pub(super) brand_slug: String,
     domain: String,
     local_room: String,
 }
@@ -32,7 +32,7 @@ impl LinkKind {
     }
 }
 
-fn account(root: &Path) -> Result<(Binding,String)> {
+fn read_binding(root: &Path) -> Result<Binding> {
     let binding: Binding = serde_json::from_slice(
         &fs::read(root.join("boomin/room-binding.json"))
             .context("Connect this studio to Boomin first")?,
@@ -54,6 +54,28 @@ fn account(root: &Path) -> Result<(Binding,String)> {
                 .all(|b| b.is_ascii_hexdigit() || b == b'-'),
         "Invalid room binding"
     );
+    Ok(binding)
+}
+
+pub(super) fn api_origin() -> Result<url::Url> {
+    #[cfg(debug_assertions)]
+    if let Ok(origin) = std::env::var("PRODUCER_DEV_BRAND_API") {
+        let u = url::Url::parse(&origin)?;
+        ensure!(u.scheme()=="http" && matches!(u.host_str(), Some("127.0.0.1")|Some("[::1]"))
+            && u.username().is_empty() && u.password().is_none() && u.query().is_none() && u.fragment().is_none()
+            && u.path()=="/", "Use a loopback Boomin Dev API origin");
+        return Ok(u);
+    }
+    Ok(url::Url::parse("https://api.boomin.ai")?)
+}
+
+pub(super) fn account(root: &Path) -> Result<(Binding,String)> {
+    let binding = read_binding(root)?;
+    #[cfg(debug_assertions)]
+    if api_origin()?.scheme()=="http" {
+        let token = std::env::var("PRODUCER_DEV_BRAND_TOKEN").context("Sign in to the local Boomin Dev API")?;
+        return Ok((binding,token));
+    }
     let token = if binding.native_account {
         crate::boomin_account::room_token(&crate::workspace_root(), &binding.brand_slug)?
     } else {
@@ -70,8 +92,8 @@ fn account(root: &Path) -> Result<(Binding,String)> {
     Ok((binding,token))
 }
 fn api(binding: &Binding, token: &str, method: &str, resource: &str, body: Option<&Value>) -> Result<Value> {
-        let mut url = url::Url::parse(&format!(
-            "https://api.boomin.ai/v1/app/live/rooms/{}/{}",
+        let mut url = api_origin()?.join(&format!(
+            "/v1/app/live/rooms/{}/{}",
             binding.room_id, resource
         ))?;
         url.query_pairs_mut()
@@ -84,6 +106,7 @@ fn api(binding: &Binding, token: &str, method: &str, resource: &str, body: Optio
 }
 pub fn direct_session_host(root: &Path) -> Result<(String, String, String)> {
     let (binding, token) = account(root)?;
+    ensure!(api_origin()?.scheme() == "https", "Use the local Boomin guest channel for this dev studio");
     let base = crate::rtc_signaling::BROWSER_SIGNALING_ORIGIN;
     let mut sessions = url::Url::parse(&format!("{base}/sessions"))?;
     sessions.query_pairs_mut()
@@ -150,8 +173,11 @@ pub fn audience_access(root: &Path, enabled: bool) -> Result<()> {
     let session = api(&binding,&token,"POST","channel-ticket",Some(&json!({})))?;
     ensure!(session["room_id"] == binding.room_id && session["role"] == "host", "Host access required");
     let path = session["signaling_url"].as_str().context("Room control unavailable")?;
-    let url = url::Url::parse("wss://api.boomin.ai")?.join(path)?;
-    ensure!(url.origin().ascii_serialization()=="wss://api.boomin.ai" && url.path()=="/v1/app/live/rooms/channel","Invalid room control address");
+    let origin = api_origin()?;
+    let mut url = origin.join(path)?;
+    ensure!(url.origin()==origin.origin() && url.path()=="/v1/app/live/rooms/channel","Invalid room control address");
+    url.set_scheme(if origin.scheme()=="http" { "ws" } else { "wss" })
+        .map_err(|_|anyhow::anyhow!("Invalid room control scheme"))?;
     let project: crate::model::RoomProject = serde_json::from_slice(&fs::read(root.join("room.json"))?)?;
     let scenes: Vec<_> = project.room_scenes.iter().map(|(id,s)| json!({"id":id,"name":s.name})).collect();
     let publish=json!({"type":"scene.publish","command_protocol":2,"request_id":uuid::Uuid::new_v4().to_string(),"scenes":scenes,"active_scene_id":project.active_scene});
@@ -173,13 +199,18 @@ pub fn admit(root: &Path, id: uuid::Uuid) -> Result<()> {
     let target=id.to_string();
     ensure!(roster["guests"].as_array().into_iter().flatten().any(|g|
         g["id"]==target && g["state"]=="waiting"),"Guest is no longer waiting in this studio");
-    let run=api(&binding,&token,"GET","rtc-control",None)?;
-    let run=&run["rtc"];
-    ensure!(run["state"]=="active","Start hosted guest media for this studio before admitting a guest");
-    let expected=json!({"run_id":run["run_id"],"control_revision":run["control_revision"],"host_lease_epoch":run["host_lease_epoch"]});
-    let mut url=url::Url::parse(&format!("https://api.boomin.ai/v1/app/live/guests/{id}/admit"))?;
-    url.query_pairs_mut().append_pair("brandSlug",&binding.brand_slug);
-    let reply=crate::rtc_signaling::request("POST",url.as_str(),&token,Some(&json!({"rtc":{"request_id":uuid::Uuid::new_v4().to_string(),"expected":expected}})))?;
+    let mut url = api_origin()?.join(&format!("/v1/app/live/guests/{id}/admit"))?;
+    url.query_pairs_mut().append_pair("brandSlug", &binding.brand_slug);
+    let mut reply = crate::rtc_signaling::request("POST", url.as_str(), &token, None)?;
+    // Hosted rooms reject a context-free admit before changing the guest.
+    if reply["code"] == "rtc_control_context_required" {
+        let control = api(&binding, &token, "GET", "rtc-control", None)?;
+        let run = &control["rtc"];
+        ensure!(run["state"] == "active", "Start hosted guest media for this studio before admitting a guest");
+        let expected = json!({"run_id":run["run_id"], "control_revision":run["control_revision"], "host_lease_epoch":run["host_lease_epoch"]});
+        let body = json!({"rtc":{"request_id":uuid::Uuid::new_v4().to_string(),"expected":expected}});
+        reply = crate::rtc_signaling::request("POST", url.as_str(), &token, Some(&body))?;
+    }
     ensure!(reply["guest"]["id"]==target && reply["guest"]["status"]=="accepted","{}",reply["message"].as_str().unwrap_or("Guest admission was not confirmed"));
     Ok(())
 }

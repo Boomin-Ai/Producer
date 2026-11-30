@@ -280,6 +280,18 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
     let phase = phase(rtc);
     let awaiting = live.handle.waiting_guests.lock().unwrap().clone();
     body = audience_controls(s, body.gap(8.));
+    if let Some(error) = &live.broadcast_view.0.guest_error {
+        body = body.child(title(error, 12., 500., 0xe9b666));
+    }
+    for hand in &live.broadcast_view.0.audience_hands {
+        let request = |accept| RoomCommand::ShowGuestRequest { id: hand.id.clone(), accept };
+        let guest_active = !matches!(phase, "idle" | "ended" | "failed");
+        body = body.child(col().gap(4.)
+            .child(title(&hand.name, 12., 550., TEXT))
+            .child(row().items_center().gap(5.)
+                .child(guest_command(s, &format!("invite-viewer-{}", hand.id), "Invite to stage", true, request(true)).disabled(guest_active || s.people.busy()))
+                .child(guest_command(s, &format!("decline-viewer-{}", hand.id), "Decline", false, request(false)))));
+    }
     if !awaiting.is_empty() {
         body = body.child(title(format!("{} waiting", awaiting.len()), 10., 550., MINT));
     }

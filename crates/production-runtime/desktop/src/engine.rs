@@ -42,6 +42,8 @@ pub enum RoomCommand {
     RtcLink,
     RtcMedia {microphone:Option<bool>,camera:Option<bool>},
     RtcEnd,
+    #[serde(skip)]
+    ClosePendingGuest(String),
     #[cfg(debug_assertions)]
     P0StallProgram,
     /// Select the monitor, never the recording bus.
@@ -104,6 +106,9 @@ pub enum RoomCommand {
     ClipsStatus,
     StudioAudio { command: crate::studio_audio::Command },
     BroadcastStart, BroadcastStop, BroadcastStatus,
+    #[serde(skip)]
+    OpenShow(Arc<crate::show_presence::Prepared>),
+    ShowGuestRequest { id: String, accept: bool },
     ClipsConfigure { settings:crate::clips::Settings },
     ClipsEnable { enabled:bool },
     ClipsSave,
@@ -356,7 +361,7 @@ impl Handle {
         Ok(rx)
     }
     pub fn request(&self, command: RoomCommand) -> Result<serde_json::Value> {
-        let broadcast=matches!(command,RoomCommand::BroadcastStart|RoomCommand::BroadcastStop);
+        let broadcast=matches!(command,RoomCommand::BroadcastStart|RoomCommand::OpenShow(_)|RoomCommand::BroadcastStop);
         let private_edit=matches!(command,RoomCommand::ApplyAuthoredDesign{..}|RoomCommand::SetMount{..}|RoomCommand::SetEditPreview{..}|RoomCommand::SetEditSave{..}|RoomCommand::SetBindSource{..});
         let rx = self.submit(command)?;
         if broadcast{return rx.recv().map_err(Into::into)}
@@ -1263,7 +1268,7 @@ fn apply(
             state.project.scaffold_set(&id, &title)?;
             changed = true;
         }
-        RoomCommand::RtcStart{..}|RoomCommand::RtcAdmit|RoomCommand::RtcAdmitBoomin{..}|RoomCommand::RtcStage{..}|RoomCommand::RtcGuestMute{..}|RoomCommand::RtcLink|RoomCommand::RtcMedia{..}|RoomCommand::RtcEnd|RoomCommand::StageHistory{..}|RoomCommand::P0StartCall => unreachable!("probe command handled on control lane"),
+        RoomCommand::RtcStart{..}|RoomCommand::RtcAdmit|RoomCommand::RtcAdmitBoomin{..}|RoomCommand::RtcStage{..}|RoomCommand::RtcGuestMute{..}|RoomCommand::RtcLink|RoomCommand::RtcMedia{..}|RoomCommand::RtcEnd|RoomCommand::ClosePendingGuest(_)|RoomCommand::StageHistory{..}|RoomCommand::P0StartCall => unreachable!("probe command handled on control lane"),
         RoomCommand::ForecastCity { slot, location } => {
             crate::weather::set_city(root, slot, &location)?;
             state.forecast_cities[slot as usize] = Some(location.city);
@@ -1478,7 +1483,7 @@ fn apply(
         RoomCommand::TakePlace { .. } | RoomCommand::TakeRefresh => {
             unreachable!("Handled on control worker")
         }
-        RoomCommand::StudioAudio { .. } | RoomCommand::BroadcastStart | RoomCommand::BroadcastStop | RoomCommand::BroadcastStatus | RoomCommand::ClipsStatus | RoomCommand::ClipsConfigure{..} |
+        RoomCommand::StudioAudio { .. } | RoomCommand::BroadcastStart | RoomCommand::OpenShow(_) | RoomCommand::ShowGuestRequest {..} | RoomCommand::BroadcastStop | RoomCommand::BroadcastStatus | RoomCommand::ClipsStatus | RoomCommand::ClipsConfigure{..} |
         RoomCommand::ClipsEnable{..} | RoomCommand::ClipsSave | RoomCommand::ClipsRename{..} => unreachable!("Handled on control worker"),
         RoomCommand::TakeList => unreachable!("Handled on control worker"),
         RoomCommand::TakeInspect { name } | RoomCommand::TakeRecover { name } => {
@@ -2040,7 +2045,12 @@ fn control(
     let mut requested_cameras = std::collections::BTreeMap::new();
     let mut broadcast_poll=Instant::now();
     while !handle.closed.load(Ordering::Acquire) {
-        if broadcast_poll.elapsed()>=Duration::from_millis(250){broadcast_poll=Instant::now();let media=handle.media.lock().unwrap().clone();if let Some(m)=media{m.broadcast.poll();}}
+        if broadcast_poll.elapsed()>=Duration::from_millis(250){broadcast_poll=Instant::now();let media=handle.media.lock().unwrap().clone();if let Some(m)=media{
+                let on_air=state.program_segment.as_ref().filter(|_|state.program_kind=="show").map(|(id,_)|id.as_str());
+                if let Some(reason)=m.broadcast.brand_stop_reason(on_air) {
+                    m.broadcast.end(Some(reason.into()));
+                } else {m.broadcast.poll();}
+            }}
         if watch_weather && field_check.elapsed()>=Duration::from_millis(300) {
             field_check=Instant::now();
             let result=(|| -> Result<()> {
@@ -2235,7 +2245,7 @@ fn control(
                 }
                 continue;
             }
-            if matches!(&envelope.command, RoomCommand::RtcStart{..}|RoomCommand::RtcAdmit|RoomCommand::RtcAdmitBoomin{..}|RoomCommand::RtcStage{..}|RoomCommand::RtcGuestMute{..}|RoomCommand::RtcLink|RoomCommand::RtcMedia{..}|RoomCommand::RtcEnd) {
+            if matches!(&envelope.command, RoomCommand::RtcStart{..}|RoomCommand::RtcAdmit|RoomCommand::RtcAdmitBoomin{..}|RoomCommand::RtcStage{..}|RoomCommand::RtcGuestMute{..}|RoomCommand::RtcLink|RoomCommand::RtcMedia{..}|RoomCommand::RtcEnd|RoomCommand::ClosePendingGuest(_)) {
                 let result=(|| -> Result<serde_json::Value> {
                     match &envelope.command {
                         RoomCommand::RtcStart{link,lan,rehearsal,display_name,output}=>{
@@ -2276,7 +2286,10 @@ fn control(
                             }
                         }
                         RoomCommand::RtcMedia{microphone,camera}=>peer.as_ref().context("No direct call")?.set_media(*microphone,*camera)?,
-                        RoomCommand::RtcEnd=>{if peer.is_some(){if rtc_staged {render.request(RenderOp::DetachGuest)?;}rtc_staged=false;history.finish("leftRoom")?;peer=None;observed_guest=None;*handle.rtc_feed.lock().unwrap()=None;}}
+                        RoomCommand::ClosePendingGuest(id) if !peer.as_mut().is_some_and(|p| {
+                            let status=p.status(); status["sessionId"] == id.as_str() && status["phase"] != "connected"
+                        }) => {}
+                        RoomCommand::ClosePendingGuest(_) | RoomCommand::RtcEnd=>{if peer.is_some(){if rtc_staged {render.request(RenderOp::DetachGuest)?;}rtc_staged=false;history.finish("leftRoom")?;peer=None;observed_guest=None;*handle.rtc_feed.lock().unwrap()=None;}}
                         _=>unreachable!(),
                     }
                     Ok(serde_json::json!({"ok":true}))
@@ -2588,18 +2601,29 @@ fn control(
                 }
                 continue;
             }
-            if matches!(envelope.command,RoomCommand::BroadcastStart|RoomCommand::BroadcastStop|RoomCommand::BroadcastStatus){
+            if matches!(envelope.command,RoomCommand::BroadcastStart|RoomCommand::OpenShow(_)|RoomCommand::ShowGuestRequest {..}|RoomCommand::BroadcastStop|RoomCommand::BroadcastStatus){
                 let result=(||->Result<_>{
                     let media=handle.media.lock().unwrap().clone().context("Program renderer is starting")?;
                     match envelope.command {
-                        RoomCommand::BroadcastStart=>{
+                        RoomCommand::OpenShow(ref prepared) => {
+                            anyhow::ensure!(state.producer_rtc["role"] != "guest", "Only the host can open the show");
+                            anyhow::ensure!(state.program_kind == "show" && state.program_segment.as_ref().is_some_and(|(s,_)| s == &prepared.show_key), "The on-air show changed");
+                            media.broadcast.open_show(prepared, Arc::downgrade(&handle))?;
+                        }
+                        RoomCommand::ShowGuestRequest { ref id, accept } => media.broadcast.guest_request(id, accept)?,
+                        RoomCommand::BroadcastStart => {
                             anyhow::ensure!(state.producer_rtc["role"]!="guest","Only the host can start streaming");
                             let (epoch,outputs)=media.broadcast.begin(&crate::workspace_root(),&root)?;
                             if let Err(e)=render.request(RenderOp::StartBroadcast(epoch,outputs)){
                                 media.broadcast.end(Some(e.to_string()));return Err(e);
                             }
                         }
-                        RoomCommand::BroadcastStop=>{render.request(RenderOp::StopBroadcast)?;media.broadcast.finish();}
+                        RoomCommand::BroadcastStop => {
+                            if media.broadcast.encoding() {
+                                render.request(RenderOp::StopBroadcast)?;
+                            }
+                            media.broadcast.finish();
+                        }
                         _=>{}
                     }
                     Ok(serde_json::json!({"ok":true,"broadcast":media.broadcast.status()}))
@@ -2829,7 +2853,7 @@ fn control(
             let before = state.project.clone();
             let mut prepared_plan = None;
             let result = if matches!(&envelope.command,RoomCommand::CanvasSize{..})
-                && handle.media.lock().unwrap().as_ref().is_some_and(|media|media.clips.enabled() || media.broadcast.active()){
+                && handle.media.lock().unwrap().as_ref().is_some_and(|media|media.clips.enabled() || media.broadcast.encoding()){
                 Err(anyhow!("Stop streaming and rolling capture before changing output dimensions"))
             } else if input_or_size && state.program_kind == "timeline" {
                 Err(anyhow!("Return to a live Set before changing output dimensions or device bindings"))
