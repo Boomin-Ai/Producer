@@ -2,6 +2,9 @@ name = "producer-site"
 compatibility_date = "2026-08-28"
 pages_build_output_dir = "./site"
 
+[env.production.vars]
+BRAND_WEB_ORIGIN = "https://boomin.ai"
+
 [[env.production.d1_databases]]
 binding = "INQUIRIES"
 database_name = "producer-services-inquiries"
