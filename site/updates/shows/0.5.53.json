@@ -1,0 +1,2688 @@
+{
+ "set": {
+  "layouts": {
+   "landscape": {
+    "orientation": "landscape",
+    "width": 1280,
+    "height": 720,
+    "root": {
+     "id": "stage",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720
+     },
+     "content": {
+      "kind": "group"
+     },
+     "style": {
+      "fill": {
+       "kind": "solid",
+       "ink": {
+        "color": "#102421",
+        "opacity": 1
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "series",
+       "frame": {
+        "x": 66,
+        "y": 48,
+        "width": 1148,
+        "height": 60
+       },
+       "content": {
+        "kind": "text",
+        "value": "Issues with Producer",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 38,
+         "weight": 700,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "rule",
+       "frame": {
+        "x": 66,
+        "y": 122,
+        "width": 1148,
+        "height": 2
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#667F6D",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "headline",
+       "frame": {
+        "x": 66,
+        "y": 161,
+        "width": 1148,
+        "height": 130
+       },
+       "content": {
+        "kind": "text",
+        "value": "Open your studio",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 74,
+         "weight": 780,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "explanation",
+       "frame": {
+        "x": 66,
+        "y": 268,
+        "width": 1148,
+        "height": 85
+       },
+       "content": {
+        "kind": "text",
+        "value": "Put your show on Program, then choose Go live on Boomin. Your brand and show pages now say the studio is open.",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 32,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "desk",
+       "frame": {
+        "x": 66,
+        "y": 399,
+        "width": 1148,
+        "height": 220
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#1E3931",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "section-0",
+       "frame": {
+        "x": 86.0,
+        "y": 418,
+        "width": 1100.0,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "On your show page",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-0",
+       "frame": {
+        "x": 86.0,
+        "y": 476,
+        "width": 1096.0,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-0",
+       "frame": {
+        "x": 98.0,
+        "y": 484,
+        "width": 1078.0,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Open chat",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-1",
+       "frame": {
+        "x": 86.0,
+        "y": 538,
+        "width": 1096.0,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-1",
+       "frame": {
+        "x": 98.0,
+        "y": 546,
+        "width": 1078.0,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Ask to join",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "footer",
+       "frame": {
+        "x": 66,
+        "y": 651,
+        "width": 1148,
+        "height": 48
+       },
+       "content": {
+        "kind": "text",
+        "value": "v0.5.53   /   Open the studio",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 24,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "vertical": {
+    "orientation": "vertical",
+    "width": 720,
+    "height": 1280,
+    "root": {
+     "id": "stage",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 720,
+      "height": 1280
+     },
+     "content": {
+      "kind": "group"
+     },
+     "style": {
+      "fill": {
+       "kind": "solid",
+       "ink": {
+        "color": "#102421",
+        "opacity": 1
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "series",
+       "frame": {
+        "x": 56,
+        "y": 48,
+        "width": 608,
+        "height": 60
+       },
+       "content": {
+        "kind": "text",
+        "value": "Issues with Producer",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 38,
+         "weight": 700,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "rule",
+       "frame": {
+        "x": 56,
+        "y": 122,
+        "width": 608,
+        "height": 2
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#667F6D",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "headline",
+       "frame": {
+        "x": 56,
+        "y": 161,
+        "width": 608,
+        "height": 130
+       },
+       "content": {
+        "kind": "text",
+        "value": "Open your studio",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 55,
+         "weight": 780,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "explanation",
+       "frame": {
+        "x": 56,
+        "y": 285,
+        "width": 608,
+        "height": 155
+       },
+       "content": {
+        "kind": "text",
+        "value": "Put your show on Program, then choose Go live on Boomin. Your brand and show pages now say the studio is open.",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 31,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "desk",
+       "frame": {
+        "x": 56,
+        "y": 530,
+        "width": 608,
+        "height": 370
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#1E3931",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "section-0",
+       "frame": {
+        "x": 76.0,
+        "y": 549,
+        "width": 560.0,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "On your show page",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-0",
+       "frame": {
+        "x": 76.0,
+        "y": 607,
+        "width": 556.0,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-0",
+       "frame": {
+        "x": 88.0,
+        "y": 615,
+        "width": 538.0,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Open chat",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-1",
+       "frame": {
+        "x": 76.0,
+        "y": 669,
+        "width": 556.0,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-1",
+       "frame": {
+        "x": 88.0,
+        "y": 677,
+        "width": 538.0,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Ask to join",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "footer",
+       "frame": {
+        "x": 56,
+        "y": 1211,
+        "width": 608,
+        "height": 48
+       },
+       "content": {
+        "kind": "text",
+        "value": "v0.5.53   /   Open the studio",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 24,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "fix-landscape": {
+    "orientation": "landscape",
+    "width": 1280,
+    "height": 720,
+    "root": {
+     "id": "stage",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720
+     },
+     "content": {
+      "kind": "group"
+     },
+     "style": {
+      "fill": {
+       "kind": "solid",
+       "ink": {
+        "color": "#102421",
+        "opacity": 1
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "series",
+       "frame": {
+        "x": 66,
+        "y": 48,
+        "width": 1148,
+        "height": 60
+       },
+       "content": {
+        "kind": "text",
+        "value": "Issues with Producer",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 38,
+         "weight": 700,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "rule",
+       "frame": {
+        "x": 66,
+        "y": 122,
+        "width": 1148,
+        "height": 2
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#667F6D",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "headline",
+       "frame": {
+        "x": 66,
+        "y": 161,
+        "width": 1148,
+        "height": 130
+       },
+       "content": {
+        "kind": "text",
+        "value": "Meet your guest",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 74,
+         "weight": 780,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "explanation",
+       "frame": {
+        "x": 66,
+        "y": 268,
+        "width": 1148,
+        "height": 85
+       },
+       "content": {
+        "kind": "text",
+        "value": "In People, choose Invite to stage. When the visitor enters the guest room, choose Admit guest.",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 32,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "desk",
+       "frame": {
+        "x": 66,
+        "y": 399,
+        "width": 1148,
+        "height": 220
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#1E3931",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "section-0",
+       "frame": {
+        "x": 86.0,
+        "y": 418,
+        "width": 361.3333333333333,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Visitor",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-0",
+       "frame": {
+        "x": 86.0,
+        "y": 476,
+        "width": 172.66666666666666,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-0",
+       "frame": {
+        "x": 98.0,
+        "y": 484,
+        "width": 154.66666666666666,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Open chat",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-1",
+       "frame": {
+        "x": 270.66666666666663,
+        "y": 476,
+        "width": 172.66666666666666,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-1",
+       "frame": {
+        "x": 282.66666666666663,
+        "y": 484,
+        "width": 154.66666666666666,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Ask to join",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-1",
+       "frame": {
+        "x": 455.3333333333333,
+        "y": 418,
+        "width": 361.3333333333333,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Host",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-0",
+       "frame": {
+        "x": 455.3333333333333,
+        "y": 476,
+        "width": 172.66666666666666,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-0",
+       "frame": {
+        "x": 467.3333333333333,
+        "y": 484,
+        "width": 154.66666666666666,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "People",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-1",
+       "frame": {
+        "x": 640.0,
+        "y": 476,
+        "width": 172.66666666666666,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-1",
+       "frame": {
+        "x": 652.0,
+        "y": 484,
+        "width": 154.66666666666666,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Invite to stage",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-2",
+       "frame": {
+        "x": 824.6666666666666,
+        "y": 418,
+        "width": 361.3333333333333,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Guest room",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-0",
+       "frame": {
+        "x": 824.6666666666666,
+        "y": 476,
+        "width": 172.66666666666666,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-0",
+       "frame": {
+        "x": 836.6666666666666,
+        "y": 484,
+        "width": 154.66666666666666,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Camera",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-1",
+       "frame": {
+        "x": 1009.3333333333333,
+        "y": 476,
+        "width": 172.66666666666666,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-1",
+       "frame": {
+        "x": 1021.3333333333333,
+        "y": 484,
+        "width": 154.66666666666666,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Admit guest",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "footer",
+       "frame": {
+        "x": 66,
+        "y": 651,
+        "width": 1148,
+        "height": 48
+       },
+       "content": {
+        "kind": "text",
+        "value": "v0.5.53   /   Admit a guest",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 24,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "fix-vertical": {
+    "orientation": "vertical",
+    "width": 720,
+    "height": 1280,
+    "root": {
+     "id": "stage",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 720,
+      "height": 1280
+     },
+     "content": {
+      "kind": "group"
+     },
+     "style": {
+      "fill": {
+       "kind": "solid",
+       "ink": {
+        "color": "#102421",
+        "opacity": 1
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "series",
+       "frame": {
+        "x": 56,
+        "y": 48,
+        "width": 608,
+        "height": 60
+       },
+       "content": {
+        "kind": "text",
+        "value": "Issues with Producer",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 38,
+         "weight": 700,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "rule",
+       "frame": {
+        "x": 56,
+        "y": 122,
+        "width": 608,
+        "height": 2
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#667F6D",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "headline",
+       "frame": {
+        "x": 56,
+        "y": 161,
+        "width": 608,
+        "height": 130
+       },
+       "content": {
+        "kind": "text",
+        "value": "Meet your guest",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 55,
+         "weight": 780,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "explanation",
+       "frame": {
+        "x": 56,
+        "y": 285,
+        "width": 608,
+        "height": 155
+       },
+       "content": {
+        "kind": "text",
+        "value": "In People, choose Invite to stage. When the visitor enters the guest room, choose Admit guest.",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 31,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "desk",
+       "frame": {
+        "x": 56,
+        "y": 530,
+        "width": 608,
+        "height": 370
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#1E3931",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "section-0",
+       "frame": {
+        "x": 76.0,
+        "y": 549,
+        "width": 181.33333333333334,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Visitor",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-0",
+       "frame": {
+        "x": 76.0,
+        "y": 607,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-0",
+       "frame": {
+        "x": 88.0,
+        "y": 615,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Open chat",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-1",
+       "frame": {
+        "x": 76.0,
+        "y": 669,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-1",
+       "frame": {
+        "x": 88.0,
+        "y": 677,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Ask to join",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-1",
+       "frame": {
+        "x": 265.33333333333337,
+        "y": 549,
+        "width": 181.33333333333334,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Host",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-0",
+       "frame": {
+        "x": 265.33333333333337,
+        "y": 607,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-0",
+       "frame": {
+        "x": 277.33333333333337,
+        "y": 615,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "People",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-1",
+       "frame": {
+        "x": 265.33333333333337,
+        "y": 669,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-1",
+       "frame": {
+        "x": 277.33333333333337,
+        "y": 677,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Invite to stage",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-2",
+       "frame": {
+        "x": 454.6666666666667,
+        "y": 549,
+        "width": 181.33333333333334,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Guest room",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-0",
+       "frame": {
+        "x": 454.6666666666667,
+        "y": 607,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-0",
+       "frame": {
+        "x": 466.6666666666667,
+        "y": 615,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Camera",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-1",
+       "frame": {
+        "x": 454.6666666666667,
+        "y": 669,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-1",
+       "frame": {
+        "x": 466.6666666666667,
+        "y": 677,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Admit guest",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "footer",
+       "frame": {
+        "x": 56,
+        "y": 1211,
+        "width": 608,
+        "height": 48
+       },
+       "content": {
+        "kind": "text",
+        "value": "v0.5.53   /   Admit a guest",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 24,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "setup-landscape": {
+    "orientation": "landscape",
+    "width": 1280,
+    "height": 720,
+    "root": {
+     "id": "stage",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720
+     },
+     "content": {
+      "kind": "group"
+     },
+     "style": {
+      "fill": {
+       "kind": "solid",
+       "ink": {
+        "color": "#102421",
+        "opacity": 1
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "series",
+       "frame": {
+        "x": 66,
+        "y": 48,
+        "width": 1148,
+        "height": 60
+       },
+       "content": {
+        "kind": "text",
+        "value": "Issues with Producer",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 38,
+         "weight": 700,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "rule",
+       "frame": {
+        "x": 66,
+        "y": 122,
+        "width": 1148,
+        "height": 2
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#667F6D",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "headline",
+       "frame": {
+        "x": 66,
+        "y": 161,
+        "width": 1148,
+        "height": 130
+       },
+       "content": {
+        "kind": "text",
+        "value": "See the full frame",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 74,
+         "weight": 780,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "explanation",
+       "frame": {
+        "x": 66,
+        "y": 268,
+        "width": 1148,
+        "height": 85
+       },
+       "content": {
+        "kind": "text",
+        "value": "Connected guests see Program at its output resolution, including when you switch between landscape and portrait.",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 32,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "desk",
+       "frame": {
+        "x": 66,
+        "y": 399,
+        "width": 1148,
+        "height": 220
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#1E3931",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "section-0",
+       "frame": {
+        "x": 86.0,
+        "y": 418,
+        "width": 361.3333333333333,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Program",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-0",
+       "frame": {
+        "x": 86.0,
+        "y": 476,
+        "width": 357.3333333333333,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-0",
+       "frame": {
+        "x": 98.0,
+        "y": 484,
+        "width": 339.3333333333333,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Live picture",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-1",
+       "frame": {
+        "x": 86.0,
+        "y": 538,
+        "width": 357.3333333333333,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-1",
+       "frame": {
+        "x": 98.0,
+        "y": 546,
+        "width": 339.3333333333333,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Show graphics",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-1",
+       "frame": {
+        "x": 455.3333333333333,
+        "y": 418,
+        "width": 361.3333333333333,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Orientation",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-0",
+       "frame": {
+        "x": 455.3333333333333,
+        "y": 476,
+        "width": 357.3333333333333,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-0",
+       "frame": {
+        "x": 467.3333333333333,
+        "y": 484,
+        "width": 339.3333333333333,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Landscape",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-1",
+       "frame": {
+        "x": 455.3333333333333,
+        "y": 538,
+        "width": 357.3333333333333,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-1",
+       "frame": {
+        "x": 467.3333333333333,
+        "y": 546,
+        "width": 339.3333333333333,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Portrait",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-2",
+       "frame": {
+        "x": 824.6666666666666,
+        "y": 418,
+        "width": 361.3333333333333,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Return feed",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-0",
+       "frame": {
+        "x": 824.6666666666666,
+        "y": 476,
+        "width": 357.3333333333333,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-0",
+       "frame": {
+        "x": 836.6666666666666,
+        "y": 484,
+        "width": 339.3333333333333,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Full canvas",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-1",
+       "frame": {
+        "x": 824.6666666666666,
+        "y": 538,
+        "width": 357.3333333333333,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-1",
+       "frame": {
+        "x": 836.6666666666666,
+        "y": 546,
+        "width": 339.3333333333333,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Direct RTC",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "footer",
+       "frame": {
+        "x": 66,
+        "y": 651,
+        "width": 1148,
+        "height": 48
+       },
+       "content": {
+        "kind": "text",
+        "value": "v0.5.53   /   Guest view",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 24,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "setup-vertical": {
+    "orientation": "vertical",
+    "width": 720,
+    "height": 1280,
+    "root": {
+     "id": "stage",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 720,
+      "height": 1280
+     },
+     "content": {
+      "kind": "group"
+     },
+     "style": {
+      "fill": {
+       "kind": "solid",
+       "ink": {
+        "color": "#102421",
+        "opacity": 1
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "series",
+       "frame": {
+        "x": 56,
+        "y": 48,
+        "width": 608,
+        "height": 60
+       },
+       "content": {
+        "kind": "text",
+        "value": "Issues with Producer",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 38,
+         "weight": 700,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "rule",
+       "frame": {
+        "x": 56,
+        "y": 122,
+        "width": 608,
+        "height": 2
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#667F6D",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "headline",
+       "frame": {
+        "x": 56,
+        "y": 161,
+        "width": 608,
+        "height": 130
+       },
+       "content": {
+        "kind": "text",
+        "value": "See the full frame",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 55,
+         "weight": 780,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "explanation",
+       "frame": {
+        "x": 56,
+        "y": 285,
+        "width": 608,
+        "height": 155
+       },
+       "content": {
+        "kind": "text",
+        "value": "Connected guests see Program at its output resolution, including when you switch between landscape and portrait.",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 31,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "desk",
+       "frame": {
+        "x": 56,
+        "y": 530,
+        "width": 608,
+        "height": 370
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#1E3931",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "section-0",
+       "frame": {
+        "x": 76.0,
+        "y": 549,
+        "width": 181.33333333333334,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Program",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-0",
+       "frame": {
+        "x": 76.0,
+        "y": 607,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-0",
+       "frame": {
+        "x": 88.0,
+        "y": 615,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Live picture",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-0-1",
+       "frame": {
+        "x": 76.0,
+        "y": 669,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-0-1",
+       "frame": {
+        "x": 88.0,
+        "y": 677,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Show graphics",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-1",
+       "frame": {
+        "x": 265.33333333333337,
+        "y": 549,
+        "width": 181.33333333333334,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Orientation",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-0",
+       "frame": {
+        "x": 265.33333333333337,
+        "y": 607,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-0",
+       "frame": {
+        "x": 277.33333333333337,
+        "y": 615,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Landscape",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-1-1",
+       "frame": {
+        "x": 265.33333333333337,
+        "y": 669,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-1-1",
+       "frame": {
+        "x": 277.33333333333337,
+        "y": 677,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Portrait",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "section-2",
+       "frame": {
+        "x": 454.6666666666667,
+        "y": 549,
+        "width": 181.33333333333334,
+        "height": 44
+       },
+       "content": {
+        "kind": "text",
+        "value": "Return feed",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 27,
+         "weight": 550,
+         "ink": {
+          "color": "#C1F478",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-0",
+       "frame": {
+        "x": 454.6666666666667,
+        "y": 607,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-0",
+       "frame": {
+        "x": 466.6666666666667,
+        "y": 615,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Full canvas",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "tile-2-1",
+       "frame": {
+        "x": 454.6666666666667,
+        "y": 669,
+        "width": 177.33333333333334,
+        "height": 49
+       },
+       "content": {
+        "kind": "group"
+       },
+       "style": {
+        "fill": {
+         "kind": "solid",
+         "ink": {
+          "color": "#345448",
+          "opacity": 1
+         }
+        }
+       }
+      },
+      {
+       "id": "label-2-1",
+       "frame": {
+        "x": 466.6666666666667,
+        "y": 677,
+        "width": 159.33333333333334,
+        "height": 38
+       },
+       "content": {
+        "kind": "text",
+        "value": "Direct RTC",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 22,
+         "weight": 550,
+         "ink": {
+          "color": "#F1F2D8",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      },
+      {
+       "id": "footer",
+       "frame": {
+        "x": 56,
+        "y": 1211,
+        "width": 608,
+        "height": 48
+       },
+       "content": {
+        "kind": "text",
+        "value": "v0.5.53   /   Guest view",
+        "font": "0000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "style": {
+        "text": {
+         "fontSize": 24,
+         "weight": 550,
+         "ink": {
+          "color": "#BED0C3",
+          "opacity": 1
+         },
+         "align": "left"
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ "show": {
+  "set": "issues-with-producer",
+  "authority": "local",
+  "segments": [
+   {
+    "id": "open",
+    "title": "Open the studio",
+    "landscape": "landscape",
+    "vertical": "vertical"
+   },
+   {
+    "id": "admit",
+    "title": "Admit a guest",
+    "landscape": "fix-landscape",
+    "vertical": "fix-vertical"
+   },
+   {
+    "id": "view",
+    "title": "Guest view",
+    "landscape": "setup-landscape",
+    "vertical": "setup-vertical"
+   }
+  ]
+ }
+}
