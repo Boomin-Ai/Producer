@@ -1,0 +1,77 @@
+body.field-home {
+  padding-bottom: env(safe-area-inset-bottom);
+  background: #131713;
+  color: #f5f2e9;
+}
+.field-home .soundstage {
+  min-height: max(680px, 100svh);
+  background:
+    linear-gradient(0deg, #131713 0%, #131713ec 10%, transparent 40%),
+    linear-gradient(180deg, #10140fe0, #10140f00 24%),
+    url("/assets/producer-control-room.jpg") center 52% / cover no-repeat;
+}
+.field-home .topbar,
+.field-home .soundstage-copy,
+.field-capabilities {
+  width: min(100%, 1350px);
+  padding-inline: clamp(24px, 6vw, 86px);
+  margin-inline: auto;
+}
+.field-home .topbar { max-width: none; min-height: 74px; }
+.field-home .brand img { width: 29px; height: 29px; }
+.field-home .site-nav { margin-left: auto; margin-right: clamp(10px, 3vw, 38px); }
+.field-home .soundstage-copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding-block: 56px 76px;
+  text-align: left;
+}
+.field-home .soundstage-copy h1 {
+  margin: 0;
+  font-size: clamp(42px, 5.9vw, 88px);
+  font-weight: 450;
+  line-height: 1.04;
+  letter-spacing: -.048em;
+  color: #fffaf0;
+}
+.field-home .soundstage-copy .intro {
+  max-width: 31ch;
+  margin: 20px 0 23px;
+  color: #e2ddd1;
+  line-height: 1.55;
+}
+.field-capabilities {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-block: 0;
+  padding-block: 0 24px;
+  list-style: none;
+}
+.field-capabilities li {
+  min-width: 0;
+  padding-top: 15px;
+  border-top: 1px solid #eee4cd52;
+}
+.field-capabilities strong, .field-capabilities span { display: block; }
+.field-capabilities strong { font-size: 17px; font-weight: 600; }
+.field-capabilities span { margin-top: 4px; color: #d4cbbc; font-size: 14px; }
+.field-home .services-sheet { background: #191e19; }
+.field-home .services-sheet .service-heading { background: #191e19; }
+@media (max-width: 600px) {
+  .field-home .soundstage {
+    min-height: 0;
+    background:
+      linear-gradient(0deg, #131713 0%, #13171300 23%, #0a100ac9 70%, #10140fe0 100%),
+      url("/assets/producer-control-room.jpg") 71% center / cover no-repeat;
+  }
+  .field-home .topbar { min-height: 0; }
+  .field-home .site-nav { margin-inline: 0; }
+  .field-home .soundstage-copy { min-height: 470px; justify-content: start; padding-block: 50px 160px; }
+  .field-capabilities { gap: 12px; }
+  .field-capabilities strong { font-size: 15px; }
+}
