@@ -25,7 +25,7 @@ mod clips;
 mod studio_audio;
 mod dj_visual;
 mod broadcast;
-mod brand_broadcast;
+mod show_presence;
 mod starter_sets;
 mod speaker_split;
 mod host_director;

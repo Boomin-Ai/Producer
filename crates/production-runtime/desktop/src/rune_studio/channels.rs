@@ -109,7 +109,7 @@ pub(super) fn indicators(s: &Studio, width: f32) -> El {
         count += 1;
         if count > limit { continue; }
         let phase = status.destinations.iter().find(|(name, _)| name == &destination.label).map(|(_, phase)| phase.as_str());
-        let (state, ink) = match (status.active, phase) {
+        let (state, ink) = match (status.active && !status.show_open, phase) {
             (true, Some("Sending")) => ("Sending", MINT),
             (true, Some(p)) if p.starts_with("Connect") => ("Connecting", 0xf4bd68),
             (true, _) => ("Interrupted", 0xf4bd68),
@@ -127,6 +127,9 @@ pub(super) fn indicators(s: &Studio, width: f32) -> El {
 }
 
 pub(super) fn health(status: &broadcast::Status) -> (&'static str, u32) {
+    if status.show_open {
+        return if status.accepting_guests { ("Open to guests", MINT) } else { ("Connecting to studio", MUTED) };
+    }
     let sending = status.destinations.iter().filter(|(_, phase)| phase == "Sending").count();
     if status.error.is_some() { ("Stream interrupted", 0xf4bd68) }
     else if !status.active { ("Stream offline", MUTED) }
@@ -151,6 +154,8 @@ pub(super) fn sheet(s: &Studio, width: f32) -> Option<El> {
                 .child(title(
                     if me.managing {
                         "Channels"
+                    } else if status.show_open {
+                        "Live on Boomin"
                     } else if status.active {
                         "Broadcast destinations"
                     } else {
@@ -286,6 +291,12 @@ fn controls(s: &Studio, mut box_: El, preferences: bool, status: broadcast::Stat
         return box_.child(bar).scroll(Default::default());
     }
     if status.active {
+        if status.show_open {
+            box_ = box_.child(title(
+                if status.accepting_guests { "Guest requests are open on your show page" } else { "Opening your guest room…" },
+                12., 500., if status.accepting_guests { MINT } else { MUTED },
+            ));
+        }
         for (label, phase) in status.destinations {
             box_ = box_.child(
                 row()
@@ -359,8 +370,8 @@ fn controls(s: &Studio, mut box_: El, preferences: bool, status: broadcast::Stat
                 let show=show.clone();
                 Channels::task(s, move |_,h| {
                     let h=h.ok_or_else(||anyhow::anyhow!("Open a studio first"))?;
-                    let prepared=crate::brand_broadcast::Prepared::new(&h.root,&show)?;
-                    let reply=h.request(RoomCommand::BrandBroadcastStart(std::sync::Arc::new(prepared)))?;
+                    let prepared=crate::show_presence::Prepared::new(&h.root,&show)?;
+                    let reply=h.request(RoomCommand::OpenShow(std::sync::Arc::new(prepared)))?;
                     anyhow::ensure!(reply["ok"]==true,"{}",reply["error"].as_str().unwrap_or("Broadcast failed"));
                     Ok(())
                 });
@@ -370,7 +381,9 @@ fn controls(s: &Studio, mut box_: El, preferences: bool, status: broadcast::Stat
     if !managing && (status.active || me.rows.iter().any(|r| r.enabled)) {
         box_ = box_.child(button(
             "confirm-broadcast",
-            if status.active {
+            if status.show_open {
+                "Close guest room"
+            } else if status.active {
                 "End stream"
             } else {
                 "Start streaming"

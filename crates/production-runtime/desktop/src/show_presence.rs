@@ -1,4 +1,5 @@
-//! A public Boomin broadcast belongs to one room, brand, on-air show and session.
+//! Publishes the on-air show’s host availability and routes stage requests into guest invitations.
+use crate::engine::{Handle, RoomCommand};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -33,9 +34,7 @@ impl Host {
             bail!(
                 "{}",
                 match code {
-                    "live_unconfigured" =>
-                        "Boomin streaming has not been configured for this environment",
-                    "show_session_over" => "This Boomin broadcast session has ended",
+                    "show_session_over" => "This live show session has ended",
                     "show_not_bound" => "Connect this show to the brand and studio first",
                     _ => "The Boomin workspace could not complete this request",
                 }
@@ -47,8 +46,6 @@ impl Host {
 
 pub struct Prepared {
     pub show_key: String,
-    pub server: String,
-    pub key: Vec<u8>,
     show_id: Uuid,
     session: Uuid,
     host: Host,
@@ -58,31 +55,12 @@ pub struct Prepared {
 // This command travels only inside the process. Its credentials must never appear in debug traces.
 impl std::fmt::Debug for Prepared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreparedBoominBroadcast")
+        f.debug_struct("PreparedShowPresence")
             .field("show", &self.show_id)
             .finish_non_exhaustive()
     }
 }
 
-fn validate_ingest(server: &str, key: &str, dev: bool) -> Result<()> {
-    let u = Url::parse(server)?;
-    let cloudflare = u.host_str() == Some("live.cloudflare.com") && u.scheme() == "rtmps";
-    let loopback =
-        dev && u.host_str() == Some("127.0.0.1") && matches!(u.scheme(), "rtmp" | "rtmps");
-    ensure!(
-        (cloudflare || loopback)
-            && u.username().is_empty()
-            && u.password().is_none()
-            && u.query().is_none()
-            && u.fragment().is_none(),
-        "Boomin returned an invalid ingest address"
-    );
-    ensure!(
-        !key.is_empty() && key.len() <= 4096 && !key.chars().any(char::is_control),
-        "Boomin returned an invalid stream key"
-    );
-    Ok(())
-}
 impl Prepared {
     pub fn new(root: &Path, show_key: &str) -> Result<Self> {
         let origin = crate::room_share::api_origin()?;
@@ -120,24 +98,14 @@ impl Prepared {
         );
         let show_id = serde_json::from_value(reply["show_id"].clone())
             .context("This show's public channel is unavailable")?;
-        let server = reply["ingest"]["rtmps_url"]
-            .as_str()
-            .context("No Boomin ingest URL")?;
-        let key = reply["ingest"]["stream_key"]
-            .as_str()
-            .context("No Boomin stream key")?;
-        let prepared = Self {
+        Ok(Self {
             show_key: show_key.to_owned(),
-            server: server.to_owned(),
-            key: key.as_bytes().to_vec(),
             session,
             host,
             show_id,
             scene,
             handed_off: AtomicBool::new(false),
-        };
-        validate_ingest(server, key, prepared.host.origin.scheme() == "http")?;
-        Ok(prepared)
+        })
     }
 }
 impl Drop for Prepared {
@@ -161,28 +129,32 @@ pub struct Hand {
 }
 enum Action {
     Stop,
-    Invite(String),
+    Respond(String, bool),
 }
 pub struct Lease {
     pub show_key: String,
     tx: mpsc::Sender<Action>,
-    sending: Arc<AtomicBool>,
+    ready: Arc<AtomicBool>,
     hands: Arc<Mutex<Vec<Hand>>>,
     failed: Arc<AtomicBool>,
+    guest_error: Arc<Mutex<Option<String>>>,
 }
 impl Lease {
-    pub fn open(p: &Prepared) -> Result<Self> {
+    pub fn open(p: &Prepared, handle: std::sync::Weak<Handle>) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
-        let sending = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
         let hands = Arc::new(Mutex::new(Vec::new()));
         let failed = Arc::new(AtomicBool::new(false));
+        let guest_error = Arc::new(Mutex::new(None));
         let worker = Worker {
+            handle,
+            guest_error: guest_error.clone(),
             host: p.host.clone(),
             show: p.show_id,
             session: p.session,
             scene: p.scene.clone(),
             hands: hands.clone(),
-            sending: sending.clone(),
+            ready: ready.clone(),
             failed: failed.clone(),
         };
         thread::Builder::new()
@@ -192,13 +164,14 @@ impl Lease {
         Ok(Self {
             show_key: p.show_key.clone(),
             tx,
-            sending,
+            guest_error,
+            ready,
             hands,
             failed,
         })
     }
-    pub fn set_sending(&self, sending: bool) {
-        self.sending.store(sending, Ordering::Relaxed);
+    pub fn ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
     }
     pub fn expired(&self) -> bool {
         self.failed.load(Ordering::Acquire)
@@ -206,14 +179,17 @@ impl Lease {
     pub fn hands(&self) -> Vec<Hand> {
         self.hands.lock().unwrap().clone()
     }
-    pub fn invite(&self, id: &str) -> Result<()> {
+    pub fn guest_error(&self) -> Option<String> {
+        self.guest_error.lock().unwrap().clone()
+    }
+    pub fn respond(&self, id: &str, accept: bool) -> Result<()> {
         ensure!(
             self.hands.lock().unwrap().iter().any(|h| h.id == id),
             "The viewer is no longer waiting"
         );
         self.tx
-            .send(Action::Invite(id.to_owned()))
-            .context("The broadcast has ended")
+            .send(Action::Respond(id.to_owned(), accept))
+            .context("The live show has closed")
     }
 }
 impl Drop for Lease {
@@ -222,14 +198,23 @@ impl Drop for Lease {
     }
 }
 
+struct PendingGuest {
+    id: String,
+    session: String,
+    since: Instant,
+    delivered: bool,
+}
+
 struct Worker {
+    handle: std::sync::Weak<Handle>,
     host: Host,
     show: Uuid,
     session: Uuid,
     scene: Value,
     hands: Arc<Mutex<Vec<Hand>>>,
-    sending: Arc<AtomicBool>,
+    ready: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
+    guest_error: Arc<Mutex<Option<String>>>,
 }
 impl Worker {
     fn report(&self, action: &str) -> Result<()> {
@@ -240,40 +225,97 @@ impl Worker {
         ensure!(
             reply["show_id"] == self.show.to_string()
                 && reply["session_id"] == self.session.to_string()
-                && reply["streaming"] == (action != "stop"),
-            "Boomin returned a different broadcast session"
+                && reply["live"] == (action != "stop"),
+            "Boomin returned a different show session"
         );
         Ok(())
     }
-    fn invite(&self, s: &Socket, id: &str) -> Result<()> {
-        let name = self
-            .hands
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|hand| hand.id == id)
-            .map(|h| h.name.clone())
-            .context("The viewer is no longer waiting")?;
-        let reply = self.host.request("guests", json!({"display_name":name}))?;
-        let url = Url::parse(
-            reply["invite_url"]
-                .as_str()
-                .context("No guest invitation")?,
-        )?;
-        let code = url
-            .path()
-            .strip_prefix("/connect/guest/")
-            .context("Invalid guest invitation")?;
+    fn respond(
+        &self,
+        socket: &Socket,
+        id: &str,
+        accept: bool,
+        pending: &mut Option<PendingGuest>,
+    ) -> Result<()> {
         ensure!(
-            code.starts_with("gi_")
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
-            "Invalid guest invitation"
+            self.hands.lock().unwrap().iter().any(|h| h.id == id),
+            "This guest has left"
         );
-        s.send(json!({"type":"audience.invite","id":id,"url":url.as_str()}))?;
-        self.hands.lock().unwrap().retain(|hand| hand.id != id);
+        if !accept {
+            return socket.send(json!({"type":"audience.moderate","action":"decline","id":id}));
+        }
+        ensure!(pending.is_none(), "A guest invitation is being prepared");
+        let handle = self.handle.upgrade().context("The studio closed")?;
+        let reply = handle.request(RoomCommand::RtcStart {
+            display_name: None,
+            link: None,
+            lan: false,
+            rehearsal: false,
+            output: None,
+        })?;
+        ensure!(
+            reply["ok"] == true,
+            "{}",
+            reply["error"]
+                .as_str()
+                .unwrap_or("Could not prepare the guest link")
+        );
+        let session = handle.snapshot.lock().unwrap().producer_rtc["sessionId"]
+            .as_str()
+            .context("Guest session unavailable")?
+            .to_owned();
+        *pending = Some(PendingGuest {
+            id: id.into(),
+            session,
+            since: Instant::now(),
+            delivered: false,
+        });
         Ok(())
+    }
+    fn update_invitation(&self, socket: &Socket, pending: &mut PendingGuest) -> Result<bool> {
+        let handle = self.handle.upgrade().context("The studio closed")?;
+        let status = handle.snapshot.lock().unwrap().producer_rtc.clone();
+        if status["sessionId"] != pending.session || status["phase"] == "connected" {
+            return Ok(true);
+        }
+        ensure!(
+            !matches!(status["phase"].as_str(), Some("failed" | "ended")),
+            "The guest session ended"
+        );
+        if pending.delivered {
+            ensure!(
+                pending.since.elapsed() < Duration::from_secs(120),
+                "The guest invitation expired"
+            );
+            return Ok(false);
+        }
+        ensure!(
+            self.hands
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|h| h.id == pending.id),
+            "This guest has left"
+        );
+        if status["linkReady"] == true {
+            let reply = handle.request(RoomCommand::RtcLink)?;
+            let url = crate::rtc_signaling::branded_invitation(
+                reply["link"].as_str().context("The guest link expired")?,
+            )?;
+            socket.send(json!({"type":"audience.invite","id":pending.id,"url":url}))?;
+            pending.delivered = true;
+            return Ok(false);
+        }
+        ensure!(
+            pending.since.elapsed() < Duration::from_secs(20),
+            "The guest link could not be prepared. Try inviting again."
+        );
+        Ok(false)
+    }
+    fn cancel_pending(&self, pending: &mut Option<PendingGuest>) {
+        if let (Some(p), Some(handle)) = (pending.take(), self.handle.upgrade()) {
+            let _ = handle.send(RoomCommand::ClosePendingGuest(p.session));
+        }
     }
     fn run(self, rx: mpsc::Receiver<Action>) {
         let mut socket: Option<Socket> = None;
@@ -282,17 +324,21 @@ impl Worker {
         let mut last_report = None;
         let mut last_confirmed = Instant::now();
         let mut door_owned = false;
+        let mut accepting = false;
+        let mut pending = None;
         loop {
             match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(Action::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Ok(Action::Invite(id)) => {
-                    if let Some(s) = socket.as_ref() {
-                        let _ = self.invite(s, &id);
-                    }
+                Ok(Action::Respond(id, accept)) => {
+                    let result = socket
+                        .as_ref()
+                        .context("The studio is reconnecting")
+                        .and_then(|s| self.respond(s, &id, accept, &mut pending));
+                    *self.guest_error.lock().unwrap() = result.err().map(|e| e.to_string());
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
-            if self.sending.load(Ordering::Relaxed)
+            if accepting
                 && last_report.is_none_or(|t: Instant| {
                     t.elapsed() >= Duration::from_secs(if started { 12 } else { 2 })
                 })
@@ -302,17 +348,15 @@ impl Worker {
                     .report(if started { "heartbeat" } else { "start" })
                     .is_ok()
                 {
+                    self.ready.store(true, Ordering::Release);
                     started = true;
                     last_confirmed = Instant::now();
                 }
             }
-            // A stale or superseded lease must not keep publishing this program.
+            // Stop advertising if the room or its presence lease cannot be reached.
             if last_confirmed.elapsed() >= Duration::from_secs(43) {
                 self.failed.store(true, Ordering::Release);
                 break;
-            }
-            if !started {
-                continue;
             }
             if socket.is_none()
                 && last_connect.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(3))
@@ -333,6 +377,13 @@ impl Worker {
                                 s.initially_open
                                     .set(frame["enabled"].as_bool() == Some(true));
                             }
+                            Some("audience.snapshot") => {
+                                accepting =
+                                    frame["enabled"] == true && frame["host_online"] == true;
+                                if !accepting {
+                                    self.ready.store(false, Ordering::Release);
+                                }
+                            }
                             Some("scene.published") => {
                                 if !s.configured.replace(true) {
                                     door_owned |= !s.initially_open.get();
@@ -341,7 +392,9 @@ impl Worker {
                             }
                             Some("audience.invite.request") => {
                                 if let Some(id) = frame["id"].as_str() {
-                                    let _ = self.invite(s, id);
+                                    let result = self.respond(s, id, true, &mut pending);
+                                    *self.guest_error.lock().unwrap() =
+                                        result.err().map(|e| e.to_string());
                                 }
                             }
                             Some("error") | Some("audience.error") => {
@@ -350,14 +403,32 @@ impl Worker {
                             _ => {}
                         }
                     }
+                    if let Some(guest) = &mut pending {
+                        match self.update_invitation(s, guest) {
+                            Ok(true) => {
+                                pending.take();
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                *self.guest_error.lock().unwrap() = Some(error.to_string());
+                                self.cancel_pending(&mut pending);
+                            }
+                        }
+                    }
                     Ok(())
                 })();
                 if result.is_err() {
+                    self.cancel_pending(&mut pending);
                     socket = None;
+                    accepting = false;
+                    self.ready.store(false, Ordering::Release);
+                    last_report = None;
                     self.hands.lock().unwrap().clear();
                 }
             }
         }
+        self.cancel_pending(&mut pending);
+        self.ready.store(false, Ordering::Release);
         if door_owned {
             if let Some(s) = socket {
                 let _ =
@@ -435,20 +506,5 @@ impl Socket {
 impl Drop for Socket {
     fn drop(&mut self) {
         unsafe { nr_brand_socket_close(self.ptr) }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn boomin_ingest_limits_local_and_provider_destinations() {
-        assert!(validate_ingest("rtmps://live.cloudflare.com:443/live", "test", false).is_ok());
-        assert!(validate_ingest("rtmp://127.0.0.1:19358/live", "test", true).is_ok());
-        assert!(validate_ingest("rtmp://127.0.0.1:19358/live", "test", false).is_err());
-        assert!(validate_ingest("rtmp://live.cloudflare.com/live", "test", false).is_err());
-        assert!(validate_ingest("rtmps://example.org/live", "test", true).is_err());
-        assert!(validate_ingest("rtmps://live.cloudflare.com/live", "test\nother", false).is_err());
     }
 }

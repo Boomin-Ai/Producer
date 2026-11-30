@@ -39,6 +39,16 @@ pub fn browser_invitation(value: &str) -> Result<String> {
     if page.origin().ascii_serialization() != BROWSER_SIGNALING_ORIGIN {
         return Ok(value.to_owned());
     }
+    branded_invitation(value)
+}
+
+pub(crate) fn branded_invitation(value: &str) -> Result<String> {
+    let link = parse(value)?;
+    let page = Url::parse(&link.page)?;
+    let local_dev = cfg!(debug_assertions) && page.scheme() == "http" &&
+        matches!(page.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    anyhow::ensure!(page.origin().ascii_serialization() == BROWSER_SIGNALING_ORIGIN || local_dev,
+        "This studio uses a different guest signaling service");
     let id = page.path().trim_start_matches("/r/");
     Ok(format!("https://producer.dev/connect/guest/gi_rtc_{id}#{}", link.guest))
 }

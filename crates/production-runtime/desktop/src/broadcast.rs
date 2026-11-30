@@ -308,14 +308,17 @@ struct State {
     init: [Option<Arc<[u8]>>; 2],
     ended: [bool; 2],
     error: Option<String>,
-    brand: Option<crate::brand_broadcast::Lease>,
+    brand: Option<crate::show_presence::Lease>,
 }
 #[derive(Default)]
 pub struct Broadcast(Mutex<State>);
 #[derive(Default, Clone, Serialize)]
 pub struct Status {
-    pub audience_hands: Vec<crate::brand_broadcast::Hand>,
+    pub audience_hands: Vec<crate::show_presence::Hand>,
     pub active: bool,
+    pub show_open: bool,
+    pub accepting_guests: bool,
+    pub guest_error: Option<String>,
     pub elapsed: u64,
     pub destinations: Vec<(String, String)>,
     pub error: Option<String>,
@@ -333,7 +336,6 @@ impl Broadcast {
             if sender.error.is_some() || sender.frames.load(std::sync::atomic::Ordering::Relaxed) == 0 {
                 return false;
             }
-            if state.brand.is_some() { return true; }
             url::Url::parse(&sender.retry.row.server).ok()
                 .and_then(|url| url.host_str().map(str::to_owned))
                 .is_some_and(|host| ["producer.dev", "boomin.ai"].iter().any(|domain| {
@@ -353,14 +355,20 @@ impl Broadcast {
                 .with_context(|| format!("Unlock the stream key for {}", row.label))?;
             configured.push((row, key));
         }
-        self.begin_outputs(configured, None)
+        self.begin_outputs(configured)
     }
-    pub fn begin_brand(&self, prepared: &crate::brand_broadcast::Prepared) -> Result<(u64, Vec<usize>)> {
-        let destination = Destination { id:"boomin-brand".into(), label:"Boomin".into(),
-            server:prepared.server.clone(), vertical:false, enabled:true, credential:String::new() };
-        self.begin_outputs(vec![(destination, prepared.key.clone())], Some(prepared))
+    pub fn open_show(&self, prepared: &crate::show_presence::Prepared, handle: std::sync::Weak<crate::engine::Handle>) -> Result<()> {
+        let mut state = self.0.lock().unwrap();
+        ensure!(state.start.is_none(), "A live session is already running");
+        state.brand = Some(crate::show_presence::Lease::open(prepared, handle)?);
+        state.start = Some(Instant::now());
+        state.error = None;
+        Ok(())
     }
-    fn begin_outputs(&self, configured: Vec<(Destination,Vec<u8>)>, brand: Option<&crate::brand_broadcast::Prepared>) -> Result<(u64,Vec<usize>)> {
+    pub fn encoding(&self) -> bool {
+        !self.0.lock().unwrap().senders.is_empty()
+    }
+    fn begin_outputs(&self, configured: Vec<(Destination, Vec<u8>)>) -> Result<(u64, Vec<usize>)> {
         let mut outputs = vec![];
         let mut senders = vec![];
         let tool = std::env::current_exe()?.with_file_name("ffmpeg");
@@ -377,7 +385,7 @@ impl Broadcast {
             senders.push(Sender::spawn(&tool, &row, &key, track)?);
         }
         let mut state = self.0.lock().unwrap();
-        state.brand = brand.map(crate::brand_broadcast::Lease::open).transpose()?;
+        ensure!(state.start.is_none(), "A live session is already running");
         state.epoch += 1;
         state.start = Some(Instant::now());
         state.init = Default::default();
@@ -435,16 +443,16 @@ impl Broadcast {
     pub fn brand_stop_reason(&self,on_air:Option<&str>) -> Option<&'static str> {
         let s=self.0.lock().unwrap();
         let b=s.brand.as_ref()?;
-        if Some(b.show_key.as_str())!=on_air {return Some("Boomin stream ended because the on-air show changed");}
-        b.expired().then_some("Boomin stream ended because the channel could not confirm delivery")
+        if Some(b.show_key.as_str())!=on_air {return Some("The live room closed because the on-air show changed");}
+        b.expired().then_some("The live room closed because Boomin could not reach the studio")
     }
-    pub fn invite_viewer(&self, id: &str) -> Result<()> {
+    pub fn guest_request(&self, id: &str, accept: bool) -> Result<()> {
         let s = self.0.lock().unwrap();
-        s.brand.as_ref().context("The Boomin broadcast has ended")?.invite(id)
+        s.brand.as_ref().context("The live room has closed")?.respond(id, accept)
     }
     pub fn event(&self, epoch: u64, track: usize, kind: u32, bytes: &[u8]) {
         let mut s = self.0.lock().unwrap();
-        if s.start.is_none() || epoch != s.epoch {
+        if s.senders.is_empty() || epoch != s.epoch {
             return;
         }
         if kind == 3 {
@@ -478,10 +486,6 @@ impl Broadcast {
         let mut s = self.0.lock().unwrap();
         if s.start.is_none() || s.error.is_some() {
             return;
-        }
-        if let Some(brand) = &s.brand {
-            let sending = s.senders.iter().any(|p| p.error.is_none() && p.frames.load(std::sync::atomic::Ordering::Relaxed)>0);
-            brand.set_sending(sending);
         }
         let init = s.init.clone();
         for p in &mut s.senders {
@@ -540,6 +544,9 @@ impl Broadcast {
         Status {
             audience_hands: s.brand.as_ref().map(|b| b.hands()).unwrap_or_default(),
             active: s.start.is_some(),
+            show_open: s.brand.is_some(),
+            guest_error: s.brand.as_ref().and_then(|lease| lease.guest_error()),
+            accepting_guests: s.brand.as_ref().is_some_and(|lease| lease.ready()),
             elapsed,
             destinations,
             error: s.error.clone(),
