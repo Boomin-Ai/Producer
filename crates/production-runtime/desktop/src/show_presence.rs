@@ -23,7 +23,37 @@ struct Host {
     room: Uuid,
     token: String,
 }
+#[derive(Deserialize)]
+struct ChannelTicket {
+    ticket: String,
+    room_id: Uuid,
+    role: String,
+    signaling_url: String,
+    expires_in: u64,
+}
+
+impl ChannelTicket {
+    fn renew_at(&self) -> Result<Instant> {
+        Instant::now()
+            .checked_add(Duration::from_secs(self.expires_in) / 2)
+            .context("Invalid room ticket lifetime")
+    }
+}
+
 impl Host {
+    fn channel_ticket(&self) -> Result<ChannelTicket> {
+        let ticket: ChannelTicket =
+            serde_json::from_value(self.request("channel-ticket", json!({}))?)?;
+        ensure!(
+            ticket.room_id == self.room && ticket.role == "host",
+            "Host access required"
+        );
+        ensure!(
+            !ticket.ticket.is_empty() && ticket.expires_in > 0,
+            "Invalid room ticket"
+        );
+        Ok(ticket)
+    }
     fn request(&self, route: &str, body: Value) -> Result<Value> {
         let mut url = self
             .origin
@@ -364,11 +394,12 @@ impl Worker {
                 last_connect = Some(Instant::now());
                 socket = Socket::open(&self.host, &self.scene).ok();
             }
-            if let Some(s) = &socket {
+            if let Some(s) = &mut socket {
                 let result = (|| -> Result<()> {
                     for _ in 0..32 {
                         let Some(frame) = s.receive()? else { break };
                         match frame["type"].as_str() {
+                            Some("room.authorized") => s.authorized(&frame),
                             Some("audience.hands") => {
                                 *self.hands.lock().unwrap() =
                                     serde_json::from_value(frame["hands"].clone())?;
@@ -403,6 +434,7 @@ impl Worker {
                             _ => {}
                         }
                     }
+                    s.renew_if_due(&self.host)?;
                     if let Some(guest) = &mut pending {
                         match self.update_invitation(s, guest) {
                             Ok(true) => {
@@ -444,6 +476,8 @@ struct Socket {
     ptr: *mut c_void,
     configured: std::cell::Cell<bool>,
     initially_open: std::cell::Cell<bool>,
+    renew_at: Instant,
+    awaiting_authorization: Option<(String, Instant)>,
 }
 extern "C" {
     fn nr_brand_socket_open(url: *const c_char) -> *mut c_void;
@@ -453,16 +487,9 @@ extern "C" {
 }
 impl Socket {
     fn open(host: &Host, scene: &Value) -> Result<Self> {
-        let ticket = host.request("channel-ticket", json!({}))?;
-        ensure!(
-            ticket["room_id"].as_str() == Some(host.room.to_string().as_str())
-                && ticket["role"] == "host",
-            "Host access required"
-        );
-        let path = ticket["signaling_url"]
-            .as_str()
-            .context("Room control unavailable")?;
-        let mut url = host.origin.join(path)?;
+        let ticket = host.channel_ticket()?;
+        let renew_at = ticket.renew_at()?;
+        let mut url = host.origin.join(&ticket.signaling_url)?;
         ensure!(
             url.origin() == host.origin.origin() && url.path() == "/v1/app/live/rooms/channel",
             "Invalid control endpoint"
@@ -480,9 +507,37 @@ impl Socket {
             ptr,
             configured: false.into(),
             initially_open: false.into(),
+            renew_at,
+            awaiting_authorization: None,
         };
         socket.send(scene.clone())?;
         Ok(socket)
+    }
+    // The socket and the show lease have different credentials and lifetimes.
+    // Renew in place so the registered publisher keeps its waiting guests.
+    fn renew_if_due(&mut self, host: &Host) -> Result<()> {
+        if let Some((_, sent_at)) = &self.awaiting_authorization {
+            ensure!(
+                sent_at.elapsed() < Duration::from_secs(8),
+                "Room ticket renewal timed out"
+            );
+        } else if Instant::now() >= self.renew_at {
+            let ticket = host.channel_ticket()?;
+            let id = Uuid::new_v4().to_string();
+            self.send(json!({"type":"auth.refresh","request_id":id,"ticket":ticket.ticket}))?;
+            self.awaiting_authorization = Some((id, Instant::now()));
+            self.renew_at = ticket.renew_at()?;
+        }
+        Ok(())
+    }
+    fn authorized(&mut self, frame: &Value) {
+        if self
+            .awaiting_authorization
+            .as_ref()
+            .is_some_and(|(id, _)| frame["request_id"].as_str() == Some(id))
+        {
+            self.awaiting_authorization = None;
+        }
     }
     fn send(&self, frame: Value) -> Result<()> {
         let json = CString::new(frame.to_string())?;
