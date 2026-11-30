@@ -136,6 +136,8 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn nr_camera_controls(id:*const c_char, control:i32, automatic:i32)->*mut c_char;
     fn nr_camera_effects();
+    fn nr_camera_inventory_revision() -> u64;
+    fn nr_captured_camera_id(room: *mut c_void) -> *mut c_char;
     fn nr_cameras() -> *mut c_char;
     fn nr_camera_device(room: *mut c_void, id: *const c_char);
     fn nr_microphones() -> *mut c_char;
@@ -254,6 +256,9 @@ unsafe extern "C" {
     fn nr_host_time() -> f64;
     fn CFRetain(value: *const c_void) -> *const c_void;
     fn CFRelease(value: *const c_void);
+}
+pub fn camera_inventory_revision() -> u64 {
+    unsafe { nr_camera_inventory_revision() }
 }
 pub fn cameras() -> serde_json::Value {
     unsafe {
@@ -999,6 +1004,14 @@ impl NativeRoom {
             bail!("Output allocation refused; previous GPU output retained");
         }
         Ok(())
+    }
+    pub fn captured_camera_id(&self) -> Option<String> {
+        unsafe {
+            let ptr = NonNull::new(nr_captured_camera_id(self.ptr.as_ptr()))?;
+            let id = CStr::from_ptr(ptr.as_ptr()).to_string_lossy().into_owned();
+            libc::free(ptr.as_ptr().cast());
+            Some(id)
+        }
     }
     pub fn camera_device(&self, id: &str) -> Result<()> {
         let id = CString::new(id)?;

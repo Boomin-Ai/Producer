@@ -1,6 +1,10 @@
 //! Operator toolbar glyphs, shared visually with the original studio artwork.
 pub fn glyph(name: &str) -> &'static rune::Icon {
     match name {
+        "browser" => &rune::Icon {
+            name: "browser", view: 24.,
+            body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></g>"#,
+        },
         "producer-update" => &rune::Icon {
             name: "producer-update",
             view: 24.,

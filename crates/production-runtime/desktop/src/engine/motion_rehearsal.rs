@@ -143,6 +143,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
                 host: cue.host,
                 guest: cue.guest,
                 pictures: pictures.as_ref(),
+                screen: None,
             },
         )?;
         trace.push(

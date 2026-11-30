@@ -1,0 +1,17 @@
+[
+  {
+    "icon": "browser",
+    "title": "Studio Browser",
+    "description": "Open a website from the globe in the studio toolbar. Use the Monkey tab to sign in and manage matches from People."
+  },
+  {
+    "icon": "camera",
+    "title": "Camera connections",
+    "description": "Plug in a camera to see it in Sources. Your on-air camera stays selected, and the set controller shows when it needs to reconnect."
+  },
+  {
+    "icon": "studio",
+    "title": "Studio cards and shots",
+    "description": "Rename or stop a studio from its card, see the last set you used, and pick shots from illustrated previews."
+  }
+]

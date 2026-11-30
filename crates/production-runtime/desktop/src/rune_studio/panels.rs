@@ -67,7 +67,14 @@ pub(super) fn copy_link(s: &mut Studio, kind: crate::room_share::LinkKind, panel
     #[cfg(debug_assertions)]
     let registration = (s.base.clone(), live.snapshot.project.room.clone(),
         live.snapshot.project.production.title.clone());
+    let show = (matches!(kind, crate::room_share::LinkKind::Room) && live.snapshot.program_kind == "show")
+        .then(|| live.snapshot.program_segment.as_ref().map(|(show, _)| show.clone())).flatten();
     let copy = move |root: &std::path::Path| {
+        if let Some(show) = &show {
+            let url = crate::room_share::show_link(root, show)?;
+            crate::room_share::copy_url(&url)?;
+            return Ok("Show link copied".into());
+        }
         #[cfg(debug_assertions)]
         crate::boomin_account::link_dev_room(&registration.0, root, &registration.1, &registration.2)?;
         let url = crate::room_share::link(root, kind)?;
@@ -179,13 +186,16 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(row().key("titlebar-drag-space").grow(1.).shrink().h_full().items_center()
             .justify_center().window_drag()
             .child(title(room_title, 14., 600., TEXT).shrink().help_when_truncated(room_title)))
+        .child(tool("studio-browser", "browser", "Studio browser", s.browser_visible, |s| {
+            if let Some(live) = &s.live { live.handle.monkey.open_browser(false); }
+        }))
         .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
             copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");
         }).disabled(s.people.busy()))
         .child(tool(
             "studio-link",
             "link",
-            "Copy studio link",
+            if snap.program_kind == "show" { "Copy show link" } else { "Copy studio link" },
             false,
             |s| copy_link(s, crate::room_share::LinkKind::Room, None, "studio-link"),
         ))
@@ -279,7 +289,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
-    let bar = theme::frosted(row(), 0.97).key("program-transport").items_center().flex_wrap().gap(4.)
+    let bar = theme::frosted(row()).key("program-transport").items_center().flex_wrap().gap(4.)
         .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
         .border(1., color(theme::TRANSPORT_BORDER))
         .max_w((w - left - right - 20.).max(120.));
@@ -558,6 +568,41 @@ mod workbench_toolbar_tests {
     use super::*;
 
     #[test]
+    fn camera_hotplug_updates_sources_without_selecting_the_new_default() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        let host = serde_json::json!({"id":"host","name":"Host camera","default":false});
+        let usb = serde_json::json!({"id":"usb","name":"USB camera","default":true});
+        snapshot.captured_camera_id = Some("host".into());
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| studio_list(&s.live.as_ref().unwrap().snapshot,
+            PanelId::Sources, false), (360., 600.), rune::Env::default());
+        for (devices, usb_available, host_missing) in [
+            (serde_json::json!([host]), false, false),
+            (serde_json::json!([host, usb]), true, false),
+            (serde_json::json!([usb]), true, true),
+            (serde_json::json!([host]), false, false),
+        ] {
+            let snap = &mut rt.state.live.as_mut().unwrap().snapshot;
+            snap.cameras = devices;
+            assert_eq!(selected_device_id(snap, "camera", "camera"), Some("host"));
+            assert_eq!(camera_reconnect(snap, "camera").unwrap().1, host_missing);
+            rt.invalidate();
+            rt.frame(0.05);
+            assert_eq!(rt.find("available-camera-usb").is_some(), usb_available);
+            assert!(rt.find("available-camera-host").is_none());
+            assert!(commands.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn dragging_a_panel_keeps_the_empty_dock_and_source_tile_fixed_until_release() {
         let root = tempfile::tempdir().unwrap();
         let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
@@ -686,7 +731,7 @@ pub(super) fn slot_ready(snap: &crate::engine::Snapshot, id: &str) -> bool {
     let p = &snap.project;
     match p.production.sources.get(id) {
         Some(Source::Live { role: Role::Guest }) => p.rtc_video_slot().is_some()
-            && snap.producer_rtc["phase"] == "connected" && snap.guest_video_received,
+            && (snap.monkey_staged || (snap.producer_rtc["phase"] == "connected" && snap.guest_video_received)),
         Some(Source::Graphics { .. }) => true,
         _ if !p.lanes.iter().any(|lane| lane.source == id) => false,
         Some(Source::Live { role: Role::Screen }) => snap.source_frames[1] > 0 && snap.frame_age_ms[1] >= 0.,
@@ -720,26 +765,56 @@ pub(super) fn open_source(s: &mut Studio, source: &str, owner: PanelId, anchor: 
     load_camera_info(s, source);
 }
 
+fn selected_device_id<'a>(snap: &'a Snapshot, source: &str, kind: &str) -> Option<&'a str> {
+    if let Some(binding) = snap.project.inputs.get(source) {
+        if binding.kind != kind { return None; }
+        if !binding.device.is_empty() { return Some(&binding.device); }
+    } else if source != kind {
+        return None;
+    }
+    if source == "camera" && kind == "camera" {
+        if let Some(id) = snap.captured_camera_id.as_deref() { return Some(id); }
+    }
+    let devices = if kind == "camera" { &snap.cameras } else { &snap.microphones };
+    devices.as_array()?.iter().find(|d| d["default"] == true)?["id"].as_str()
+}
+
+fn device_used_elsewhere(snap: &Snapshot, source: &str, kind: &str, id: &str) -> bool {
+    let p = &snap.project;
+    p.inputs.iter().any(|(other, binding)| other != source && binding.kind == kind
+        && selected_device_id(snap, other, kind) == Some(id))
+        || (source != kind && !p.inputs.contains_key(kind) && p.lanes.iter().any(|lane| lane.source == kind)
+            && selected_device_id(snap, kind, kind) == Some(id))
+}
+
+fn input_selection_locked(snap: &Snapshot) -> bool {
+    snap.recording || snap.take.busy() || snap.program_kind == "timeline"
+}
+
+pub(super) fn camera_reconnect(snap: &Snapshot, source: &str) -> Option<(RoomCommand, bool)> {
+    if source_kind(&snap.project, source) != "camera" || !snap.project.lanes.iter().any(|l| l.source == source)
+        || slot_ready(snap, source) { return None; }
+    let locked = input_selection_locked(snap);
+    if let Some(id) = selected_device_id(snap, source, "camera") {
+        let command = RoomCommand::ConfigureInput { source: source.into(), kind: "camera".into(), device: id.into() };
+        return Some((command, locked || !snap.cameras.as_array().is_some_and(|list| list.iter().any(|d| d["id"] == id)) || device_used_elsewhere(snap, source, "camera", id)));
+    }
+    // A default camera can be plugged in after the studio's device list was loaded.
+    (source == "camera").then_some((RoomCommand::Capture { camera: true, screen: false, mic: false }, locked))
+}
+
+pub(super) fn reconnect_camera(s: &mut Studio, source: &str) {
+    let Some(live) = &s.live else { return };
+    if let Some((command, false)) = camera_reconnect(&live.handle.snapshot(), source) {
+        s.send(command);
+    }
+}
+
 pub(super) fn load_camera_info(s: &mut Studio, source: &str) {
     s.camera_info = Default::default();
-    let Some(l) = &s.live else {
-        return;
-    };
-    let binding = l.snapshot.project.inputs.get(source);
+    let Some(l) = &s.live else { return; };
     if source_kind(&l.snapshot.project, source) == "camera" {
-        let current = binding
-            .map(|b| b.device.as_str())
-            .filter(|id| !id.is_empty())
-            .or_else(|| {
-                if source != "camera" { return None; }
-                l.snapshot
-                    .cameras
-                    .as_array()?
-                    .iter()
-                    .find(|d| d["default"] == true)?["id"]
-                    .as_str()
-            });
-        if let Some(id) = current {
+        if let Some(id) = selected_device_id(&l.snapshot, source, "camera") {
             s.camera_info = crate::platform::camera_controls(id, 0, 0);
         }
     }
@@ -796,7 +871,7 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
         for (kind, devices) in [("camera", &snap.cameras), ("microphone", &snap.microphones)] {
             for d in devices.as_array().into_iter().flatten() {
                 if let (Some(id), Some(name)) = (d["id"].as_str(), d["name"].as_str()) {
-                    if !p.inputs.values().any(|b| b.kind == kind && b.device == id) {
+                    if !device_used_elsewhere(snap, "", kind, id) {
                         let id = id.to_owned();
                         pick =
                             pick.child(button(format!("add-{kind}-{id}"), name, false, move |s| {
@@ -817,32 +892,23 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
             &snap.microphones
         };
         let has_source = p.lanes.iter().any(|lane| lane.source == source);
-        let locked = snap.recording || snap.take.busy() || snap.program_kind == "timeline";
+        let locked = input_selection_locked(snap);
         let mut available = false;
         if inline && locked {
             pick = pick.child(title("Device selection is unavailable during recording or timeline playback.", 11., 500., MUTED).wrap());
         }
         for d in devices.as_array().into_iter().flatten() {
             if let (Some(id), Some(name)) = (d["id"].as_str(), d["name"].as_str()) {
-                let current = has_source && p.inputs.get(source).map_or(source == kind && d["default"] == true, |b| {
-                    if b.device.is_empty() {
-                        d["default"] == true
-                    } else {
-                        b.device == id
-                    }
-                });
-                let used = p
-                    .inputs
-                    .iter()
-                    .any(|(key, b)| key != source && b.kind == kind && b.device == id)
-                    || (source != kind && !p.inputs.contains_key(kind) && d["default"] == true
-                        && p.lanes.iter().any(|lane| lane.source == kind));
+                let current = has_source && selected_device_id(snap, source, kind) == Some(id);
+                let used = device_used_elsewhere(snap, source, kind, id);
                 available |= !used;
                 let reconnect = current && !slot_ready(snap, source);
                 let disabled = used || locked || current && !reconnect;
                 let restoring = !has_source && source == kind;
                 let (source, kind, id) = (source.to_string(), kind.to_owned(), id.to_owned());
-                let label = if reconnect {
+                let label = if reconnect && source == "camera" && snap.primary_camera_stopped {
+                    "Turn on"
+                } else if reconnect {
                     "Reconnect"
                 } else if current {
                     "Current"
@@ -1131,16 +1197,7 @@ fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
                 .get(&source)
                 .map_or(source.as_str(), |b| b.kind.as_str());
             let (symbol, ready) = match kind {
-                "camera" => (
-                    "camera",
-                    if source == "camera" {
-                        snap.source_frames[0] > 0 && snap.frame_age_ms[0] < 1000.
-                    } else {
-                        snap.input_status
-                            .get(&source)
-                            .is_some_and(|v| v.frames > 0 && v.age_ms < 1000.)
-                    },
-                ),
+                "camera" => ("camera", slot_ready(snap, &source)),
                 "microphone" => (
                     "mic",
                     if source == "microphone" {
@@ -1172,6 +1229,8 @@ fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
             if !compact {
                 name = name.grow(1.);
             }
+            let disconnected = kind == "camera" && selected_device_id(snap, &source, kind).is_some_and(|id|
+                !snap.cameras.as_array().is_some_and(|devices| devices.iter().any(|d| d["id"] == id)));
             let settings = el()
                 .key(format!("device-{source}"))
                 .size(22., 22.)
@@ -1183,16 +1242,27 @@ fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
                 .on_press(move |s: &mut Studio| {
                     open_source(s, &source, PanelId::Sources, format!("device-{source}"));
                 });
-            list = list.child(
-                tile(format!("source-row-{}", lane.id), selected)
-                    .child(name)
-                    .child(el().size(4., 4.).radius(2.).fill(color(if ready {
-                        MINT
-                    } else {
-                        0x52636f
-                    })))
-                    .child(settings),
-            );
+            let mut entry = tile(format!("source-row-{}", lane.id), selected).child(name);
+            if disconnected {
+                entry = entry.child(title("Disconnected", 10., 500., MUTED));
+            } else {
+                entry = entry.child(el().size(4., 4.).radius(2.).fill(color(if ready { MINT } else { 0x52636f })));
+            }
+            list = list.child(entry.child(settings));
+        }
+        for camera in snap.cameras.as_array().into_iter().flatten() {
+            let (Some(id), Some(name)) = (camera["id"].as_str(), camera["name"].as_str()) else { continue };
+            if device_used_elsewhere(snap, "", "camera", id) { continue; }
+            let device = id.to_owned();
+            list = list.child(tile(format!("available-camera-{id}"), false)
+                .role("button").label(format!("Add {name}")).focusable(true)
+                .child(glyph("camera", 14., MUTED))
+                .child(title(name, 12., 500., TEXT).min_w(0.).grow(1.))
+                .child(glyph("plus", 13., MUTED))
+                .disabled(input_selection_locked(snap))
+                .on_press(move |s: &mut Studio| s.send(RoomCommand::AddInput {
+                    kind: "camera".into(), device: device.clone(),
+                })));
         }
     }
     if compact {
@@ -1706,6 +1776,8 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
     let project = &snap.project;
     let mut heading = row().items_center().gap(6.)
         .child(title(crate::model::set_label(show_id.unwrap_or(key)), 18., 650., TEXT).grow(1.));
+    heading = heading.child(tool("open-second-controller", "screen", "Open second controller", false,
+        |s| super::second_controller::sync(s, true)).size(26., 26.));
     if project.workspace.panels[&PanelId::Controls].header == crate::workspace::HeaderMode::Hidden {
         heading = heading.child(edit_set_button());
     }
@@ -1827,8 +1899,8 @@ pub(super) fn set_control_target<'a>(s: &'a Studio, snap: &'a Snapshot) -> Optio
     let set_on_output = show_id.is_none() && snap.program_kind == "set" && same_set;
     let pair = if running || (same_set && snap.active_host_shot.is_some()) {
         snap.program_layout.clone().unwrap_or(pair)
-    } else if set_on_output {
-        p.default_set_selection(&key)
+    } else if same_set && snap.program_kind == "set" {
+        p.mounted_layout.clone().unwrap_or_else(|| p.default_set_selection(&key))
     } else {
         pair
     };
@@ -1909,7 +1981,8 @@ pub(super) fn layout_buttons(
     let p = &snap.project;
     let SetControlTarget { key, pair, show_id, running, set_on_output } = target;
     let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
-    let on = running || set_on_output;
+    let mounted = snap.program_kind == "set" && p.mounted_set.as_ref() == Some(key);
+    let on = running || mounted;
     let set = &p.production.sets[key];
     let columns = ((shot_area + 5.) / 100.).floor().clamp(1., 4.);
     let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(50., 180.);
@@ -1930,13 +2003,15 @@ pub(super) fn layout_buttons(
         let status = LayoutStatus::for_pair(snap, set, &chosen);
         let mut item = layout_tile(format!("{prefix}layout-{}", chosen.landscape), name, thumbnail, status, active, !compact);
         if compact {
-            item = item.disabled(active && !running && (!set_on_output || !snap_directed));
+            item = item.disabled(active && !running && (!mounted || !snap_directed));
         } else {
             item = item.w(shot_width);
         }
         item.on_press(move |s: &mut Studio| {
                 if let Some((show, segment)) = &show_segment {
                     s.send(RoomCommand::ShowLayout { show: show.clone(), segment: segment.clone(), layout: Some(chosen.clone()) });
+                } else if mounted && !set_on_output && (!active || snap_directed) {
+                    s.send(RoomCommand::MountedLayout { id: k.clone(), layout: chosen.clone() });
                 } else if set_on_output && (!active || snap_directed) {
                     s.set_selection = None;
                     s.send(RoomCommand::SetMount {

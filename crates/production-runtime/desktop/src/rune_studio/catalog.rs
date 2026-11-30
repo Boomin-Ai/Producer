@@ -7,6 +7,7 @@ use std::{
 pub(super) struct RoomEntry {
     pub path: PathBuf,
     pub title: String,
+    pub last_set: Option<String>,
 }
 pub(super) fn catalog(root: &Path) -> Result<Vec<RoomEntry>> {
     let mut paths = vec![root.to_path_buf()];
@@ -23,12 +24,9 @@ pub(super) fn catalog(root: &Path) -> Result<Vec<RoomEntry>> {
     Ok(paths
         .into_iter()
         .map(|path| {
-            let title = fs::read(path.join("room.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-                .and_then(|v| v["production"]["title"].as_str().map(str::to_string))
-                .unwrap_or_else(|| "Native Studio".into());
-            RoomEntry { path, title }
+            let (title, last_set) = crate::model::saved_studio(&path)
+                .unwrap_or_else(|| ("Native Studio".into(), None));
+            RoomEntry { path, title, last_set }
         })
         .collect())
 }
@@ -65,7 +63,7 @@ use super::{
     PANEL, SURFACE, TEXT,
 };
 pub(super) fn starters(s: &Studio, width: f32) -> El {
-    let available = (width - 48.).clamp(160., 854.);
+    let available = (width - 48.).clamp(160., 782.);
     let mut page = col().w(available).max_w(available).gap(14.);
     page = page.child(row().child(button(
         "starter-back",
@@ -99,18 +97,18 @@ pub(super) fn starters(s: &Studio, width: f32) -> El {
             )
             .child(row().child(button("create", "Create Studio", true, Studio::create)));
     } else {
-        page = page.child(title("Choose a studio", 28., 700., TEXT));
-        let columns = if width >= 696. { 2 } else { 1 };
+        page = page.child(title("Choose a starter", 28., 700., TEXT));
+        let columns = if available >= 610. { 3 } else if available >= 340. { 2 } else { 1 };
         let card_width = (available - 14. * (columns - 1) as f32) / columns as f32;
         for (r, starters) in Starter::ALL.chunks(columns).enumerate() {
             let mut cards = row().key(format!("starter-row-{r}")).gap(14.);
             for (i, &starter) in starters.iter().enumerate() {
                 let mut art = el()
                     .w(card_width)
-                    .h(card_width * 9. / 16.)
+                    .h(card_width * 0.39)
                     .fill(color(PANEL));
                 if let Some(images) = &s.starter_images {
-                    art = art.pixels_fit(images[r * columns + i].pixels(), SurfaceFit::Fit);
+                    art = art.pixels_fit(images[r * columns + i].pixels(), SurfaceFit::Fill);
                 }
                 cards = cards.child(
                     col()
@@ -118,7 +116,7 @@ pub(super) fn starters(s: &Studio, width: f32) -> El {
                         .w(card_width)
                         .radius(13.)
                         .clip_rounded(13.)
-                        .border(1., color(if starter == Starter::Classic { TEXT } else { 0x263443 }))
+                        .border(1., color(0x263443))
                         .fill(color(0x101924))
                         .role("button")
                         .focusable(true)
@@ -126,8 +124,9 @@ pub(super) fn starters(s: &Studio, width: f32) -> El {
                         .child(art)
                         .child(
                             col()
-                                .padding(14.)
-                                .gap(5.)
+                                .padding(10.)
+                                .gap(3.)
+                                .child(title(if starter.is_show() { "Show" } else { "Set" }, 11., 650., MINT))
                                 .child(title(starter.name(), 16., 700., TEXT))
                                 .child(title(starter.description(), 12., 450., MUTED)),
                         )
@@ -156,9 +155,6 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
     let cols = ((available + 14.) / 234.).floor().max(1.) as usize;
     let tile_width = (available - 14. * (cols - 1) as f32) / cols as f32;
     let mut page = col().w_full().px(22.).py(14.).gap(14.);
-    if s.live.is_some() {
-        page = page.child(button("close-active-room", "Close active studio", false, Studio::close_room).self_start());
-    }
     let mut tiles = Vec::new();
     let account = s.settings.account.as_ref();
     let mut entries = Vec::new();
@@ -169,6 +165,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
                 path,
                 room.title.clone().unwrap_or_else(|| "Studio".into()),
                 room.is_default,
+                room.last_set.clone(),
                 Some((a.login.brand.clone(), room.clone())),
             ));
         }
@@ -178,48 +175,66 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
                 room.path.clone(),
                 room.title.clone(),
                 room.path == s.base,
+                room.last_set.clone(),
                 None,
             )
         }));
     }
-    for (i, (path, name, main, remote)) in entries.into_iter().enumerate() {
+    for (i, (path, name, main, last_set, remote)) in entries.into_iter().enumerate() {
         let active = s.live.as_ref().is_some_and(|l| l.handle.root == path);
-        let mut card = col()
-            .w(tile_width)
-            .h(109.)
-            .gap(5.)
-            .padding(20.)
-            .radius(16.)
-            .fill(color(theme::ROW))
-            .hover_fill(color(SURFACE))
-            .border(1., color(if active || main { 0x197c64 } else { 0x263443 }))
-            .key(format!("room-{i}"))
-            .role("button")
-            .label(name.clone())
-            .focusable(true);
-        if main {
-            card = card.child(title("MAIN STAGE", 10., 600., MINT));
+        let name = if remote.is_none() && active {
+            s.live.as_ref().unwrap().snapshot.project.production.title.clone()
+        } else { name };
+        let current = s.live.as_ref().filter(|live| live.handle.root == path);
+        let last_set = current.and_then(|live| {
+            let project = &live.snapshot.project;
+            live.snapshot.program_segment.as_ref().and_then(|(show,_)| project.production.shows.get(show))
+                .map(|show| &show.set).or(project.last_output_set.as_ref()).or(project.mounted_set.as_ref()).map(|id| crate::model::set_label(id))
+        }).or(last_set);
+        let history = title(last_set.map_or_else(|| "No set history".into(), |set| format!("Last set · {set}")), 12., 450., MUTED);
+        let menu = s.card_menu.as_ref().filter(|m| m.path == path && m.belongs_to(s));
+        let mut card = col().key(format!("studio-card-{i}")).w(tile_width).h(112.)
+            .padding(10.).gap(5.).radius(12.).fill(color(theme::ROW))
+            .border(1., color(if active || main { 0x197c64 } else { 0x263443 }));
+        if let Some(menu) = menu {
+            let heading = row().w_full().items_center().gap(4.)
+                .child(title(&name, 15., 650., TEXT).grow(1.).help_when_truncated(name.clone()))
+                .child(super::panels::tool("dismiss-studio-actions", "more", "Close studio actions",
+                    true, |s| s.card_menu = None).size(25., 24.));
+            card = card.child(heading);
+            if menu.mode == CardMode::Actions {
+                card = card.child(history);
+            }
+            tiles.push(card.child(manage_controls(s, menu, active)));
+            continue;
         }
-        tiles.push(
-            card.child(title(name, 16., 650., TEXT).wrap())
-                .child(title(
-                    if active {
-                        "Return to studio"
-                    } else {
-                        "Open studio"
-                    },
-                    12.,
-                    450.,
-                    MUTED,
-                ))
-                .on_press(move |s: &mut Studio| {
-                    if let Some((brand, room)) = &remote {
-                        s.open_remote(brand.clone(), room.clone(), None);
-                    } else {
-                        s.open(path.clone())
-                    }
-                }),
-        );
+        let can_manage = remote.as_ref().is_none_or(|(_, studio)| studio.can_manage != Some(false));
+        let badge = if main { "Main stage" } else if active { "Open on this Mac" } else { "" };
+        let mut heading = row().w_full().items_center()
+            .child(title(badge, 11., 600., MINT).grow(1.));
+        if can_manage || active {
+            let edit_path = path.clone();
+            let edit_name = name.clone();
+            let edit_remote = remote.as_ref().map(|(brand, studio)| (brand.clone(), studio.id));
+            heading = heading.child(super::panels::tool(&format!("manage-studio-{i}"), "more",
+                "Manage studio", false, move |s| {
+                    s.card_menu = Some(Manage {
+                        path: edit_path.clone(), main, remote: edit_remote.clone(),
+                        edit: TextEdit::new(&edit_name), mode: CardMode::Actions,
+                    });
+                }).size(25., 24.));
+        }
+        card = card.child(heading);
+        let open = col().key(format!("room-{i}")).role("button").label(name.clone()).focusable(true)
+            .w_full().grow(1.).min_h(0.).gap(3.).hover_fill(color(SURFACE))
+            .child(title(&name,16.,650.,TEXT).wrap().max_lines(2).help_when_truncated(name))
+            .child(history)
+            .on_press(move |s: &mut Studio| {
+                s.card_menu = None;
+                if let Some((brand, studio)) = &remote { s.open_remote(brand.clone(), studio.clone(), None); }
+                else { s.open(path.clone()); }
+            });
+        tiles.push(card.child(open));
     }
     tiles.push(
         col()
@@ -253,4 +268,130 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
         page = page.child(line);
     }
     page.scroll(Default::default())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CardMode { Actions, Rename, Stop, Delete }
+
+pub(super) struct Manage {
+    path: PathBuf,
+    main: bool,
+    remote: Option<(String, uuid::Uuid)>,
+    edit: TextEdit,
+    mode: CardMode,
+}
+
+impl Manage {
+    fn name_error(&self) -> Option<&'static str> {
+        if self.mode != CardMode::Rename { return None; }
+        match self.edit.text.trim().chars().count() {
+            0 => Some("Name required"),
+            1..=80 => None,
+            _ => Some("80 characters max"),
+        }
+    }
+
+    fn belongs_to(&self, s: &Studio) -> bool {
+        match (&self.remote, &s.settings.account) {
+            (Some((brand, id)), Some(account)) => account.login.brand == *brand && account.rooms.iter().any(|entry| entry.id == *id),
+            (None, None) => s.rooms.iter().any(|entry| entry.path == self.path),
+            _ => false,
+        }
+    }
+
+    fn can_manage(&self, s: &Studio) -> bool {
+        self.belongs_to(s) && self.remote.as_ref().is_none_or(|(_, id)| s.settings.account.as_ref()
+            .and_then(|a| a.rooms.iter().find(|r| r.id == *id)).is_some_and(|r| r.can_manage != Some(false)))
+    }
+}
+
+fn choose(s: &mut Studio, mode: CardMode) {
+    if let Some(menu) = &mut s.card_menu { menu.mode = mode; }
+}
+
+fn manage_controls(s: &Studio, menu: &Manage, active: bool) -> El {
+    let actions = row().w_full().items_center().gap(6.);
+    let (prompt, commit) = match menu.mode {
+        CardMode::Actions => {
+            let mut actions = actions;
+            let can_manage = menu.can_manage(s);
+            if can_manage {
+                actions = actions.child(button("rename-studio", "Rename", false, |s| choose(s, CardMode::Rename)));
+            }
+            if active {
+                actions = actions.child(button("stop-studio", "Stop studio", false, |s| choose(s, CardMode::Stop)));
+            } else if !menu.main && can_manage {
+                actions = actions.child(button("delete-studio", "Delete", false, |s| choose(s, CardMode::Delete)));
+            }
+            return actions;
+        }
+        CardMode::Rename => (
+            field("studio-new-name", &menu.edit, |s| &mut s.card_menu.as_mut().unwrap().edit)
+                .label("Studio name").h(27.).on_submit(|s: &mut Studio, _| apply_card(s)),
+            button("save-studio-name", "Save", true, apply_card),
+        ),
+        CardMode::Stop => (title("Stop this studio?", 13., 500., TEXT),
+            button("confirm-stop-studio", "Stop studio", true, apply_card)),
+        CardMode::Delete => (title("Delete this studio?", 13., 500., TEXT),
+            button("confirm-delete-studio", "Delete", true, apply_card)),
+    };
+    let cancel = button("cancel-studio-action", "Cancel", false, |s| s.card_menu = None);
+    let hint = menu.name_error();
+    let mut footer = actions.child(cancel).child(commit.disabled(hint.is_some()));
+    if let Some(hint) = hint {
+        footer = footer.child(title(hint, 11., 500., MUTED).help_when_truncated(hint));
+    }
+    col().w_full().gap(5.).child(prompt).child(footer)
+}
+
+fn apply_card(s: &mut Studio) {
+    let Some(menu) = s.card_menu.as_ref() else { return };
+    if !menu.belongs_to(s) || s.settings.busy() { return; }
+    let active = s.live.as_ref().is_some_and(|l| l.handle.root == menu.path);
+    if menu.mode == CardMode::Stop {
+        if active { s.close_room(); }
+        s.card_menu = None;
+        return;
+    }
+    if !menu.can_manage(s) { return; }
+    let name = menu.edit.text.trim().to_string();
+    if menu.name_error().is_some() { return; }
+    if menu.mode == CardMode::Delete && (menu.main || active) { return; }
+    if let (Some((_, id)), Some(account)) = (&menu.remote, &s.settings.account) {
+        use crate::boomin_account::Action;
+        let op = match menu.mode {
+            CardMode::Rename => Action::RenameStudio(account.login.clone(), *id, name),
+            CardMode::Delete => Action::DeleteStudio(account.login.clone(), *id),
+            _ => return,
+        };
+        s.settings.dispatch(s.base.clone(), op);
+    } else if active && menu.mode == CardMode::Rename {
+        s.send(crate::engine::RoomCommand::RenameStudio { title: name });
+    } else {
+        let result = (|| -> Result<()> {
+            ensure!(menu.path.join("room.json").is_file(), "Studio is unavailable");
+            let _lock = crate::ipc::lock_studio(&menu.path)?;
+            match menu.mode {
+                CardMode::Rename => {
+                    let mut project: crate::model::RoomProject = serde_json::from_slice(&fs::read(menu.path.join("room.json"))?)?;
+                    project.production.title = name;
+                    crate::engine::persist(&menu.path, &project)?;
+                }
+                CardMode::Delete => {
+                    ensure!(menu.path.parent() == Some(s.base.join("rooms").as_path()), "Select a local studio");
+                    let archive = s.base.join("archived-studios");
+                    fs::create_dir_all(&archive)?;
+                    fs::rename(&menu.path, archive.join(uuid::Uuid::new_v4().to_string()))?;
+                }
+                _ => return Ok(()),
+            }
+            Ok(())
+        })();
+        if let Err(e) = result { s.error = e.to_string(); return; }
+        match catalog(&s.base) {
+            Ok(rooms) => s.rooms = rooms,
+            Err(e) => s.error = e.to_string(),
+        }
+    }
+    s.card_menu = None;
 }

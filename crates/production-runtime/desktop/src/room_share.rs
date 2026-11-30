@@ -104,6 +104,21 @@ fn api(binding: &Binding, token: &str, method: &str, resource: &str, body: Optio
         }
         Ok::<Value, anyhow::Error>(reply)
 }
+/// Resolving the show on Program never opens guest intake or reserves a session.
+pub fn show_link(root: &Path, key: &str) -> Result<String> {
+    let (binding, token) = account(root)?;
+    let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("show_key", key).finish();
+    let reply = api(&binding, &token, "GET", &format!("show-page?{query}"), None)?;
+    let id: uuid::Uuid = serde_json::from_value(reply["show_id"].clone())
+        .context("Attach a published show to this studio before sharing its page")?;
+    ensure!(reply["brand_slug"] == binding.brand_slug && reply["room_id"] == binding.room_id,
+        "The studio or workspace changed");
+    let mut url = url::Url::parse(&format!("https://{}", binding.domain))?;
+    url.path_segments_mut().unwrap().extend([binding.brand_slug.as_str(), "shows", &id.to_string()]);
+    ensure!(reply["show_path"] == url.path(), "Unexpected show address");
+    Ok(url.into())
+}
+
 pub fn direct_session_host(root: &Path) -> Result<(String, String, String)> {
     let (binding, token) = account(root)?;
     ensure!(api_origin()?.scheme() == "https", "Use the local Boomin guest channel for this dev studio");

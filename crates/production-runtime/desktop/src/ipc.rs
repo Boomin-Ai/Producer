@@ -30,11 +30,15 @@ fn socket(root: &Path) -> std::path::PathBuf {
     ))
 }
 pub struct RoomListener{listener:UnixListener,_owner:fs::File}
-pub fn reserve(root:&Path)->Result<RoomListener>{
+pub(crate) fn lock_studio(root:&Path)->Result<fs::File>{
     use std::os::unix::fs::OpenOptionsExt;
     fs::create_dir_all(root)?;
     let owner=fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600).open(root.join("studio.lock"))?;
-    if unsafe{libc::flock(owner.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0{bail!("This room is open in another studio");}
+    if unsafe{libc::flock(owner.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0{bail!("This studio is already open on this Mac");}
+    Ok(owner)
+}
+pub fn reserve(root:&Path)->Result<RoomListener>{
+    let owner = lock_studio(root)?;
     let path = socket(root);
     if path.exists() {
         if UnixStream::connect(&path).is_ok() {

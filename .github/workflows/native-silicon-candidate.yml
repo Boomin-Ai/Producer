@@ -1,7 +1,7 @@
 name: Native Apple Silicon candidate
 on:
   push:
-    branches: [release/native-silicon-candidate, release/native-silicon-050, release/studio-guests-0.5.53]
+    branches: [release/native-silicon-candidate, release/native-silicon-050, release/studio-guests-0.5.53, release/studio-browser-0.5.54]
 permissions:
   contents: read
 jobs:
@@ -79,11 +79,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --depth=1 origin 668f133cd46e6e1bf420be7109cc43b6d68a372f
-          previous=Producer_0.5.52_aarch64.app.tar.gz
-          gh release download native-silicon-0.5.52 --pattern "$previous" --dir "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP" && echo "2ee0028dd8831fc98e8060c41ca216ebad604c27c07dc4386474b2e02ae54bae  $previous" | shasum -a 256 -c -)
-          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.5.52
+          git fetch --depth=1 origin 7da1d66e9a32e1580a26a04dbb6b2ce92991acb6
+          previous=Producer_0.5.53_aarch64.app.tar.gz
+          gh release download native-silicon-0.5.53 --pattern "$previous" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && echo "5029506dea1eacd1cc7aa4f652fbbb6b78a4be89c08ee15e77e0f6a35f455e52  $previous" | shasum -a 256 -c -)
+          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.5.53
       - uses: actions/upload-artifact@v4
         with:
           name: Producer-Silicon-candidate-${{ github.sha }}

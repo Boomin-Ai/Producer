@@ -149,6 +149,7 @@ typedef enum {
 }
 - (void)status:(uint32_t)source text:(NSString*)text;
 - (void)deliver:(uint32_t)source buffer:(CVPixelBufferRef)buffer pts:(double)pts generation:(uint64_t)gen;
+@property(atomic, copy) NSString *capturedCameraID;
 @end
 
 // The opt-in probe uses bounded memory only on render/GPU/encoder threads.
@@ -353,10 +354,23 @@ static BOOL isProducerCamera(AVCaptureDevice *device) {
            [device.uniqueID caseInsensitiveCompare:@"6D782D10-8F31-4BD0-B6B5-F171B337D328"] == NSOrderedSame;
 }
 #endif
+// The Producer output may be the system default. Never feed it back into Program.
+static AVCaptureDevice *defaultInputCamera(void) {
+    AVCaptureDevice *device=[AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+#if defined(__arm64__)
+    if (!device || isProducerCamera(device)) {
+        for (AVCaptureDevice *candidate in [AVCaptureDevice devicesWithMediaType:AVMediaTypeVideo])
+            if (!isProducerCamera(candidate)) return candidate;
+        return nil;
+    }
+#endif
+    return device;
+}
 static void startCamera(NRRoom *r) {
     dispatch_async(r->_captureQueue,^{@autoreleasepool {
         if(atomic_load(&r->_closing)||r->_camera)return;
-        AVCaptureDevice *d=r->_cameraID?[AVCaptureDevice deviceWithUniqueID:r->_cameraID]:[AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];NSError *e=nil;
+        AVCaptureDevice *d=r->_cameraID.length?[AVCaptureDevice deviceWithUniqueID:r->_cameraID]:defaultInputCamera();NSError *e=nil;
+        if (!d) { [r status:0 text:@"No camera connected"]; return; }
 #if defined(__arm64__)
         if (d && isProducerCamera(d)) {
             [r status:0 text:@"Select a physical camera for this input"]; return;
@@ -376,7 +390,10 @@ static void startCamera(NRRoom *r) {
             @catch(NSException *exception){[r status:0 text:@"Camera negotiated its native frame rate"];}
             @finally {[d unlockForConfiguration];}
         }
-        r->_camera=s;[s startRunning];[r status:0 text:[@"Camera: " stringByAppendingString:d.localizedName]];
+        r->_camera=s;[s startRunning];
+        r->_cameraID=d.uniqueID;
+        r.capturedCameraID=d.uniqueID;
+        [r status:0 text:[@"Camera: " stringByAppendingString:d.localizedName]];
     }});
 }
 // Read from the device bound to this source. Only explicit button presses take its configuration lock.
@@ -432,13 +449,35 @@ char *nr_camera_controls(const char *uid, int control, int value) {
 void nr_camera_effects(void) {
     if (@available(macOS 12.0,*)) [AVCaptureDevice showSystemUserInterface:AVCaptureSystemUserInterfaceVideoEffects];
 }
+// One observer pair for the process. Each studio independently consumes the revision.
+uint64_t nr_camera_inventory_revision(void) {
+    static atomic_uint_fast64_t revision;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSNotificationName name in @[AVCaptureDeviceWasConnectedNotification, AVCaptureDeviceWasDisconnectedNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                AVCaptureDevice *device = note.object;
+                if ([device hasMediaType:AVMediaTypeVideo] || [device hasMediaType:AVMediaTypeMuxed])
+                    atomic_fetch_add_explicit(&revision, 1, memory_order_relaxed);
+            }];
+        }
+    });
+    return atomic_load_explicit(&revision, memory_order_relaxed);
+}
+
+char *nr_captured_camera_id(void *handle) {
+    NSString *identity = ((__bridge NRRoom *)handle).capturedCameraID;
+    return identity ? strdup(identity.UTF8String) : NULL;
+}
 char *nr_cameras(void) {
     @autoreleasepool {NSMutableArray *result=[NSMutableArray new];
+        NSString *defaultID=defaultInputCamera().uniqueID;
         for(AVCaptureDevice *d in [AVCaptureDevice devicesWithMediaType:AVMediaTypeVideo]) {
 #if defined(__arm64__)
             if (isProducerCamera(d)) continue;
 #endif
-            [result addObject:@{@"id":d.uniqueID,@"name":d.localizedName,@"default":@([d.uniqueID isEqualToString:[AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo].uniqueID])}];
+            [result addObject:@{@"id":d.uniqueID,@"name":d.localizedName,@"default":@([d.uniqueID isEqualToString:defaultID])}];
         }
         NSData *data=[NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
         return strdup([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);

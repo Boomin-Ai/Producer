@@ -406,6 +406,7 @@ pub(crate) fn install(root: &Path) -> Result<()> {
                 doc.sets.entry(key.clone()).or_insert_with(|| value.clone());
             }
             for (key, value) in &catalog.shows {
+                if key == "atmosphere-aerie" { continue; }
                 if doc.sets.get(&value.set).is_some_and(|set| {
                     value.segments.iter().all(|s| {
                         set.layouts.contains_key(&s.landscape) && set.layouts.contains_key(&s.vertical)

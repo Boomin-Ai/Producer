@@ -2,6 +2,11 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/macos.m");
+        println!("cargo:rerun-if-changed=native/monkey.m");
+        println!("cargo:rerun-if-changed=native/studio_browser.m");
+        println!("cargo:rerun-if-changed=native/studio_browser.h");
+        println!("cargo:rerun-if-changed=native/monkey_session.m");
+        println!("cargo:rerun-if-changed=native/monkey_session.h");
         println!("cargo:rerun-if-changed=native/assistant_voice.m");
         println!("cargo:rerun-if-changed=native/studio_audio.c");
         println!("cargo:rerun-if-changed=native/room.h");
@@ -18,13 +23,16 @@ fn main() {
             cc::Build::new().file(extension).file("native/virtual_camera.m")
                 .flag("-fobjc-arc").flag("-fblocks").flag("-Wno-deprecated-declarations")
                 .compile("producer_virtual_camera");
-            for framework in ["SystemExtensions", "CoreMediaIO", "Security"] {
+            for framework in ["SystemExtensions", "CoreMediaIO"] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
         }
         cc::Build::new().file("native/studio_audio.c").flag("-mmacosx-version-min=13.0").compile("producer_studio_audio");
         cc::Build::new()
             .file("native/macos.m")
+            .file("native/monkey.m")
+            .file("native/studio_browser.m")
+            .file("native/monkey_session.m")
             .file("native/assistant_voice.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
@@ -36,6 +44,8 @@ fn main() {
             "UniformTypeIdentifiers",
             "AppKit",
             "WebKit",
+            "Security",
+            "ImageIO",
             "AVFoundation",
             "AVKit",
             "AudioToolbox",

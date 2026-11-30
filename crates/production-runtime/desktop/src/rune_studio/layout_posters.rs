@@ -1,6 +1,6 @@
 //! Only visible layout pickers request these posters. Work is serial, private to
 //! the studio and independent of render ticks, camera capture and program output.
-use super::Live;
+use crate::model::RoomProject;
 use crate::model::ProductionDocument;
 use producer_native_media::boundary::OutputSize;
 use producer_production_contract::Set;
@@ -12,6 +12,7 @@ const CAPACITY: usize = 64;
 struct Key {
     set: String,
     landscape: String,
+    max_dimension: u32,
     draft: Option<(Instant, u64)>,
 }
 
@@ -23,6 +24,7 @@ struct Entry {
 
 #[derive(Default)]
 pub(super) struct LayoutPosters {
+    pub(super) wake: Option<rune::Waker>,
     source: Option<(PathBuf, ProductionDocument, [OutputSize; 2])>,
     generation: u64,
     images: VecDeque<Entry>,
@@ -30,20 +32,19 @@ pub(super) struct LayoutPosters {
 }
 
 impl LayoutPosters {
-    pub(super) fn request(&mut self, live: &Live, set_id: &str, set: &Set, landscape: &str,
-        draft: Option<(Instant, u64)>) -> Option<rune::Pixels> {
-        let project = &live.snapshot.project;
+    pub(super) fn request(&mut self, room: &std::path::Path, project: &RoomProject, set_id: &str, set: &Set, landscape: &str,
+        draft: Option<(Instant, u64)>, max_dimension: u32) -> Option<rune::Pixels> {
         let sizes = [project.canvas.landscape, project.canvas.vertical];
-        if self.source.as_ref().is_none_or(|(room, doc, canvas)| room != &live.handle.root
+        if self.source.as_ref().is_none_or(|(path, doc, canvas)| path != room
             || !std::ptr::eq(&**doc, &*project.production) || *canvas != sizes)
         {
-            self.source = Some((live.handle.root.clone(), project.production.clone(), sizes));
+            self.source = Some((room.to_path_buf(), project.production.clone(), sizes));
             self.images.clear();
             self.generation = self.generation.wrapping_add(1);
         }
         let now = Instant::now();
         if let Some(index) = self.images.iter().position(|entry| entry.key.set == set_id
-            && entry.key.landscape == landscape && entry.key.draft == draft) {
+            && entry.key.landscape == landscape && entry.key.draft == draft && entry.key.max_dimension == max_dimension) {
             let mut entry = self.images.remove(index).unwrap();
             entry.last_used = now;
             let image = entry.image.clone();
@@ -57,20 +58,21 @@ impl LayoutPosters {
             if self.images.front()?.last_used.elapsed() < Duration::from_secs(1) { return None; }
             self.images.pop_front();
         }
-        let key = Key { set: set_id.into(), landscape: landscape.into(), draft };
+        let key = Key { set: set_id.into(), landscape: landscape.into(), draft, max_dimension };
         let generation = self.generation;
         let project = project.clone();
-        let room = live.handle.root.clone();
+        let room = room.to_path_buf();
         let edited = draft.map(|_| set.clone());
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        let wake = self.wake.clone();
         std::thread::spawn(move || {
             let image = (|| -> anyhow::Result<_> {
                 let project = match edited {
                     Some(set) => crate::engine::set_edit_project(&project, &key.set, &set)?,
                     None => project,
                 };
-                let bitmap = crate::posters::layout_thumbnail(&room, project, &key.set, &key.landscape)?;
+                let bitmap = crate::posters::layout_thumbnail(&room, project, &key.set, &key.landscape, key.max_dimension)?;
                 let pixels = rune::Pixels::new();
                 pixels.set(bitmap.width(), bitmap.height(), bitmap.into_raw());
                 Ok(pixels)
@@ -79,7 +81,9 @@ impl LayoutPosters {
                 eprintln!("Layout thumbnail {} / {}: {error:#}", key.set, key.landscape);
             }
             let entry = Entry { key, last_used: Instant::now(), image: image.ok() };
-            let _ = tx.send((generation, entry));
+            if tx.send((generation, entry)).is_ok() {
+                if let Some(wake) = wake { wake(); }
+            }
         });
         None
     }

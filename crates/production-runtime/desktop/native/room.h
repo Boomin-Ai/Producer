@@ -14,6 +14,8 @@ typedef struct { int64_t start,duration; int32_t rate,duration_rate; uint32_t me
 typedef struct { uint32_t width,height,kind; } NRRecordTrack;
 typedef int (*NRSegmentCallback)(void*,uint64_t,uint32_t,uint32_t,const void*,size_t,const NRSpan*,size_t);
 void *nr_create(void*, NRFrameCallback, NRAudioCallback, NRStatusCallback);
+uint64_t nr_camera_inventory_revision(void);
+char *nr_captured_camera_id(void *handle);
 char *nr_cameras(void);
 void nr_camera_device(void*,const char*);
 void nr_capture(void*, int, int, int);

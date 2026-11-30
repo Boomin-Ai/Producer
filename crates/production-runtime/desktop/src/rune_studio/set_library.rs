@@ -28,6 +28,7 @@ pub(super) struct Library {
     local: BTreeMap<&'static str, rune::Image>,
     loading: Option<mpsc::Receiver<Result<Update>>>,
     notice: String,
+    starter_matches: std::cell::RefCell<Option<(crate::model::ProductionDocument, BTreeMap<String, bool>)>>,
     posters: std::cell::RefCell<super::layout_posters::LayoutPosters>,
 }
 
@@ -74,27 +75,86 @@ const POSTERS: &[(&str, &[u8])] = &[
     poster!("mfm-focus-shaan"), poster!("mfm-focus-sam"), poster!("mfm-screen-share"), poster!("mfm-follow"),
 ];
 
+macro_rules! layout {
+    ($set:literal, $id:literal) => {
+        (concat!($set, "/", $id), include_bytes!(concat!("../../starter-studios/layouts/", $set, "/", $id, ".jpg")).as_slice())
+    };
+}
+const STARTER_LAYOUTS: &[(&str, &[u8])] = &[
+    layout!("classic", "landscape"),
+    layout!("classic", "vertical"),
+    layout!("classic", "opening-landscape"),
+    layout!("classic", "opening-vertical"),
+    layout!("classic", "host-landscape"),
+    layout!("classic", "host-vertical"),
+    layout!("classic", "screen-share-landscape"),
+    layout!("classic", "screen-share-vertical"),
+    layout!("atmosphere-aerie", "landscape"),
+    layout!("atmosphere-aerie", "vertical"),
+    layout!("atmosphere-aerie", "blue-hour-landscape"),
+    layout!("atmosphere-aerie", "blue-hour-vertical"),
+    layout!("atmosphere-aerie", "presenter-landscape"),
+    layout!("atmosphere-aerie", "presenter-vertical"),
+    layout!("clips-studio", "landscape"),
+    layout!("clips-studio", "vertical"),
+    layout!("clips-studio", "host-landscape"),
+    layout!("clips-studio", "host-vertical"),
+    layout!("pilot-studio", "landscape"),
+    layout!("pilot-studio", "vertical"),
+    layout!("pilot-studio", "host-landscape"),
+    layout!("pilot-studio", "host-vertical"),
+    layout!("game-show-studio", "landscape"),
+    layout!("game-show-studio", "vertical"),
+];
+
 impl Library {
     pub fn setup(&mut self, wake: Waker) {
+        self.posters.get_mut().wake = Some(wake.clone());
         let images = rune::ImageCache::new(wake);
         self.local = POSTERS
-            .iter()
+            .iter().chain(STARTER_LAYOUTS)
             .map(|(id, bytes)| (*id, images.load(*bytes)))
             .collect();
         self.images = Some(images);
     }
 
+    fn bundled_layout(&self, project: &crate::model::RoomProject, id: &str, layout: &str) -> Option<&rune::Image> {
+        let image = self.local.get(format!("{id}/{layout}").as_str())?;
+        let mut cache = self.starter_matches.borrow_mut();
+        if cache.as_ref().is_none_or(|(doc, _)| !std::ptr::eq(&**doc, &*project.production)) {
+            *cache = Some((project.production.clone(), BTreeMap::new()));
+        }
+        let (_, matches) = cache.as_mut()?;
+        let original = matches.entry(id.to_owned()).or_insert_with(|| {
+            let Some(stock) = crate::studio_presets::stock_sets().get(id) else { return false };
+            project.production.sets.get(id) == Some(stock)
+        });
+        original.then_some(image)
+    }
+
     pub(super) fn shot_image(&self, live: &Live, id: &str, set: &producer_production_contract::Set,
         draft: Option<(Instant, u64)>,
         landscape: &str, width: f32, height: f32) -> Option<El> {
+        self.layout_image(&live.handle.root, &live.snapshot.project, id, set, draft, landscape, width, height)
+    }
+
+    pub(super) fn layout_image(&self, studio: &std::path::Path, project: &crate::model::RoomProject,
+        id: &str, set: &producer_production_contract::Set, draft: Option<(Instant, u64)>,
+        landscape: &str, width: f32, height: f32) -> Option<El> {
         let layout = set.layouts.get(landscape)?;
-        if !id.is_empty() && (set.output_graphs.contains_key(landscape) || needs_render(&layout.root)) {
-            if let Some(pixels) = self.posters.borrow_mut().request(live, id, set, landscape, draft) {
+        if draft.is_none() {
+            if let Some(image) = self.bundled_layout(project, id, landscape) {
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fit));
+            }
+        }
+        if !id.is_empty() {
+            let max_dimension = if width.max(height) > 288. { 576 } else { 288 };
+            if let Some(pixels) = self.posters.borrow_mut().request(studio, project, id, set, landscape, draft, max_dimension) {
                 return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fill));
             }
         }
 
-        if draft.is_none() {
+        if draft.is_none() && !crate::studio_presets::stock_sets().contains_key(id) {
             let shot = landscape.strip_suffix("-landscape").unwrap_or(landscape);
             let key = match (id, shot) {
                 ("my-first-million", "landscape") => "mfm-conversation".to_owned(),
@@ -266,11 +326,7 @@ fn collection(s: &mut Studio, choice: Collection) {
 
 // Source-only shots keep their source icon when disconnected. Artwork, text and
 // component-backed layouts use the same compositor as the studio.
-fn needs_render(node: &Node) -> bool {
-    matches!(&node.content, Content::Text { .. } | Content::Component { .. })
-        || node.style.as_ref().and_then(|s| s.fill.as_ref()).is_some_and(|p| !matches!(p, Paint::Solid { .. }))
-        || node.children.iter().any(needs_render)
-}
+
 
 fn ink(node: &Node) -> Option<Color> {
     let fill = node.style.as_ref()?.fill.as_ref()?;
@@ -621,4 +677,31 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                 .child(list)
                 .scroll(Default::default()),
         )
+}
+
+
+#[cfg(test)]
+mod starter_preview_tests {
+    use super::*;
+    use crate::studio_presets::Starter;
+    use image::GenericImageView;
+
+    #[test]
+    fn every_starter_layout_has_its_own_oriented_preview() {
+        let posters: BTreeMap<_, _> = STARTER_LAYOUTS.iter().copied().collect();
+        let mut used = std::collections::BTreeSet::new();
+        for starter in Starter::ALL {
+            let mut project = crate::model::RoomProject::demo();
+            starter.apply(&mut project).unwrap();
+            let id = &project.scene;
+            for (layout_id, layout) in &project.production.sets[id].layouts {
+                let key = format!("{id}/{layout_id}");
+                let bytes = posters.get(key.as_str()).unwrap_or_else(|| panic!("Missing {key}"));
+                let (w, h) = image::load_from_memory(bytes).unwrap().dimensions();
+                assert!((w as f64 / h as f64 - layout.width as f64 / layout.height as f64).abs() < 0.01, "{key}");
+                assert!(used.insert(*bytes), "Reused image for {key}");
+            }
+        }
+        assert_eq!(used.len(), posters.len());
+    }
 }

@@ -21,6 +21,7 @@ pub(super) struct Picker {
 
 fn name(snap: &Snapshot, source: &str) -> String {
     if source == "rtc-guest" {
+        if snap.monkey_staged { return "Monkey contestant".into(); }
         if snap.producer_rtc["phase"] == "connected" {
             return snap.producer_rtc["verifiedBoominBrand"]
                 .as_str()
@@ -189,7 +190,18 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
                     Some(row_key.clone())
                 }
             });
-        list = list.child(line);
+        if let Some((_, locked)) = panels::camera_reconnect(snap, source) {
+            let source_id = source.to_owned();
+            let verb = if source == "camera" && snap.primary_camera_stopped { "Turn on" } else { "Reconnect" };
+            let retry = button(format!("reconnect-{}", pick.anchor), verb, false, move |s| {
+                panels::reconnect_camera(s, &source_id);
+            }).label(format!("{verb} {} camera", pick.title()))
+                .help(format!("{verb} {}", name(snap, source))).h(22.)
+                .disabled(locked);
+            list = list.child(row().w_full().gap(4.).items_center().child(line.grow(1.)).child(retry));
+        } else {
+            list = list.child(line);
+        }
         if expanded {
             list = list.child(choices(s, &pick));
         }

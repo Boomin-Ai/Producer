@@ -20,6 +20,7 @@ mod publish_history;
 mod settings;
 mod set_library;
 mod layout_posters;
+mod second_controller;
 mod set_sources;
 mod timeline;
 mod updates;
@@ -196,7 +197,7 @@ impl Live {
             if let Err(e) = handle.send(RoomCommand::Capture {
                 camera: has("camera"),
                 screen: false,
-                mic: has("microphone"),
+                mic: has("microphone") && std::env::var_os("PRODUCER_NO_AUTO_MICROPHONE").is_none(),
             }) {
                 handle.closed.store(true, Ordering::Release);
                 return Err(e);
@@ -274,6 +275,7 @@ impl Live {
 }
 impl Drop for Live {
     fn drop(&mut self) {
+        self.handle.monkey.end_browser();
         self.handle.closed.store(true, Ordering::Release);
         if let Some(w) = self.worker.take() {
             let _ = w.join();
@@ -298,6 +300,7 @@ struct Studio {
     base: PathBuf,
     page: Page,
     rooms: Vec<catalog::RoomEntry>,
+    card_menu: Option<catalog::Manage>,
     live: Option<Live>,
     error: String,
     wake_stop: Arc<AtomicBool>,
@@ -317,6 +320,7 @@ struct Studio {
     pending_trim: Option<RoomCommand>,
     channels: channels::Channels,
     naming: bool,
+    controller_window: second_controller::Launcher,
     starter_images: Option<[rune::Image; Starter::ALL.len()]>,
     pending_link: Option<(crate::room_share::LinkKind, Option<PanelId>, String)>,
     activity: bool,
@@ -324,6 +328,7 @@ struct Studio {
     show_chat: bool,
     settings: settings::Settings,
     studio_settings: Option<settings::StudioSheet>,
+    browser_visible: bool,
     mixer_scrub: Option<(f32, Instant)>,
     network: network::Network,
     publish: publish::Publish,
@@ -383,6 +388,7 @@ impl Studio {
             updates: Default::default(),
             release_show: Default::default(),
             rooms: rooms.unwrap_or_default(),
+            card_menu: None,
             error,
             live: None,
             wake_stop: Default::default(),
@@ -402,6 +408,7 @@ impl Studio {
             pending_trim: None,
             channels: Default::default(),
             naming: false,
+            controller_window: Default::default(),
             starter_images: None,
             pending_link: None,
             activity: false,
@@ -425,6 +432,7 @@ impl Studio {
             city_slot: None,
             city_query: TextEdit::new(""),
             studio_settings: None,
+            browser_visible: false,
             mixer_scrub: None,
             city_searched: String::new(),
             city_results: vec![],
@@ -473,6 +481,14 @@ impl Studio {
         self.room_transition = Some(RoomTransition { started: Instant::now(), opening, result });
         std::thread::spawn(move || { let _ = send.send(task()); });
     }
+    fn remember_cloud_studio_set(&mut self) {
+        let (Some(live), Some(account)) = (&self.live, &mut self.settings.account) else { return };
+        let project = &live.handle.snapshot().project;
+        let used = project.last_output_set.as_ref().or(project.mounted_set.as_ref());
+        if let Some(studio) = account.rooms.iter_mut().find(|entry| crate::boomin_account::room_path(&self.base, &account.login.storage_brand, entry.id) == live.handle.root) {
+            studio.last_set = used.map(|id| crate::model::set_label(id));
+        }
+    }
     fn close_room(&mut self) {
         if self.room_transition.is_some() { return; }
         if let Some(reason) = self.live.as_ref().and_then(Live::switch_blocker) {
@@ -480,6 +496,7 @@ impl Studio {
             return;
         }
         self.chat.voice = Default::default();
+        self.remember_cloud_studio_set();
         if let Some(live) = self.live.take() {
             self.transition(false, move || {
                 let handle = live.handle.clone();
@@ -487,6 +504,13 @@ impl Studio {
                 while !handle.done.load(Ordering::Acquire) { std::thread::sleep(Duration::from_millis(10)); }
                 Ok(None)
             });
+        }
+    }
+    fn sync_studio_title(&self) {
+        let (Some(live), Some(account)) = (&self.live, &self.settings.account) else { return };
+        let Some(studio) = account.rooms.iter().find(|r| crate::boomin_account::room_path(&self.base, &account.login.storage_brand, r.id) == live.handle.root) else { return };
+        if let Some(title) = studio.title.as_ref().filter(|name| **name != live.snapshot.project.production.title) {
+            let _ = live.handle.send(RoomCommand::RenameStudio { title: title.clone() });
         }
     }
     fn finish_open(&mut self, result: anyhow::Result<Live>) {
@@ -529,9 +553,11 @@ impl Studio {
                 self.marquee_cue = None;
                 self.headline_notice = None;
                 self.chat = Default::default();
+                self.remember_cloud_studio_set();
                 if let Some(previous) = self.live.replace(l) {
                     std::thread::spawn(move || drop(previous));
                 }
+                self.sync_studio_title();
                 self.rooms = catalog::catalog(&self.base).unwrap_or_default();
                 self.pending = None;
                 self.page = Page::Studio;
@@ -585,7 +611,13 @@ impl Studio {
         });
     }
     fn tick(&mut self, _: f64, _: &mut Tx) -> bool {
-        let update_changed = self.updates.poll() | self.release_show.poll();
+        if self.page != Page::Studio || self.editor.is_some() || self.room_transition.is_some()
+            || self.release_show.open || self.studio_settings == Some(settings::StudioSheet::DeskTheme)
+            || quick_controls::publish_open(self) {
+            unsafe { crate::monkey::nr_browser_collapse(); }
+        }
+        second_controller::sync(self, false);
+        let update_changed = self.updates.poll();
         if let Some(transition) = &self.room_transition {
             let result = match transition.result.try_recv() {
                 Ok(result) => result,
@@ -596,17 +628,26 @@ impl Studio {
             match result {
                 Ok(None) => {
                     *crate::ACTIVE_ROOT.write().unwrap() = None;
+                    self.rooms = catalog::catalog(&self.base).unwrap_or_default();
                     self.page = Page::Studios;
                 }
                 other => self.finish_open(other.and_then(|room| room.ok_or_else(|| anyhow::anyhow!("Studio missing")))),
             }
             return true;
         }
+        let settings_changed = self.settings.poll(&mut self.error);
+        if settings_changed { self.sync_studio_title(); }
         let mut accounts =
-            update_changed | self.settings.poll(&mut self.error) | self.channels.poll(&mut self.error) | self.people.poll();
+            update_changed | settings_changed | self.channels.poll(&mut self.error) | self.people.poll();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         { accounts |= settings::poll_camera(self); }
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
+        let browser_visible = self.live.as_ref().is_some_and(|l| l.handle.monkey.browser_visible());
+        accounts |= self.browser_visible != browser_visible;
+        self.browser_visible = browser_visible;
+        let status = self.live.as_ref().map(|l| l.handle.monkey.status()).unwrap_or_default();
+        accounts |= self.people.monkey_status != status;
+        self.people.monkey_status = status;
         accounts |= voice::poll(self);
         accounts |= people::poll_direct_invitation(self);
         if self.settings.account.is_some() {
@@ -749,7 +790,7 @@ impl Drop for Studio {
 }
 pub(super) fn run() {
     // Rune uses a function pointer to construct a fresh state for native and headless hosts.
-    rune::App::new(AppSpec {
+    let mut app = rune::App::new(AppSpec {
         #[cfg(target_os = "macos")]
         families: ("System Font, Inter", "ui-monospace"),
         setup: Some(Studio::setup),
@@ -783,8 +824,9 @@ pub(super) fn run() {
             }
         }
     })
-    .on_quit(|s, _| s.stop())
-    .run()
+    .on_quit(|s, _| s.stop());
+    second_controller::register(&mut app);
+    app.run()
 }
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let palette = s.live.as_ref().filter(|_| s.page == Page::Studio).map(|l| l.snapshot.project.workspace.theme).unwrap_or_default();
@@ -814,8 +856,17 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .skip_delay(0.3));
     let width = cx.layout_size("app").map_or(1320., |v| v[0]);
     let height = cx.layout_size("app").map_or(820., |v| v[1]);
+    let content = desk_content(s, width, height);
+    if s.release_show.open {
+        return el().w_full().h_full()
+            .child(content.disabled(true))
+            .child(release_show::overlay(width, height));
+    }
+    content
+}
+
+fn desk_content(s: &Studio, width: f32, height: f32) -> El {
     let root = col().key("app").w_full().h_full().fill(color(BG)).gap(4.);
-    if s.release_show.open { return root.child(release_show::view(s, width, height)); }
     if s.page == Page::Studio && s.live.is_some() {
         if s.live.as_ref().unwrap().snapshot.producer_rtc["role"] == "guest" {
             return root.fill(color(BG)).child(panels::guest_stage(s));

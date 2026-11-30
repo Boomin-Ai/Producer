@@ -42,6 +42,10 @@ pub struct RemoteRoom {
     pub visibility: Option<String>,
     #[serde(default)]
     pub is_default: bool,
+    #[serde(default)]
+    pub can_manage: Option<bool>,
+    #[serde(skip)]
+    pub last_set: Option<String>,
     status: Option<String>,
     archived_at: Option<Value>,
     deleted_at: Option<Value>,
@@ -66,6 +70,8 @@ pub enum Action {
     SaveProfile(Login, String, String),
     SignOut,
     Create(Login, String, String),
+    RenameStudio(Login, Uuid, String),
+    DeleteStudio(Login, Uuid),
 }
 pub enum Outcome {
     Local,
@@ -195,6 +201,7 @@ pub fn link_dev_room(base: &Path, root: &Path, local_room: &str, title: &str) ->
     }))
 }
 async fn account(
+    base: &Path,
     client: &reqwest::Client,
     login: Login,
     token: &str,
@@ -232,6 +239,9 @@ async fn account(
             && r.archived_at.is_none()
             && !matches!(r.status.as_deref(), Some("archived" | "deleted" | "closed"))
     });
+    for studio in &mut rooms {
+        studio.last_set = crate::model::saved_studio(&room_path(base, &login.storage_brand, studio.id)).and_then(|(_, set)| set);
+    }
     rooms.sort_by_key(|r| !r.is_default);
     let method = ["auth_provider", "provider", "sign_in_method"]
         .into_iter()
@@ -357,7 +367,7 @@ async fn resolve(
     login.brand_id = Some(workspace.id);
     login.storage_brand = storage_namespace(base, workspace.id, &workspace.slug)?;
     login.brand = workspace.slug.clone();
-    let a = account(&client, login.clone(), token, brands).await?;
+    let a = account(base, &client, login.clone(), token, brands).await?;
     for room in &a.rooms {
         refresh_binding(&room_path(base, &login.storage_brand, room.id), room.id, &login.brand)?;
     }
@@ -465,12 +475,36 @@ pub fn run(base: &Path, action: Action) -> Result<Outcome> {
                 }
                 Ok(Outcome::Local)
             }
+            action @ (Action::RenameStudio(..) | Action::DeleteStudio(..)) => {
+                let (login, id, title) = match action {
+                    Action::RenameStudio(login, id, name) => {
+                        let name = name.trim();
+                        ensure!(!name.is_empty() && name.chars().count() <= 80, "Enter a studio name (up to 80 characters)");
+                        (login, id, Some(name.to_owned()))
+                    }
+                    Action::DeleteStudio(login, id) => (login, id, None),
+                    _ => unreachable!(),
+                };
+                let token = login.token()?;
+                let client = http()?;
+                let url = format!("{API}/v1/app/live/rooms/{id}");
+                let request = match title {
+                    Some(name) => client.patch(url).json(&json!({"title":name})),
+                    None => client.delete(url),
+                };
+                let response = request.bearer_auth(&token).query(&[("brandSlug", &login.brand)]).send().await?;
+                if !response.status().is_success() {
+                    let body = response.json::<Value>().await.unwrap_or_default();
+                    anyhow::bail!("{}", body["message"].as_str().unwrap_or("Boomin could not update this studio."));
+                }
+                resolve(base, login, &token, None).await
+            }
             Action::Create(l, title, reference) => {
                 let t = l.token()?;
                 let client = http()?;
                 let id = register_room(&client, &l.brand, &t, &title, &reference).await?;
                 let brands = boomin::list_brands(API, &t).await?;
-                Ok(Outcome::Created(account(&client, l, &t, brands).await?, id))
+                Ok(Outcome::Created(account(base, &client, l, &t, brands).await?, id))
             }
         }
     })
