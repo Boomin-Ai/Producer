@@ -54,24 +54,6 @@ body.soundstage-home {
 }
 .soundstage-copy #hero-shine { color: #d6f0ee; white-space: normal; filter: none; }
 .soundstage-copy .intro { margin: 17px auto; color: #e1eeee; font-size: clamp(16px, 2vw, 20px); }
-.soundstage-copy .border-glow-card {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0;
-}
-.soundstage-copy .border-glow-card::before,
-.soundstage-copy .border-glow-card::after,
-.soundstage-copy .edge-light { display: none; }
-.soundstage-copy .border-glow-card .enter {
-  background: #eff8f5;
-  color: #10232a;
-  font-weight: 650;
-  padding: 11px 20px;
-  border-radius: 999px;
-  border: 1px solid #c2e5df;
-}
-.soundstage-copy .border-glow-card .enter:hover { background: #d1f0e9; }
 
 .soundstage-footer {
   display: flex;
@@ -85,13 +67,6 @@ body.soundstage-home {
 }
 .soundstage-footer a { text-underline-offset: 4px; }
 
-.soundstage-home .service-launcher {
-  border-color: #a1e1d87a;
-  background: linear-gradient(160deg, #23484d, #101d24 65%);
-  box-shadow: 0 -5px 42px #7ae7d33e;
-}
-.soundstage-home .service-launcher:hover { box-shadow: 0 -5px 48px #7ae7d377; }
-.soundstage-home .service-launcher-icon { border-color: #b9e9de; }
 
 .soundstage-home .services-sheet {
   border-color: #78a59e;
@@ -253,8 +228,8 @@ body.soundstage-home {
 .soundstage .header-download:hover { background: #ffffff30; }
 .soundstage-copy { padding-top: clamp(30px, 7vh, 75px); }
 .soundstage-copy h1 {
-  font-family: Baskerville, Georgia, serif;
-  font-weight: 500;
+  font-family: inherit;
+  font-weight: 650;
   font-size: clamp(34px, 5.65vw, 79px);
   letter-spacing: -.045em;
   line-height: 1.02;
@@ -263,25 +238,7 @@ body.soundstage-home {
 .soundstage-copy h1 > span:first-child { margin-bottom: 0; }
 .soundstage-copy #hero-shine { color: inherit; }
 .soundstage-copy .intro { margin: 15px auto 21px; color: #d7dee3; font-size: clamp(16px, 1.8vw, 21px); }
-.soundstage-copy .border-glow-card .enter {
-  background: #f5f7f9;
-  color: #12171c;
-  border: 0;
-  padding: 11px 20px;
-  font-weight: 550;
-}
-.soundstage-copy .border-glow-card .enter:hover { background: #dfe5e9; }
 
-.soundstage-home .service-launcher {
-  min-height: 58px;
-  border-color: #ffffff27;
-  background: #141a20;
-  box-shadow: 0 -5px 30px #0007;
-}
-.soundstage-home .service-launcher:hover { background: #202931; box-shadow: 0 -5px 30px #0008; }
-.soundstage-home .service-launcher strong { font-size: 16px; font-weight: 600; }
-.soundstage-home .service-launcher small { color: #c6cdd3; }
-.soundstage-home .service-launcher-icon { border-color: #dae4ed; }
 .soundstage-home .services-sheet {
   border-color: #ffffff30;
   background: #101417;

@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Producer — Stop scrolling. Start producing.</title>
-  <meta name="description" content="Your studio for live shows, guests, and clips.">
+  <meta name="description" content="An open-source studio for live shows, remote guests, and clips.">
   <meta property="og:title" content="Producer — Stop scrolling. Start producing.">
-  <meta property="og:description" content="Your studio for live shows, guests, and clips.">
+  <meta property="og:description" content="An open-source studio for live shows, remote guests, and clips.">
   <meta property="og:image" content="https://producer.dev/og-image.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#101113">
@@ -270,7 +270,7 @@
   /* outer glow layer */
   .border-glow-card > .edge-light {
     inset: calc(var(--glow-padding) * -1);
-    pointer-events: none; z-index: 1;
+    pointer-events: none; z-index: 2;
     -webkit-mask-image: conic-gradient(from var(--cursor-angle) at center,
       black 2.5%, transparent 10%, transparent 90%, black 97.5%);
     mask-image: conic-gradient(from var(--cursor-angle) at center,
@@ -282,7 +282,8 @@
     content: ""; position: absolute; inset: var(--glow-padding);
     border-radius: inherit;
     box-shadow:
-      inset 0 0 0 1px var(--glow-color),
+      inset 0 0 0 2px #f2eaff,
+      0 0 12px 3px var(--glow-color-60),
       inset 0 0 1px 0 var(--glow-color-60),
       inset 0 0 3px 0 var(--glow-color-50),
       inset 0 0 6px 0 var(--glow-color-40),
@@ -296,7 +297,45 @@
       0 0 25px 2px var(--glow-color-20),
       0 0 50px 2px var(--glow-color-10);
   }
+  @property --rest-flare-angle {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 120deg;
+  }
+
+  .border-glow-card:not(.sweep-active):not(:hover):not(:focus-within) > .edge-light {
+    opacity: .95;
+    transition: none;
+    -webkit-mask-image: conic-gradient(from var(--rest-flare-angle), #000 0%, transparent 13%, transparent 87%, #000 100%);
+    mask-image: conic-gradient(from var(--rest-flare-angle), #000 0%, transparent 13%, transparent 87%, #000 100%);
+    animation: download-flare 4.5s linear infinite;
+  }
+
+  @keyframes download-flare {
+    to { --rest-flare-angle: 480deg; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .border-glow-card:not(.sweep-active):not(:hover):not(:focus-within) > .edge-light { animation: none; }
+  }
+
+  /* Keep the restored CTA above legacy cached homepage styles. */
+  .field-home .soundstage-copy .border-glow-card > .edge-light {
+    display: block;
+  }
+  .field-home .soundstage-copy .border-glow-card .enter {
+    color: #fff;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(#1c1c1f, #1c1c1f) padding-box,
+      linear-gradient(110deg, #22d3ee, #a855f7, #f472b6, #fbbf24) border-box;
+  }
+
   .border-glow-inner { display: flex; position: relative; z-index: 1; border-radius: inherit; }
+  .border-glow-card:not(.sweep-active):is(:hover, :focus-within) > .edge-light {
+    opacity: max(.8, calc((var(--edge-proximity) - var(--edge-sensitivity)) / (100 - var(--edge-sensitivity))));
+  }
+
 
 
 
@@ -374,8 +413,8 @@
 .service textarea{resize:vertical}.service button{background:#edeaff;color:#181525;border:0;border-radius:9px;padding:13px 20px;font:inherit;font-weight:650;cursor:pointer}
 .service #result:not(:empty){margin:12px 0 0}.service #result:empty{display:none}
 @media(max-width:720px){.service{grid-template-columns:1fr}.contact{grid-template-columns:1fr}.site-nav a:first-child{display:inline}}
-</style><link rel="stylesheet" href="/services.css"><link rel="stylesheet" href="/soundstage.css"></head>
-<body class="soundstage-home">
+</style><link rel="stylesheet" href="/services.css"><link rel="stylesheet" href="/soundstage.css?v=flare-2"><link rel="stylesheet" href="/field.css?v=services-warm"></head>
+<body class="soundstage-home field-home">
   <div class="soundstage">
   <header class="topbar">
     <a class="brand" href="/">
@@ -383,7 +422,7 @@
       <span>Producer</span>
     </a>
     <nav class="site-nav" aria-label="Main navigation">
-      <a href="#services">Producer Services</a><a href="/protocol/v1/">Protocol</a>
+      <a href="#services-sheet" aria-haspopup="dialog" aria-controls="services-sheet">Producer Services</a><a href="/protocol/v1/">Protocol</a>
       <a href="https://github.com/Boomin-Ai/Producer" aria-label="Star Producer on GitHub, 13 stars">☆ <span>GitHub</span> <b data-stars>13</b></a>
     </nav>
     <a class="header-download" href="https://github.com/Boomin-Ai/producer/releases">
@@ -395,7 +434,7 @@
 
   <main class="soundstage-copy">
     <h1><span>Stop scrolling.</span> <span id="hero-shine">Start producing.</span></h1>
-    <p class="intro">An open-source studio for live shows, remote guests, and clips.</p>
+    <p class="intro">Host a live show, bring in remote guests, and turn the best moments into clips. All in one open-source studio.</p>
     <span class="border-glow-card">
       <span class="edge-light" aria-hidden="true"></span>
       <span class="border-glow-inner">
@@ -408,20 +447,19 @@
     </span>
 
   </main>
+  <ul class="field-capabilities" aria-label="What you can do with Producer">
+    <li><strong>Go live</strong><span>Build scenes and switch on air.</span></li>
+    <li><strong>Bring on guests</strong><span>Invite guests from their browser.</span></li>
+    <li><strong>Make clips</strong><span>Save highlights as you record.</span></li>
+  </ul>
   </div>
 
-  <div id="services" class="service-dock">
-    <button id="open-services" class="service-launcher" type="button" aria-haspopup="dialog" aria-controls="services-sheet">
-      <span><strong>Producer Services</strong><small>Your show. A crew behind it.</small></span>
-      <span class="service-launcher-icon" aria-hidden="true"></span>
-    </button>
-  </div>
   <dialog id="services-sheet" class="services-sheet" aria-labelledby="service-title">
     <section class="feature-section service explore-services">
     <div class="service-heading">
       <h2 id="service-title">Producer <span>Services</span></h2>
       <img src="/chair.png" width="144" height="144" alt="">
-      <button type="button" class="collapse-services" aria-label="Collapse Producer Services" autofocus>Collapse <span aria-hidden="true">⌄</span></button>
+      <button type="button" class="collapse-services" aria-label="Close Producer Services" autofocus>Close</button>
     </div>
     <div class="service-layout">
       <div class="service-tabs" role="tablist" aria-label="Production services" aria-orientation="vertical">
@@ -583,15 +621,13 @@ fetch('/download/meta.json').then(r=>r.json()).then(meta=>{
  if(version)document.querySelectorAll('[data-mac-version]').forEach(el=>el.textContent='v'+version);
 }).catch(()=>{});
 const servicesSheet = document.querySelector('#services-sheet');
-const servicesLauncher = document.querySelector('#open-services');
 function openServices(event) {
   event.preventDefault();
   if (servicesSheet.open) return;
   servicesSheet.scrollTop = 0;
   servicesSheet.showModal();
 }
-servicesLauncher.addEventListener('click', openServices);
-document.querySelector('.site-nav a[href="#services"]').addEventListener('click', openServices);
+document.querySelector('.site-nav a[href="#services-sheet"]').addEventListener('click', openServices);
 servicesSheet.querySelector('.collapse-services').addEventListener('click', () => servicesSheet.close());
 servicesSheet.addEventListener('click', event => {
   if (event.target !== servicesSheet) return;

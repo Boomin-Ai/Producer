@@ -183,51 +183,10 @@
   .service .service-panel .contact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-body:has(.service-dock) { padding-bottom: max(96px, calc(82px + env(safe-area-inset-bottom))); }
 body:has(.services-sheet[open]) { overflow: hidden; }
 
-.service-dock {
-  position: fixed;
-  z-index: 5;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  display: flex;
-  justify-content: center;
-  padding: 0 16px env(safe-area-inset-bottom);
-  pointer-events: none;
-}
 
-.service-launcher {
-  display: flex;
-  align-items: center;
-  gap: clamp(24px, 6vw, 80px);
-  min-height: 70px;
-  padding: 11px 19px;
-  border: 1px solid #b1f9dc85;
-  border-bottom-color: #89b8a34a;
-  border-radius: 18px 18px 0 0;
-  background: radial-gradient(ellipse at 55% -45%, #43776d, transparent 75%), #122521;
-  box-shadow: 0 -5px 38px #89f0c544, inset 0 1px #d4ffeb3d;
-  color: #edfff6;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  pointer-events: auto;
-}
 
-.service-launcher:hover { box-shadow: 0 -5px 48px #89f0c57a, inset 0 1px #d4ffeb65; }
-.service-launcher strong, .service-launcher small { display: block; }
-.service-launcher strong { font-size: 19px; line-height: 1.15; }
-.service-launcher small { margin-top: 3px; color: #bedace; font-size: 14px; }
-.service-launcher-icon {
-  width: 9px;
-  height: 9px;
-  border-top: 2px solid #d2fce9;
-  border-left: 2px solid #d2fce9;
-  transform: translateY(3px) rotate(45deg);
-}
-.service-launcher:focus-visible { outline: 2px solid #d2fce9; outline-offset: 4px; }
 
 .services-sheet {
   position: fixed;
@@ -279,16 +238,6 @@ body:has(.services-sheet[open]) { overflow: hidden; }
 }
 
 /* Services sheet and dock */
-.service-launcher {
-  border-color: #72c9f677;
-  border-bottom-color: #23394a;
-  background: linear-gradient(150deg, #203d56, #101b29 66%);
-  box-shadow: 0 -8px 44px #458cdb55, inset 0 1px #b8e9ff45;
-  color: #f3f8ff;
-}
-.service-launcher:hover { box-shadow: 0 -8px 54px #458cdb90, inset 0 1px #b8e9ff70; }
-.service-launcher small { color: #bdcde2; }
-.service-launcher-icon { border-color: #ffd191; }
 
 .services-sheet {
   border-color: #587d9a91;

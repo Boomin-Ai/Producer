@@ -1,0 +1,137 @@
+body.field-home {
+  --field-display: Georgia, "Times New Roman", serif;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: #131713;
+  color: #f5f2e9;
+}
+.field-home .soundstage {
+  min-height: max(680px, 100svh);
+  background:
+    linear-gradient(0deg, #131713 0%, #131713ec 10%, transparent 40%),
+    linear-gradient(180deg, #10140fe0, #10140f00 24%),
+    url("/assets/producer-control-room.jpg") center 52% / cover no-repeat;
+}
+.field-home .topbar,
+.field-home .soundstage-copy,
+.field-capabilities {
+  width: min(100%, 1350px);
+  padding-inline: clamp(24px, 6vw, 86px);
+  margin-inline: auto;
+}
+.field-home .topbar { max-width: none; min-height: 74px; }
+.field-home .brand img { width: 29px; height: 29px; }
+.field-home .site-nav { margin-left: auto; margin-right: clamp(10px, 3vw, 38px); }
+.field-home .soundstage-copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding-block: 56px 76px;
+  text-align: left;
+}
+.field-home .soundstage-copy h1 {
+  font-family: var(--field-display);
+  margin: 0;
+  font-size: clamp(42px, 5.9vw, 88px);
+  font-weight: 450;
+  line-height: 1.04;
+  letter-spacing: -.048em;
+  color: #fffaf0;
+}
+.field-home .soundstage-copy .intro {
+  max-width: 31ch;
+  margin: 20px 0 23px;
+  color: #e2ddd1;
+  line-height: 1.55;
+}
+.field-capabilities {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-block: 0;
+  padding-block: 0 24px;
+  list-style: none;
+}
+.field-capabilities li {
+  min-width: 0;
+  padding-top: 15px;
+  border-top: 1px solid #eee4cd52;
+}
+.field-capabilities strong, .field-capabilities span { display: block; }
+.field-capabilities strong { font-size: 17px; font-weight: 600; }
+.field-capabilities span { margin-top: 4px; color: #d4cbbc; font-size: 14px; }
+.field-home .services-sheet { background: #191e19; }
+.field-home .services-sheet .service-heading { background: #191e19; }
+@media (max-width: 600px) {
+  .field-home .soundstage {
+    min-height: 0;
+    background:
+      linear-gradient(0deg, #131713 0%, #13171300 23%, #0a100ac9 70%, #10140fe0 100%),
+      url("/assets/producer-control-room.jpg") 71% center / cover no-repeat;
+  }
+  .field-home .topbar { min-height: 0; }
+  .field-home .site-nav { margin-inline: 0; }
+  .field-home .soundstage-copy { min-height: 470px; justify-content: start; padding-block: 50px 160px; }
+  .field-capabilities { gap: 12px; }
+  .field-capabilities strong { font-size: 15px; }
+}
+
+.field-home .services-sheet {
+  border-color: #a58b685e;
+  background: #171610;
+  box-shadow: 0 -18px 80px #090603b8;
+}
+.field-home .services-sheet .explore-services {
+  --ink: #fffaf0;
+  --muted: #d2c7b5;
+  --mint: #f3d39f;
+  --rule: #9b80604d;
+}
+.field-home .services-sheet .service-heading {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: clamp(105px, 16vw, 166px);
+  border-bottom-color: var(--rule);
+  background:
+    linear-gradient(90deg, #13110df5 16%, #13110db8 58%, #13110d55),
+    #1d1811 url("/assets/producer-control-room.jpg") right 37% / cover no-repeat;
+}
+.field-home .services-sheet .service-heading img { display: none; }
+.field-home .services-sheet .service-heading h2,
+.field-home .services-sheet .service-story h3 {
+  font-family: var(--field-display);
+  color: #fffaf0;
+  font-weight: 400;
+  letter-spacing: -.045em;
+}
+.field-home .services-sheet .service-heading h2 { font-size: clamp(32px, 5.5vw, 67px); }
+.field-home .services-sheet .collapse-services {
+  min-height: 40px;
+  padding-inline: 14px;
+  border: 1px solid #f4ddba80;
+  background: #17130fe8;
+  color: #fff6e6;
+}
+.field-home .services-sheet .collapse-services:hover { background: #493725; }
+.field-home .services-sheet .service-tabs button { border-bottom-color: var(--rule); }
+.field-home .services-sheet .service-tabs button[aria-selected="true"] {
+  background: linear-gradient(90deg, #4b3624, #2a21179c);
+  box-shadow: inset 2px 0 var(--mint);
+}
+.field-home .services-sheet .service-tabs button::after { display: none; }
+.field-home .services-sheet .service-story li,
+.field-home .services-sheet .request-type strong { color: var(--mint); }
+.field-home .services-sheet .service-panel label { color: #e5dac6; }
+.field-home .services-sheet .service-panel input,
+.field-home .services-sheet .service-panel textarea {
+  border-color: #9b806080;
+  background: #221d16;
+}
+.field-home .services-sheet .service-panel textarea::placeholder { color: #b8aa97; }
+.field-home .services-sheet .service-panel button[type="submit"] { background: #f4ebd8; color: #242217; }
+.field-home .services-sheet .service-panel button[type="submit"]:hover { background: #fff7e8; }
+@media (max-width: 460px) {
+  .field-home .services-sheet .service-heading { padding-block: 16px; }
+  .field-home .services-sheet .collapse-services { position: static; }
+}
