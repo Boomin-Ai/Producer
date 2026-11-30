@@ -1202,6 +1202,43 @@ mod tests {
     use std::{sync::{mpsc, Arc}, thread, time::Duration};
 
     #[test]
+    fn broadcast_can_start_while_preview_frames_are_retained() {
+        use super::{Draw, NativeRoom, OutputSize, TextCache};
+        let mut native = NativeRoom::new().unwrap();
+        let size = OutputSize { width: 640, height: 360 };
+        native.prepare([size, size]).unwrap();
+        let cache = TextCache::with_graphs(&[], &[]).unwrap();
+        let draws = [Draw::solid([0., 0., 1., 1.], [1.; 4])];
+        let inputs = std::array::from_fn(|_| None);
+        let render = |generation| native.target.render(
+            0, size.width, size.height, &draws, &inputs, &cache, super::host_time(), generation,
+        );
+        let mut retained = Vec::new();
+        for generation in 1..=3 {
+            assert!(render(generation));
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(frame) = native.shared.frame(3).filter(|f| f.generation == generation) {
+                    retained.push(frame);
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "Preview did not render");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        native.start_broadcast(1, &[0], [size, size]).unwrap();
+        // AVAssetWriter starts on its own queue. Keep ticking the renderer
+        // as the room does, then require a completed frame from the GPU.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while native.shared.frame(3).is_none_or(|f| f.generation != 4) {
+            assert!(std::time::Instant::now() < deadline, "The live encoder could not get its first landscape frame");
+            render(4);
+            thread::sleep(Duration::from_millis(33));
+        }
+        native.stop_broadcast();
+    }
+
+    #[test]
     fn camera_grade_changes_only_the_selected_source_pixels() {
         use super::{Draw, NativeRoom, OutputSize, TextCache};
         use std::{ffi::c_void, time::Instant};

@@ -869,7 +869,17 @@ int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *d
         // Five active HD renders, three 30 Hz frames retained for 95 ms,
         // and two buffers for the encoder and callback handoff. CoreVideo
         // enforces the bound across all consumers of this orientation.
-        if(CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,r->_pool[output],(__bridge CFDictionaryRef)@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(pairedHD && atomic_load(&r->_pairedHDWriter) ? 14 : pairedHD ? 10 : 3)},&result)!=kCVReturnSuccess){timing(r,-2,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
+        // The streaming and clip encoders retain program buffers independently
+        // of a recording. Give their selected outputs room for the next frame
+        // even when preview or a previous encoder still owns the idle buffers.
+        unsigned encodedOutputs = 0;
+        if (atomic_load(&r->_liveWriter->_recordEnabled))
+            encodedOutputs |= atomic_load(&r->_liveWriter->_programMask);
+        if (atomic_load(&r->_clipWriter->_recordEnabled))
+            encodedOutputs |= atomic_load(&r->_clipWriter->_programMask);
+        int poolLimit = pairedHD && atomic_load(&r->_pairedHDWriter) ? 14
+                      : pairedHD || (encodedOutputs & (1u << output)) ? 10 : 3;
+        if(CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,r->_pool[output],(__bridge CFDictionaryRef)@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(poolLimit)},&result)!=kCVReturnSuccess){timing(r,-2,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         CVBufferSetAttachment(result,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_601_4,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
