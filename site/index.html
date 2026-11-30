@@ -319,6 +319,18 @@
     .border-glow-card:not(.sweep-active):not(:hover):not(:focus-within) > .edge-light { animation: none; }
   }
 
+  /* Keep the restored CTA above legacy cached homepage styles. */
+  .field-home .soundstage-copy .border-glow-card > .edge-light {
+    display: block;
+  }
+  .field-home .soundstage-copy .border-glow-card .enter {
+    color: #fff;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(#1c1c1f, #1c1c1f) padding-box,
+      linear-gradient(110deg, #22d3ee, #a855f7, #f472b6, #fbbf24) border-box;
+  }
+
   .border-glow-inner { display: flex; position: relative; z-index: 1; border-radius: inherit; }
   .border-glow-card:not(.sweep-active):is(:hover, :focus-within) > .edge-light {
     opacity: max(.8, calc((var(--edge-proximity) - var(--edge-sensitivity)) / (100 - var(--edge-sensitivity))));
@@ -401,7 +413,7 @@
 .service textarea{resize:vertical}.service button{background:#edeaff;color:#181525;border:0;border-radius:9px;padding:13px 20px;font:inherit;font-weight:650;cursor:pointer}
 .service #result:not(:empty){margin:12px 0 0}.service #result:empty{display:none}
 @media(max-width:720px){.service{grid-template-columns:1fr}.contact{grid-template-columns:1fr}.site-nav a:first-child{display:inline}}
-</style><link rel="stylesheet" href="/services.css"><link rel="stylesheet" href="/soundstage.css"><link rel="stylesheet" href="/field.css"></head>
+</style><link rel="stylesheet" href="/services.css"><link rel="stylesheet" href="/soundstage.css?v=flare-2"><link rel="stylesheet" href="/field.css"></head>
 <body class="soundstage-home field-home">
   <div class="soundstage">
   <header class="topbar">
