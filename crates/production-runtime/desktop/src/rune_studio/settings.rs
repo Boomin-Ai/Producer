@@ -1,6 +1,7 @@
 use super::*;
 use crate::boomin_account::{self, Account, Action, Login, Outcome};
 pub(super) struct Settings {
+    account_open: bool,
     profile_name: TextEdit,
     username: TextEdit,
     saving_profile: bool,
@@ -27,6 +28,7 @@ pub(super) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            account_open: false,
             profile_name: TextEdit::new(""),
             username: TextEdit::new(""),
             saving_profile: false,
@@ -568,38 +570,24 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
             |s| s.page = Page::Studios,
         ));
     } else {
-        let avatar = if let Some(p) = &s.settings.avatar {
-            el().size(38., 38.)
-                .clip_rounded(19.)
-                .pixels_fit(p, SurfaceFit::Fill)
+        let portrait = if let Some(pixels) = &s.settings.avatar {
+            el().size(38., 38.).pixels_fit(pixels, SurfaceFit::Fill)
         } else {
-            el().size(38., 38.)
-                .radius(19.)
-                .fill(color(theme::TOOL_SELECTED))
-                .center()
+            el().size(38., 38.).center().fill(color(theme::TOOL_SELECTED))
                 .child(icon("profile", false))
         };
-        let avatar = if s.settings.account.is_some() {
-            el().size(38., 38.).child(avatar).child(
-                el().absolute(28., 28.)
-                    .size(11., 11.)
-                    .radius(6.)
-                    .fill(color(MINT))
-                    .border(2., color(BG)),
-            )
-        } else {
-            avatar
-        };
-        rail = rail.child(rail_button(
-            "profile",
-            "Profile settings",
-            avatar,
-            false,
-            |s| {
-                s.settings.section = Section::Profile;
-                s.page = Page::Settings;
-            },
-        ));
+        let mut avatar = el().key("profile").size(38., 38.).radius(19.)
+            .role("button").label("Workspace account").help("Workspace account")
+            .has_popup(rune::HasPopup::Dialog).expanded(s.settings.account_open).controls("profile-sheet")
+            .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
+            .child(el().size(38., 38.).clip_rounded(19.).child(portrait));
+        if s.settings.account.is_some() {
+            avatar = avatar.child(el().absolute(30., 30.).size(7., 7.)
+                .radius(3.5).fill(color(MINT)));
+        }
+        rail = rail.child(avatar.on_press(|s: &mut Studio| {
+            s.settings.account_open = !s.settings.account_open;
+        }));
     }
     rail = rail
         .child(rail_button(
@@ -713,13 +701,26 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
     } else {
         content = content.child(catalog::studios(s, width - 72.));
     }
-    row()
+    let root = row()
         .key("app")
         .w_full()
         .h_full()
         .child(backdrop)
         .child(navigation)
-        .child(content)
+        .child(content);
+    if !s.settings.account_open || settings {
+        return root;
+    }
+    let dismiss = |s: &mut Studio| s.settings.account_open = false;
+    let sheet = theme::frosted(col()).key("profile-sheet")
+        .absolute(78., 48.).w((width - 90.).clamp(1., 312.))
+        .max_h((height - 60.).max(1.)).radius(12.).clip_rounded(12.)
+        .role("dialog").label("Workspace account").modal(true, dismiss).focus_return("profile")
+        .child(row().px(12.).py(8.).items_center().gap(8.)
+            .child(title(name, 14., 650., TEXT).grow(1.).min_w(0.))
+            .child(button("close-profile", "Close", false, dismiss)))
+        .child(account_form(s).min_h(0.).scroll(Default::default()));
+    root.child(sheet)
 }
 
 #[cfg(test)]
@@ -727,7 +728,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_profile_opens_from_the_avatar_and_offers_sign_in() {
+    fn avatar_opens_account_in_place_and_gear_opens_settings() {
         let scratch = tempfile::tempdir().unwrap();
         let studio = Studio::new(scratch.path().into());
         let mut rt = rune::Runtime::new(studio, |s, _| shell(s, 980., 640.),
@@ -737,9 +738,15 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.05);
-        assert!(rt.find("producer-profile").is_some());
-        assert!(rt.find("send-code").is_some());
-        assert!(rt.find("profile-sheet").is_none());
+        assert!(rt.state.page == Page::Studios);
+        assert!(rt.find("profile-sheet").is_some() && rt.find("send-code").is_some());
+        rt.pointer_down(750., 400.);
+        rt.pointer_up(750., 400.);
+        rt.frame(0.07);
+        assert!(!rt.state.settings.account_open && rt.state.page == Page::Studios);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.09);
         rt.update(|s, _| {
             let login = serde_json::from_value(json!({"brand":"studio-one","key":"fixture","production":false})).unwrap();
             s.settings.account = Some(Account {
@@ -751,6 +758,19 @@ mod tests {
             s.settings.username = TextEdit::new("studio-one");
         });
         rt.frame(0.1);
+        assert!(rt.find("workspace-picker").is_some() && rt.find("sign-out").is_some());
+        let (x, y) = rt.find("close-profile").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        assert!(!rt.state.settings.account_open && rt.state.page == Page::Studios);
+        for (key, time) in [("settings", 0.3), ("prefs-Profile", 0.4)] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(time);
+        }
+        assert!(rt.state.page == Page::Settings);
         assert!(rt.find("profile-name").is_some() && rt.find("profile-username").is_some());
         assert!(rt.find("save-producer-profile").is_some());
         assert!(rt.find("send-code").is_none());
