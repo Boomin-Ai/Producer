@@ -1,7 +1,7 @@
 name: Native Apple Silicon candidate
 on:
   push:
-    branches: [release/native-silicon-candidate, release/native-silicon-050]
+    branches: [release/native-silicon-candidate, release/native-silicon-050, release/studio-guests-0.5.53]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,13 @@ jobs:
       PRODUCER_REQUIRE_ENGINE: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/src-tauri/
+      - name: Verify native Apple Silicon checkout
+        run: test ! -e src-tauri && test "$(uname -m)" = arm64
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.0'
@@ -67,6 +74,16 @@ jobs:
           test -s "$archive.sig"
           (cd "$out" && shasum -a 256 *.dmg *.tar.gz *.sig > SHA256SUMS)
           python3 scripts/native-silicon-update-feed.py "$VERSION" "$out" "$out/macos-arm64.json"
+      - name: Upgrade the previous signed install and verify its camera provider
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 668f133cd46e6e1bf420be7109cc43b6d68a372f
+          previous=Producer_0.5.52_aarch64.app.tar.gz
+          gh release download native-silicon-0.5.52 --pattern "$previous" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && echo "2ee0028dd8831fc98e8060c41ca216ebad604c27c07dc4386474b2e02ae54bae  $previous" | shasum -a 256 -c -)
+          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.5.52
       - uses: actions/upload-artifact@v4
         with:
           name: Producer-Silicon-candidate-${{ github.sha }}
