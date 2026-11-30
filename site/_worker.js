@@ -3,7 +3,6 @@
 // so users never leave the site. Public handles use Boomin's anonymous identity;
 // published Sets are visibility-gated by the API. Other paths use static assets.
 
-import {showLanding} from "./appearances.js";
 import appleSiliconUpdate from "./updates/macos-arm64.json" with { type: "json" };
 
 const REPO = "Boomin-Ai/producer";
@@ -167,14 +166,34 @@ async function publicBinary(req, route) {
   if (download) headers["Content-Disposition"] = `attachment; filename="${route.slug}.set.json"`;
   return new Response(req.method === "HEAD" ? null : fetched.data, { headers });
 }
+// Channel pages are rendered once by Boomin for both public domains. Only
+// public page arguments cross this boundary. Private workspace headers never do.
+async function brandSurface(req, url, env, path, asset = false) {
+  if (!["GET","HEAD"].includes(req.method)) {
+    return new Response(null, { status: 405, headers: { ...publicHeaders(), Allow: "GET, HEAD" } });
+  }
+  const upstream = new URL(path,env.BRAND_WEB_ORIGIN || "https://boomin.ai");
+  if (!asset) {
+    upstream.searchParams.set("site","producer");
+    for (const key of ["ref","channel_state"]) if (url.searchParams.has(key))
+      upstream.searchParams.set(key,url.searchParams.get(key).slice(0,150));
+  }
+  const response = await fetch(upstream.toString(), {method:req.method,credentials:"omit",redirect:"manual",signal:AbortSignal.timeout(5500)});
+  if (response.status === 404) return null;
+  const type=response.headers.get("Content-Type") || "";
+  if (!response.ok || (!asset && !(url.searchParams.has("channel_state") ? type.includes("application/json") : type.includes("text/html"))))
+    return new Response("Channel temporarily unavailable",{status:503});
+  return new Response(req.method === "HEAD" ? null : response.body,{headers:{
+    "Content-Type":type, "Cache-Control":asset ? "no-cache" : "no-store",
+    "Referrer-Policy":"strict-origin-when-cross-origin","X-Content-Type-Options":"nosniff"
+  }});
+}
 async function publicPage(req, route, pathname) {
   if (!["GET", "HEAD"].includes(req.method)) return new Response(null, { status: 405, headers: { ...publicHeaders(), Allow: "GET, HEAD" } });
   if (route.kind === "invalid") return publicNotFound(req);
   if (pathname !== route.canonical) return new Response(null, { status: 308, headers: { ...publicHeaders(), Location: `https://producer.dev${route.canonical}` } });
   if (["set-download", "set-preview", "set-og", "profile-og"].includes(route.kind)) return publicBinary(req, route);
   const fetched = await fetchPublic(publicApiPath(route));
-  // A public creator profile takes precedence over the editorial show address.
-  if (fetched.status === 404 && route.kind === "profile" && route.handle === "attniscurrency") return showLanding(req);
   if (fetched.status === 404) return publicNotFound(req);
   if (fetched.status !== 200) return unavailable(req);
   let payload;
@@ -318,7 +337,7 @@ export default {
     // Canonical host is producer.dev; the old boomin.ai subdomain (and www)
     // permanently redirect so every existing link and installer page keeps
     // working while the brand moves to its own domain.
-    if (url.hostname !== "producer.dev" && !url.hostname.endsWith(".pages.dev")) {
+    if (url.hostname !== "producer.dev" && !url.hostname.endsWith(".pages.dev") && !(env.BRAND_WEB_ORIGIN && ["127.0.0.1","localhost"].includes(url.hostname))) {
       url.hostname = "producer.dev";
       url.protocol = "https:";
       return Response.redirect(url.toString(), 301);
@@ -333,7 +352,7 @@ export default {
     const legacy = /^\/audience\/[^/]+\/?$/.test(url.pathname) || /^\/connect\/guest\/(?:room\/)?(?:gr_|gi_)[A-Za-z0-9_-]+\/?$/.test(url.pathname);
     if (branded || roomAsset || legacy) {
       if (!["GET", "HEAD"].includes(req.method)) return new Response("Method not allowed", { status: 405 });
-      const upstreamUrl = new URL(url.pathname + url.search, "https://boomin.ai");
+      const upstreamUrl = new URL(url.pathname + url.search, env.BRAND_WEB_ORIGIN || "https://boomin.ai");
       if (legacy) { upstreamUrl.pathname = "/room-assets/room"; upstreamUrl.search = ""; }
       const upstream = await fetch(upstreamUrl, {
         headers: { accept: roomAsset ? "*/*" : "text/html" },
@@ -389,6 +408,18 @@ export default {
     const m = url.pathname.match(/^\/download\/(macos|macos-intel|windows|linux)\/?$/);
     if (!m) {
       const route = publicPath(url.pathname);
+      const show = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/shows\/([a-f0-9-]{36})$/.exec(url.pathname);
+      const asset = /^\/channel-assets\/[a-z0-9._-]+$/i.test(url.pathname);
+      // A deployment opts its existing profile URLs into studio channels through this binding.
+      const channelProfile = env.BRAND_WEB_ORIGIN && route?.kind === "profile" && url.pathname === route.canonical;
+      if (asset || show || channelProfile) {
+        const path = asset ? url.pathname : "/channel-view" + url.pathname;
+        try {
+          const channel = await brandSurface(req,url,env,path,asset);
+          if (channel && (channel.ok || show || asset || channel.status === 405)) return channel;
+          if (show || asset) return publicNotFound(req);
+        } catch { if (show || asset) return unavailable(req); }
+      }
       return route ? publicPage(req, route, url.pathname) : env.ASSETS.fetch(req);
     }
 
