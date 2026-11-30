@@ -1,17 +1,17 @@
 [
   {
-    "icon": "live",
-    "title": "Live on Boomin",
-    "description": "Go live from Producer to open your show’s chat and guest requests on your brand page."
+    "icon": "browser",
+    "title": "Studio Browser",
+    "description": "Open a website from the globe in the studio toolbar. Use the Monkey tab to sign in and manage matches from People."
   },
   {
-    "icon": "stage-in",
-    "title": "Guest admission",
-    "description": "See who’s waiting in People. Invite a visitor to the stage, then admit them when you’re ready."
+    "icon": "camera",
+    "title": "Camera connections",
+    "description": "Plug in a camera to see it in Sources. Your on-air camera stays selected, and the set controller shows when it needs to reconnect."
   },
   {
-    "icon": "screen",
-    "title": "Full-resolution guest video",
-    "description": "Guests now see Program at its output resolution in both portrait and landscape."
+    "icon": "studio",
+    "title": "Studio cards and shots",
+    "description": "Rename or stop a studio from its card, see the last set you used, and pick shots from illustrated previews."
   }
 ]
