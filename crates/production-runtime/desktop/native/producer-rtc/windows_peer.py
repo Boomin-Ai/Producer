@@ -14,6 +14,7 @@ if __name__ == "__main__":
 import asyncio
 import base64
 import io
+import mmap
 import json
 import os
 import struct
@@ -109,7 +110,7 @@ class Camera(VideoStreamTrack):
             size = (360,640) if '--portrait' in sys.argv else (640,360)
             color = (int(pts//3000) % 256,100,32) if self.media.rehearsal and self.media.camera else (0,0,0)
             image = Image.new('RGB',size,color)
-        frame = av.VideoFrame.from_image(image)
+        frame = image if isinstance(image,av.VideoFrame) else av.VideoFrame.from_image(image)
         frame.pts, frame.time_base = pts, base
         return frame
 
@@ -145,6 +146,10 @@ async def receive(track, media):
 async def main():
     loop=asyncio.get_running_loop()
     media=PeerMedia()
+    stage_map=None
+    if path := os.environ.get("PRODUCER_STAGE_MAP"):
+        with open(path,"rb") as source:
+            stage_map=mmap.mmap(source.fileno(),0,access=mmap.ACCESS_READ)
     servers = [] if '--lan' in sys.argv else [RTCIceServer(urls='stun:stun.cloudflare.com:3478')]
     relay_file = os.getenv('PRODUCER_STAGING_ICE_FILE')
     if relay_file:
@@ -222,6 +227,15 @@ async def main():
                 while len(media.program_tail) >= 960:
                     media.mic_blocks.append(bytes(media.program_tail[:960]))
                     del media.program_tail[:960]
+            elif 'stageFrame' in cmd:
+                width,height,w,h=cmd['stageFrame']
+                if min(width,height,w,h)<=0 or stage_map is None or width*height*4>len(stage_map):
+                    raise ValueError("Invalid stage surface")
+                pixels=np.ndarray((height,width,4),np.uint8,buffer=stage_map)
+                surface=av.VideoFrame.from_numpy_buffer(pixels,format="bgra")
+                media.picture=surface.reformat(width=w,height=h,format="yuv420p")
+                del surface,pixels
+                event(stageFrameCopied=True)
             elif 'frame' in cmd:
                 media.picture=Image.open(io.BytesIO(base64.b64decode(cmd['frame']))).convert('RGB')
             elif cmd.get('offer'):

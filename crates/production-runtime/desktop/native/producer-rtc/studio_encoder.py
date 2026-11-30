@@ -105,6 +105,7 @@ def encode(source, dest, width, height, audio):
         if path := os.getenv("PRODUCER_FRAME_MAP"):
             file=resources.enter_context(open(path,"rb"))
             mapping=resources.enter_context(mmap.mmap(file.fileno(),0,access=mmap.ACCESS_READ))
+        previous_video=None
         while tag := source.read(1):
             pts, w, h, size = struct.unpack("<qIII",source.read(20))
             if size > 128*1024*1024:
@@ -118,18 +119,30 @@ def encode(source, dest, width, height, audio):
                 frame.sample_rate=48000
                 frame.time_base=Fraction(1,48000)
                 stream=sound
+            elif tag==b"R" and video and previous_video is not None:
+                frame=previous_video
+                stream=video
             elif tag in (b"V",b"M") and video:
                 if tag==b"M":
                     slot,=data
                     span=width*height*4
                     if slot>=3 or w*h*4>span or mapping is None:
                         raise ValueError("Invalid shared frame")
-                    data=mapping[slot*span:slot*span+w*h*4]
+                    pixels=np.ndarray((h,w,4), dtype=np.uint8, buffer=mapping, offset=slot*span)
+                    frame=av.VideoFrame(w,h,format="bgra")
+                    plane=frame.planes[0]
+                    target=np.ndarray((h,w,4), dtype=np.uint8, buffer=plane,
+                                      strides=(plane.line_size,4,1))
+                    np.copyto(target,pixels)
+                    del target,plane
+                    del pixels
                     dest.write(struct.pack("<BIB",4,slot,0))
                     dest.flush()
-                frame=av.VideoFrame.from_ndarray(np.frombuffer(data,dtype=np.uint8).reshape(h,w,4),format="bgra")
+                else:
+                    frame=av.VideoFrame.from_ndarray(np.frombuffer(data,dtype=np.uint8).reshape(h,w,4),format="bgra")
                 if frame.width!=width or frame.height!=height or frame.format.name!=video.pix_fmt:
                     frame=frame.reformat(width,height,format=video.pix_fmt)
+                previous_video=frame
                 frame.time_base=Fraction(1,30)
                 stream=video
             else:

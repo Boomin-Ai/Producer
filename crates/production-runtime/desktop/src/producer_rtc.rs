@@ -131,9 +131,13 @@ impl Peer {
             (child,media,stage_writer,stage_fd)
         };
         #[cfg(windows)]
-        let (mut child,media)={
+        let (mut child,media,stage_file,mut stage_map)={
             use std::os::windows::process::CommandExt;
             let mut command=Command::new(helper);
+            let stage_file=tempfile::NamedTempFile::new()?;
+            stage_file.as_file().set_len(1920*1080*4)?;
+            let stage_map=unsafe { memmap2::MmapMut::map_mut(stage_file.as_file())? };
+            command.env("PRODUCER_STAGE_MAP",stage_file.path());
             if join.is_none() && !rehearsal { command.arg("--program-audio"); }
             command.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             if !staging_relay(){command.env_remove("PRODUCER_STAGING_ICE_FILE");}
@@ -144,7 +148,7 @@ impl Peer {
             if lan{command.arg("--lan");}
             let mut child=command.spawn().context("Open bundled Windows Producer RTC peer")?;
             let guest=Guest::from_socket(root.join("producer-rtc-session"),child.stderr.take().unwrap())?;
-            (child,guest)
+            (child,guest,stage_file,stage_map)
         };
         let stdout=child.stdout.take().unwrap();
         let input=child.stdin.take().unwrap();
@@ -196,13 +200,16 @@ impl Peer {
             })?;
         }
         #[cfg(windows)]
+        let slot_available=Arc::new(AtomicBool::new(true));
+        #[cfg(windows)]
         {
             let done=peer.cancel.clone();
+            let available=slot_available.clone();
             let input=peer.input.clone();
             let guest_side=join.is_some();
             std::thread::Builder::new().name("producer-windows-stage-return".into()).spawn(move||{
                 use base64::Engine;
-
+                let _file=stage_file;
                 let index=if guest_side {0} else if portrait {4} else {3};
                 let mut previous=None;
                 while !done.load(Ordering::Acquire) {
@@ -213,6 +220,14 @@ impl Peer {
                             let scale=(1920.0/f.width.max(f.height) as f64).min(1080.0/f.width.min(f.height) as f64).min(1.0);
                             (((f.width as f64*scale) as usize & !1).max(2),((f.height as f64*scale) as usize & !1).max(2))
                         };
+                        if f.bgra.len()<=stage_map.len() && f.bgra.len()==4*f.width*f.height {
+                            if available.swap(false,Ordering::AcqRel) {
+                                stage_map[..f.bgra.len()].copy_from_slice(&f.bgra);
+                                if Self::write(&input,&json!({"stageFrame":[f.width,f.height,w,h]})).is_err(){break;}
+                            } else { previous=None; }
+                            std::thread::sleep(Duration::from_millis(33));
+                            continue;
+                        }
                         let mut rgb=Vec::with_capacity(w*h*3);
                         for y in 0..h {for x in 0..w {
                             let i=4*((y*f.height/h)*f.width+x*f.width/w);
@@ -231,6 +246,8 @@ impl Peer {
         std::thread::Builder::new().name("producer-rtc-events".into()).spawn(move ||{
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(event)=serde_json::from_str::<Value>(&line) else {continue};
+                #[cfg(windows)]
+                if event.get("stageFrameCopied")==Some(&Value::Bool(true)) {slot_available.store(true,Ordering::Release);continue;}
                 let mut s=thread_state.lock().unwrap();
                 if let Some(d)=event.get("description") {
                     s.code=Some(d.clone()); s.status["codeReady"]=json!(true);
