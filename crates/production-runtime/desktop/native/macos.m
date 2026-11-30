@@ -1123,40 +1123,6 @@ int nr_monitor_planes(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *y, ui
     return result;
 }
 
-// Immutable, Metal-readable surface for the fixed-size Native Dev guest fixture.
-// Pack the chosen program canvas for the guest return on its dedicated worker.
-bool nr_stage_copy(CVPixelBufferRef frame, uint8_t *out, size_t width, size_t height) {
-    OSType fmt=CVPixelBufferGetPixelFormatType(frame);
-    if ((fmt!=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange && fmt!=kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
-        CVPixelBufferGetPlaneCount(frame)!=2 || CVPixelBufferLockBaseAddress(frame,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) return false;
-    size_t w=CVPixelBufferGetWidth(frame),h=CVPixelBufferGetHeight(frame);
-    bool ok=w>=2 && h>=2;
-    if(ok) {
-        double scale=fmin((double)width/w,(double)height/h);
-        size_t dw=MAX(2,MIN(width,lround(w*scale))) & ~1u, dh=MAX(2,MIN(height,lround(h*scale))) & ~1u;
-        size_t left=((width-dw)/2)&~1u,top=((height-dh)/2)&~1u;
-        for(size_t plane=0;plane<2;plane++) {
-            const uint8_t *src=CVPixelBufferGetBaseAddressOfPlane(frame,plane);
-            if(!src){ok=false;break;}
-            size_t step=plane?2:1, rows=dh/step, stride=CVPixelBufferGetBytesPerRowOfPlane(frame,plane);
-            uint8_t *dest=out+(plane?width*height:0);
-            if(dw!=width || dh!=height) memset(dest,plane?128:16,width*(height/step));
-            size_t sh=CVPixelBufferGetHeightOfPlane(frame,plane),sw=CVPixelBufferGetWidthOfPlane(frame,plane);
-            for(size_t y=0;y<rows;y++) {
-                const uint8_t *row=src+(y*sh/rows)*stride;
-                uint8_t *line=dest+(y+top/step)*width+left;
-                for(size_t x=0;x<dw/step;x++){
-                    size_t sx=x*sw/(dw/step)*step;
-                    line[x*step]=row[sx];
-                    if(plane) line[x*step+1]=row[sx+1];
-                }
-            }
-        }
-    }
-    CVPixelBufferUnlockBaseAddress(frame,kCVPixelBufferLock_ReadOnly);
-    return ok;
-}
-
 CVPixelBufferRef nr_stage_surface(const uint8_t *nv12,size_t w,size_t h) {
     @autoreleasepool {
         NSDictionary *opts=@{(id)kCVPixelBufferMetalCompatibilityKey:@YES,(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};

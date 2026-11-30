@@ -310,9 +310,27 @@ impl Drop for Frame {
     }
 }
 impl Frame {
+    // Private host-to-RTC pipe: two little-endian u16 dimensions, followed by tightly packed NV12.
+    pub fn write_stage_packet(&self, packet: &mut Vec<u8>) -> bool {
+        extern "C" {
+            fn nr_monitor_planes(pixel: *mut c_void, w: usize, h: usize, y: *mut u8, uv: *mut u8) -> i32;
+        }
+        let (w, h) = (self.width, self.height);
+        if !Self::valid_stage_size(w, h) { return false; }
+        packet.resize(4 + w * h * 3 / 2, 0);
+        packet[..2].copy_from_slice(&(w as u16).to_le_bytes());
+        packet[2..4].copy_from_slice(&(h as u16).to_le_bytes());
+        let (y, uv) = packet[4..].split_at_mut(w * h);
+        unsafe { nr_monitor_planes(self.ptr.as_ptr(), w, h, y.as_mut_ptr(), uv.as_mut_ptr()) >= 0 }
+    }
+
+    pub fn valid_stage_size(w: usize, h: usize) -> bool {
+        (2..=4096).contains(&w) && (2..=4096).contains(&h) && (w | h) % 2 == 0 && w * h <= 8_847_360
+    }
+
     pub fn stage(nv12:&[u8],width:usize,height:usize)->Option<Self>{
         extern "C" {fn nr_stage_surface(bytes:*const u8,w:usize,h:usize)->*mut c_void;}
-        if !(2..=640).contains(&width)||!(2..=360).contains(&height)||(width|height)%2!=0||nv12.len()!=width*height*3/2{return None;}
+        if !Self::valid_stage_size(width, height) || nv12.len()!=width*height*3/2{return None;}
         let ptr=NonNull::new(unsafe{nr_stage_surface(nv12.as_ptr(),width,height)})?;
         Some(Self{ptr,at:host_time(),generation:0,width,height})
     }

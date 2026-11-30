@@ -73,7 +73,12 @@ impl Guest {
                         let mut header=[0u8;4];pipe.read_exact(&mut header)?;
                         (u16::from_le_bytes([header[0],header[1]]) as usize,u16::from_le_bytes([header[2],header[3]]) as usize)
                     }else{(160,90)};
-                    if !(1..=640).contains(&w)||!(1..=360).contains(&h){return Err(std::io::ErrorKind::InvalidData.into());}
+                    let valid = if kind[0] == b'N' {
+                        Frame::valid_stage_size(w, h)
+                    } else {
+                        (1..=640).contains(&w) && (1..=360).contains(&h)
+                    };
+                    if !valid { return Err(std::io::ErrorKind::InvalidData.into()); }
                     let thumbnail=kind[0]==b'T';
                     if thumbnail && (w>160 || h>90){return Err(std::io::ErrorKind::InvalidData.into());}
                     let monitor=thumbnail || kind[0]==b'N';
