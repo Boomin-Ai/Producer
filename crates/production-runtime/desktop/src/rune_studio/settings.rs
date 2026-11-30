@@ -487,7 +487,7 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
         Section::App => {
             let mut body = body.child(detail("Workspace", name))
                 .child(detail("Build", env!("CARGO_PKG_VERSION")))
-                .child(button("release-show-replay", "What’s new · Issues with Producer", false,
+                .child(button("release-show-replay", "What’s new in Producer", false,
                     |s| s.release_show.enter()).self_start())
                 .child(button("protocol-guide", "Explore the Producer Protocol", false, |s| {
                     let installed = std::env::current_exe().ok().and_then(|exe|
@@ -632,15 +632,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
     let sidebar_width = 72. + if settings { nav_width } else { 0. };
     const CONTENT_RADIUS: f32 = 16.;
     // Paint one continuous tint over the native material, including the cutouts in the content surface.
-    let backdrop = el()
-        .key("shell-material")
-        .absolute(0., 0.)
-        .w(sidebar_width + CONTENT_RADIUS)
-        .h_full()
-        .fill(color(PANEL).alpha(0.25))
-        .system_material(rune::SystemMaterial::Glass);
-    let tint = el().key("shell-material-tint").absolute(0., 0.).w(sidebar_width + CONTENT_RADIUS).h_full()
-        .gradient(color(PANEL).alpha(0.96), color(BG).alpha(0.97));
+    let backdrop = theme::sidebar_glass(sidebar_width + CONTENT_RADIUS);
     let mut navigation = row().w(sidebar_width).h_full().child(rail);
     let mut sections = if narrow { row().gap(4.) } else { col().gap(4.) };
     if settings {
@@ -726,7 +718,6 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         .w_full()
         .h_full()
         .child(backdrop)
-        .child(tint)
         .child(navigation)
         .child(content)
 }

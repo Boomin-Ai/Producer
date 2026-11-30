@@ -1,19 +1,28 @@
-//! Read-only Show viewer in the app shell. A chapter selection never takes a studio to air.
+//! Installed release notes and the artwork preview for available updates.
 use super::*;
 use crate::studio_presets::AuthoredStudio;
 use producer_production_contract::{Content, Layout, Node, Paint};
 use std::{io::Write, path::Path};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const BUNDLED_VERSION: &str = "0.5.52";
-use crate::studio_presets::RELEASE_EPISODE as EPISODE;
-
 #[derive(Default)]
 pub(super) struct Viewer {
     pub open: bool,
-    chapter: usize,
-    episode: Option<AuthoredStudio>,
-    loading: Option<mpsc::Receiver<Option<AuthoredStudio>>>,
+}
+
+#[derive(serde::Deserialize)]
+struct Feature {
+    icon: String,
+    title: String,
+    description: String,
+}
+
+fn features() -> &'static [Feature] {
+    static FEATURES: std::sync::OnceLock<Vec<Feature>> = std::sync::OnceLock::new();
+    FEATURES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../release-notes/latest.json"))
+            .expect("bundled Producer release notes")
+    })
 }
 
 fn write_version(base: &Path, value: &str) -> anyhow::Result<()> {
@@ -95,26 +104,11 @@ impl Viewer {
 
     pub fn enter(&mut self) {
         self.open = true;
-        self.chapter = 0;
-        self.episode = (VERSION == BUNDLED_VERSION).then(|| parse(EPISODE)).flatten();
-        self.loading = Some(load(VERSION.into()));
-    }
-
-    pub fn poll(&mut self) -> bool {
-        let Some(rx) = &self.loading else { return false };
-        match rx.try_recv() {
-            Ok(Some(episode)) if self.chapter == 0 => { self.episode = Some(episode); }
-            Err(mpsc::TryRecvError::Empty) => return false,
-            _ => {}
-        }
-        self.loading = None;
-        true
     }
 }
 
 pub(super) fn close(s: &mut Studio) {
     s.release_show.open = false;
-    s.release_show.loading = None;
     if upgraded(&s.base, VERSION).unwrap_or(false) {
         if let Err(e) = write_version(&s.base, VERSION) { s.error = e.to_string(); }
     }
@@ -148,34 +142,38 @@ pub(super) fn stage(layout: &Layout, scale: f32) -> El {
     canvas
 }
 
-pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
-    let pad = if width < 700. { 14. } else { 28. };
-    let mut sheet = col().key("release-welcome").role("dialog").label("What's new in Producer")
-        .w_full().h_full().padding(pad).gap(10.).fill(color(BG)).modal(true, close)
-        .child(row().w_full().items_center().gap(8.)
-            .child(title(format!("Welcome to v{VERSION}"), 22., 700., TEXT).grow(1.))
-            .child(button("release-continue", "Continue to Producer", true, close)));
-    if let Some(studio) = &s.release_show.episode {
-        let segments = &studio.show.segments;
-        let segment = &segments[s.release_show.chapter];
-        let mut chapters = row().key("release-chapters").w_full().gap(5.);
-        for (index, chapter) in segments.iter().enumerate() {
-            chapters = chapters.child(button(format!("release-chapter-{}", chapter.id), &chapter.title,
-                index == s.release_show.chapter, move |s| s.release_show.chapter = index).self_start());
+pub(super) fn overlay(width: f32, height: f32) -> El {
+    let card_width = (width - 32.).clamp(1., 424.);
+    let mut rows = col().w_full().px(18.);
+    for (index, feature) in features().iter().enumerate() {
+        if index > 0 {
+            rows = rows.child(el().h(1.).w_full().fill(color(theme::SEAM)));
         }
-        let w = (width - pad * 2.).max(1.);
-        let h = (height - pad * 2. - 84.).max(1.);
-        let layout = &studio.set.layouts[if w < h { &segment.vertical } else { &segment.landscape }];
-        let scale = (w / layout.width as f32).min(h / layout.height as f32);
-        sheet = sheet.child(el().min_h(0.).grow(1.).w_full().center().child(stage(layout, scale)))
-            .child(chapters.scroll_x());
-
-    } else {
-        sheet = sheet.child(col().w_full().grow(1.).center().gap(10.)
-            .child(title("Issues with Producer", 32., 720., TEXT))
-            .child(title("Release episodes will appear here when published.", 14., 450., MUTED)));
+        let copy = col().grow(1.).min_w(0.).gap(4.)
+            .child(title(feature.title.clone(), 14., 650., TEXT))
+            .child(text(feature.description.clone()).font(TextStyle::new(13., 450.))
+                .color(color(MUTED)).wrap());
+        rows = rows.child(row().w_full().py(12.).gap(12.)
+            .child(el().size(30., 30.).radius(8.).center().fill(color(SURFACE))
+                .child(panels::glyph(&feature.icon, 16., theme::TOOL_ICON)))
+            .child(copy));
     }
-    sheet
+    let header = row().w_full().items_center().gap(8.).px(18.).py(15.)
+        .child(title("What’s new", 20., 700., TEXT).grow(1.))
+        .child(title(format!("Producer {VERSION}"), 12., 500., MUTED));
+    let divider = || el().h(1.).w_full().fill(color(theme::SEAM));
+    let card = theme::overlay_surface(col()).key("release-welcome").w(card_width)
+        .max_h((height - 32.).max(1.)).radius(12.).clip_rounded(12.)
+        .shadow(10., 32., Color::BLACK.alpha(0.32))
+        .role("dialog").label("What’s new in Producer").modal(true, close)
+        .focus_return("release-show-replay")
+        .child(header).child(divider())
+        .child(rows.min_h(0.).scroll(Default::default()))
+        .child(divider())
+        .child(row().w_full().px(16.).py(10.).justify_end()
+            .child(button("release-continue", "Done", true, close).px(16.)));
+    el().key("release-backdrop").absolute(0., 0.).w_full().h_full().center()
+        .fill(Color::BLACK.alpha(0.45)).child(card)
 }
 
 #[cfg(test)]
@@ -197,16 +195,30 @@ mod tests {
     }
 
     #[test]
-    fn release_show_chapters_switch_authored_layouts_without_a_live_studio() {
-        let mut s = Studio::new(PathBuf::new());
-        s.release_show.open = true;
-        s.release_show.episode = Some(parse(EPISODE).unwrap());
-        let mut rt = rune::Runtime::new(s, |s, _| view(s, 800., 500.), (800., 500.), rune::Env::default());
-        rt.frame(0.);
-        let (x,y) = rt.find("release-chapter-fix").unwrap();
-        rt.pointer_down(x,y); rt.pointer_up(x,y); rt.frame(0.05);
-        assert_eq!(rt.state.release_show.chapter, 1);
-        assert!(rt.find("release-show-stage").is_some());
-        assert!(rt.state.live.is_none());
+    fn release_notes_fit_over_the_desk_and_dismiss() {
+        for (width, height) in [(1320., 820.), (410., 350.)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut studio = Studio::new(dir.path().into());
+            studio.page = Page::Settings;
+            let mut rt = rune::Runtime::new(studio, super::super::view,
+                (width, height), rune::Env::default());
+            rt.frame(0.);
+            let (x, y) = rt.find("release-show-replay").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            rt.frame(0.03);
+            assert!(rt.find("shell-material").is_some());
+            let ([left, top, w, h], _) = rt.presented("release-welcome").unwrap();
+            assert!((w - (width - 32.).min(424.)).abs() <= 1.);
+            assert!((180.0..=440.0).contains(&h) && h <= height - 30., "dialog height {h}");
+            assert!((left - (width - w) / 2.).abs() <= 1.);
+            assert!((top - (height - h) / 2.).abs() <= 1.);
+            let (x,y) = rt.find("release-continue").unwrap();
+            rt.pointer_down(x,y);
+            rt.pointer_up(x,y);
+            rt.frame(0.05);
+            assert!(!rt.state.release_show.open);
+        }
     }
 }

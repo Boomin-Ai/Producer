@@ -585,7 +585,7 @@ impl Studio {
         });
     }
     fn tick(&mut self, _: f64, _: &mut Tx) -> bool {
-        let update_changed = self.updates.poll() | self.release_show.poll();
+        let update_changed = self.updates.poll();
         if let Some(transition) = &self.room_transition {
             let result = match transition.result.try_recv() {
                 Ok(result) => result,
@@ -814,8 +814,17 @@ fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .skip_delay(0.3));
     let width = cx.layout_size("app").map_or(1320., |v| v[0]);
     let height = cx.layout_size("app").map_or(820., |v| v[1]);
+    let content = desk_content(s, width, height);
+    if s.release_show.open {
+        return el().w_full().h_full()
+            .child(content.disabled(true))
+            .child(release_show::overlay(width, height));
+    }
+    content
+}
+
+fn desk_content(s: &Studio, width: f32, height: f32) -> El {
     let root = col().key("app").w_full().h_full().fill(color(BG)).gap(4.);
-    if s.release_show.open { return root.child(release_show::view(s, width, height)); }
     if s.page == Page::Studio && s.live.is_some() {
         if s.live.as_ref().unwrap().snapshot.producer_rtc["role"] == "guest" {
             return root.fill(color(BG)).child(panels::guest_stage(s));

@@ -1,7 +1,7 @@
 //! Resolve desk paint while constructing a Rune view. Program pixels are separate.
 use super::{Color, BG, MINT, MUTED, PANEL, SURFACE, TEXT};
 use crate::workspace::DeskTheme;
-use rune::El;
+use rune::{el, El};
 use std::cell::Cell;
 // Classic colors double as identifiers for the desk paint resolver.
 pub(super) const ROW: u32 = 0x111b25;
@@ -113,17 +113,28 @@ pub(super) fn dock_surface(container: El) -> El {
     container.gradient(color(DOCK_TOP), color(DOCK_BOTTOM))
 }
 
-pub(super) fn frosted(container: El, opacity: f32) -> El {
+pub(super) fn sidebar_glass(width: f32) -> El {
+    let rail = el().key("shell-material").absolute(0., 0.).w(width).h_full();
+    if opaque_controls() {
+        return rail.fill(color(PANEL));
+    }
+    rail.system_material(rune::SystemMaterial::Glass)
+        .child(el().w_full().h_full()
+            .gradient(color(PANEL).alpha(0.61), color(BG).alpha(0.74)))
+}
+
+pub(super) fn frosted(container: El) -> El {
+    let opacity = 0.86;
     if opaque_controls() { container.fill(color(PANEL)) }
-    else if orbital() { container.backdrop_blur(9.).fill(color(PANEL).alpha(opacity)) }
+    else if orbital() { container.backdrop_blur(18.).fill(color(PANEL).alpha(opacity)) }
     else {
-        container.backdrop_blur(14.)
+        container.backdrop_blur(22.)
             .gradient(color(DOCK_TOP).alpha(opacity), color(DOCK_BOTTOM).alpha(opacity))
     }
 }
 
 pub(super) fn overlay_surface(container: El) -> El {
-    frosted(container, 0.97)
+    frosted(container)
         .border(1., color(TRANSPORT_BORDER))
 }
 

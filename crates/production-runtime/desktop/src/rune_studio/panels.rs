@@ -279,7 +279,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
-    let bar = theme::frosted(row(), 0.97).key("program-transport").items_center().flex_wrap().gap(4.)
+    let bar = theme::frosted(row()).key("program-transport").items_center().flex_wrap().gap(4.)
         .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
         .border(1., color(theme::TRANSPORT_BORDER))
         .max_w((w - left - right - 20.).max(120.));
