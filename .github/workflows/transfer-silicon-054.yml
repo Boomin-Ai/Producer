@@ -1,0 +1,44 @@
+name: Transfer qualified Apple Silicon 0.5.54 to its draft
+on:
+  push:
+    branches: [release/transfer-silicon-054]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Producer-Silicon-candidate-29fb9dd936d9b52d7303af5c3b89cf0dd80901db
+          run-id: 46527486442
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Attach the verified installer and signed updater to the existing draft
+        working-directory: delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: native-silicon-0.5.54
+          SOURCE: 29fb9dd936d9b52d7303af5c3b89cf0dd80901db
+        run: |
+          set -euo pipefail
+          test "$(cat source-revision.txt)" = "$SOURCE"
+          sha256sum --check SHA256SUMS
+          gh api "repos/$GH_REPO/releases/464037364" > "$RUNNER_TEMP/release.json"
+          jq -e --arg sha "$SOURCE" '.id == 464037364 and .draft and .tag_name == "native-silicon-0.5.54" and .target_commitish == $sha' "$RUNNER_TEMP/release.json"
+          for name in Producer_0.5.54_aarch64.app.tar.gz Producer_0.5.54_aarch64.dmg; do
+            assets=$(gh api "repos/$GH_REPO/releases/464037364/assets")
+            asset=$(jq -c --arg n "$name" '.[] | select(.name==$n)' <<<"$assets")
+            if [[ -n "$asset" ]]; then
+              if [[ $(jq -r .state <<<"$asset") == uploaded ]]; then
+                test "$(jq -r .digest <<<"$asset")" = "sha256:$(sha256sum "$name" | cut -d' ' -f1)"
+                continue
+              fi
+              test "$(jq -r .state <<<"$asset")" = starter
+              gh api --method DELETE "repos/$GH_REPO/releases/assets/$(jq -r .id <<<"$asset")"
+            fi
+            gh release upload "$RELEASE" "$name"
+          done
