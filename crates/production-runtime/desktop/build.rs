@@ -28,7 +28,14 @@ fn main() {
             }
         }
         cc::Build::new().file("native/studio_audio.c").flag("-mmacosx-version-min=13.0").compile("producer_studio_audio");
-        cc::Build::new()
+        println!("cargo:rerun-if-env-changed=PRODUCER_CEF_ROOT");
+        println!("cargo:rerun-if-changed=native/chromium_tab.m");
+        println!("cargo:rerun-if-changed=native/chromium_tab.h");
+        let mut platform = cc::Build::new();
+        if let Some(sdk) = std::env::var_os("PRODUCER_CEF_ROOT") {
+            platform.include(sdk).define("PRODUCER_CEF", None);
+        }
+        platform.file("native/chromium_tab.m")
             .file("native/macos.m")
             .file("native/monkey.m")
             .file("native/studio_browser.m")

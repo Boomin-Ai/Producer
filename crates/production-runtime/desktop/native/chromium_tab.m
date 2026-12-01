@@ -1,0 +1,440 @@
+#import "chromium_tab.h"
+
+static BOOL fail(NSError **error, NSString *description) {
+    if (error) *error = [NSError errorWithDomain:@"ProducerChromium" code:1
+        userInfo:@{NSLocalizedDescriptionKey:description}];
+    return NO;
+}
+
+#ifdef PRODUCER_CEF
+#import <AVFoundation/AVFoundation.h>
+#import <objc/runtime.h>
+#include <crt_externs.h>
+#include <dlfcn.h>
+#include <stdatomic.h>
+#include "include/capi/cef_app_capi.h"
+#include "include/capi/cef_client_capi.h"
+#include "include/cef_application_mac.h"
+#include "include/cef_version.h"
+
+static __typeof__(&cef_initialize) initializeCEF;
+static __typeof__(&cef_do_message_loop_work) pumpCEF;
+static __typeof__(&cef_shutdown) shutdownCEF;
+static __typeof__(&cef_browser_host_create_browser) createBrowser;
+static __typeof__(&cef_string_userfree_utf16_free) freeString;
+static NSTimer *pumpTimer;
+static NSHashTable<NRChromiumTab *> *liveTabs;
+
+static NSString *text(const cef_string_t *s) {
+    return s && s->str ? [NSString stringWithCharacters:(const unichar *)s->str length:s->length] : @"";
+}
+static void destroyText(char16_t *data) { free(data); }
+static cef_string_t cefText(NSString *value) {
+    NSUInteger length = value.length;
+    char16_t *data = calloc(length + 1, sizeof(*data));
+    [value getCharacters:(unichar *)data range:NSMakeRange(0, length)];
+    return (cef_string_t){.str=data, .length=length, .dtor=destroyText};
+}
+static BOOL handlingEvent;
+static BOOL getHandling(id app, SEL cmd) { return handlingEvent; }
+static void setHandling(id app, SEL cmd, BOOL value) { handlingEvent = value; }
+static void (*originalSendEvent)(id, SEL, NSEvent *);
+static void sendEvent(id app, SEL cmd, NSEvent *event) {
+    BOOL previous = handlingEvent;
+    handlingEvent = YES;
+    @try { originalSendEvent(app, cmd, event); }
+    @finally { handlingEvent = previous; }
+}
+static BOOL prepareApplication(void) {
+    // Rune already owns NSApp. Extend its actual runtime subclass so its event
+    // forwarding and any installed framework hooks continue to run.
+    if ([NSApp conformsToProtocol:@protocol(CefAppProtocol)]) return YES;
+    Class original = object_getClass(NSApp);
+    Class adapter = objc_allocateClassPair(original, "NRChromiumHostApplication", 0);
+    if (!adapter) return NO;
+    Method send = class_getInstanceMethod(original, @selector(sendEvent:));
+    originalSendEvent = (void *)method_getImplementation(send);
+    class_addMethod(adapter, @selector(sendEvent:), (IMP)sendEvent, method_getTypeEncoding(send));
+    class_addMethod(adapter, @selector(isHandlingSendEvent), (IMP)getHandling, "B@:");
+    class_addMethod(adapter, @selector(setHandlingSendEvent:), (IMP)setHandling, "v@:B");
+    class_addProtocol(adapter, @protocol(CefAppProtocol));
+    objc_registerClassPair(adapter);
+    object_setClass(NSApp, adapter);
+    return YES;
+}
+
+static BOOL startEngine(NSError **error) {
+    static NSString *startupFailure;
+    if (pumpTimer) return YES;
+    if (startupFailure) return fail(error, startupFailure);
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *framework = [bundle.privateFrameworksPath stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
+    NSString *binary = [framework stringByAppendingPathComponent:@"Chromium Embedded Framework"];
+    NSString *helper = [bundle.privateFrameworksPath stringByAppendingPathComponent:@"Producer Browser Helper.app/Contents/MacOS/Producer Browser Helper"];
+    if (![NSFileManager.defaultManager isExecutableFileAtPath:helper])
+        return fail(error, @"The Chromium browser helper is missing from this build.");
+    void *lib = dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return fail(error, @"The bundled Chromium framework could not be loaded.");
+    initializeCEF = dlsym(lib, "cef_initialize");
+    pumpCEF = dlsym(lib, "cef_do_message_loop_work");
+    shutdownCEF = dlsym(lib, "cef_shutdown");
+    createBrowser = dlsym(lib, "cef_browser_host_create_browser");
+    freeString = dlsym(lib, "cef_string_userfree_utf16_free");
+    __typeof__(&cef_version_info) version = dlsym(lib, "cef_version_info");
+    if (!initializeCEF || !pumpCEF || !shutdownCEF || !createBrowser || !freeString ||
+        !version || version(0) != CEF_VERSION_MAJOR || version(1) != CEF_VERSION_MINOR ||
+        version(2) != CEF_VERSION_PATCH || version(3) != CEF_COMMIT_NUMBER)
+        return fail(error, @"The bundled Chromium framework does not match this build.");
+    if (!prepareApplication()) return fail(error, @"Could not attach Chromium to the studio event loop.");
+    NSString *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+        inDomains:NSUserDomainMask].firstObject.path;
+    NSString *root = [[support stringByAppendingPathComponent:bundle.bundleIdentifier ?: @"dev.producer"]
+        stringByAppendingPathComponent:@"Chromium"];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES
+        attributes:nil error:error]) return NO;
+    cef_settings_t settings = {.size=sizeof(settings), .persist_session_cookies=1};
+    settings.browser_subprocess_path = cefText(helper);
+    settings.framework_dir_path = cefText(framework);
+    settings.main_bundle_path = cefText(bundle.bundlePath);
+    settings.root_cache_path = cefText(root);
+    settings.cache_path = cefText([root stringByAppendingPathComponent:@"Default"]);
+    // Only the studio controls Chromium switches. Never inherit third-party flags
+    // or interpret a Producer file/room argument as a Chromium command.
+    char *argv[] = {(*_NSGetArgv())[0], NULL};
+    cef_main_args_t args = {.argc=1, .argv=argv};
+    int ok = initializeCEF(&args, &settings, NULL, NULL);
+    free(settings.browser_subprocess_path.str);
+    free(settings.framework_dir_path.str);
+    free(settings.main_bundle_path.str);
+    free(settings.root_cache_path.str);
+    free(settings.cache_path.str);
+    if (!ok) {
+        startupFailure = @"Chromium could not start. Check whether another copy is using the studio browser profile.";
+        return fail(error, startupFailure);
+    }
+    liveTabs = [NSHashTable weakObjectsHashTable];
+    pumpTimer = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) { pumpCEF(); }];
+    [NSRunLoop.mainRunLoop addTimer:pumpTimer forMode:NSRunLoopCommonModes];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
+        object:NSApp queue:nil usingBlock:^(NSNotification *note) {
+        [pumpTimer invalidate];
+        for (NRChromiumTab *tab in liveTabs.allObjects) [tab close];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+        while (liveTabs.count && deadline.timeIntervalSinceNow > 0) {
+            pumpCEF();
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+        }
+        if (!liveTabs.count) shutdownCEF();
+    }];
+    return YES;
+}
+
+@interface NRChromiumTab ()
+@property(nonatomic,readwrite) NSURL *URL;
+@property(nonatomic,readwrite,copy) NSString *title;
+@property(nonatomic,readwrite) BOOL canGoBack;
+@property(nonatomic) BOOL closed;
+@property(nonatomic) BOOL creationStarted;
+@property(nonatomic) cef_browser_t *browser;
+@property(nonatomic) NSURL *pendingURL;
+@end
+
+// CEF retains each returned interface independently. Each object owns the tab
+// until its final callback, including asynchronous creation and destruction.
+typedef struct {
+    union {
+        cef_client_t client;
+        cef_display_handler_t display;
+        cef_life_span_handler_t life;
+        cef_load_handler_t load;
+        cef_permission_handler_t permission;
+        cef_request_handler_t request;
+    } api;
+    atomic_int refs;
+    void *tab;
+} Handler;
+
+static void retainHandler(cef_base_ref_counted_t *base) {
+    atomic_fetch_add(&((Handler *)base)->refs, 1);
+}
+static int releaseHandler(cef_base_ref_counted_t *base) {
+    Handler *handler = (Handler *)base;
+    if (atomic_fetch_sub(&handler->refs, 1) != 1) return 0;
+    CFRelease(handler->tab);
+    free(handler);
+    return 1;
+}
+static int hasOne(cef_base_ref_counted_t *base) { return atomic_load(&((Handler *)base)->refs) == 1; }
+static int hasAny(cef_base_ref_counted_t *base) { return atomic_load(&((Handler *)base)->refs) > 0; }
+static NRChromiumTab *owner(void *iface) { return (__bridge NRChromiumTab *)((Handler *)iface)->tab; }
+static Handler *handlerFor(NRChromiumTab *tab, size_t size) {
+    Handler *handler = calloc(1, sizeof(*handler));
+    atomic_init(&handler->refs, 1);
+    handler->tab = (__bridge_retained void *)tab;
+    handler->api.client.base = (cef_base_ref_counted_t){.size=size, .add_ref=retainHandler,
+        .release=releaseHandler, .has_one_ref=hasOne, .has_at_least_one_ref=hasAny};
+    return handler;
+}
+static void drop(void *ptr);
+static void changed(NRChromiumTab *tab) { if (!tab.closed && tab.stateChanged) tab.stateChanged(); }
+static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser,
+                           cef_frame_t *frame, const cef_string_t *url) {
+    if (!frame->is_main(frame)) { drop(frame); drop(browser); return; }
+    NRChromiumTab *tab = owner(self);
+    tab.URL = [NSURL URLWithString:text(url)];
+    drop(frame); drop(browser);
+    changed(tab);
+}
+static void titleChanged(cef_display_handler_t *self, cef_browser_t *browser, const cef_string_t *title) {
+    NRChromiumTab *tab = owner(self);
+    tab.title = text(title);
+    drop(browser);
+    changed(tab);
+}
+static cef_display_handler_t *displayFor(cef_client_t *client) {
+    cef_display_handler_t *handler = &handlerFor(owner(client), sizeof(*handler))->api.display;
+    handler->on_address_change = addressChanged;
+    handler->on_title_change = titleChanged;
+    return handler;
+}
+static void loading(cef_load_handler_t *self, cef_browser_t *browser, int busy, int back, int forward) {
+    NRChromiumTab *tab = owner(self);
+    tab.canGoBack = back;
+    drop(browser);
+    changed(tab);
+}
+static cef_load_handler_t *loadFor(cef_client_t *client) {
+    cef_load_handler_t *handler = &handlerFor(owner(client), sizeof(*handler))->api.load;
+    handler->on_loading_state_change = loading;
+    return handler;
+}
+static void drop(void *ptr) {
+    cef_base_ref_counted_t *base = ptr;
+    if (base) base->release(base);
+}
+static BOOL allowedURL(NSURL *url) {
+    if ([url.absoluteString isEqual:@"about:blank"]) return YES;
+    if (!url.host.length || url.user || url.password) return NO;
+    return [url.scheme.lowercaseString isEqual:@"https"] ||
+        ([url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]);
+}
+static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                        cef_request_t *request, int gesture, int redirect) {
+    BOOL block = NO;
+    if (frame->is_main(frame)) {
+        cef_string_userfree_t raw = request->get_url(request);
+        block = !allowedURL([NSURL URLWithString:text(raw)]);
+        if (raw) freeString(raw);
+    }
+    drop(request); drop(frame); drop(browser);
+    return block;
+}
+static cef_request_handler_t *requestFor(cef_client_t *client) {
+    cef_request_handler_t *handler = &handlerFor(owner(client), sizeof(*handler))->api.request;
+    handler->on_before_browse = beforeBrowse;
+    return handler;
+}
+
+static NSString *secureOrigin(NSURL *url) {
+    if (!allowedURL(url) || !url.host.length) return nil;
+    NSNumber *port = url.port;
+    if (port.intValue == ([url.scheme.lowercaseString isEqual:@"https"] ? 443 : 80)) port = nil;
+    NSURLComponents *origin = [NSURLComponents new];
+    origin.scheme = url.scheme.lowercaseString;
+    origin.host = url.host.lowercaseString;
+    origin.port = port;
+    return origin.string;
+}
+static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:media];
+    if (status != AVAuthorizationStatusNotDetermined) {
+        done(status == AVAuthorizationStatusAuthorized);
+        return;
+    }
+    [AVCaptureDevice requestAccessForMediaType:media completionHandler:^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{ done(granted); });
+    }];
+}
+static int requestMedia(cef_permission_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                        const cef_string_t *requesting, uint32_t mask, cef_media_access_callback_t *callback) {
+    NRChromiumTab *tab = owner(self);
+    NSString *origin = secureOrigin([NSURL URLWithString:text(requesting)]);
+    BOOL mic = (mask & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) != 0;
+    BOOL camera = (mask & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) != 0;
+    BOOL (^eligible)(void) = ^BOOL{
+        return !tab.closed && tab.window.visible && !tab.isHiddenOrHasHiddenAncestor &&
+            origin && [origin isEqual:secureOrigin(tab.URL)];
+    };
+    void (^finish)(BOOL) = ^(BOOL grant) {
+        callback->cont(callback, grant && eligible() ? mask : 0);
+        drop(callback);
+    };
+    drop(frame); drop(browser);
+    if (!eligible() || tab.window.attachedSheet || !mask ||
+        (mask & ~(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE | CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE))) {
+        finish(NO);
+        return 1;
+    }
+    NSString *devices = mic && camera ? @"camera and microphone" : camera ? @"camera" : @"microphone";
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"Allow %@ to use your %@?", origin, devices];
+    [alert addButtonWithTitle:@"Deny"];
+    [alert addButtonWithTitle:@"Allow"];
+    [alert beginSheetModalForWindow:tab.window completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertSecondButtonReturn || !eligible()) { finish(NO); return; }
+        void (^video)(BOOL) = ^(BOOL audioGranted) {
+            if (audioGranted && camera && eligible()) authorizeDevice(AVMediaTypeVideo, finish);
+            else finish(audioGranted);
+        };
+        if (mic) authorizeDevice(AVMediaTypeAudio, video);
+        else video(YES);
+    }];
+    return 1;
+}
+static cef_permission_handler_t *permissionFor(cef_client_t *client) {
+    cef_permission_handler_t *handler = &handlerFor(owner(client), sizeof(*handler))->api.permission;
+    handler->on_request_media_access_permission = requestMedia;
+    return handler;
+}
+static void closeBrowser(cef_browser_t *browser) {
+    cef_browser_host_t *host = browser->get_host(browser);
+    host->close_browser(host, 1);
+    drop(host);
+}
+static cef_client_t *clientFor(NRChromiumTab *tab);
+static void configureWindow(cef_window_info_t *info, NRChromiumTab *tab) {
+    info->parent_view = (__bridge void *)tab;
+    info->bounds = (cef_rect_t){0, 0, MAX(1, (int)tab.bounds.size.width), MAX(1, (int)tab.bounds.size.height)};
+}
+static int beforePopup(cef_life_span_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                       const cef_string_t *target, const cef_string_t *name, cef_window_open_disposition_t disp,
+                       int gesture, const cef_popup_features_t *features, cef_window_info_t *info,
+                       cef_client_t **client, cef_browser_settings_t *settings, cef_dictionary_value_t **extra,
+                       int *noJS) {
+    NRChromiumTab *parent = owner(self);
+    NSString *url = text(target);
+    drop(browser); drop(frame);
+    if (!gesture || parent.closed || !parent.openPopup ||
+        (url.length && !allowedURL([NSURL URLWithString:url]))) return 1;
+    NRChromiumTab *popup = [[NRChromiumTab alloc] initWithFrame:parent.bounds];
+    // CEF will finish creating this particular tab using the opener relationship.
+    popup.creationStarted = YES;
+    parent.openPopup(popup);
+    if (!popup.window) return 1;
+    [liveTabs addObject:popup];
+    configureWindow(info, popup);
+    drop(*client);
+    *client = clientFor(popup);
+    return 0;
+}
+static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) {
+    NRChromiumTab *tab = owner(self);
+    tab.browser = browser; // Own the callback's CEF reference until on_before_close.
+    if (tab.closed) { closeBrowser(browser); return; }
+    cef_browser_host_t *host = browser->get_host(browser);
+    NSView *child = (__bridge NSView *)host->get_window_handle(host);
+    child.frame = tab.bounds;
+    child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    drop(host);
+    if (tab.pendingURL) {
+        NSURL *url = tab.pendingURL;
+        tab.pendingURL = nil;
+        [tab loadURL:url];
+    }
+}
+static int doClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
+    // CEF's default action closes the entire studio NSWindow. Destroy only its
+    // child view after this callback returns. CefBrowserHostView's deallocation
+    // then notifies CEF that it may finish browser destruction.
+    cef_browser_host_t *host = browser->get_host(browser);
+    NSView *child = (__bridge NSView *)host->get_window_handle(host);
+    dispatch_async(dispatch_get_main_queue(), ^{ [child removeFromSuperview]; });
+    drop(host);
+    drop(browser);
+    return 1;
+}
+static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
+    NRChromiumTab *tab = owner(self);
+    drop(tab.browser);
+    tab.browser = NULL;
+    drop(browser);
+    [liveTabs removeObject:tab];
+    if (!tab.closed && tab.pageClosed) tab.pageClosed();
+}
+static cef_life_span_handler_t *lifeFor(cef_client_t *client) {
+    cef_life_span_handler_t *handler = &handlerFor(owner(client), sizeof(*handler))->api.life;
+    handler->on_before_popup = beforePopup;
+    handler->on_after_created = afterCreated;
+    handler->do_close = doClose;
+    handler->on_before_close = beforeClose;
+    return handler;
+}
+static cef_client_t *clientFor(NRChromiumTab *tab) {
+    cef_client_t *client = &handlerFor(tab, sizeof(*client))->api.client;
+    client->get_life_span_handler = lifeFor;
+    client->get_display_handler = displayFor;
+    client->get_load_handler = loadFor;
+    client->get_permission_handler = permissionFor;
+    client->get_request_handler = requestFor;
+    return client;
+}
+@implementation NRChromiumTab
++ (instancetype)tabWithError:(NSError **)error {
+    if (!NSThread.isMainThread || !startEngine(error)) return nil;
+    return [[self alloc] initWithFrame:NSMakeRect(0, 0, 640, 480)];
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!self.window || _creationStarted || _closed) return;
+    _creationStarted = YES;
+    [liveTabs addObject:self];
+    cef_window_info_t window = {0};
+    configureWindow(&window, self);
+    cef_browser_settings_t settings = {.size=sizeof(settings)};
+    cef_string_t blank = cefText(@"about:blank");
+    int queued = createBrowser(&window, clientFor(self), &blank, &settings, NULL, NULL);
+    free(blank.str);
+    if (!queued) {
+        [liveTabs removeObject:self];
+        _title = @"Chromium could not create this tab";
+        NSTextField *label = [NSTextField wrappingLabelWithString:_title];
+        label.frame = self.bounds;
+        label.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [self addSubview:label];
+        changed(self);
+    }
+}
+- (void)loadURL:(NSURL *)url {
+    if (_closed || !allowedURL(url)) return;
+    if (!_browser) { _pendingURL = url; return; }
+    cef_frame_t *frame = _browser->get_main_frame(_browser);
+    if (!frame) return;
+    cef_string_t address = cefText(url.absoluteString);
+    frame->load_url(frame, &address);
+    free(address.str);
+    drop(frame);
+}
+- (void)goBack { if (_browser && !_closed) _browser->go_back(_browser); }
+- (void)reload { if (_browser && !_closed) _browser->reload(_browser); }
+- (void)close {
+    if (_closed) return;
+    _closed = YES;
+    _pendingURL = nil;
+    _stateChanged = nil;
+    _openPopup = nil;
+    _pageClosed = nil;
+    if (_browser) closeBrowser(_browser);
+}
+@end
+#else
+@implementation NRChromiumTab
++ (instancetype)tabWithError:(NSError **)error {
+    fail(error, @"This build does not include the Chromium tab host.");
+    return nil;
+}
+- (void)loadURL:(NSURL *)url {}
+- (void)goBack {}
+- (void)reload {}
+- (void)close {}
+@end
+#endif
