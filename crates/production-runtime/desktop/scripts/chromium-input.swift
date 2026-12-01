@@ -90,12 +90,19 @@ if command.hasPrefix("consent:") {
           AXValueGetValue(s as! AXValue, .cgSize, &size), size.width > 0, size.height > 0
     else { fail("Invalid \(label) bounds") }
     let center = CGPoint(x: origin.x + size.width/2, y: origin.y + size.height/2)
+    var pointed: AXUIElement?
+    let axStatus = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(center.x), Float(center.y), &pointed)
+    if let pointed = pointed {
+        print("Accessibility hit:", attribute(pointed, kAXRoleAttribute) ?? "no role" as CFString, attribute(pointed, kAXTitleAttribute) ?? "no title" as CFString, "same element", CFEqual(pointed,control))
+    } else { print("AX point error:", axStatus.rawValue) }
     for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
         let event = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: center, mouseButton: .left)!
         event.setIntegerValueField(.mouseEventClickState, value: 1)
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.09)
     }
+    Thread.sleep(forTimeInterval: 0.6)
+    print("Consent button remains:", button(label) != nil)
     print("Posted mouse down/up over native \(label) at \(center)")
     exit(0)
 }

@@ -102,6 +102,15 @@ def main(executable, driver):
                     print(f'{choice} request {number}: {result}', flush=True)
         except Exception:
             if child.poll() is None:
+                subprocess.run(['/usr/sbin/screencapture','-x', os.path.join(os.environ['RUNNER_TEMP'], 'permission-fixture-screen.png')],timeout=10)
+                subprocess.run(['xcrun', 'lldb','--batch','-p',str(child.pid),'-o','expr -l objc++ -- @import AppKit',
+                                '-o','expr -l objc++ -O -- [NSApp keyWindow]',
+                                '-o','expr -l objc++ -- NSView *$v = [[NSApp keyWindow] contentView]; NSPoint $pt = [[NSApp keyWindow] mouseLocationOutsideOfEventStream]; (void*)$v',
+                                '-o','expr -l objc++ -- $pt',
+                                '-o','expr -l objc++ -O -- [$v hitTest:$pt]',
+                                '-o','expr -l objc++ -O -- [[$v hitTest:$pt] superview]',
+                                '-o','expr -l objc++ -O -- [$v performSelector:@selector(recursiveDescription)]',
+                                '-o','process detach'], timeout=40, check=False)
                 for command in ([driver, str(child.pid), 'windows'],
                                 ['/usr/bin/sample', str(child.pid), '1', '1', '-file', os.path.join(profile, 'studio.sample')]):
                     try:

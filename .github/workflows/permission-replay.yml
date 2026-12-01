@@ -1,0 +1,25 @@
+name: Inspect native site permission hit testing
+on:
+  push:
+    branches: ['dev/site-permission-debug/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=${GITHUB_REF_NAME##*/}
+          gh run download "$id" -n producer-chromium-dev-arm64 -D "$RUNNER_TEMP/chromium-delivery"
+          gh run download "$id" -n test-only-site-permission-overlay -D "$RUNNER_TEMP/permission-overlay"
+          bash scripts/smoke-chromium-permission.sh run
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fixture-window
+          path: ${{ runner.temp }}/permission-fixture-screen.png
