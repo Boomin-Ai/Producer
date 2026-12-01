@@ -18,7 +18,8 @@ PAGE = b"""<!doctype html><meta charset="utf-8"><title>Native input regression</
 const field = document.querySelector('textarea');
 const report = (type, event) => fetch('/event', {method:'POST',body:JSON.stringify({
   type, trusted:event?.isTrusted, value:field.value, active:document.activeElement === field,
-  key:event?.key, agent:navigator.userAgent
+  key:event?.key, agent:navigator.userAgent, geometry:type==="ready" ? {width:innerWidth,height:innerHeight,
+    field:field.getBoundingClientRect().toJSON(),link:document.querySelector("#login").getBoundingClientRect().toJSON()} : undefined
 })});
 for (const type of ['click','keydown','input']) field.addEventListener(type, e => report(type,e));
 document.querySelector('#login').addEventListener('click', e => report('link',e));
@@ -83,6 +84,7 @@ def main(executable, driver):
         child = subprocess.Popen([executable], start_new_session=True, env=env)
         try:
             wait_for(child, lambda rows: any(r['type'] == 'ready' and 'Chrome/' in r['agent'] for r in rows), 90, 'Chromium page')
+            print('Chromium viewport bounds:', events[0].get('geometry'), flush=True)
             subprocess.run([driver, str(child.pid), 'click'], check=True, timeout=10)
             wait_for(child, lambda rows: any(r['type'] == 'click' and r['trusted'] and r['active'] for r in rows), 10, 'trusted click and focus')
             subprocess.run([driver, str(child.pid), 'type'], check=True, timeout=10)
