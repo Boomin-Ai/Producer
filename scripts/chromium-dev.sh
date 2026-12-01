@@ -23,7 +23,7 @@ PY
   mkdir -p "$sdk"
   tar -xJf "$RUNNER_TEMP/$archive" -C "$sdk"
   test -f "$sdk/include/cef_version.h"
-  test -f "$sdk/build/libcef_dll_wrapper/Release/libcef_dll_wrapper.a"
+  test -f "$sdk/include/capi/cef_app_capi.h"
   frameworks="$stage/Producer.app/Contents/Frameworks"
   version=$(plutil -extract CFBundleShortVersionString raw -o - "$sdk/Release/Chromium Embedded Framework.framework/Resources/Info.plist")
   staged_version=$(plutil -extract CFBundleShortVersionString raw -o - "$frameworks/Chromium Embedded Framework.framework/Resources/Info.plist")
@@ -36,6 +36,15 @@ PY
   } >> "${GITHUB_ENV:?}"
   ;;
 package)
+  desktop=crates/production-runtime/desktop
+  helper="$stage/Producer.app/Contents/Frameworks/Producer Browser Helper.app"
+  mkdir -p "$helper/Contents/MacOS"
+  cp "$desktop/macos/ChromiumHelper-Info.plist" "$helper/Contents/Info.plist"
+  plutil -lint "$helper/Contents/Info.plist"
+  executable="$helper/Contents/MacOS/Producer Browser Helper"
+  xcrun clang -arch arm64 -mmacosx-version-min=13.0 -O2 -I"${PRODUCER_CEF_ROOT:?}" \
+    "$desktop/native/chromium_helper.c" -o "$executable"
+  test "$(lipo -archs "$executable")" = arm64
   mv "$stage/Producer.app" "$app"
   plist="$app/Contents/Info.plist"
   plutil -replace CFBundleIdentifier -string ai.boomin.producer.chromium-dev "$plist"
