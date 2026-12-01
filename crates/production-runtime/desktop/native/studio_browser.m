@@ -178,11 +178,17 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
         _permissionLabel = [NSTextField wrappingLabelWithString:@""];
         [_permissionLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
             forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [_permissionLabel setContentHuggingPriority:NSLayoutPriorityDefaultLow
+            forOrientation:NSLayoutConstraintOrientationHorizontal];
         NSButton *deny = [NSButton buttonWithTitle:@"Deny" target:self action:@selector(denyBrowserMedia:)];
         NSButton *allow = [NSButton buttonWithTitle:@"Allow" target:self action:@selector(allowBrowserMedia:)];
         deny.identifier = @"ProducerBrowserPermissionDeny";
         allow.identifier = @"ProducerBrowserPermissionAllow";
+        // Keep both targets still as a site changes which devices it requests.
+        [deny.widthAnchor constraintEqualToConstant:64].active = YES;
+        [allow.widthAnchor constraintEqualToConstant:64].active = YES;
         _permissionRow = [NSStackView stackViewWithViews:@[_permissionLabel, deny, allow]];
+        _permissionRow.distribution = NSStackViewDistributionFill;
         _permissionRow.spacing = 8;
         [_permissionRow setAccessibilityLabel:@"Browser media permission"];
         [stack insertArrangedSubview:_permissionRow atIndex:2];
@@ -424,8 +430,12 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     if (_permissionRow) {
         NSString *message = [_active isKindOfClass:NRChromiumTab.class] ?
             [(NRChromiumTab *)_active mediaPermissionMessage] : nil;
-        _permissionLabel.stringValue = message ?: @"";
-        _permissionRow.hidden = !message.length;
+        // Chromium also reports title, loading and history changes. Keep
+        // those updates from invalidating the native permission row's layout.
+        NSString *label = message ?: @"";
+        if (![_permissionLabel.stringValue isEqualToString:label]) _permissionLabel.stringValue = label;
+        BOOL hidden = !message.length;
+        if (_permissionRow.hidden != hidden) _permissionRow.hidden = hidden;
     }
     [_tabs removeAllItems];
     for (NSView<NRPageInfo> *web in _views) {
