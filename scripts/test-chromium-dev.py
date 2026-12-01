@@ -112,6 +112,7 @@ def main(executable, page=PAGE, validate=rtc_ok):
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
             self.wfile.write(page)
+            print("Fixture HTML delivered", flush=True)
 
         def do_POST(self):
             if self.path != '/result':
@@ -149,6 +150,11 @@ def main(executable, page=PAGE, validate=rtc_ok):
                 print(json.dumps(result, sort_keys=True), flush=True)
             except Exception:
                 print(log.read_text(errors='replace')[-12000:], file=sys.stderr)
+                if child.poll() is None:
+                    stack = Path(directory) / 'timeout.sample'
+                    subprocess.run(['/usr/bin/sample', str(child.pid), '1', '10', '-file', str(stack)], timeout=8, check=False)
+                    if stack.exists():
+                        print(stack.read_text(errors='replace')[:7500], file=sys.stderr)
                 if child.returncode is not None and child.returncode < 0:
                     frames = print_crash_stack(child.pid, start_time)
                     if not frames or os.environ.get('PRODUCER_CHROMIUM_FORCE_LLDB') == '1':

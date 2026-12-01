@@ -48,4 +48,6 @@ jobs:
       - name: Run the browser with a bounded debugger replay
         env:
           SMOKE_HOST: ${{ matrix.host }}
-        run: bash scripts/smoke-chromium-dev.sh "$SMOKE_HOST"
+        run: |
+          bash scripts/smoke-chromium-dev.sh rune
+          bash scripts/smoke-chromium-dev.sh "$SMOKE_HOST"
