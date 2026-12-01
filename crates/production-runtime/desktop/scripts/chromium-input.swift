@@ -25,7 +25,11 @@ guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDes
       let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
       let source = CGEventSource(stateID: .hidSystemState) else { fail("Unable to locate active studio window") }
 
-let point = CGPoint(x: frame.minX + frame.width * 0.76, y: frame.minY + frame.height * 0.56)
+// The browser viewport ends 6+8 points from the right window edge and
+// 28+8 from the bottom. The fixture link is 92x44 with right/bottom 72/96.
+let point = CommandLine.arguments[2] == "link"
+    ? CGPoint(x: frame.maxX - 14 - 72 - 46, y: frame.maxY - 36 - 96 - 22)
+    : CGPoint(x: frame.minX + frame.width * 0.76, y: frame.minY + frame.height * 0.56)
 print("Native input target in studio window: \(point); window: \(frame)")
 func click() {
     for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
@@ -36,7 +40,7 @@ func click() {
     }
 }
 switch CommandLine.arguments[2] {
-case "click": click()
+case "click", "link": click()
 case "type":
     // Physical US keyboard keys spell "studio". No paste or DOM assignment.
     for key: CGKeyCode in [1, 17, 32, 2, 34, 31] {

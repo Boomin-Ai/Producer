@@ -11,8 +11,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGE = b"""<!doctype html><meta charset="utf-8"><title>Native input regression</title>
-<style>html,body,#field{margin:0;box-sizing:border-box;width:100%;height:100%}</style>
+<style>html,body,#field{margin:0;box-sizing:border-box;width:100%;height:100%}#login{position:fixed;right:72px;bottom:96px;width:92px;height:44px;display:grid;place-items:center;background:#08a;color:white}</style>
 <textarea id="field" aria-label="Native typing target"></textarea>
+<a id="login" target="_blank" rel="opener" href="/login">Log In</a>
 <script>
 const field = document.querySelector('textarea');
 const report = (type, event) => fetch('/event', {method:'POST',body:JSON.stringify({
@@ -20,6 +21,7 @@ const report = (type, event) => fetch('/event', {method:'POST',body:JSON.stringi
   key:event?.key, agent:navigator.userAgent
 })});
 for (const type of ['click','keydown','input']) field.addEventListener(type, e => report(type,e));
+document.querySelector('#login').addEventListener('click', e => report('link',e));
 requestAnimationFrame(() => requestAnimationFrame(() => report('ready')));
 </script>"""
 
@@ -33,6 +35,14 @@ def main(executable, driver):
             pass
 
         def do_GET(self):
+            if self.path == '/login':
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'''<!doctype html><script>fetch('/event',{method:'POST',body:JSON.stringify({
+                  type:'login',agent:navigator.userAgent,hasOpener:!!window.opener
+                })})</script>''')
+                return
             if self.path != '/':
                 self.send_error(404)
                 return
@@ -79,7 +89,11 @@ def main(executable, driver):
             wait_for(child, lambda rows: any(r['type'] == 'input' and r['trusted'] and r['active'] and r['value'] == 'studio' for r in rows), 10, 'trusted typed input')
             keys = sorted(r['key'] for r in events if r['type'] == 'keydown' and r['trusted'])
             assert keys == sorted('studio'), keys
-            print('Full Rune Chromium page received a trusted click, six trusted physical keydowns and the typed value studio.')
+            print('Full Rune Chromium page received a trusted click, six trusted physical keydowns and the typed value studio.', flush=True)
+            subprocess.run([driver, str(child.pid), 'link'], check=True, timeout=10)
+            wait_for(child, lambda rows: any(r['type'] == 'link' and r['trusted'] for r in rows), 10, 'trusted click on the 92x44 Log In link')
+            wait_for(child, lambda rows: any(r['type'] == 'login' and 'Chrome/' in r['agent'] and r['hasOpener'] for r in rows), 15, 'new Chromium login tab with its opener')
+            print('The small Log In link received the native click and opened a second Chromium tab.')
         finally:
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGTERM)
