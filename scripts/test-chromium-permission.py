@@ -58,9 +58,9 @@ def main(executable, driver):
                 self.send_error(400)
                 return
             data = json.loads(self.rfile.read(size))
+            events.put((self.server.choice, data))
             self.send_response(204)
             self.end_headers()
-            events.put((self.server.choice, data))
 
     def expect(choice, kind, number):
         deadline = time.monotonic() + 30
