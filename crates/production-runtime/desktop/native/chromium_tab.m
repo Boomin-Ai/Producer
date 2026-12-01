@@ -139,6 +139,7 @@ static BOOL startEngine(NSError **error) {
 @property(nonatomic,readwrite) BOOL canGoBack;
 @property(nonatomic) BOOL closed;
 @property(nonatomic) BOOL creationStarted;
+@property(nonatomic) BOOL pendingFocus;
 @property(nonatomic) cef_browser_t *browser;
 @property(nonatomic) NSURL *pendingURL;
 @property(nonatomic,copy) void (^cancelMediaRequest)(void);
@@ -193,6 +194,7 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser,
     tab.URL = [NSURL URLWithString:text(url)];
     drop(frame); drop(browser);
     changed(tab);
+    if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
 }
 static void titleChanged(cef_display_handler_t *self, cef_browser_t *browser, const cef_string_t *title) {
     NRChromiumTab *tab = owner(self);
@@ -360,6 +362,7 @@ static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) 
     child.frame = tab.bounds;
     child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     drop(host);
+    if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
     if (tab.pendingURL) {
         NSURL *url = tab.pendingURL;
         tab.pendingURL = nil;
@@ -438,6 +441,16 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     free(address.str);
     drop(frame);
 }
+- (void)focusContents {
+    if (_closed) return;
+    _pendingFocus = YES;
+    if (!_browser || !self.window || self.isHiddenOrHasHiddenAncestor) return;
+    _pendingFocus = NO;
+    // The focusable renderer is a descendant of CEF's container NSView.
+    cef_browser_host_t *host = _browser->get_host(_browser);
+    host->set_focus(host, 1);
+    drop(host);
+}
 - (void)goBack { if (_browser && !_closed) _browser->go_back(_browser); }
 - (void)reload { if (_browser && !_closed) _browser->reload(_browser); }
 - (void)close {
@@ -463,6 +476,7 @@ void nr_chromium_prepare_application(void) {}
     return nil;
 }
 - (void)loadURL:(NSURL *)url {}
+- (void)focusContents {}
 - (void)goBack {}
 - (void)reload {}
 - (void)close {}

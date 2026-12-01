@@ -40,10 +40,12 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 - (instancetype)initWithWindow:(NSWindow *)window {
     if (!(self = [super init])) return nil;
     NSView *canvas = window.contentView;
-    NSView *host = canvas.superview;
+    _chromiumDev = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"ai.boomin.producer.chromium-dev"];
+    // NSWindow routes content events through its contentView. A visible peer
+    // on the private title/frame view can sit above Rune without receiving them.
+    NSView *host = _chromiumDev ? canvas : canvas.superview;
     if (!host) return nil;
     _window = window;
-    _chromiumDev = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"ai.boomin.producer.chromium-dev"];
     _views = [NSMutableArray array];
     _openers = [NSMapTable weakToWeakObjectsMapTable];
     _panel = [NSView new];
@@ -55,12 +57,17 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     _panel.layer.borderWidth = 1;
     _panel.layer.borderColor = [NSColor colorWithWhite:.26 alpha:1].CGColor;
     _panel.hidden = YES;
-    // Rune presents Metal directly into the canvas. Give the browser its own
-    // sibling above that surface for both AppKit rendering and hit testing.
     [_panel setAccessibilityElement:YES];
     [_panel setAccessibilityRole:NSAccessibilityGroupRole];
     [_panel setAccessibilityLabel:@"Studio browser panel"];
-    [host addSubview:_panel positioned:NSWindowAbove relativeTo:canvas];
+    if (_chromiumDev) {
+        [host addSubview:_panel positioned:NSWindowAbove relativeTo:nil];
+        // Rune presents into a Metal layer. Keep this normal AppKit child above
+        // that drawable both when rendering and when NSWindow performs hit tests.
+        _panel.layer.zPosition = 1;
+    } else {
+        [host addSubview:_panel positioned:NSWindowAbove relativeTo:canvas];
+    }
     _panel.translatesAutoresizingMaskIntoConstraints = NO;
     NSLayoutConstraint *idealWidth = [_panel.widthAnchor constraintEqualToAnchor:canvas.widthAnchor multiplier:.58];
     idealWidth.priority = NSLayoutPriorityDefaultHigh;
@@ -164,7 +171,12 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     if (_panel.hidden) _studioResponder = _window.firstResponder;
     _panel.hidden = NO;
     [_panel.superview layoutSubtreeIfNeeded];
-    [_window makeFirstResponder:_active.URL ? (NSResponder *)_active : _address];
+    if (!_active.URL || [_active.URL.absoluteString isEqual:@"about:blank"]) [_window makeFirstResponder:_address];
+    else [self focusPage];
+}
+- (void)focusPage {
+    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active focusContents];
+    else [_window makeFirstResponder:_active];
 }
 - (void)collapse {
     if (!self.visible) return;
@@ -174,9 +186,11 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 - (void)hide:(id)sender { [self collapse]; }
 - (void)openChromiumMonkey:(id)sender {
     [(NRChromiumTab *)_active loadURL:[NSURL URLWithString:@"https://www.monkey.app/home"]];
+    [self focusPage];
 }
 - (void)openChromiumDiscord:(id)sender {
     [(NRChromiumTab *)_active loadURL:[NSURL URLWithString:@"https://discord.com/app"]];
+    [self focusPage];
 }
 - (void)newTab:(id)sender {
     if (!_chromiumDev) { [self newWebKitTab:sender]; return; }
@@ -273,7 +287,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     if (![url.scheme.lowercaseString isEqual:@"https"] || !url.host.length || url.user || url.password) {
         _notice.stringValue = @"Enter an HTTPS website address."; _notice.hidden = NO; return;
     }
-    [_window makeFirstResponder:_active];
+    [self focusPage];
     _notice.hidden = YES;
     if ([_active isKindOfClass:NRChromiumTab.class]) {
         [(NRChromiumTab *)_active loadURL:url];

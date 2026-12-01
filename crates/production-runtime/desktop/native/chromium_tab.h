@@ -11,6 +11,7 @@ void nr_chromium_prepare_application(void);
 @property(nonatomic,copy) void (^openPopup)(NRChromiumTab *popup);
 @property(nonatomic,copy) void (^pageClosed)(void);
 - (void)loadURL:(NSURL *)url;
+- (void)focusContents;
 - (void)goBack;
 - (void)reload;
 - (void)close;
