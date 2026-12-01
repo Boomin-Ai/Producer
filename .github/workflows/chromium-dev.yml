@@ -34,6 +34,8 @@ jobs:
           brew install simde
           bash scripts/native-silicon-candidate.sh build
           bash scripts/chromium-dev.sh sdk
+          cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/production-runtime/desktop/Cargo.toml |
+            jq -er '.packages[] | select(.name == "producer-native-room") | "VERSION=" + .version' >> "$GITHUB_ENV"
       - name: Compile the native studio and Chromium browser
         run: bash scripts/native-silicon-candidate.sh compile
       - name: Package and verify the Chromium development app

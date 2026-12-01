@@ -13,6 +13,10 @@ permissions:
   actions: read
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [rune, appkit, minimal]
     runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 12
     env:
@@ -33,5 +37,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/native-stage"
           tar -xzf "$RUNNER_TEMP/artifact/Producer-Chromium-Dev-arm64.tar.gz" -C "$RUNNER_TEMP/native-stage"
           codesign --verify --deep --strict "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app"
-      - name: Run the packaged browser with a bounded debugger replay
-        run: python3 scripts/test-chromium-dev.py "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app/Contents/MacOS/producer"
+      - name: Prepare the pinned SDK for the standalone AppKit controls
+        if: matrix.host != 'rune'
+        run: |
+          pin=$(jq -er '.obs.commit' engine/obs.lock)
+          mkdir -p "$RUNNER_TEMP/native-camera-source"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/obsproject/obs-studio/contents/CMakePresets.json?ref=$pin" > "$RUNNER_TEMP/native-camera-source/CMakePresets.json"
+          PRODUCER_CEF_STAGE_APP="$RUNNER_TEMP/native-stage/Producer Chromium Dev.app" bash scripts/chromium-dev.sh sdk
+      - name: Run the browser with a bounded debugger replay
+        env:
+          SMOKE_HOST: ${{ matrix.host }}
+        run: bash scripts/smoke-chromium-dev.sh "$SMOKE_HOST"

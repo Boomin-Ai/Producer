@@ -25,15 +25,14 @@ PY
   test -f "$sdk/include/cef_version.h"
   test -f "$sdk/include/capi/cef_app_capi.h"
   test -f "$sdk/Release/cef_sandbox.a"
-  frameworks="$stage/Producer.app/Contents/Frameworks"
+  source_app="${PRODUCER_CEF_STAGE_APP:-$stage/Producer.app}"
+  frameworks="$source_app/Contents/Frameworks"
   version=$(plutil -extract CFBundleShortVersionString raw -o - "$sdk/Release/Chromium Embedded Framework.framework/Resources/Info.plist")
   staged_version=$(plutil -extract CFBundleShortVersionString raw -o - "$frameworks/Chromium Embedded Framework.framework/Resources/Info.plist")
   test "$staged_version" = "$version"
   {
     echo "PRODUCER_CEF_ROOT=$sdk"
     echo "PRODUCER_CEF_FRAMEWORKS=$frameworks"
-    cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/production-runtime/desktop/Cargo.toml |
-      jq -er '.packages[] | select(.name == "producer-native-room") | "VERSION=" + .version'
   } >> "${GITHUB_ENV:?}"
   ;;
 package)
