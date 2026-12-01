@@ -1,6 +1,7 @@
 """Verify a known audio signal survives Opus RTP transport and reaches Chromium playout."""
 from pathlib import Path
 import runpy
+import ipaddress
 import subprocess
 import sys
 
@@ -33,4 +34,7 @@ if __name__ == '__main__':
                 and (mode == 'plain' or min(frames.get(k, 0) for k in ('masked','decrypted','matched')) >= 10)
                 and (mode != 'microphone' or bool(result.get('captureDevice'))))
     page = Path(__file__).with_name('check-chromium-audio.html').read_bytes().replace(b'FIXTURE_MODE', mode.encode())
-    probe['main'](app, page, validate, start)
+    interface = subprocess.check_output(['route', '-n', 'get', 'default'], text=True)
+    name = next(line.split(':',1)[1].strip() for line in interface.splitlines() if line.strip().startswith('interface:'))
+    address = ipaddress.IPv4Address(subprocess.check_output(['ipconfig','getifaddr',name], text=True).strip())
+    probe['main'](app, page.replace(b'RUNNER_ADDRESS', str(address).encode()), validate, start)

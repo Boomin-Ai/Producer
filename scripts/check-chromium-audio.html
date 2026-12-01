@@ -14,7 +14,11 @@ async function localDescription(peer, description) {
   await peer.setLocalDescription(description);
   for (let i = 0; i < 100 && peer.iceGatheringState !== 'complete'; i++) await wait(50);
   if (!peer.localDescription.sdp.includes('a=candidate:')) throw Error('No local ICE candidate');
-  return peer.localDescription;
+  // These two peers run on one machine. Hosted runners cannot resolve
+  // Chromium's randomized .local host candidates through mDNS.
+  return {type:peer.localDescription.type, sdp:peer.localDescription.sdp.replace(
+    /^(a=candidate:\S+ \d+ \S+ \d+ )[a-z0-9-]+\.local\.?(?= )/gmi, '$1RUNNER_ADDRESS')};
+
 }
 
 async function measure(analyser, context, target) {
@@ -136,6 +140,11 @@ document.querySelector('#start').onclick = async function(event) {
     if (encoded) result.encodedFrames = counts;
   } catch (error) {
     result.error = String(error);
+    result.ice = [sender.iceConnectionState, receiver.iceConnectionState];
+    const stats = [...(await receiver.getStats()).values()];
+    const audio = stats.find(row => row.type === 'inbound-rtp' && row.kind === 'audio');
+    if (audio) result.receivedAtFailure = {packets:audio.packetsReceived, samples:audio.totalSamplesReceived, energy:audio.totalAudioEnergy};
+    if (encoded) result.encodedFrames = counts;
   } finally {
     speaker.pause();
     capture?.getTracks().forEach(track => track.stop());
