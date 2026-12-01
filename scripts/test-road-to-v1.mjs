@@ -7,7 +7,7 @@ import {createRoadToV1} from './create-road-to-v1.mjs';
 
 process.on('uncaughtException',error=>{console.error(error.message);process.exit(1);});
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const bundle=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';export {RehearsalSession} from './src/features/presentation/rehearsal';export {outputProjection} from './src/features/presentation/projection';",resolveDir:root},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';export {RehearsalSession} from './shared/presentation/rehearsal';export {outputProjection} from './shared/presentation/projection';",resolveDir:root},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage,RehearsalSession,outputProjection}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const json=fs.readFileSync(path.join(root,'docs/shows/road-to-v1.json'),'utf8'),doc=parsePackage(JSON.parse(json));
 assert.equal(doc.id,'road-to-v1');assert.equal(doc.show,undefined);assert.equal(doc.set.layouts.length,8);

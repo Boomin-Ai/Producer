@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 
 const temp=await mkdtemp(join(tmpdir(),'producer-preparation-'));
 try {
- const bundle=await build({stdin:{resolveDir:process.cwd(),contents:"export {PreparedScenes,sceneTransport} from './src/features/sets-v2/preparedScenes';"},bundle:true,platform:'node',format:'esm',write:false});
+ const bundle=await build({stdin:{resolveDir:process.cwd(),contents:"export {PreparedScenes,sceneTransport} from './shared/sets-v2/preparedScenes';"},bundle:true,platform:'node',format:'esm',write:false});
  const file=join(temp,'preparation.mjs');await writeFile(file,bundle.outputFiles[0].text);
  const {PreparedScenes,sceneTransport}=await import(pathToFileURL(file));
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};

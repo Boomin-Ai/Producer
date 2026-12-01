@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 export async function validationRuntime() {
   const result = await build({
-    entryPoints: ['src/features/presentation/validation.ts'],
+    entryPoints: ['shared/presentation/validation.ts'],
     absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
     bundle: true, platform: 'node', format: 'esm', write: false,
   });

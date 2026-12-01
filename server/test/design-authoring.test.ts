@@ -1,8 +1,7 @@
 import {describe,it,expect,vi} from 'vitest';
 import {authorDesign,parseDesignInput} from '../src/dataIntegrations/designAuthoring';
-import {AUTHORING_CATALOG} from '../../src/features/presentation/authoring/catalog';
-import {compileDesignPlan,applyDesignEdits,designContext,packageRevision} from '../../src/features/presentation/authoring/compiler';
-import {negotiateAuthoringTarget} from '../../src/features/presentation/authoring/discovery';
+import {AUTHORING_CATALOG} from '../../shared/presentation/authoring/catalog';
+import {compileDesignPlan,applyDesignEdits,designContext,packageRevision} from '../../shared/presentation/authoring/compiler';
 import {readFileSync} from 'node:fs';
 import type {Connection} from '../src/dataIntegrations/providers';
 const connection:Connection={id:'claude',name:'Claude',kind:'agent',provider:'anthropic',model:'test-model',webSearch:false,maxOutputTokens:4096};
@@ -42,11 +41,6 @@ describe('compact design generation',()=>{
   for(const [document,reason] of [[plan,'max_tokens'],[{error:{code:'unsupported_request'}},'end_turn'],[{schema:'producer.set-edit/1',baseRevision:'b'.repeat(64)},'end_turn']] as const){
    const fetcher=vi.fn<typeof fetch>(async()=>response(document,reason));await expect(authorDesign(connection,'key',{prompt:'x',target},{fetcher})).rejects.toThrow();expect(fetcher).toHaveBeenCalledTimes(1);
   }
- });
- it('intersects native and workspace features; unknown releases fail closed',()=>{
-  const engine={version:'0.4.78',native:true,effects:['mask@1'],scene3d:false};
-  const result=negotiateAuthoringTarget(engine,{revision:2,features:['core@1','mask@1','scene3d@1']});expect(result.features).toEqual(['core@1','mask@1']);
-  expect(()=>negotiateAuthoringTarget({...engine,version:'0.4.76'},{revision:2,features:['core@1']})).toThrow(/verified/);
  });
 });
 

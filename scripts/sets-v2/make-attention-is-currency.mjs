@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const built=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const cream='#fff4d9',red='#ff382e',ink='#000000';
 const get=get=>({get}),value=k=>get('values.'+k);

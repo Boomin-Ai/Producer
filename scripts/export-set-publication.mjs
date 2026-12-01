@@ -9,7 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = process.argv[2];
 if (!output) throw Error('Pass an explicit API generated artifact directory.');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const entry = "export {validatePublicPackageText,PUBLIC_PACKAGE_BYTES,PUBLIC_THUMBNAIL_BYTES} from './src/features/presentation/publication';";
+const entry = "export {validatePublicPackageText,PUBLIC_PACKAGE_BYTES,PUBLIC_THUMBNAIL_BYTES} from './shared/presentation/publication';";
 const options = { bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'none' };
 const result = await build({ ...options, absWorkingDir: root, stdin: { contents: entry, resolveDir: root, sourcefile: 'set-publication-entry.ts' }, write: false, metafile: true });
 const sourceFiles = {};

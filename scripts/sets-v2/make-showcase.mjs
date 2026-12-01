@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {build} from 'esbuild';
-const bundled=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';export {moduleTemplate,moduleInstance} from './shared/set-runtime/templates';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundled=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';export {moduleTemplate,moduleInstance} from './shared/set-runtime/templates';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage,moduleTemplate,moduleInstance}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const manifest=JSON.parse(fs.readFileSync('docs/set-runtime/generated-asset-manifest.json','utf8'));
 const get=get=>({get}),eq=(a,b)=>({op:'eq',args:[a,b]}),iff=(a,b,c)=>({op:'if',args:[a,b,c]});

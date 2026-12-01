@@ -2,7 +2,7 @@
 # Pure command fixtures: no Apple/network/app/signing operation or real sleep.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$ROOT/scripts/ci-network-mac-dev.sh" --stapler-functions-only
+source "$ROOT/scripts/macos-ticket-retry.sh"
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEST_DIR"' EXIT
 CALLS=0

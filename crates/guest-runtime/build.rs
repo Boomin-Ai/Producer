@@ -5,7 +5,7 @@ fn main() {
         println!("cargo:rustc-link-arg=-ObjC");
         if std::env::var_os("CARGO_FEATURE_OBS_PROOF").is_some() {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let source = root.join("src-tauri/src/live/guest_ingest.c");
+            let source = root.join("crates/guest-runtime/native/guest_ingest.c");
             let object = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
                 .join("guest_ingest.o");
             assert!(std::process::Command::new("clang")
@@ -20,7 +20,9 @@ fn main() {
                 .expect("OBS proof requires an explicit installed engine");
             let frameworks = std::path::Path::new(&engine).join("Frameworks");
             assert!(frameworks.join("libobs.framework").is_dir());
-            println!("cargo:rerun-if-changed={}", source.display());
+            println!("cargo:rerun-if-changed=native/guest_ingest.c");
+            println!("cargo:rerun-if-changed=native/guest_ingest.h");
+            println!("cargo:rerun-if-changed=native/obs_min.h");
             println!("cargo:rerun-if-env-changed=PRODUCER_ENGINE_DIR");
             println!("cargo:rustc-link-search=framework={}", frameworks.display());
             println!("cargo:rustc-link-lib=framework=libobs");

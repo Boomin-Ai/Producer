@@ -7,35 +7,13 @@ PRs land quickest.
 
 Use Rust, Xcode Command Line Tools, and GitHub CLI. Run `make setup`, `make check`, then `make dev`. The [native packaging guide](docs/MACOS-BUILDS.md#rune-apple-silicon-candidate) covers the complete app bundle.
 
-## Tauri maintenance prerequisites
+## Intel Mac, Windows and Linux
 
-- [Bun](https://bun.sh) ≥ 1.3
-- [Rust](https://rustup.rs) stable (via rustup)
-- **Windows**: Visual Studio Build Tools (Desktop development with C++) and
-  the WebView2 runtime (preinstalled on Windows 11 / recent Windows 10)
-- **macOS**: Xcode Command Line Tools (`xcode-select --install`)
-- **Linux**: `libwebkit2gtk-4.1-dev build-essential curl wget file
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
+Check out [maintenance/tauri-0.4](https://github.com/Boomin-Ai/Producer/tree/maintenance/tauri-0.4) to develop and package the Tauri desktop for these platforms. Follow the build instructions on that branch.
 
-## Tauri maintenance development loop
+## Web guest and Worker
 
-For macOS native live/camera work on Intel or Apple Silicon, read
-[the shared Mac build requirements](docs/MACOS-BUILDS.md) and use `make legacy-setup`,
-`make legacy-check`, then `make legacy-dev`. A frontend-only/no-engine build does not qualify
-permissions, room output or the virtual camera.
-
-```sh
-bun install
-bun run tauri dev    # full app (Rust + webview, hot reload)
-bun run dev          # frontend only, in a browser tab
-```
-
-Before pushing:
-
-```sh
-bun run build                  # typecheck + frontend build
-cargo check --manifest-path src-tauri/Cargo.toml
-```
+Run `npm ci` at the repository root, then `npm ci --prefix server`. Run `npm --prefix server run guest:build` to build the guest, and `npm --prefix server test` to exercise the Worker and guest contracts.
 
 ## Where help is wanted
 

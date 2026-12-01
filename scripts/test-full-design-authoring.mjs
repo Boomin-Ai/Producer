@@ -20,7 +20,7 @@ for(const name of ['road-to-v1','atmosphere','visual-effects-lab','grand-arena-3
  assert.throws(()=>api.compileDesignPlan({...plan,package:{...tree,set:{...tree.set,assets:{}}}},target,assets),/assetRefs/);
  if(api.packageFeatures(original).length>1)assert.throws(()=>api.compileDesignPlan(plan,{...target,features:['core@1']},assets),/cannot render/);
 }
-const show=api.parsePackageText(await readFile(new URL('../src/features/presentation/fixtures/head-to-head.json',import.meta.url),'utf8'));show.set.assets??={};const showTree=structuredClone(show);delete showTree.set.assets;
+const show=api.parsePackageText(await readFile(new URL('../shared/presentation/fixtures/head-to-head.json',import.meta.url),'utf8'));show.set.assets??={};const showTree=structuredClone(show);delete showTree.set.assets;
 assert.deepEqual(api.compileDesignPlan({schema:'producer.design-plan/2',package:showTree,assetRefs:Object.keys(show.set.assets)},target,show.set.assets),show);fixtures++;
 const weather=api.parsePackageText(await readFile(new URL('../docs/shows/atmosphere.json',import.meta.url),'utf8'));
 const req=api.integrationRequirements(weather).find(r=>r.capability==='data.weather@1');assert(req,'old module-only weather package has a portable requirement');

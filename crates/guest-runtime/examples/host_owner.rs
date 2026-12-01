@@ -1,8 +1,8 @@
 //! Build the app's exact owner/control modules without the Tauri UI linker.
 //! Dedicated staging profile only; no devices, capture or media subscriptions.
-#[path = "../../../src-tauri/src/rtc_control.rs"]
+#[path = "../../../crates/guest-runtime/native/rtc_control.rs"]
 mod rtc_control;
-#[path = "../../../src-tauri/src/rtc_owner.rs"]
+#[path = "../../../crates/guest-runtime/native/rtc_owner.rs"]
 mod rtc_owner;
 fn main() {
     let result = rtc_owner::selftest(std::path::Path::new(

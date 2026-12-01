@@ -1,0 +1,35 @@
+name: Standalone Set authoring and guest ingest
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  authoring:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix tools/producer-mcp
+      - name: Exercise MCP authoring and publication with desktop sources absent
+        run: |
+          test ! -e src && test ! -e src-tauri
+          export PRODUCER_BROWSER_PATH="$(command -v google-chrome)"
+          npm --prefix tools/producer-mcp test
+          npm --prefix tools/producer-mcp run test:publication
+      - name: Build the guest web app and exercise the Worker
+        run: |
+          npm ci --prefix server
+          npm --prefix server run guest:typecheck
+          npm --prefix server run guest:build
+          npm --prefix server run typecheck
+          npm --prefix server test
+      - name: Verify synthetic guest audio delivery
+        run: |
+          cc -std=c11 -Wall -Wextra -pthread scripts/native-tests/guest-audio-pull.c -o "$RUNNER_TEMP/guest-audio-pull"
+          "$RUNNER_TEMP/guest-audio-pull"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export * from './src/features/presentation/charts';export {parsePackage} from './src/features/presentation/schema';export {outputProjection} from './src/features/presentation/projection';export {RehearsalSession} from './src/features/presentation/rehearsal';export {weatherPayload} from './shared/set-runtime/weather';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export * from './shared/presentation/charts';export {parsePackage} from './shared/presentation/schema';export {outputProjection} from './shared/presentation/projection';export {RehearsalSession} from './shared/presentation/rehearsal';export {weatherPayload} from './shared/set-runtime/weather';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const d=points=>JSON.stringify({scope:'city',points});
 assert.deepEqual(api.chartData(d([{x:2,y:4},{x:1,y:null},{x:2,y:8}])).points,[{x:1,y:null},{x:2,y:8}]);

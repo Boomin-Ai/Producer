@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {readFileSync} from 'node:fs';
-const result=await build({entryPoints:['src/features/presentation/layoutFields.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const result=await build({entryPoints:['shared/presentation/layoutFields.ts'],bundle:true,write:false,format:'esm',platform:'node'});
 const {layoutFieldKeys}=await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 const doc={set:{components:{caption:{root:{type:'text',text:{get:'props.title'}}}},layouts:[
  {id:'intro',root:{type:'box',children:[{type:'text',text:{get:'values.hostName'}},{type:'text',text:{get:'values.opening'}}]}},

@@ -1,4 +1,4 @@
-import {parseWorld} from '../../src/features/presentation/scene3d/contract.mjs';
+import {parseWorld} from '../../shared/presentation/scene3d/contract.mjs';
 export function studio(portrait=false){
  const objects=[];
  const add=(id,kind,args,position,color,extra={})=>objects.push({id,kind,args,position,rotation:[0,0,0],color,metalness:.82,roughness:.26,...extra});

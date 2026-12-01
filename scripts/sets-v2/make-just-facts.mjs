@@ -1,7 +1,7 @@
 process.on('uncaughtException',error=>{console.error(error.message);process.exit(1);});
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const built=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const questions=[
  'A four-day workweek is always more productive than five days.',

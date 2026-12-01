@@ -6,7 +6,7 @@ const doc=JSON.parse(fs.readFileSync('/Users/klevelandbishop/Documents/boomin/do
 const projection=outputProjection(doc,new RehearsalSession(doc).snapshot());
 const each=(n,fn)=>{fn(n);n.children.forEach(c=>each(c,fn));};
 each(projection.root,n=>{if(n.playback)n.playback={playing:false,positionMs:0,anchorMs:Date.now()};if(n.type==='media')n.autoplay=false;});
-const frame=fs.readFileSync('src/features/presentation/frame.js','utf8');
+const frame=fs.readFileSync('shared/presentation/frame.js','utf8');
 const {chromium,webkit}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'playwright');
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch(engine===chromium?{channel:'chrome'}:{});

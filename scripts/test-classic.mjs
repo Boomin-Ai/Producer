@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import plan from '../tools/producer-mcp/fixtures/classic.mjs';
 process.on('uncaughtException',error=>{console.error(error.message.slice(0,1800));process.exit(1);});
-const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`export * from './src/features/presentation/schema';export * from './src/features/presentation/rehearsal';export * from './src/features/presentation/projection';export * from './src/features/presentation/layoutViews';`},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`export * from './shared/presentation/schema';export * from './shared/presentation/rehearsal';export * from './shared/presentation/projection';export * from './shared/presentation/layoutViews';`},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage,RehearsalSession,outputProjection,evaluate,layoutViews}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const doc=parsePackage(JSON.parse(readFileSync('docs/shows/classic.json','utf8')));
 assert.deepEqual(parsePackage({...plan.package,set:{...plan.package.set,assets:{}}}),doc,'gallery package is the MCP-compiled authoring source');

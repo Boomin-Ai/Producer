@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {chromium} from '../tools/producer-mcp/node_modules/playwright-core/index.mjs';
-const built=await build({stdin:{resolveDir:process.cwd(),contents:"export * from './src/features/presentation/rehearsal';export * from './src/features/presentation/projection';"},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{resolveDir:process.cwd(),contents:"export * from './shared/presentation/rehearsal';export * from './shared/presentation/projection';"},bundle:true,platform:'node',format:'esm',write:false});
 const {RehearsalSession,outputProjection}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const doc=JSON.parse(readFileSync('docs/shows/classic.json')),session=new RehearsalSession(doc);
 session.send({type:'control',action:{type:'layout.select',layoutId:'break-landscape'}});
@@ -12,7 +12,7 @@ const nodes=outputProjection(doc,session.snapshot()).root.children.filter(n=>n.t
 const browser=await chromium.launch({executablePath:process.env.PRODUCER_CHROME??'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
 try{
  const page=await browser.newPage({viewport:{width:1100,height:700}});await page.setContent('<body style="margin:0;background:#141a20"></body>');
- await page.addScriptTag({path:'src/features/presentation/vendor/scene3d-renderer.js'});
+ await page.addScriptTag({path:'shared/presentation/vendor/scene3d-renderer.js'});
  const reports=[];
  for(const role of ['frame','ring']){
   const node=nodes.find(n=>n.scene3d.world.dj.role===role);

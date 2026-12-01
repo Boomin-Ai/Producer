@@ -37,13 +37,6 @@ engine/camera-extension/
 # Apple provisioning profile — account-specific, not for a public repo
 scripts/embedded.provisionprofile
 
-# win-capture drops its game-compatibility data beside the exe at runtime.
-# Engine output, not source.
-src-tauri/win-capture/
-
-# Windows engine staging for the installer (scripts/build-windows.ps1)
-src-tauri/windows-bundle/
-
 # Local generated test/build outputs
 /target/
 

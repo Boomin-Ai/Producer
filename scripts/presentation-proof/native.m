@@ -1,5 +1,5 @@
 /* Isolated macOS/OBS 32.1.2 visual proof, never linked into Producer.
- * ABI subset verified against engine/obs.lock and src-tauri/src/live/ffi.rs.
+ * ABI subset verified against engine/obs.lock and crates/guest-runtime/native/ffi.rs.
  * No capture devices, audio sources, recorder or external stream destinations. */
 #import <AppKit/AppKit.h>
 #include <stdatomic.h>

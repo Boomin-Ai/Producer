@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';export {outputProjection} from './src/features/presentation/projection';export {RehearsalSession} from './src/features/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';export {outputProjection} from './shared/presentation/projection';export {RehearsalSession} from './shared/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage,outputProjection,RehearsalSession}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const doc=parsePackage(JSON.parse(readFileSync('docs/shows/voice-gallery.json','utf8')));
 assert.equal(doc.set.layouts.length,30);assert.equal(doc.set.controls.length,34);
@@ -22,7 +22,7 @@ if(process.argv.includes('--schema-only'))process.exit(0);
 const {chromium}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'playwright');const browser=await chromium.launch({channel:'chrome'});
 try{
  const page=await browser.newPage();await page.setContent('<canvas id="visual"></canvas>');
- await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('src/features/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('src/features/presentation/shader-preview.js','utf8')});
+ await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('shared/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('shared/presentation/shader-preview.js','utf8')});
  const results=await page.evaluate(()=>{
   const results=[];
   for(let variant=0;variant<15;variant++){

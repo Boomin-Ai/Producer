@@ -45,7 +45,7 @@ ENGINE_PLUGINS_MACOS=(mac-capture mac-avcapture mac-videotoolbox
 # (nvEncodeAPI64.dll / nvcuda.dll, libmfx-gen / VPL dispatch, amfrt64.dll) come
 # from the GPU driver and are loaded dynamically, never imported -- so a box
 # without that GPU simply enumerates no such encoder and the host falls back to
-# obs_x264 (src-tauri/src/live/encoders.rs).
+# obs_x264.
 ENGINE_PLUGINS_WINDOWS=(win-capture win-dshow win-wasapi obs-browser obs-text
   obs-nvenc obs-qsv11)
 

@@ -7,7 +7,7 @@ try{
  const page=await browser.newPage({viewport:{width:1920,height:1080}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.goto('http://127.0.0.1:1436/scripts/scene3d/study-preview.html');
  const compiled=await page.evaluate(async()=>{
-  const {parsePackage}=await import('/src/features/presentation/schema.ts'),{RehearsalSession}=await import('/src/features/presentation/rehearsal.ts'),{outputProjection}=await import('/src/features/presentation/projection.ts'),{compileRoomScene}=await import('/src/features/sets-v2/roomCompiler.ts'),{runtimePlan,sceneIdentity}=await import('/src/features/sets-v2/preparedScenes.ts');
+  const {parsePackage}=await import('/shared/presentation/schema.ts'),{RehearsalSession}=await import('/shared/presentation/rehearsal.ts'),{outputProjection}=await import('/shared/presentation/projection.ts'),{compileRoomScene}=await import('/shared/sets-v2/roomCompiler.ts'),{runtimePlan,sceneIdentity}=await import('/shared/sets-v2/preparedScenes.ts');
   const doc=parsePackage(await(await fetch('/docs/shows/grand-arena-3d-study.json')).json());window.doc=doc;window.Session=RehearsalSession;window.projection=outputProjection;
   const session=new RehearsalSession(doc,undefined,'prepare');window.session=session;
   const plans=[];
@@ -30,8 +30,8 @@ try{
  for(const plan of compiled.plans)fs.writeFileSync(`${out}/${plan.canvasId}.json`,JSON.stringify(plan));
  console.log('PASS public package validation, module-bound lighting, stable preparation identity and native lowering');
  await page.evaluate(async()=>{
-  const {RehearsalSession}=await import('/src/features/presentation/rehearsal.ts');window.session=new RehearsalSession(window.doc,undefined,'prepare');
-  const R=await import('/node_modules/.vite/deps/react.js'),D=await import('/node_modules/.vite/deps/react-dom_client.js'),{SetPreview}=await import('/src/features/presentation/SetPreview.tsx');window.React=R.default??R;window.previewRoot=(D.default??D).createRoot(document.getElementById('root'));window.SetPreview=SetPreview;
+  const {RehearsalSession}=await import('/shared/presentation/rehearsal.ts');window.session=new RehearsalSession(window.doc,undefined,'prepare');
+  const R=await import('/node_modules/.vite/deps/react.js'),D=await import('/node_modules/.vite/deps/react-dom_client.js'),{SetPreview}=await import('/shared/presentation/SetPreview.tsx');window.React=R.default??R;window.previewRoot=(D.default??D).createRoot(document.getElementById('root'));window.SetPreview=SetPreview;
   window.paint=()=>window.previewRoot.render(window.React.createElement(window.SetPreview,{doc:window.doc,state:window.session.snapshot()}));window.paint();
  });
  const frame=page.frameLocator('iframe');await frame.locator('canvas[data-scene3d-ready="true"]').first().waitFor({timeout:90000});
