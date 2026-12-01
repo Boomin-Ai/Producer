@@ -554,6 +554,9 @@ impl Studio {
                 self.headline_notice = None;
                 self.chat = Default::default();
                 self.remember_cloud_studio_set();
+                if crate::CHROMIUM_DEV_BUILD && self.live.is_none() {
+                    l.handle.monkey.open_browser(false);
+                }
                 if let Some(previous) = self.live.replace(l) {
                     std::thread::spawn(move || drop(previous));
                 }
@@ -593,7 +596,7 @@ impl Studio {
     fn setup(&mut self, wake: Waker) {
         self.updates.start();
         if crate::native_update::installed_app().is_some() { self.release_show.start(&self.base); }
-        if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
+        if crate::CHROMIUM_DEV_BUILD || std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
             self.open(self.dev_startup_studio());
         }
         let images = rune::ImageCache::new(wake.clone());
