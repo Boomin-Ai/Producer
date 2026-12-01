@@ -16,12 +16,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [rune, appkit, minimal]
+        host: ${{ fromJSON(startsWith(github.ref_name, 'dev/chromium-debug/kvo/') && '["rune"]' || '["rune","appkit","minimal"]') }}
     runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 12
     env:
       GH_TOKEN: ${{ github.token }}
       PRODUCER_CHROMIUM_FORCE_LLDB: '1'
+      PRODUCER_CHROMIUM_TRACE_KVO: ${{ startsWith(github.ref_name, 'dev/chromium-debug/kvo/') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Download the exact archived development build

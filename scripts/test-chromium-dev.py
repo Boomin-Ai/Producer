@@ -68,6 +68,12 @@ def debug_crash(executable, env):
         debug_env = dict(env, PRODUCER_NATIVE_ROOM_HOME=profile)
         commands = [
             'xcrun', 'lldb', '--batch', '-o', 'settings set target.disable-aslr false',
+        ]
+        if os.environ.get('PRODUCER_CHROMIUM_TRACE_KVO') == '1':
+            module = Path(__file__).resolve().with_name('chromium_kvo_lldb.py')
+            commands.extend(['-o', f'command script import "{module}"',
+                             '-o', 'script chromium_kvo_lldb.watch(lldb.debugger)'])
+        commands += [
             '-o', 'run', '-k', 'thread backtrace', '-k', 'register read',
             '-k', 'thread backtrace all -c 4', '--', executable,
         ]
