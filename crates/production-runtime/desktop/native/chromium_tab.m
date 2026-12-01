@@ -109,7 +109,8 @@ static BOOL startEngine(NSError **error) {
     settings.cache_path = cefText([root stringByAppendingPathComponent:@"Default"]);
     // Only the studio controls Chromium switches. Never inherit third-party flags
     // or interpret a Producer file/room argument as a Chromium command.
-    char *argv[] = {(*_NSGetArgv())[0], NULL};
+    static char *argv[2];
+    argv[0] = (*_NSGetArgv())[0];
     cef_main_args_t args = {.argc=1, .argv=argv};
     int ok = initializeCEF(&args, &settings, NULL, NULL);
     free(settings.browser_subprocess_path.str);
@@ -170,7 +171,11 @@ static void retainHandler(cef_base_ref_counted_t *base) {
 static int releaseHandler(cef_base_ref_counted_t *base) {
     Handler *handler = (Handler *)base;
     if (atomic_fetch_sub(&handler->refs, 1) != 1) return 0;
-    CFRelease(handler->tab);
+    // Chromium may release a handler on its IO thread. AppKit owns final view
+    // teardown on the main thread even after a tab leaves the studio hierarchy.
+    CFTypeRef tab = handler->tab;
+    if (NSThread.isMainThread) CFRelease(tab);
+    else dispatch_async(dispatch_get_main_queue(), ^{ CFRelease(tab); });
     free(handler);
     return 1;
 }
