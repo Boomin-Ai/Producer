@@ -110,10 +110,13 @@ static BOOL startEngine(NSError **error) {
     // Only the studio controls Chromium switches. Never inherit third-party flags
     // or interpret a Producer file/room argument as a Chromium command.
 #if defined(NR_CEF_SITE_PERMISSION_FIXTURE)
-    static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2", NULL};
+    // Synthetic test executables are re-signed after replacing the main
+    // binary. Keep them out of the production identity's macOS login keychain.
+    static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
+        "--use-mock-keychain", NULL};
 #elif defined(NR_CEF_CAMERA_FIXTURE)
     static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
-        "--use-fake-ui-for-media-stream", NULL};
+        "--use-fake-ui-for-media-stream", "--use-mock-keychain", NULL};
 #else
     static char *argv[2];
 #endif
