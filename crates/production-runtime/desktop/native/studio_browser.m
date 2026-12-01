@@ -39,12 +39,10 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     _pointerDown = NO;
     [self highlight:NO];
 }
-- (BOOL)containsWindowPoint:(NSPoint)point {
-    return NSPointInRect([self convertPoint:point fromView:nil], self.visibleRect);
-}
 - (BOOL)containsPointer:(NSEvent *)event {
-    return event.window == self.window && self.enabled && !self.isHiddenOrHasHiddenAncestor &&
-        [self containsWindowPoint:event.locationInWindow];
+    if (event.window != self.window || !self.enabled || self.isHiddenOrHasHiddenAncestor) return NO;
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    return NSPointInRect(point, NSIntersectionRect(self.bounds, self.visibleRect));
 }
 - (void)mouseDown:(NSEvent *)event {
     [self cancelPointerPress];
@@ -59,12 +57,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 }
 - (void)mouseUp:(NSEvent *)event {
     if (!_pointerDown) return;
-    BOOL accepted = [self containsPointer:event] && [self containsWindowPoint:self.window.mouseLocationOutsideOfEventStream];
-#ifdef NR_CEF_SITE_PERMISSION_FIXTURE
-    NSLog(@"Permission mouse release: event=%@ cursor=%@ target=%@ accepted=%d",
-        NSStringFromPoint(event.locationInWindow), NSStringFromPoint(self.window.mouseLocationOutsideOfEventStream),
-        NSStringFromRect([self convertRect:self.visibleRect toView:nil]), accepted);
-#endif
+    BOOL accepted = [self containsPointer:event];
     [self cancelPointerPress];
     if (accepted) [self sendAction:self.action to:self.target];
 }
