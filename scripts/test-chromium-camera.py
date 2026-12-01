@@ -4,14 +4,18 @@ import runpy
 import sys
 
 PAGE = b"""<!doctype html><title>Choose camera</title><script>
+let started = false;
+const bounded = (promise, step) => Promise.race([promise, new Promise((_,reject) =>
+    setTimeout(() => reject(Error(step + ' timed out; ' + document.visibilityState)), 12000))]);
 async function probe() {
-  if (location.hash !== '#selected') return;
+  if (location.hash !== '#selected' || started) return;
+  started = true;
   const result = {};
   const capture = async video => {
-    const stream = await navigator.mediaDevices.getUserMedia({video});
+    const stream = await bounded(navigator.mediaDevices.getUserMedia({video}), "getUserMedia");
     try {
       const track = stream.getVideoTracks()[0];
-      const frame = await new ImageCapture(track).grabFrame();
+      const frame = await bounded(new ImageCapture(track).grabFrame(), "grabFrame " + track.label);
       if (!frame.width || !frame.height) throw Error('Empty frame');
       return {label:track.label, id:track.getSettings().deviceId,
         devices:await navigator.mediaDevices.enumerateDevices()};

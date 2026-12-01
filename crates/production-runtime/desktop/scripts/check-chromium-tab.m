@@ -27,7 +27,11 @@ static BOOL openControl(NSView *parent, NSString *url) {
 int main(void) {
     @autoreleasepool {
         nr_chromium_prepare_application();
+#ifdef NR_CEF_CAMERA_FIXTURE
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+#else
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+#endif
         [NSApp finishLaunching];
         NSError *error = nil;
         NRChromiumTab *tab = [NRChromiumTab tabWithError:&error];
@@ -59,7 +63,10 @@ int main(void) {
 #endif
         [tab loadURL:[NSURL URLWithString:url]];
 #endif
-        [window orderFront:nil];
+        [window makeKeyAndOrderFront:nil];
+#ifdef NR_CEF_CAMERA_FIXTURE
+        [NSApp activateIgnoringOtherApps:YES];
+#endif
         [NSApp run];
     }
     return 0;

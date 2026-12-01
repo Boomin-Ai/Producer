@@ -31,6 +31,7 @@ fn main() {
         println!("cargo:rerun-if-env-changed=PRODUCER_CEF_ROOT");
         println!("cargo:rerun-if-changed=native/chromium_tab.m");
         println!("cargo:rerun-if-changed=native/chromium_tab.h");
+        println!("cargo:rerun-if-changed=native/chromium_media_consent.inc");
         println!("cargo:rerun-if-changed=native/chromium_camera.h");
         println!("cargo:rerun-if-changed=native/chromium_camera.m");
         let mut platform = cc::Build::new();

@@ -109,7 +109,9 @@ static BOOL startEngine(NSError **error) {
     settings.cache_path = cefText([root stringByAppendingPathComponent:@"Default"]);
     // Only the studio controls Chromium switches. Never inherit third-party flags
     // or interpret a Producer file/room argument as a Chromium command.
-#ifdef NR_CEF_CAMERA_FIXTURE
+#if defined(NR_CEF_SITE_PERMISSION_FIXTURE)
+    static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2", NULL};
+#elif defined(NR_CEF_CAMERA_FIXTURE)
     static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
         "--use-fake-ui-for-media-stream", NULL};
 #else
@@ -144,6 +146,15 @@ static BOOL startEngine(NSError **error) {
     return YES;
 }
 
+@class NRChromiumTab;
+@interface NRBrowserMediaConsent : NSObject
+- (instancetype)initWithTab:(NRChromiumTab *)tab origin:(NSString *)origin;
+@property(nonatomic,readonly,copy) NSString *origin;
+@property(nonatomic,readonly) NSStackView *bar;
+- (void)enqueue:(uint32_t)mask callback:(cef_media_access_callback_t *)callback;
+- (void)cancelPending;
+@end
+
 @interface NRChromiumTab ()
 @property(nonatomic,readwrite) NSURL *URL;
 @property(nonatomic,readwrite,copy) NSString *title;
@@ -153,7 +164,10 @@ static BOOL startEngine(NSError **error) {
 @property(nonatomic) BOOL pendingFocus;
 @property(nonatomic) cef_browser_t *browser;
 @property(nonatomic) NSURL *pendingURL;
-@property(nonatomic,copy) void (^cancelMediaRequest)(void);
+@property(nonatomic) NRBrowserMediaConsent *consent;
+@property(nonatomic,weak) NSView *renderer;
+- (void)layoutMedia;
+
 @end
 
 // CEF retains each returned interface independently. Each object owns the tab
@@ -197,12 +211,18 @@ static Handler *handlerFor(NRChromiumTab *tab, size_t size) {
     return handler;
 }
 static void drop(void *ptr);
+static NSString *secureOrigin(NSURL *url);
 static void changed(NRChromiumTab *tab) { if (!tab.closed && tab.stateChanged) tab.stateChanged(); }
 static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser,
                            cef_frame_t *frame, const cef_string_t *url) {
     if (!frame->is_main(frame)) { drop(frame); drop(browser); return; }
     NRChromiumTab *tab = owner(self);
     tab.URL = [NSURL URLWithString:text(url)];
+    if (tab.consent && ![tab.consent.origin isEqual:secureOrigin(tab.URL)]) {
+        NRBrowserMediaConsent *old = tab.consent;
+        tab.consent = nil;
+        [old cancelPending];
+    }
     drop(frame); drop(browser);
     changed(tab);
     if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
@@ -320,62 +340,25 @@ static NSString *secureOrigin(NSURL *url) {
     origin.port = port;
     return origin.string;
 }
-static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
-    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:media];
-    if (status != AVAuthorizationStatusNotDetermined) {
-        done(status == AVAuthorizationStatusAuthorized);
-        return;
-    }
-    [AVCaptureDevice requestAccessForMediaType:media completionHandler:^(BOOL granted) {
-        dispatch_async(dispatch_get_main_queue(), ^{ done(granted); });
-    }];
-}
+#include "chromium_media_consent.inc"
+
 static int requestMedia(cef_permission_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                         const cef_string_t *requesting, uint32_t mask, cef_media_access_callback_t *callback) {
     NRChromiumTab *tab = owner(self);
     NSString *origin = secureOrigin([NSURL URLWithString:text(requesting)]);
-    BOOL mic = (mask & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) != 0;
-    BOOL camera = (mask & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) != 0;
-    BOOL (^eligible)(void) = ^BOOL{
-        return !tab.closed && tab.window.visible && !tab.isHiddenOrHasHiddenAncestor &&
-            origin && [origin isEqual:secureOrigin(tab.URL)];
-    };
-    __block BOOL finished = NO;
-    void (^finish)(BOOL) = ^(BOOL grant) {
-        if (finished) return;
-        finished = YES;
-        callback->cont(callback, grant && eligible() ? mask : 0);
-        drop(callback);
-    };
     drop(frame); drop(browser);
-    if (!eligible() || tab.cancelMediaRequest || tab.window.attachedSheet || !mask ||
-        (mask & ~(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE | CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE))) {
-        finish(NO);
+    BOOL eligible = origin && [origin isEqual:secureOrigin(tab.URL)] && tab.window.visible &&
+        !tab.closed && !tab.isHiddenOrHasHiddenAncestor && mask && !(mask & ~(cameraMask | microphoneMask));
+#ifdef NR_CEF_SITE_PERMISSION_FIXTURE
+    eligible = eligible && [tab.URL.host isEqual:@"127.0.0.1"];
+#endif
+    if (!eligible) {
+        callback->cont(callback, 0);
+        drop(callback);
         return 1;
     }
-    NSString *devices = mic && camera ? @"camera and microphone" : camera ? @"camera" : @"microphone";
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = [NSString stringWithFormat:@"Allow %@ to use your %@?", origin, devices];
-    [alert addButtonWithTitle:@"Deny"];
-    [alert addButtonWithTitle:@"Allow"];
-    tab.cancelMediaRequest = ^{
-        finish(NO);
-        if (alert.window.sheetParent) [alert.window.sheetParent endSheet:alert.window];
-    };
-    void (^complete)(BOOL) = ^(BOOL grant) {
-        if (finished) return;
-        tab.cancelMediaRequest = nil;
-        finish(grant);
-    };
-    [alert beginSheetModalForWindow:tab.window completionHandler:^(NSModalResponse response) {
-        if (response != NSAlertSecondButtonReturn || !eligible()) { complete(NO); return; }
-        void (^video)(BOOL) = ^(BOOL audioGranted) {
-            if (audioGranted && camera && eligible()) authorizeDevice(AVMediaTypeVideo, complete);
-            else complete(audioGranted);
-        };
-        if (mic) authorizeDevice(AVMediaTypeAudio, video);
-        else video(YES);
-    }];
+    if (!tab.consent) tab.consent = [[NRBrowserMediaConsent alloc] initWithTab:tab origin:origin];
+    [tab.consent enqueue:mask callback:callback];
     return 1;
 }
 static cef_permission_handler_t *permissionFor(cef_client_t *client) {
@@ -426,8 +409,8 @@ static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) 
     if (tab.closed) { closeBrowser(browser); return; }
     cef_browser_host_t *host = browser->get_host(browser);
     NSView *child = (__bridge NSView *)host->get_window_handle(host);
-    child.frame = tab.bounds;
-    child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    tab.renderer = child;
+    [tab layoutMedia];
     drop(host);
     if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
     if (tab.pendingURL) {
@@ -437,6 +420,7 @@ static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) 
     }
 }
 static int doClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
+    [owner(self).consent cancelPending];
     // CEF's default action closes the entire studio NSWindow. Destroy only its
     // child view after this callback returns. CefBrowserHostView's deallocation
     // then notifies CEF that it may finish browser destruction.
@@ -473,6 +457,25 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     return client;
 }
 @implementation NRChromiumTab
+- (void)layoutMedia {
+    NSRect content = self.bounds;
+    NSStackView *bar = self.consent.bar;
+    if (bar) {
+        NSRect header, remaining;
+        NSDivideRect(content, &header, &remaining, MIN(content.size.height, 60), NSMaxYEdge);
+        bar.frame = header;
+        content = remaining;
+    }
+    if (self.renderer && !NSEqualRects(self.renderer.frame, content)) self.renderer.frame = content;
+}
+- (void)resizeSubviewsWithOldSize:(NSSize)size {
+    [super resizeSubviewsWithOldSize:size];
+    [self layoutMedia];
+}
+- (void)viewDidHide {
+    [super viewDidHide];
+    [self.consent cancelPending];
+}
 + (instancetype)tabWithError:(NSError **)error {
     if (!NSThread.isMainThread || !startEngine(error)) return nil;
     return [[self alloc] initWithFrame:NSMakeRect(0, 0, 640, 480)];
@@ -536,11 +539,8 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
 - (void)close {
     if (_closed) return;
     _closed = YES;
-    if (_cancelMediaRequest) {
-        void (^cancel)(void) = _cancelMediaRequest;
-        _cancelMediaRequest = nil;
-        cancel();
-    }
+    [_consent cancelPending];
+    _consent = nil;
     _pendingURL = nil;
     _stateChanged = nil;
     _openPopup = nil;
