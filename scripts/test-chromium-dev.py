@@ -96,7 +96,8 @@ def rtc_ok(result):
             and result.get('audio') is True and result.get('video') is True)
 
 
-def main(executable, page=PAGE, validate=rtc_ok):
+def main(executable, page=PAGE, validate=rtc_ok, on_ready=None):
+    ready = threading.Event()
     reported = threading.Event()
     result = {}
 
@@ -114,6 +115,11 @@ def main(executable, page=PAGE, validate=rtc_ok):
             self.wfile.write(page)
 
         def do_POST(self):
+            if self.path == '/ready' and on_ready:
+                self.send_response(204)
+                self.end_headers()
+                ready.set()
+                return
             if self.path != '/result':
                 self.send_error(404)
                 return
@@ -140,6 +146,9 @@ def main(executable, page=PAGE, validate=rtc_ok):
             try:
                 deadline = time.monotonic() + 100
                 while not reported.wait(0.25):
+                    if ready.is_set():
+                        ready.clear()
+                        on_ready(child.pid)
                     if child.poll() is not None:
                         raise RuntimeError(f'Browser host exited with {child.returncode}')
                     if time.monotonic() > deadline:

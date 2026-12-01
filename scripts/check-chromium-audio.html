@@ -1,0 +1,96 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Producer WebRTC audio loopback</title>
+<button id="start">Play audio loopback</button>
+<style>button { position: fixed; inset: 0; width: 100%; height: 100% }</style>
+<audio id="speaker"></audio>
+<script>
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const report = data => fetch('/result', {method:'POST', body: JSON.stringify(data)});
+const toneFrequencies = [440, 880];
+
+async function localDescription(peer, description) {
+  await peer.setLocalDescription(description);
+  for (let i = 0; i < 100 && peer.iceGatheringState !== 'complete'; i++) await wait(50);
+  if (!peer.localDescription.sdp.includes('a=candidate:')) throw Error('No local ICE candidate');
+  return peer.localDescription;
+}
+
+async function measure(analyser, context, target) {
+  const bins = new Float32Array(analyser.frequencyBinCount);
+  const wave = new Float32Array(analyser.fftSize);
+  let consecutive = 0, observedHz = 0, rms = 0;
+  for (let i = 0; i < 60; i++) {
+    await wait(100);
+    analyser.getFloatFrequencyData(bins);
+    analyser.getFloatTimeDomainData(wave);
+    const peak = bins.indexOf(Math.max(...bins));
+    observedHz = peak * context.sampleRate / analyser.fftSize;
+    rms = Math.sqrt(wave.reduce((sum, x) => sum + x*x, 0) / wave.length);
+    consecutive = rms > 0.01 && Math.abs(target - observedHz) <= 22 ? consecutive + 1 : 0;
+    if (consecutive >= 3) return {target, observedHz, rms};
+  }
+  throw Error('Remote PCM failed tone check: ' + JSON.stringify({target, observedHz, rms}));
+}
+
+document.querySelector('#start').onclick = async function(event) {
+  this.disabled = true;
+  const result = {agent:navigator.userAgent, trusted:event.isTrusted};
+  const context = new AudioContext();
+  const sender = new RTCPeerConnection({iceServers:[]});
+  const receiver = new RTCPeerConnection({iceServers:[]});
+  const speaker = document.querySelector('#speaker');
+  const oscillator = context.createOscillator();
+  try {
+    await context.resume();
+    const tone = context.createGain();
+    tone.gain.value = 0.2;
+    const capture = context.createMediaStreamDestination();
+    oscillator.connect(tone).connect(capture);
+    oscillator.frequency.value = toneFrequencies[0];
+    oscillator.start();
+    sender.addTrack(capture.stream.getAudioTracks()[0], capture.stream);
+    const remoteTrack = new Promise(resolve => { receiver.ontrack = e => resolve(e.track); });
+    await receiver.setRemoteDescription(await localDescription(sender, await sender.createOffer()));
+    await sender.setRemoteDescription(await localDescription(receiver, await receiver.createAnswer()));
+    const stream = new MediaStream([await remoteTrack]);
+    speaker.srcObject = stream;
+    await speaker.play();
+    // The media element drives normal playout. This independent receiver tap reads
+    // decoded PCM without routing the samples to the output a second time.
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 4096;
+    analyser.smoothingTimeConstant = 0;
+    const observed = context.createMediaStreamSource(stream);
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    observed.connect(analyser).connect(silent).connect(context.destination);
+    const startTime = speaker.currentTime;
+    result.tones = [];
+    for (const target of toneFrequencies) {
+      oscillator.frequency.setValueAtTime(target, context.currentTime);
+      result.tones.push(await measure(analyser, context, target));
+    }
+    result.playoutSeconds = speaker.currentTime - startTime;
+    result.playing = !speaker.paused && !speaker.muted && speaker.volume > 0;
+    const outbound = [...(await sender.getStats()).values()].find(v => v.type === 'outbound-rtp' && v.kind === 'audio');
+    const received = await receiver.getStats();
+    const inbound = [...received.values()].find(v => v.type === 'inbound-rtp' && v.kind === 'audio');
+    result.packetsSent = outbound.packetsSent;
+    result.packetsReceived = inbound.packetsReceived;
+    result.bytesReceived = inbound.bytesReceived;
+    result.decodedEnergy = inbound.totalAudioEnergy;
+    result.samplesReceived = inbound.totalSamplesReceived;
+    result.codec = received.get(inbound.codecId)?.mimeType;
+  } catch (error) {
+    result.error = String(error);
+  } finally {
+    speaker.pause();
+    sender.close();
+    receiver.close();
+    await context.close();
+    await report(result);
+  }
+};
+requestAnimationFrame(() => requestAnimationFrame(() => fetch('/ready', {method:'POST'})));
+</script>
