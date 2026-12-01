@@ -1,7 +1,7 @@
 name: Chromium studio development build
 on:
   push:
-    branches: [dev/chromium-appkit-browser]
+    branches: [dev/chromium-activation-experiment]
   workflow_dispatch:
 permissions:
   contents: read
