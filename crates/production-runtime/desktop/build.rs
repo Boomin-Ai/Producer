@@ -37,6 +37,10 @@ fn main() {
         if let Some(sdk) = std::env::var_os("PRODUCER_CEF_ROOT") {
             platform.include(sdk).define("PRODUCER_CEF", None);
         }
+        println!("cargo:rerun-if-env-changed=PRODUCER_CEF_SITE_PERMISSION_FIXTURE");
+        if std::env::var_os("PRODUCER_CEF_SITE_PERMISSION_FIXTURE").is_some() {
+            platform.define("NR_CEF_SITE_PERMISSION_FIXTURE", None);
+        }
         platform.file("native/chromium_tab.m").file("native/chromium_camera.m")
             .file("native/macos.m")
             .file("native/monkey.m")

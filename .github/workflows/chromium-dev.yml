@@ -39,6 +39,7 @@ jobs:
       - name: Compile the native studio and Chromium browser
         run: bash scripts/native-silicon-candidate.sh compile
       - name: Package and verify the Chromium development app
+        id: package
         run: bash scripts/chromium-dev.sh package
       - uses: actions/upload-artifact@v4
         with:
@@ -48,16 +49,23 @@ jobs:
             ${{ runner.temp }}/chromium-delivery/Producer-Chromium-Dev-arm64.tar.gz
             ${{ runner.temp }}/chromium-delivery/SHA256SUMS
       - name: Verify Chromium and WebRTC inside the packaged app
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: bash scripts/smoke-chromium-dev.sh
       - name: Verify selected camera produces frames in Chromium
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: bash scripts/smoke-chromium-dev.sh camera
       - name: Verify native browser input, page zoom and panel resizing
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: |
           xcrun swiftc crates/production-runtime/desktop/scripts/chromium-input.swift -o "$RUNNER_TEMP/input-driver"
           python3 scripts/test-chromium-input.py "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver" --panel-controls
       - name: Verify WebKit zoom, maximize and popup behavior
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         working-directory: crates/production-runtime/desktop
         run: |
           xcrun clang -fobjc-arc -fblocks -I native scripts/check-studio-browser.m native/{studio_browser,chromium_tab,chromium_camera}.m \
             -framework AppKit -framework WebKit -framework QuartzCore -framework AVFoundation -o "$RUNNER_TEMP/check-studio-browser"
           "$RUNNER_TEMP/check-studio-browser"
+      - name: Click Allow and Deny for real site media requests in the full studio
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: bash scripts/smoke-chromium-permission.sh

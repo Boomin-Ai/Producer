@@ -44,7 +44,7 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?
     return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
 }
-func press(_ label: String) {
+func button(_ label: String) -> AXUIElement? {
     let root = AXUIElementCreateApplication(pid)
     var pending = (attribute(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
     var visited = 0
@@ -53,15 +53,41 @@ func press(_ label: String) {
         if [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute].contains(where: {
             (attribute(element, $0) as? String) == label
         }) {
-            if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success { return }
+            if (attribute(element, kAXRoleAttribute) as? String) == kAXButtonRole { return element }
         }
         pending += (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
     }
-    fail("Could not press native control \(label) after inspecting \(visited) elements")
+    return nil
 }
 let command = CommandLine.arguments[2]
 if command.hasPrefix("press:") {
-    press(String(command.dropFirst(6)))
+    let label = String(command.dropFirst(6))
+    guard let control = button(label), AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else { fail("Could not press native control \(label)") }
+    exit(0)
+}
+if command.hasPrefix("consent:") {
+    let label = String(command.dropFirst(8))
+    guard ["Allow", "Deny"].contains(label) else { fail("Expected a site permission choice") }
+    let deadline = Date().addingTimeInterval(10)
+    var control = button(label)
+    while control == nil && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.15)
+        control = button(label)
+    }
+    guard let control = control, let p = attribute(control, kAXPositionAttribute),
+          let s = attribute(control, kAXSizeAttribute) else { fail("No bounds for \(label)") }
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard AXValueGetValue(p as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(s as! AXValue, .cgSize, &size), size.width > 0, size.height > 0
+    else { fail("Invalid \(label) bounds") }
+    let center = CGPoint(x: origin.x + size.width/2, y: origin.y + size.height/2)
+    for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        let event = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: center, mouseButton: .left)!
+        event.setIntegerValueField(.mouseEventClickState, value: 1)
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.09)
+    }
+    print("Posted mouse down/up over native \(label) at \(center)")
     exit(0)
 }
 if command.hasPrefix("drag:") {
