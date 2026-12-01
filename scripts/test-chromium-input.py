@@ -96,6 +96,17 @@ def main(executable, driver):
             wait_for(child, lambda rows: any(r['type'] == 'link' and r['trusted'] for r in rows), 10, 'trusted click on the 92x44 Log In link')
             wait_for(child, lambda rows: any(r['type'] == 'login' and 'Chrome/' in r['agent'] and r['hasOpener'] for r in rows), 15, 'new Chromium login tab with its opener')
             print('The small Log In link received the native click and opened a second Chromium tab.')
+        except Exception:
+            if child.poll() is None:
+                commands = Path(__file__).with_name('chromium-hit-test.lldb')
+                debugger = subprocess.Popen(['xcrun', 'lldb', '--batch', '--attach-pid', str(child.pid),
+                                             '--source', str(commands)], start_new_session=True)
+                try:
+                    debugger.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(debugger.pid, signal.SIGKILL)
+                    debugger.wait()
+            raise
         finally:
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGTERM)
