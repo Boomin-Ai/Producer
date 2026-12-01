@@ -50,9 +50,14 @@ static cef_string_t cefText(NSString *value) {
     @finally { self.handlingSendEvent = previous; }
 }
 @end
+static BOOL startEngine(NSError **error);
 void nr_chromium_prepare_application(void) {
-    if ([NSBundle.mainBundle.bundleIdentifier isEqual:@"ai.boomin.producer.chromium-dev"])
-        [NRChromiumApplication sharedApplication];
+    if (![NSBundle.mainBundle.bundleIdentifier isEqual:@"ai.boomin.producer.chromium-dev"]) return;
+    [NRChromiumApplication sharedApplication];
+    // CEF installs CFRunLoop entry and exit observers. Initialize on the main
+    // thread before Rune starts its first AppKit run loop so they see it enter.
+    NSError *error = nil;
+    if (!startEngine(&error)) NSLog(@"Chromium initialization failed: %@", error.localizedDescription);
 }
 
 static BOOL startEngine(NSError **error) {
