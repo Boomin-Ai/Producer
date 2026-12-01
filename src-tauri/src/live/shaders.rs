@@ -73,7 +73,7 @@ impl ShaderEffect {
     }
 }
 pub fn native_effect() -> String {
-    let body = include_str!("../../../src/features/presentation/shader-kernel.glsl")
+    let body = include_str!("../../../shared/presentation/shader-kernel.glsl")
         .replace("vec2", "float2")
         .replace("vec3", "float3")
         .replace("vec4", "float4")

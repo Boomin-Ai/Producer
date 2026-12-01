@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 const SCRIPT: &[u8] =
-    include_bytes!("../../../../src/features/presentation/vendor/scene3d-renderer.js");
+    include_bytes!("../../../../shared/presentation/vendor/scene3d-renderer.js");
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Spec {

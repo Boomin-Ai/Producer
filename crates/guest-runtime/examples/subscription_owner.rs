@@ -3,9 +3,9 @@
 #[cfg(feature = "obs-proof")]
 #[path = "support/obs_scene.rs"]
 mod obs_scene;
-#[path = "../../../src-tauri/src/rtc_control.rs"]
+#[path = "../../../crates/guest-runtime/native/rtc_control.rs"]
 mod rtc_control;
-#[path = "../../../src-tauri/src/rtc_owner.rs"]
+#[path = "../../../crates/guest-runtime/native/rtc_owner.rs"]
 mod rtc_owner;
 use livekit::prelude::RemoteTrack;
 use producer_guest_runtime::{

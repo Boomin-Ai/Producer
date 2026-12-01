@@ -2,7 +2,7 @@
 // Source: https://github.com/obsproject/obs-studio/tree/32.1.2/libobs
 #import <Cocoa/Cocoa.h>
 #include <stdlib.h>
-#include "../../../src-tauri/src/live/guest_ingest.h"
+#include "../../../crates/guest-runtime/native/guest_ingest.h"
 extern uint64_t os_gettime_ns(void);
 typedef void (*obs_task)(void *);
 extern void obs_set_ui_task_handler(void (*handler)(obs_task, void *, bool));

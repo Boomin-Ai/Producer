@@ -5,7 +5,7 @@ fn main() {
         println!("cargo:rustc-link-arg=-ObjC");
         if std::env::var_os("CARGO_FEATURE_OBS_PROOF").is_some() {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let source = root.join("src-tauri/src/live/guest_ingest.c");
+            let source = root.join("crates/guest-runtime/native/guest_ingest.c");
             let object = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
                 .join("guest_ingest.o");
             assert!(std::process::Command::new("clang")

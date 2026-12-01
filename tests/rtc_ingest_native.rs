@@ -25,7 +25,7 @@ mod ffi {
         pub fn os_gettime_ns() -> u64;
     }
 }
-#[path = "../src-tauri/src/live/rtc_ingest.rs"]
+#[path = "../crates/guest-runtime/native/rtc_ingest.rs"]
 mod rtc_ingest;
 use std::{
     ptr,

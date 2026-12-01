@@ -20,9 +20,11 @@ mod performance_trace;
 mod recordings;
 mod rtc_appearance;
 #[cfg(feature = "guest-rtc-pilot")]
+#[path = "../../crates/guest-runtime/native/rtc_control.rs"]
 mod rtc_control;
 mod rtc_ipc;
 #[cfg(feature = "guest-rtc-pilot")]
+#[path = "../../crates/guest-runtime/native/rtc_owner.rs"]
 mod rtc_owner;
 mod set_library;
 mod set_media;

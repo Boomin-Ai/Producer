@@ -27,7 +27,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 python3 - "$@" <<'PY'
 import re, sys
 
-FFI = "src-tauri/src/live/ffi.rs"
+FFI = "crates/guest-runtime/native/ffi.rs"
 SHIMS = {"macos": "src-tauri/src/live/shim.m", "windows": "src-tauri/src/live/shim_win.c"}
 
 def cfg_platform(attr):

@@ -4,7 +4,7 @@ const {chromium}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'../target
 const browser=await chromium.launch({channel:'chrome',headless:true});
 try{
  const page=await browser.newPage();await page.setContent('<canvas id="launch"></canvas>');
- await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('src/features/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('src/features/presentation/shader-preview.js','utf8')});
+ await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('shared/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('shared/presentation/shader-preview.js','utf8')});
  const result=await page.evaluate(()=>{
   Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia(){throw Error('Preview must not activate microphones');}}});
   const canvas=document.querySelector('canvas'),preview=producerShaderPreview(canvas,{effect:'launchV1',colors:['#19dfff','#ed38c5','#ffb24d'],speed:1,intensity:1,scale:1,glow:.7,opacity:1,radius:0,quality:'medium',clock:'show'},1000,560),gl=canvas.getContext('webgl');

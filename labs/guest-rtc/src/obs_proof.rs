@@ -1,6 +1,6 @@
 //! Isolated diagnostic OBS ingest. Callback arrival stamps are an experiment,
 //! not a sender capture clock or production synchronization qualification.
-#[path = "../../../src-tauri/src/live/ffi.rs"]
+#[path = "../../../crates/guest-runtime/native/ffi.rs"]
 mod ffi;
 use anyhow::{bail, ensure, Result};
 use std::{

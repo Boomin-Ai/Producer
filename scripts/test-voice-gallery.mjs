@@ -22,7 +22,7 @@ if(process.argv.includes('--schema-only'))process.exit(0);
 const {chromium}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'playwright');const browser=await chromium.launch({channel:'chrome'});
 try{
  const page=await browser.newPage();await page.setContent('<canvas id="visual"></canvas>');
- await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('src/features/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('src/features/presentation/shader-preview.js','utf8')});
+ await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('shared/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('shared/presentation/shader-preview.js','utf8')});
  const results=await page.evaluate(()=>{
   const results=[];
   for(let variant=0;variant<15;variant++){

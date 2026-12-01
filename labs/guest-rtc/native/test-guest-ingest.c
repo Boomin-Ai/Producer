@@ -3,7 +3,7 @@
  * Fake OBS observes calls; the separate real OBS lifecycle checks ABI/linkage. */
 #include <assert.h>
 #include <string.h>
-#include "../../../src-tauri/src/live/guest_ingest.c"
+#include "../../../crates/guest-runtime/native/guest_ingest.c"
 static unsigned audio_calls, video_calls, registrations;
 static bool matrix_ok = true;
 void obs_register_source_s(const struct obs_source_info *info, size_t size) {

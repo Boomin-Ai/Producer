@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 const {chromium}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'../target/browser-check/node_modules/playwright-core/index.mjs');
 const browser=await chromium.launch({channel:'chrome'});
 try{
- const page=await browser.newPage();await page.setContent('<canvas></canvas>');await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('src/features/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('src/features/presentation/shader-preview.js','utf8')});
+ const page=await browser.newPage();await page.setContent('<canvas></canvas>');await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('shared/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('shared/presentation/shader-preview.js','utf8')});
  const result=await page.evaluate(()=>{
   const c=document.querySelector('canvas'),p=producerShaderPreview(c,{effect:'voiceSea',colors:['#00d9ff','#ed17df','#ffae24'],speed:.55,intensity:1.5,scale:1,opacity:1,radius:0,quality:'medium',clock:'show',glow:.7},960,540),gl=c.getContext('webgl');
   const sample=(time,level)=>{p.draw(time);gl.uniform1f(gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM),'audioLevel'),level);gl.drawArrays(gl.TRIANGLES,0,6);const data=new Uint8Array(c.width*c.height*4);gl.readPixels(0,0,c.width,c.height,gl.RGBA,gl.UNSIGNED_BYTE,data);return data;};

@@ -19,7 +19,7 @@ export async function readBounded(handle, limit) {
   return Buffer.concat(chunks);
 }
 export const publicationRuntime = () => runtime ??= build({
-  absWorkingDir: repository, entryPoints: ['src/features/presentation/publication.ts'],
+  absWorkingDir: repository, entryPoints: ['shared/presentation/publication.ts'],
   bundle: true, platform: 'node', format: 'esm', write: false,
 }).then(result => import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')));
 

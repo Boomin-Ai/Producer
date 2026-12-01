@@ -9,17 +9,17 @@ export function authoringRuntime() {
   return runtime ??= build({
     absWorkingDir:repository,
     stdin:{resolveDir:repository,contents:`
-      export * from './src/features/presentation/authoring/catalog';
-      export * from './src/features/presentation/controlBudget';
-      export * from './src/features/presentation/authoring/compiler';
-      export * from './src/features/presentation/authoring/service';
-      export * from './src/features/presentation/authoring/brief';
-      export * from './src/features/presentation/authoring/visual';
-      export * from './src/features/presentation/authoring/features';
-      export * from './src/features/presentation/authoring/preflight';
-      export * from './src/features/presentation/integrationRequirements';
-      export * from './src/features/presentation/validation';
-      export {presentationJsonSchema} from './src/features/presentation/schema';`},
+      export * from './shared/presentation/authoring/catalog';
+      export * from './shared/presentation/controlBudget';
+      export * from './shared/presentation/authoring/compiler';
+      export * from './shared/presentation/authoring/service';
+      export * from './shared/presentation/authoring/brief';
+      export * from './shared/presentation/authoring/visual';
+      export * from './shared/presentation/authoring/features';
+      export * from './shared/presentation/authoring/preflight';
+      export * from './shared/presentation/integrationRequirements';
+      export * from './shared/presentation/validation';
+      export {presentationJsonSchema} from './shared/presentation/schema';`},
     bundle:true,platform:'node',format:'esm',write:false,
   }).then(result=>import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')));
 }
@@ -31,10 +31,10 @@ async function previewScript() {
     stdin:{resolveDir:repository,loader:'tsx',contents:`
       import React from 'react';
       import {createRoot} from 'react-dom/client';
-      import {SetPreview} from './src/features/presentation/SetPreview';
-      import {RehearsalSession} from './src/features/presentation/rehearsal';
-      import {parsePackage} from './src/features/presentation/schema';
-      import {auditVisuals} from './src/features/presentation/authoring/visualBrowser';
+      import {SetPreview} from './shared/presentation/SetPreview';
+      import {RehearsalSession} from './shared/presentation/rehearsal';
+      import {parsePackage} from './shared/presentation/schema';
+      import {auditVisuals} from './shared/presentation/authoring/visualBrowser';
       const doc=parsePackage(JSON.parse(document.getElementById('package').textContent));
       const session=new RehearsalSession(doc,undefined,'prepare');
       const root=createRoot(document.getElementById('preview'));

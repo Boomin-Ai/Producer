@@ -50,8 +50,8 @@ fn link_window_vibrancy_macos() {
 /// engine/obs.lock and LIVE-REVIEW.md). When no artifact is present the app
 /// still builds — live features compile to stubs.
 fn link_live_engine() {
-    println!("cargo:rerun-if-changed=src/live/guest_ingest.c");
-    println!("cargo:rerun-if-changed=src/live/guest_ingest.h");
+    println!("cargo:rerun-if-changed=../crates/guest-runtime/native/guest_ingest.c");
+    println!("cargo:rerun-if-changed=../crates/guest-runtime/native/guest_ingest.h");
     println!("cargo:rerun-if-changed=src/live/source_appearance.c");
     println!("cargo:rerun-if-changed=src/live/soundboard.c");
     println!("cargo:rerun-if-changed=src/live/source_appearance.effect.h");
@@ -128,7 +128,7 @@ fn link_live_engine_macos() {
     // Cutout: the Vision person-mask filter (registered through shim.m).
     println!("cargo:rerun-if-changed=src/live/person_mask.m");
     println!("cargo:rerun-if-changed=src/live/person_mask.effect.h");
-    println!("cargo:rerun-if-changed=src/live/obs_min.h");
+    println!("cargo:rerun-if-changed=../crates/guest-runtime/native/obs_min.h");
     cc::Build::new()
         .file("src/live/shim.m")
         .file("../shared/macos/virtual_camera_extension.m")
@@ -265,7 +265,7 @@ fn link_live_engine_windows() {
 
     // NO link-lib directive for obs here, deliberately. Cargo's build-script
     // protocol has no `raw-dylib` kind — it is a SOURCE attribute — so the
-    // linkage lives on the extern blocks in src/live/ffi.rs instead. See the
+    // linkage lives on the extern blocks in ../crates/guest-runtime/native/ffi.rs instead. See the
     // note there: an extracted OBS release ships obs.dll with no obs.lib, and
     // raw-dylib is what lets a downloaded release double as a dev engine.
     //
@@ -278,7 +278,7 @@ fn link_live_engine_windows() {
     println!("cargo:rerun-if-changed=src/live/person_mask_win.c");
     println!("cargo:rerun-if-changed=src/live/person_mask.effect.h");
     println!("cargo:rerun-if-changed=src/live/vendor");
-    println!("cargo:rerun-if-changed=src/live/obs_min.h");
+    println!("cargo:rerun-if-changed=../crates/guest-runtime/native/obs_min.h");
     cc::Build::new()
         .file("src/live/shim_win.c")
         .file("src/live/virtual_camera_win.c")
@@ -323,7 +323,7 @@ fn compile_sets_v2() {
 fn compile_guest_ingest() {
     if std::env::var_os("CARGO_FEATURE_GUEST_RTC_PILOT").is_some() {
         cc::Build::new()
-            .file("src/live/guest_ingest.c")
+            .file("../crates/guest-runtime/native/guest_ingest.c")
             .compile("producer_guest_ingest");
     }
 }

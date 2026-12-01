@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
-#include "../../src-tauri/src/live/guest_ingest.c"
+#include "../../crates/guest-runtime/native/guest_ingest.c"
 static uint64_t clock_ns = 1000000000ULL;
 static bool (*pull_audio)(void *, uint64_t *, void *, size_t, size_t);
 uint64_t os_gettime_ns(void) { return clock_ns; }
