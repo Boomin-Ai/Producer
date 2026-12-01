@@ -30,6 +30,9 @@ static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
     cef_media_access_callback_t *callback = _callback;
     if (!callback) return;
     _callback = NULL;
+#ifdef NR_CEF_SITE_PERMISSION_FIXTURE
+    NSLog(@"CEF media callback decision=%d mask=%u", allowed, _mask);
+#endif
     callback->cont(callback, allowed ? _mask : 0);
     drop(callback);
 }
@@ -61,49 +64,41 @@ static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
     return tab && !tab.closed && tab.window.visible && !tab.isHiddenOrHasHiddenAncestor &&
         [_origin isEqual:secureOrigin(tab.URL)];
 }
-- (void)dismissBar {
-    [_bar removeFromSuperview];
-    _bar = nil;
+- (void)dismissPrompt {
+    if (!_presented) return;
+    _message = nil;
     _presented = 0;
-    [_tab layoutMedia];
+    changed(_tab);
 }
 - (void)cancelPending {
     NSArray *requests = _requests.copy;
     [_requests removeAllObjects];
     _checkingSystemPermission = NO;
-    [self dismissBar];
+    [self dismissPrompt];
     for (NRBrowserMediaRequest *request in requests) [request finish:NO];
 }
 - (void)presentMask:(uint32_t)mask {
     NSString *devices = mask == (cameraMask | microphoneMask) ? @"camera and microphone" :
         mask == cameraMask ? @"camera" : @"microphone";
-    NSTextField *label = [NSTextField wrappingLabelWithString:
-        [NSString stringWithFormat:@"Allow %@ to use your %@?", _origin, devices]];
-    [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-        forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSButton *deny = [NSButton buttonWithTitle:@"Deny" target:self action:@selector(deny:)];
-    NSButton *allow = [NSButton buttonWithTitle:@"Allow" target:self action:@selector(allow:)];
-    _bar = [NSStackView stackViewWithViews:@[label, deny, allow]];
-    _bar.edgeInsets = NSEdgeInsetsMake(6, 8, 6, 8);
-    _bar.spacing = 8;
-    [_bar setAccessibilityLabel:@"Browser media permission"];
+    _message = [NSString stringWithFormat:@"Allow %@ to use your %@ in this tab?", _origin, devices];
     _presented = mask;
-    [_tab addSubview:_bar positioned:NSWindowAbove relativeTo:nil];
-    [_tab layoutMedia];
+    changed(_tab);
 }
-- (void)allow:(id)sender {
-    if ([self eligible]) _granted |= _presented;
-    [self dismissBar];
-    [self processRequests];
-}
-- (void)deny:(id)sender {
-    if ([self eligible]) _denied |= _presented;
-    [self dismissBar];
+- (void)answer:(BOOL)allow {
+    if (!_presented) return;
+#ifdef NR_CEF_SITE_PERMISSION_FIXTURE
+    NSLog(@"Producer media permission button: %@ (mask %u)", allow ? @"Allow" : @"Deny", _presented);
+#endif
+    if ([self eligible]) {
+        if (allow) _granted |= _presented;
+        else _denied |= _presented;
+    }
+    [self dismissPrompt];
     [self processRequests];
 }
 - (void)processRequests {
     if (![self eligible]) { [self cancelPending]; return; }
-    if (_checkingSystemPermission || _bar) return;
+    if (_checkingSystemPermission || _presented) return;
     NRBrowserMediaRequest *request = _requests.firstObject;
     if (!request) return;
     if (request.mask & _denied) {

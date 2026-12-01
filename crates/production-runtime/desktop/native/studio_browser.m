@@ -54,7 +54,8 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     NSView *_panel, *_pages;
     __weak NSWindow *_window;
     __weak NSResponder *_studioResponder;
-    NSStackView *_bar;
+    NSStackView *_bar, *_permissionRow;
+    NSTextField *_permissionLabel;
     NSPopUpButton *_tabs;
     NSTextField *_address, *_notice;
     NSButton *_back, *_shortcut, *_zoomOut, *_zoomIn, *_zoomReset, *_maximize;
@@ -171,6 +172,21 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     _notice = [NSTextField wrappingLabelWithString:@""];
     _notice.hidden = YES;
     NSStackView *stack = [NSStackView stackViewWithViews:@[_bar, navigation, _notice, _pages]];
+    if (_chromiumDev) {
+        _permissionLabel = [NSTextField wrappingLabelWithString:@""];
+        [_permissionLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+            forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSButton *deny = [NSButton buttonWithTitle:@"Deny" target:self action:@selector(denyBrowserMedia:)];
+        NSButton *allow = [NSButton buttonWithTitle:@"Allow" target:self action:@selector(allowBrowserMedia:)];
+        deny.identifier = @"ProducerBrowserPermissionDeny";
+        allow.identifier = @"ProducerBrowserPermissionAllow";
+        _permissionRow = [NSStackView stackViewWithViews:@[_permissionLabel, deny, allow]];
+        _permissionRow.spacing = 8;
+        [_permissionRow setAccessibilityLabel:@"Browser media permission"];
+        [stack insertArrangedSubview:_permissionRow atIndex:2];
+        [_permissionRow.widthAnchor constraintEqualToAnchor:_bar.widthAnchor].active = YES;
+        _permissionRow.hidden = YES;
+    }
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
     stack.edgeInsets = NSEdgeInsetsMake(8, 8, 8, 8);
@@ -366,7 +382,19 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [self refresh];
     [self reveal];
 }
+- (void)allowBrowserMedia:(id)sender {
+    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active answerMediaPermission:YES];
+}
+- (void)denyBrowserMedia:(id)sender {
+    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active answerMediaPermission:NO];
+}
 - (void)refresh {
+    if (_permissionRow) {
+        NSString *message = [_active isKindOfClass:NRChromiumTab.class] ?
+            [(NRChromiumTab *)_active mediaPermissionMessage] : nil;
+        _permissionLabel.stringValue = message ?: @"";
+        _permissionRow.hidden = !message.length;
+    }
     [_tabs removeAllItems];
     for (NSView<NRPageInfo> *web in _views) {
         NSString *name = web.title.length ? web.title : (web.URL.host ?: @"New tab");

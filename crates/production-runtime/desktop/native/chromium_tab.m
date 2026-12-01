@@ -153,7 +153,8 @@ static BOOL startEngine(NSError **error) {
 @interface NRBrowserMediaConsent : NSObject
 - (instancetype)initWithTab:(NRChromiumTab *)tab origin:(NSString *)origin;
 @property(nonatomic,readonly,copy) NSString *origin;
-@property(nonatomic,readonly) NSStackView *bar;
+@property(nonatomic,readonly) NSString *message;
+- (void)answer:(BOOL)allow;
 - (void)enqueue:(uint32_t)mask callback:(cef_media_access_callback_t *)callback;
 - (void)cancelPending;
 @end
@@ -168,8 +169,6 @@ static BOOL startEngine(NSError **error) {
 @property(nonatomic) cef_browser_t *browser;
 @property(nonatomic) NSURL *pendingURL;
 @property(nonatomic) NRBrowserMediaConsent *consent;
-@property(nonatomic,weak) NSView *renderer;
-- (void)layoutMedia;
 
 @end
 
@@ -412,8 +411,8 @@ static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) 
     if (tab.closed) { closeBrowser(browser); return; }
     cef_browser_host_t *host = browser->get_host(browser);
     NSView *child = (__bridge NSView *)host->get_window_handle(host);
-    tab.renderer = child;
-    [tab layoutMedia];
+    child.frame = tab.bounds;
+    child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     drop(host);
     if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
     if (tab.pendingURL) {
@@ -460,21 +459,8 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     return client;
 }
 @implementation NRChromiumTab
-- (void)layoutMedia {
-    NSRect content = self.bounds;
-    NSStackView *bar = self.consent.bar;
-    if (bar) {
-        NSRect header, remaining;
-        NSDivideRect(content, &header, &remaining, MIN(content.size.height, 60), NSMaxYEdge);
-        bar.frame = header;
-        content = remaining;
-    }
-    if (self.renderer && !NSEqualRects(self.renderer.frame, content)) self.renderer.frame = content;
-}
-- (void)resizeSubviewsWithOldSize:(NSSize)size {
-    [super resizeSubviewsWithOldSize:size];
-    [self layoutMedia];
-}
+- (NSString *)mediaPermissionMessage { return self.consent.message; }
+- (void)answerMediaPermission:(BOOL)allow { [self.consent answer:allow]; }
 - (void)viewDidHide {
     [super viewDidHide];
     [self.consent cancelPending];
@@ -561,6 +547,7 @@ void nr_chromium_prepare_application(void) {}
     return nil;
 }
 - (void)loadURL:(NSURL *)url {}
+- (void)answerMediaPermission:(BOOL)allow {}
 - (void)focusContents {}
 - (CGFloat)pageZoom { return 1; }
 - (void)setPageZoom:(CGFloat)factor {}
