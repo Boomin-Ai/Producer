@@ -11,6 +11,9 @@ static BOOL fail(NSError **error, NSString *description) {
 #import <objc/runtime.h>
 #include <crt_externs.h>
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdatomic.h>
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_client_capi.h"
@@ -94,6 +97,10 @@ static BOOL startEngine(NSError **error) {
     NSString *root = [profileBase stringByAppendingPathComponent:@"Chromium"];
     if (![NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES
         attributes:nil error:error]) return NO;
+    char resolved[PATH_MAX];
+    if (!realpath(root.fileSystemRepresentation, resolved))
+        return fail(error, @"Could not resolve the Chromium profile directory.");
+    root = [NSFileManager.defaultManager stringWithFileSystemRepresentation:resolved length:strlen(resolved)];
     cef_settings_t settings = {.size=sizeof(settings), .persist_session_cookies=1};
     settings.browser_subprocess_path = cefText(helper);
     settings.framework_dir_path = cefText(framework);
