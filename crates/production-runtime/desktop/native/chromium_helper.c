@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
         const char *library = "/../../../Chromium Embedded Framework.framework/Chromium Embedded Framework";
         if (name && strlen(library) < sizeof(path) - (size_t)(name - path)) {
             strcpy(name, library);
-            void *framework = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+            void *framework = dlopen(path, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
             if (framework) {
                 __typeof__(&cef_execute_process) run = dlsym(framework, "cef_execute_process");
                 cef_main_args_t args = {.argc = argc, .argv = argv};

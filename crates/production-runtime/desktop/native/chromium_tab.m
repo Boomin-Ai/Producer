@@ -8,7 +8,6 @@ static BOOL fail(NSError **error, NSString *description) {
 
 #ifdef PRODUCER_CEF
 #import <AVFoundation/AVFoundation.h>
-#import <objc/runtime.h>
 #include <crt_externs.h>
 #include <dlfcn.h>
 #include <limits.h>
@@ -38,32 +37,22 @@ static cef_string_t cefText(NSString *value) {
     [value getCharacters:(unichar *)data range:NSMakeRange(0, length)];
     return (cef_string_t){.str=data, .length=length, .dtor=destroyText};
 }
-static BOOL handlingEvent;
-static BOOL getHandling(id app, SEL cmd) { return handlingEvent; }
-static void setHandling(id app, SEL cmd, BOOL value) { handlingEvent = value; }
-static void (*originalSendEvent)(id, SEL, NSEvent *);
-static void sendEvent(id app, SEL cmd, NSEvent *event) {
-    BOOL previous = handlingEvent;
-    handlingEvent = YES;
-    @try { originalSendEvent(app, cmd, event); }
-    @finally { handlingEvent = previous; }
+// Match CEF's native macOS host contract before Rune creates NSApp. Winit's
+// event hook wraps this subclass's sendEvent: and preserves normal dispatch.
+@interface NRChromiumApplication : NSApplication <CefAppProtocol>
+@property(nonatomic,getter=isHandlingSendEvent) BOOL handlingSendEvent;
+@end
+@implementation NRChromiumApplication
+- (void)sendEvent:(NSEvent *)event {
+    BOOL previous = self.isHandlingSendEvent;
+    self.handlingSendEvent = YES;
+    @try { [super sendEvent:event]; }
+    @finally { self.handlingSendEvent = previous; }
 }
-static BOOL prepareApplication(void) {
-    // Rune already owns NSApp. Extend its actual runtime subclass so its event
-    // forwarding and any installed framework hooks continue to run.
-    if ([NSApp conformsToProtocol:@protocol(CefAppProtocol)]) return YES;
-    Class original = object_getClass(NSApp);
-    Class adapter = objc_allocateClassPair(original, "NRChromiumHostApplication", 0);
-    if (!adapter) return NO;
-    Method send = class_getInstanceMethod(original, @selector(sendEvent:));
-    originalSendEvent = (void *)method_getImplementation(send);
-    class_addMethod(adapter, @selector(sendEvent:), (IMP)sendEvent, method_getTypeEncoding(send));
-    class_addMethod(adapter, @selector(isHandlingSendEvent), (IMP)getHandling, "B@:");
-    class_addMethod(adapter, @selector(setHandlingSendEvent:), (IMP)setHandling, "v@:B");
-    class_addProtocol(adapter, @protocol(CefAppProtocol));
-    objc_registerClassPair(adapter);
-    object_setClass(NSApp, adapter);
-    return YES;
+@end
+void nr_chromium_prepare_application(void) {
+    if ([NSBundle.mainBundle.bundleIdentifier isEqual:@"ai.boomin.producer.chromium-dev"])
+        [NRChromiumApplication sharedApplication];
 }
 
 static BOOL startEngine(NSError **error) {
@@ -76,7 +65,7 @@ static BOOL startEngine(NSError **error) {
     NSString *helper = [bundle.privateFrameworksPath stringByAppendingPathComponent:@"Producer Browser Helper.app/Contents/MacOS/Producer Browser Helper"];
     if (![NSFileManager.defaultManager isExecutableFileAtPath:helper])
         return fail(error, @"The Chromium browser helper is missing from this build.");
-    void *lib = dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+    void *lib = dlopen(binary.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
     if (!lib) return fail(error, @"The bundled Chromium framework could not be loaded.");
     initializeCEF = dlsym(lib, "cef_initialize");
     pumpCEF = dlsym(lib, "cef_do_message_loop_work");
@@ -88,7 +77,7 @@ static BOOL startEngine(NSError **error) {
         !version || version(0) != CEF_VERSION_MAJOR || version(1) != CEF_VERSION_MINOR ||
         version(2) != CEF_VERSION_PATCH || version(3) != CEF_COMMIT_NUMBER)
         return fail(error, @"The bundled Chromium framework does not match this build.");
-    if (!prepareApplication()) return fail(error, @"Could not attach Chromium to the studio event loop.");
+    if (![NSApp conformsToProtocol:@protocol(CefAppProtocol)]) return fail(error, @"Could not attach Chromium to the studio event loop.");
     NSString *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
         inDomains:NSUserDomainMask].firstObject.path;
     NSString *workspace = NSProcessInfo.processInfo.environment[@"PRODUCER_NATIVE_ROOM_HOME"];
@@ -462,6 +451,7 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
 }
 @end
 #else
+void nr_chromium_prepare_application(void) {}
 @implementation NRChromiumTab
 + (instancetype)tabWithError:(NSError **)error {
     fail(error, @"This build does not include the Chromium tab host.");

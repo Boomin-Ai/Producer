@@ -242,6 +242,11 @@ fn main() -> Result<()> {
         let receipt = CString::new(root.join("p0-microphone-status").as_os_str().as_encoded_bytes())?;
         unsafe { nr_request_witness_microphone(receipt.as_ptr()); }
     }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" { fn nr_chromium_prepare_application(); }
+        nr_chromium_prepare_application();
+    }
     rune_studio::run();
     Ok(())
 }

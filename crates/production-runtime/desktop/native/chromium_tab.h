@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
 
+void nr_chromium_prepare_application(void);
+
 @interface NRChromiumTab : NSView
 + (instancetype)tabWithError:(NSError **)error;
 @property(nonatomic,readonly) NSURL *URL;
