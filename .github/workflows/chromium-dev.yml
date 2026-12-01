@@ -25,6 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/production-runtime/desktop
+          cache-on-failure: true
       - name: Set up the Apple Silicon development bundle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,8 +38,6 @@ jobs:
         run: bash scripts/native-silicon-candidate.sh compile
       - name: Package and verify the Chromium development app
         run: bash scripts/chromium-dev.sh package
-      - name: Verify Chromium and WebRTC inside the packaged app
-        run: bash scripts/smoke-chromium-dev.sh
       - uses: actions/upload-artifact@v4
         with:
           name: producer-chromium-dev-arm64
@@ -46,3 +45,12 @@ jobs:
           path: |
             ${{ runner.temp }}/chromium-delivery/Producer-Chromium-Dev-arm64.tar.gz
             ${{ runner.temp }}/chromium-delivery/SHA256SUMS
+      - name: Verify Chromium and WebRTC inside the packaged app
+        run: bash scripts/smoke-chromium-dev.sh
+      - name: Inspect a failed browser launch
+        if: failure()
+        run: |
+          for report in "$HOME"/Library/Logs/DiagnosticReports/{producer,"Producer Browser Helper"}*.ips; do
+            [[ -f "$report" ]] || continue
+            head -c 40000 "$report"
+          done
