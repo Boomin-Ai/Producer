@@ -146,6 +146,9 @@ def main(executable, page=PAGE, validate=rtc_ok):
                         raise TimeoutError('No result arrived from the embedded Chromium tab')
                 if not validate(result):
                     raise RuntimeError(f'Browser WebRTC check failed: {result}')
+                if 'Observed Producer origin-specific consent sheet; choosing Deny.' not in log.read_text(errors='replace'):
+                    raise RuntimeError('The observed refusal did not come from the native origin consent sheet')
+                result['native_origin_sheet'] = True
                 print(json.dumps(result, sort_keys=True), flush=True)
             except Exception:
                 print(log.read_text(errors='replace')[-12000:], file=sys.stderr)
