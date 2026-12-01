@@ -10,6 +10,8 @@ permissions:
 jobs:
   chromium-studio:
     runs-on: blacksmith-6vcpu-macos-15
+    outputs:
+      permission-overlay: ${{ steps.overlay.outputs.artifact-id }}
     timeout-minutes: 100
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
@@ -66,6 +68,33 @@ jobs:
           xcrun clang -fobjc-arc -fblocks -I native scripts/check-studio-browser.m native/{studio_browser,chromium_tab,chromium_camera}.m \
             -framework AppKit -framework WebKit -framework QuartzCore -framework AVFoundation -o "$RUNNER_TEMP/check-studio-browser"
           "$RUNNER_TEMP/check-studio-browser"
-      - name: Click Allow and Deny for real site media requests in the full studio
+      - name: Compile full studio with synthetic media devices
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: bash scripts/smoke-chromium-permission.sh
+        run: bash scripts/smoke-chromium-permission.sh build
+        id: fixture
+      - uses: actions/upload-artifact@v4
+        id: overlay
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        with:
+          name: test-only-site-permission-overlay
+          if-no-files-found: error
+          retention-days: 3
+          path: ${{ runner.temp }}/permission-overlay/producer-fixture.tar.gz
+
+  site-permission:
+    needs: chromium-studio
+    if: ${{ !cancelled() && needs.chromium-studio.outputs.permission-overlay != '' }}
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: producer-chromium-dev-arm64
+          path: ${{ runner.temp }}/chromium-delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-only-site-permission-overlay
+          path: ${{ runner.temp }}/permission-overlay
+      - name: Click Allow and Deny for real site media requests in the full studio
+        run: bash scripts/smoke-chromium-permission.sh run

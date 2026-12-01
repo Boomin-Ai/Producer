@@ -13,6 +13,15 @@ guard CommandLine.arguments.count == 3, let pid = Int32(CommandLine.arguments[1]
       app.bundleIdentifier == "ai.boomin.producer.chromium-dev" else {
     fail("Expected the running Chromium development bundle")
 }
+if CommandLine.arguments[2] == "windows" {
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    for item in windows where (item[kCGWindowLayer as String] as? Int) == 0 {
+        print("On-screen window owner:", item[kCGWindowOwnerName as String] ?? "unknown",
+              "pid:", item[kCGWindowOwnerPID as String] ?? "unknown",
+              "bounds:", item[kCGWindowBounds as String] ?? "unknown")
+    }
+    exit(0)
+}
 if CommandLine.arguments[2] == "quit" {
     guard app.terminate() else { fail("Could not request normal studio termination") }
     exit(0)

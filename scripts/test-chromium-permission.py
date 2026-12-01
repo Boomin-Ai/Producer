@@ -47,6 +47,7 @@ def main(executable, driver):
             if self.path != '/':
                 self.send_error(404)
                 return
+            print(f'{self.server.choice} fixture received GET /', flush=True)
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
@@ -63,7 +64,8 @@ def main(executable, driver):
             self.end_headers()
 
     def expect(choice, kind, number):
-        deadline = time.monotonic() + 30
+        cold_start = (choice, kind, number) == ('Deny', 'request', 1)
+        deadline = time.monotonic() + (100 if cold_start else 30)
         while time.monotonic() < deadline:
             if child.poll() is not None:
                 raise RuntimeError(f'Studio exited with {child.returncode}')
@@ -98,6 +100,19 @@ def main(executable, driver):
                         assert result['audio'] == result['video'] == 'live', result
                         assert result['width'] > 0 and result['height'] > 0, result
                     print(f'{choice} request {number}: {result}', flush=True)
+        except Exception:
+            if child.poll() is None:
+                for command in ([driver, str(child.pid), 'windows'],
+                                ['/usr/bin/sample', str(child.pid), '1', '1', '-file', os.path.join(profile, 'studio.sample')]):
+                    try:
+                        subprocess.run(command, timeout=8, check=False)
+                    except subprocess.TimeoutExpired:
+                        print(f'Diagnostics timed out: {command[0]}', flush=True)
+                sample = os.path.join(profile, 'studio.sample')
+                if os.path.isfile(sample):
+                    with open(sample) as stack:
+                        print(''.join(stack.readlines()[:120]), flush=True)
+            raise
         finally:
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGTERM)
