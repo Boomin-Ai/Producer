@@ -1,4 +1,4 @@
-name: Site and Stream Deck
+name: Web tools and desktop packaging contracts
 on:
   push:
     branches: [main]
@@ -15,6 +15,26 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+      - run: npx --no-install tsc --noEmit
+      - name: Verify shared Set rendering and authoring
+        run: |
+          node scripts/test-classic.mjs
+          node scripts/test-control-arrangements.mjs
+          node scripts/test-module-arrangements.mjs
+          node scripts/test-package-validation.mjs
+          node scripts/test-set-publication.mjs
+          node scripts/test-voice-bars.mjs --schema-only
+          node scripts/test-module-runtime.mjs
+          node scripts/test-atmosphere.mjs
+          node scripts/scene3d/test.mjs
+          node scripts/test-prepared-scenes.mjs
+          node scripts/test-authoring-foundation.mjs
+          node scripts/test-full-design-authoring.mjs
+      - name: Verify guest reconnection, return feed and performance samples
+        run: |
+          node scripts/test-guest-return.mjs
+          node scripts/test-guest-reconnect.mjs
+          node scripts/test-network-performance-sample.mjs
       - run: node --test tests/siteRoomRoutes.test.mjs scripts/test-site-public-routes.mjs
       - run: node scripts/validate-set.mjs assets/creator-library/sets/*.set.json
       - run: npm ci --prefix tools/producer-streamdeck/ai.boomin.producer.sounds.sdPlugin
