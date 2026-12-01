@@ -69,6 +69,32 @@ func button(_ label: String) -> AXUIElement? {
     return nil
 }
 let command = CommandLine.arguments[2]
+if command == "diagnostics" {
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: 34, keyDown: down)!
+        event.flags = [.maskCommand, .maskAlternate]
+        event.post(tap: .cghidEventTap)
+    }
+    // The resource in this SDK sets this title only after the internal page loads.
+    // The address field or the fallback host label alone doesn't prove that.
+    let root = AXUIElementCreateApplication(pid)
+    let deadline = Date().addingTimeInterval(10)
+    while Date() < deadline {
+        var pending = (attribute(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        var visited = 0
+        while let element = pending.popLast(), visited < 3000 {
+            visited += 1
+            if (attribute(element, kAXRoleAttribute) as? String) == kAXPopUpButtonRole &&
+                (attribute(element, kAXValueAttribute) as? String) == "Chromium · WebRTC Internals" {
+                print("The dev shortcut opened the real Chromium WebRTC Internals page.")
+                exit(0)
+            }
+            pending += (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        Thread.sleep(forTimeInterval: 0.15)
+    }
+    fail("The WebRTC Internals page title did not appear in the native tab selector")
+}
 if command.hasPrefix("press:") {
     let label = String(command.dropFirst(6))
     guard let control = button(label), AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else { fail("Could not press native control \(label)") }

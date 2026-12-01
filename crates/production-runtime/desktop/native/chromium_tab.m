@@ -163,6 +163,7 @@ static BOOL startEngine(NSError **error) {
 @property(nonatomic,readwrite) NSURL *URL;
 @property(nonatomic,readwrite,copy) NSString *title;
 @property(nonatomic,readwrite) BOOL canGoBack;
+@property(nonatomic,readwrite) BOOL diagnosticsOnly;
 @property(nonatomic) BOOL closed;
 @property(nonatomic) BOOL creationStarted;
 @property(nonatomic) BOOL pendingFocus;
@@ -315,12 +316,16 @@ static BOOL allowedURL(NSURL *url) {
     return [url.scheme.lowercaseString isEqual:@"https"] ||
         ([url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]);
 }
+static NSString *const diagnosticsURL = @"chrome://webrtc-internals/";
+static BOOL allowedTabURL(NRChromiumTab *tab, NSURL *url) {
+    return tab.diagnosticsOnly ? [url.absoluteString isEqualToString:diagnosticsURL] : allowedURL(url);
+}
 static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                         cef_request_t *request, int gesture, int redirect) {
     BOOL block = NO;
     if (frame->is_main(frame)) {
         cef_string_userfree_t raw = request->get_url(request);
-        block = !allowedURL([NSURL URLWithString:text(raw)]);
+        block = !allowedTabURL(owner(self), [NSURL URLWithString:text(raw)]);
         if (raw) freeString(raw);
     }
     drop(request); drop(frame); drop(browser);
@@ -393,7 +398,7 @@ static int beforePopup(cef_life_span_handler_t *self, cef_browser_t *browser, ce
     drop(*client);
     if (extra) drop(*extra);
     drop(browser); drop(frame);
-    if (!gesture || parent.closed || !parent.openPopup ||
+    if (!gesture || parent.closed || parent.diagnosticsOnly || !parent.openPopup ||
         (url.length && !allowedURL([NSURL URLWithString:url]))) return 1;
     NRChromiumTab *popup = [[NRChromiumTab alloc] initWithFrame:parent.bounds];
     // CEF will finish creating this particular tab using the opener relationship.
@@ -469,6 +474,15 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     if (!NSThread.isMainThread || !startEngine(error)) return nil;
     return [[self alloc] initWithFrame:NSMakeRect(0, 0, 640, 480)];
 }
++ (instancetype)webRTCDiagnosticsTabWithError:(NSError **)error {
+    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"ai.boomin.producer.chromium-dev"]) {
+        fail(error, @"WebRTC diagnostics are available in the Chromium development build.");
+        return nil;
+    }
+    NRChromiumTab *tab = [self tabWithError:error];
+    tab.diagnosticsOnly = YES;
+    return tab;
+}
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     if (!self.window || _creationStarted || _closed) return;
@@ -477,9 +491,9 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     cef_window_info_t window = {0};
     configureWindow(&window, self);
     cef_browser_settings_t settings = {.size=sizeof(settings)};
-    cef_string_t blank = cefText(@"about:blank");
-    int queued = createBrowser(&window, clientFor(self), &blank, &settings, NULL, NULL);
-    free(blank.str);
+    cef_string_t initialURL = cefText(_diagnosticsOnly ? diagnosticsURL : @"about:blank");
+    int queued = createBrowser(&window, clientFor(self), &initialURL, &settings, NULL, NULL);
+    free(initialURL.str);
     if (!queued) {
         [liveTabs removeObject:self];
         _title = @"Chromium could not create this tab";
@@ -491,7 +505,7 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     }
 }
 - (void)loadURL:(NSURL *)url {
-    if (_closed || !allowedURL(url)) return;
+    if (_closed || !allowedTabURL(self, url)) return;
     if (!_browser) { _pendingURL = url; return; }
     cef_frame_t *frame = _browser->get_main_frame(_browser);
     if (!frame) return;
@@ -546,6 +560,7 @@ void nr_chromium_prepare_application(void) {}
     fail(error, @"This build does not include the Chromium tab host.");
     return nil;
 }
++ (instancetype)webRTCDiagnosticsTabWithError:(NSError **)error { return [self tabWithError:error]; }
 - (void)loadURL:(NSURL *)url {}
 - (void)answerMediaPermission:(BOOL)allow {}
 - (void)focusContents {}

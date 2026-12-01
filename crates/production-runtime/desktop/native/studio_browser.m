@@ -68,6 +68,8 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     NSMutableArray<NSView<NRPageInfo> *> *_views;
     NSStackView *_chromiumStart;
     BOOL _chromiumDev;
+    id _diagnosticsShortcut;
+    __weak NRChromiumTab *_diagnosticsTab;
     NSMapTable<WKWebView *, WKWebView *> *_openers;
     NSView<NRPageInfo> *_active;
 }
@@ -207,6 +209,19 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [_resizeHandle setAccessibilityRole:NSAccessibilitySplitterRole];
     [_resizeHandle setAccessibilityLabel:@"Browser panel width"];
     __weak NRStudioBrowser *weakBrowser = self;
+    if (_chromiumDev) {
+        _diagnosticsShortcut = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+            NRStudioBrowser *browser = weakBrowser;
+            NSEventModifierFlags modifiers = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+            if (browser && event.window == browser->_window &&
+                modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
+                [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"i"]) {
+                [browser openWebRTCDiagnostics:nil];
+                return nil;
+            }
+            return event;
+        }];
+    }
     _resizeHandle.adjustWidth = ^(CGFloat delta) { [weakBrowser resizeBy:delta]; };
     [_panel addSubview:_resizeHandle];
     _resizeHandle.translatesAutoresizingMaskIntoConstraints = NO;
@@ -328,6 +343,23 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [(NRChromiumTab *)_active loadURL:[NSURL URLWithString:@"https://discord.com/app"]];
     [self focusPage];
 }
+- (void)openWebRTCDiagnostics:(id)sender {
+    if (!_chromiumDev) return;
+    if (_diagnosticsTab && [_views containsObject:_diagnosticsTab]) {
+        [self selectPage:_diagnosticsTab];
+        return;
+    }
+    NSError *error = nil;
+    NRChromiumTab *tab = [NRChromiumTab webRTCDiagnosticsTabWithError:&error];
+    if (tab) {
+        _diagnosticsTab = tab;
+        [self attachChromiumTab:tab];
+    } else {
+        [self reveal];
+        _notice.stringValue = error.localizedDescription ?: @"Chromium diagnostics could not open.";
+        _notice.hidden = NO;
+    }
+}
 - (void)newTab:(id)sender {
     if (!_chromiumDev) { [self newWebKitTab:sender]; return; }
     NSError *error = nil;
@@ -402,6 +434,13 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
         [_tabs.menu addItem:item];
     }
+    if (_chromiumDev) {
+        [_tabs.menu addItem:NSMenuItem.separatorItem];
+        NSMenuItem *diagnostics = [_tabs.menu addItemWithTitle:@"WebRTC Diagnostics" action:@selector(openWebRTCDiagnostics:) keyEquivalent:@"i"];
+        diagnostics.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+        diagnostics.target = self;
+    }
+    _address.editable = !(_active && _active == _diagnosticsTab);
     if (_active) [_tabs selectItemAtIndex:[_views indexOfObject:_active]];
     if (!_address.currentEditor || !_address.currentEditor.string.length) _address.stringValue = _active.URL.absoluteString ?: @"";
     _back.enabled = _active.canGoBack;
@@ -409,7 +448,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     WKWebView *webkit = [_active isKindOfClass:WKWebView.class] ? (WKWebView *)_active : nil;
     _shortcut.hidden = !webkit || webkit.URL || webkit.loading ||
         webkit.navigationDelegate != self || [_openers objectForKey:webkit];
-    BOOL chromiumBlank = [_active isKindOfClass:NRChromiumTab.class] &&
+    BOOL chromiumBlank = _active != _diagnosticsTab && [_active isKindOfClass:NRChromiumTab.class] &&
         (!_active.URL || [_active.URL.absoluteString isEqual:@"about:blank"]);
     _chromiumStart.hidden = !chromiumBlank;
     // A blank tab belongs to the browser's start page. A new auth popup belongs to its opener.
@@ -418,7 +457,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if ([_views containsObject:object]) [self refresh];
 }
-- (void)switchTab:(id)sender { if (_tabs.indexOfSelectedItem >= 0) [self selectPage:_views[_tabs.indexOfSelectedItem]]; }
+- (void)switchTab:(id)sender { if (_tabs.indexOfSelectedItem >= 0 && (NSUInteger)_tabs.indexOfSelectedItem < _views.count) [self selectPage:_views[_tabs.indexOfSelectedItem]]; }
 - (void)goBack:(id)sender {
     if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active goBack];
     else [(WKWebView *)_active goBack];
@@ -514,6 +553,10 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 }
 - (void)invalidate {
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (_diagnosticsShortcut) {
+        [NSEvent removeMonitor:_diagnosticsShortcut];
+        _diagnosticsShortcut = nil;
+    }
     [self collapse];
     for (NSView<NRPageInfo> *page in _views.copy) [self closePage:page];
     [_panel removeFromSuperview];

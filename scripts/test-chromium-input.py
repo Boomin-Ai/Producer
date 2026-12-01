@@ -116,6 +116,8 @@ def main(executable, driver, controls=None):
             wait_for(child, lambda rows: any(r['type'] == 'link' and r['trusted'] for r in rows), 10, 'trusted click on the 92x44 Log In link')
             wait_for(child, lambda rows: any(r['type'] == 'login' and 'Chrome/' in r['agent'] and r['hasOpener'] for r in rows), 15, 'new Chromium login tab with its opener')
             print('The small Log In link received the native click and opened a second Chromium tab.')
+            if controls == '--panel-controls':
+                subprocess.run([driver, str(child.pid), 'diagnostics'], check=True, timeout=20)
         except Exception:
             if child.poll() is None:
                 commands = Path(__file__).with_name('chromium-hit-test.lldb')

@@ -4,6 +4,8 @@ void nr_chromium_prepare_application(void);
 
 @interface NRChromiumTab : NSView
 + (instancetype)tabWithError:(NSError **)error;
++ (instancetype)webRTCDiagnosticsTabWithError:(NSError **)error;
+@property(nonatomic,readonly) BOOL diagnosticsOnly;
 @property(nonatomic,readonly) NSURL *URL;
 @property(nonatomic,readonly) NSString *title;
 @property(nonatomic,readonly) BOOL canGoBack;
