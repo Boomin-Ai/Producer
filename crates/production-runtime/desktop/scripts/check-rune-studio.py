@@ -25,7 +25,7 @@ def render(binary, root, size, keys=(), open_studio=True, frames=125):
     subprocess.run([binary, "--realtime", "--size", size, "--frames", str(frames),
                     "--script", str(script), "--tree", str(tree)], env=env,
                    stdout=subprocess.DEVNULL, check=True, timeout=90)
-    return {node["key"]: node for node in json.loads(tree.read_text())["elements"] if node.get("key")}
+    return {node["key"]: node for node in json.loads(tree.read_text(encoding="utf-8"))["elements"] if node.get("key")}
 
 
 def panel_fixture(root, project, panel, edge):
@@ -38,7 +38,7 @@ def panel_fixture(root, project, panel, edge):
         dock.update(active=panel if name == edge else None, collapsed=False, hidden=False)
     workspace["docks"][edge]["size"] = 280.0 if edge in ("left", "right") else 235.0
     root.mkdir()
-    (root / "room.json").write_text(json.dumps(room))
+    (root / "room.json").write_text(json.dumps(room), encoding="utf-8")
 
 
 def check(binary, root):
@@ -74,13 +74,13 @@ def check(binary, root):
     reopened = render(binary, seed, "1150x720", ["studios", "manage-studio-0", "stop-studio", "confirm-stop-studio", "room-0"])
     assert "studio-shell" in reopened
 
-    project = (seed / "room.json").read_text()
+    project = (seed / "room.json").read_text(encoding="utf-8")
     for keys, enabled in [((), False), (("clips-enable",), True), (("clips-enable", "clips-enable"), False)]:
         clips = root / f"clips-switch-{len(keys)}"
         panel_fixture(clips, project, "clips", "right")
         elements = render(binary, clips, "1150x720", keys, frames=350)
         assert elements["clips-enable"]["role"] == "switch"
-        tree = json.loads((clips / "tree.json").read_text())
+        tree = json.loads((clips / "tree.json").read_text(encoding="utf-8"))
         rolling = any(n.get("text", "").startswith(("Buffering", "Rolling")) for n in tree["elements"])
         assert rolling == enabled, (enabled, [n.get("text") for n in tree["elements"] if n.get("text")])
     shortcut = {"type": "key", "name": "e", "cmd": True}
@@ -95,10 +95,10 @@ def check(binary, root):
     resized = root / "resize"
     panel_fixture(resized, project, "scenes", "top")
     path = resized / "room.json"
-    room = json.loads(path.read_text())
+    room = json.loads(path.read_text(encoding="utf-8"))
     room["workspace"]["panels"]["sources"].update(visible=True, edge="top")
     room["workspace"]["docks"]["top"]["collapsed"] = True
-    path.write_text(json.dumps(room))
+    path.write_text(json.dumps(room), encoding="utf-8")
     initial = render(binary, resized, "1150x720")
     divider = next(key for key in initial if key.startswith("split-"))
     dragged = render(binary, resized, "1150x720", [{"type": "drag", "key": divider, "dx": 60}])
@@ -145,7 +145,7 @@ def check(binary, root):
     profile = root / "editor"
     panel_fixture(profile, project, "controls", "left")
     project_file = profile / "room.json"
-    edit_room = json.loads(project_file.read_text())
+    edit_room = json.loads(project_file.read_text(encoding="utf-8"))
     pair = {"landscape": "landscape", "vertical": "vertical"}
     edit_room.update(mountedSet="classic", mountedLayout=pair, scene="classic")
     edit_room["roomScenes"][edit_room["activeScene"]].update(mountedSet="classic", mountedLayout=pair)
@@ -157,7 +157,8 @@ def check(binary, root):
         assert "studio-shell" not in modal
         assert {"set-modal-backdrop", "set-editor", "set-layouts", "editor-inspector", "set-picker"} <= modal.keys()
         x, y, w, h = modal["set-editor"]["rect"]
-        assert x >= 16 and y >= 16
+        margin = 6 if size == "720x600" else 16
+        assert x == margin and y == margin
         preview = modal["editor-output-1"]["rect"]
         inspector = modal["editor-inspector"]["rect"]
         assert modal["set-layouts"]["rect"][1] < preview[1]
@@ -176,7 +177,7 @@ def check(binary, root):
         for edge in ("left", "right", "top", "bottom"):
             dock = root / f"panel-{panel}-{edge}"
             panel_fixture(dock, project, panel, edge)
-            nodes = render(binary, dock, "1150x720", frames=90)
+            nodes = render(binary, dock, "1150x720", frames=180)
             x, y, w, h = nodes[f"dock-{edge}-{panel}"]["rect"]
             assert w >= 100 and h >= 100 and x >= 0 and y >= 0, (panel, edge)
             assert x + w <= 1150.01 and y + h <= 720.01, (panel, edge)
@@ -189,7 +190,7 @@ def check(binary, root):
                 choices = {"guest-output-Landscape", "guest-output-Portrait"}
                 assert choices <= settings.keys()
                 path = dock / "room.json"
-                single_output = json.loads(path.read_text())
+                single_output = json.loads(path.read_text(encoding="utf-8"))
                 single_output["canvas"]["view"] = "vertical"
                 path.write_text(json.dumps(single_output))
                 settings = render(binary, dock, "1150x720", ["people-session"])
@@ -209,14 +210,14 @@ def check(binary, root):
     for edge in ("top", "bottom"):
         profile = root / f"assistant-{edge}"
         panel_fixture(profile, project, "assistant", edge)
-        expanded = render(binary, profile, "1150x720", frames=90)
+        expanded = render(binary, profile, "1150x720", frames=180)
         assert {"assistant-transcript", "assistant-logs", "assistant-input"} <= expanded.keys()
         assert "assistant-quick" not in expanded
         path = profile / "room.json"
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
         doc["workspace"]["docks"][edge]["collapsed"] = True
         path.write_text(json.dumps(doc))
-        compact = render(binary, profile, "1150x720", frames=90)
+        compact = render(binary, profile, "1150x720", frames=180)
         assert "assistant-quick" in compact and "assistant-input" not in compact
         opened = render(binary, profile, "1150x720", ["assistant-open"])
         assert {"assistant-popout", "assistant-transcript", "assistant-logs", "assistant-input"} <= opened.keys()

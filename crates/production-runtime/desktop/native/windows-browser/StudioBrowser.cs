@@ -14,6 +14,8 @@ class StudioBrowser : Form {
     readonly string profile;
     CoreWebView2Environment environment;
     WebView2 monkey;
+    readonly Timer backstage = new Timer { Interval=67 };
+    bool tickPending;
     static bool Trusted(string url) {
         Uri u;
         return Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" &&
@@ -42,6 +44,18 @@ class StudioBrowser : Form {
         address.KeyDown+=(s,e)=>{if(e.KeyCode!=Keys.Enter || Current==null)return;Uri u;
             if(Uri.TryCreate(address.Text.Contains("://")?address.Text:"https://"+address.Text,UriKind.Absolute,out u) && (u.Scheme=="https"||u.Scheme=="http"))Current.Source=u;e.SuppressKeyPress=true;};
         VisibleChanged+=(s,e)=>Emit(new {visible=Visible});
+        backstage.Tick+=async (s,e)=>{
+            var view=monkey;
+            if(tickPending || view==null || view.CoreWebView2==null ||
+                (Visible && Current==view) || !Trusted(view.CoreWebView2.Source))return;
+            tickPending=true;
+            try{await view.ExecuteScriptAsync("window.producerMonkeyTick?.()");}
+            catch(InvalidOperationException){/* Tab closed during evaluation. */}
+            catch(System.Runtime.InteropServices.COMException){/* Web process exited. */}
+            finally{tickPending=false;}
+        };
+        backstage.Start();
+        FormClosed+=(s,e)=>backstage.Dispose();
         Shown+=async (s,e)=>{try{
             Directory.CreateDirectory(profile);
             environment=await CoreWebView2Environment.CreateAsync(null,profile);
