@@ -37,6 +37,8 @@ jobs:
         run: bash scripts/native-silicon-candidate.sh compile
       - name: Package and verify the Chromium development app
         run: bash scripts/chromium-dev.sh package
+      - name: Verify Chromium and WebRTC inside the packaged app
+        run: bash scripts/smoke-chromium-dev.sh
       - uses: actions/upload-artifact@v4
         with:
           name: producer-chromium-dev-arm64
