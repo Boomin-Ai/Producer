@@ -8,10 +8,19 @@ permissions:
 jobs:
   audio:
     runs-on: blacksmith-6vcpu-macos-15
-    timeout-minutes: 8
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, encoded, microphone]
+    env:
+      PRODUCER_CHROMIUM_DEV: '1'
+      PRODUCER_REQUIRE_ENGINE: '1'
+      CARGO_INCREMENTAL: '0'
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - uses: actions/checkout@v4
-      - name: Check audio in the archived full studio
+      - name: Verify the packaged full studio
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -24,4 +33,35 @@ jobs:
           app="$RUNNER_TEMP/Producer Chromium Dev.app"
           codesign --verify --deep --strict "$app"
           xcrun swiftc crates/production-runtime/desktop/scripts/chromium-input.swift -o "$RUNNER_TEMP/input-driver"
-          python3 scripts/test-chromium-audio.py "$app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver"
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.mode == 'microphone'
+        with:
+          toolchain: '1.100.0'
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.mode == 'microphone'
+        with:
+          workspaces: crates/production-runtime/desktop
+      - name: Set up the synthetic microphone and pinned CEF SDK
+        if: matrix.mode == 'microphone'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          brew install simde
+          bash scripts/native-silicon-candidate.sh build
+          bash scripts/chromium-dev.sh sdk
+          python3 scripts/prepare-chromium-audio-fixture.py "$RUNNER_TEMP/microphone.wav"
+      - name: Build the synthetic microphone executable
+        if: matrix.mode == 'microphone'
+        run: |
+          desktop=crates/production-runtime/desktop
+          app="$RUNNER_TEMP/Producer Chromium Dev.app"
+          PRODUCER_CEF_SITE_PERMISSION_FIXTURE=1 cargo build --locked --release --manifest-path "$desktop/Cargo.toml"
+          cp "$desktop/target/release/producer-native-room" "$app/Contents/MacOS/producer"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Verify remote audio signal, transport and playout
+        env:
+          AUDIO_MODE: ${{ matrix.mode }}
+        run: |
+          python3 scripts/test-chromium-audio.py "$RUNNER_TEMP/Producer Chromium Dev.app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver" "$AUDIO_MODE"

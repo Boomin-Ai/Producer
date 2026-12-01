@@ -7,6 +7,7 @@
 <script>
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const report = data => fetch('/result', {method:'POST', body: JSON.stringify(data)});
+const mode = 'FIXTURE_MODE';
 const toneFrequencies = [440, 880];
 
 async function localDescription(peer, description) {
@@ -33,24 +34,74 @@ async function measure(analyser, context, target) {
   throw Error('Remote PCM failed tone check: ' + JSON.stringify({target, observedHz, rms}));
 }
 
+// Exercise the encoded-frame handoff on each peer. The reversible test mask
+// deliberately changes the encoded payload. It makes no security guarantees.
+function installTransform(endpoint, decrypt, counts, sentFrames) {
+  const {readable, writable} = endpoint.createEncodedStreams();
+  function digest(bytes) {
+    let hash = 2166136261;
+    for (const byte of bytes) hash = Math.imul(hash ^ byte, 16777619);
+    return hash >>> 0;
+  }
+  const transform = new TransformStream({transform(frame, controller) {
+    const bytes = new Uint8Array(frame.data);
+    if (bytes.length) {
+      const before = digest(bytes);
+      for (let i = 0; i < bytes.length; i++) bytes[i] ^= 0xa7;
+      const after = digest(bytes);
+      if (decrypt) {
+        counts.decrypted++;
+        const original = sentFrames.get(frame.timestamp);
+        if (original && original.clear === after && original.masked === before) counts.matched++;
+        sentFrames.delete(frame.timestamp);
+      } else {
+        counts.masked++;
+        sentFrames.set(frame.timestamp, {clear:before, masked:after});
+      }
+      frame.data = bytes.buffer;
+    }
+    controller.enqueue(frame);
+  }});
+  readable.pipeThrough(transform).pipeTo(writable).catch(error => { counts.error = String(error); });
+}
+
 document.querySelector('#start').onclick = async function(event) {
   this.disabled = true;
-  const result = {agent:navigator.userAgent, trusted:event.isTrusted};
+  const result = {agent:navigator.userAgent, trusted:event.isTrusted, mode};
   const context = new AudioContext();
-  const sender = new RTCPeerConnection({iceServers:[]});
-  const receiver = new RTCPeerConnection({iceServers:[]});
+  const encoded = mode !== 'plain';
+  const config = {iceServers:[], encodedInsertableStreams:encoded};
+  const sender = new RTCPeerConnection(config);
+  const receiver = new RTCPeerConnection(config);
+  const counts = {masked:0, decrypted:0, matched:0}, sentFrames = new Map();
+  let capture;
   const speaker = document.querySelector('#speaker');
   const oscillator = context.createOscillator();
   try {
     await context.resume();
-    const tone = context.createGain();
-    tone.gain.value = 0.2;
-    const capture = context.createMediaStreamDestination();
-    oscillator.connect(tone).connect(capture);
-    oscillator.frequency.value = toneFrequencies[0];
-    oscillator.start();
-    sender.addTrack(capture.stream.getAudioTracks()[0], capture.stream);
-    const remoteTrack = new Promise(resolve => { receiver.ontrack = e => resolve(e.track); });
+    if (mode === 'microphone') {
+      capture = await navigator.mediaDevices.getUserMedia({audio:{
+        echoCancellation:false, noiseSuppression:false, autoGainControl:false
+      }});
+      if (capture.getAudioTracks().length !== 1) throw Error('Expected one captured microphone track');
+      result.captureDevice = capture.getAudioTracks()[0].label;
+    } else {
+      const tone = context.createGain();
+      tone.gain.value = 0.2;
+      capture = context.createMediaStreamDestination();
+      oscillator.connect(tone).connect(capture);
+      oscillator.frequency.value = toneFrequencies[0];
+      oscillator.start();
+      capture = capture.stream;
+    }
+    const sending = sender.addTrack(capture.getAudioTracks()[0], capture);
+    if (encoded) installTransform(sending, false, counts, sentFrames);
+    const remoteTrack = new Promise((resolve, reject) => { receiver.ontrack = e => {
+      try {
+        if (encoded) installTransform(e.receiver, true, counts, sentFrames);
+        resolve(e.track);
+      } catch (error) { reject(error); }
+    }; });
     await receiver.setRemoteDescription(await localDescription(sender, await sender.createOffer()));
     await sender.setRemoteDescription(await localDescription(receiver, await receiver.createAnswer()));
     const stream = new MediaStream([await remoteTrack]);
@@ -68,7 +119,7 @@ document.querySelector('#start').onclick = async function(event) {
     const startTime = speaker.currentTime;
     result.tones = [];
     for (const target of toneFrequencies) {
-      oscillator.frequency.setValueAtTime(target, context.currentTime);
+      if (mode !== 'microphone') oscillator.frequency.setValueAtTime(target, context.currentTime);
       result.tones.push(await measure(analyser, context, target));
     }
     result.playoutSeconds = speaker.currentTime - startTime;
@@ -82,10 +133,12 @@ document.querySelector('#start').onclick = async function(event) {
     result.decodedEnergy = inbound.totalAudioEnergy;
     result.samplesReceived = inbound.totalSamplesReceived;
     result.codec = received.get(inbound.codecId)?.mimeType;
+    if (encoded) result.encodedFrames = counts;
   } catch (error) {
     result.error = String(error);
   } finally {
     speaker.pause();
+    capture?.getTracks().forEach(track => track.stop());
     sender.close();
     receiver.close();
     await context.close();

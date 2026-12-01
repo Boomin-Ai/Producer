@@ -20,6 +20,17 @@ def audio_ok(result):
 
 
 if __name__ == '__main__':
-    app, driver = sys.argv[1:]
-    probe['main'](app, Path(__file__).with_name('check-chromium-audio.html').read_bytes(), audio_ok,
-                  lambda pid: subprocess.run([driver, str(pid), 'click'], timeout=15, check=True))
+    app, driver, mode = sys.argv[1:]
+    if mode not in ('plain', 'encoded', 'microphone'):
+        raise ValueError('Unknown audio mode')
+    def start(pid):
+        subprocess.run([driver, str(pid), 'click'], timeout=15, check=True)
+        if mode == 'microphone':
+            subprocess.run([driver, str(pid), 'consent:Allow'], timeout=25, check=True)
+    def validate(result):
+        frames = result.get('encodedFrames', {})
+        return (audio_ok(result) and result.get('mode') == mode
+                and (mode == 'plain' or min(frames.get(k, 0) for k in ('masked','decrypted','matched')) >= 10)
+                and (mode != 'microphone' or bool(result.get('captureDevice'))))
+    page = Path(__file__).with_name('check-chromium-audio.html').read_bytes().replace(b'FIXTURE_MODE', mode.encode())
+    probe['main'](app, page, validate, start)
