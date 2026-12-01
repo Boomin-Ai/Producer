@@ -6,6 +6,15 @@ func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message+"\n").utf8))
     exit(1)
 }
+if CommandLine.arguments.last == "--focus-window" {
+    let nsapp = NSApplication.shared
+    nsapp.setActivationPolicy(.regular)
+    let window = NSWindow(contentRect:NSRect(x:15,y:35,width:130,height:82), styleMask:[.titled], backing:.buffered,defer:false)
+    window.title = "Test focus"
+    window.makeKeyAndOrderFront(nil)
+    nsapp.run()
+    exit(0)
+}
 guard CommandLine.arguments.count == 3, let pid = Int32(CommandLine.arguments[1]),
       let studio = NSRunningApplication(processIdentifier: pid),
       studio.bundleIdentifier == "ai.boomin.producer.chromium-dev",
@@ -36,22 +45,42 @@ func geometry(_ element: AXUIElement) -> CGRect {
     guard AXValueGetValue(pos as! AXValue,.cgPoint,&p), AXValueGetValue(size as! AXValue,.cgSize,&s), s.width>0,s.height>0 else { fail("Invalid AX bounds") }
     return CGRect(origin:p,size:s)
 }
-if parts[0] == "background" {
-    guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.finder").first,
-          finder.activate(options:[.activateIgnoringOtherApps]) else { fail("Could not activate Finder") }
-    for _ in 0..<30 {
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier { break }
-        Thread.sleep(forTimeInterval:0.05)
+func windows() -> [(pid:pid_t, rect:CGRect)] {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+    return rows.compactMap { row in
+        guard (row[kCGWindowLayer as String] as? Int) == 0, let id = row[kCGWindowOwnerPID as String] as? Int32,
+              let dict = row[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation:dict as CFDictionary) else { return nil }
+        return (id,rect)
     }
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier else { fail("Finder failed to take focus before the pointer test") }
+}
+func frontPID() -> pid_t? {
+    guard let item = attr(AXUIElementCreateSystemWide(),kAXFocusedApplicationAttribute) else {return nil}
+    var current:pid_t = 0
+    AXUIElementGetPid(item as! AXUIElement,&current)
+    return current
+}
+if parts[0] == "background" {
+    guard let idText=ProcessInfo.processInfo.environment["POINTER_FOCUS_PEER_PID"], let other=Int32(idText),
+          let rect=windows().first(where:{$0.pid == other})?.rect else {fail("Cannot locate isolated focus window")}
+    let focusPoint = CGPoint(x:rect.midX,y:rect.midY)
+    guard windows().first(where:{$0.rect.contains(focusPoint)})?.pid == other else {fail("Focus helper is obscured")}
+    for kind in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] {
+        let event=CGEvent(mouseEventSource:source,mouseType:kind,mouseCursorPosition:focusPoint,mouseButton:.left)!
+        event.setIntegerValueField(.mouseEventClickState,value:1)
+        event.post(tap:.cghidEventTap)
+        RunLoop.current.run(until:Date().addingTimeInterval(0.1))
+    }
+    let deadline=Date().addingTimeInterval(3)
+    while frontPID() != other && Date() < deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.05)) }
+    guard frontPID() == other else { fail("Independent focus helper failed to take focus") }
 } else if parts[0] == "activate" {
     guard studio.activate(options:[.activateIgnoringOtherApps]) else { fail("Could not activate studio") }
     Thread.sleep(forTimeInterval:0.3)
 }
 let before = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
 let target = parts[1]
-let win = (attr(root,kAXWindowsAttribute) as? [AXUIElement])!.first!
-let frame = geometry(win)
+guard let frame = windows().first(where:{$0.pid == pid})?.rect else {fail("Missing studio window")}
 var point = CGPoint(x:frame.minX+frame.width*0.76,y:frame.minY+frame.height*0.56)
 let link = CGPoint(x:frame.maxX-14-72-46,y:frame.maxY-36-96-22)
 var native: AXUIElement?
@@ -91,8 +120,9 @@ default:
     point=CGPoint(x:bounds.midX,y:bounds.midY)
     print("Control geometry:",target,bounds)
 }
+guard windows().first(where:{$0.rect.contains(point)})?.pid == pid else {fail("Another window obscures Studio at target coordinate")}
 var hit: AXUIElement?
-let code=AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)
+let code = native == nil ? AXError.noValue : AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)
 if let hit=hit {
     let role=attr(hit,kAXRoleAttribute) as? String ?? "unknown"
     print("System hit:",role,attr(hit,kAXTitleAttribute) as? String ?? "", "same control:",native.map{CFEqual(hit,$0)} ?? false)
@@ -103,6 +133,6 @@ if let hit=hit {
 for (type,seconds) in [(CGEventType.mouseMoved,0.08),(.leftMouseDown,hold),(.leftMouseUp,0.15)] {
     let event=CGEvent(mouseEventSource:source,mouseType:type,mouseCursorPosition:point,mouseButton:.left)!
     event.setIntegerValueField(.mouseEventClickState,value:1)
-    event.post(tap:.cghidEventTap); Thread.sleep(forTimeInterval:seconds)
+    event.post(tap:.cghidEventTap); RunLoop.current.run(until:Date().addingTimeInterval(seconds))
 }
-print("CG pointer",target,point,"held",hold,"frontmost",before,"→",NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown")
+print("CG pointer",target,point,"held",hold,"frontmost",before,"→",NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown","focused PID:",frontPID() ?? -1)

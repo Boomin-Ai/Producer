@@ -32,9 +32,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/artifact/Producer-Chromium-Dev-arm64.tar.gz" -C "$RUNNER_TEMP"
           app="$RUNNER_TEMP/Producer Chromium Dev.app"
           codesign --verify --deep --strict "$app"
-          xcrun swiftc crates/production-runtime/desktop/scripts/check-pointer.swift -o "$RUNNER_TEMP/input-driver"
       - name: Check native and web controls, initial and successive clicks
-        run: python3 scripts/test-chromium-input.py "$RUNNER_TEMP/Producer Chromium Dev.app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver" --reactivation
+        run: bash scripts/run-chromium-pointer.sh input
 
   permission:
     runs-on: blacksmith-6vcpu-macos-15
@@ -49,7 +48,4 @@ jobs:
           [[ "$id" =~ ^[0-9]+$ ]]
           gh run download "$id" -n producer-chromium-dev-arm64 -D "$RUNNER_TEMP/chromium-delivery"
           gh run download "$id" -n test-only-site-permission-overlay -D "$RUNNER_TEMP/permission-overlay"
-          desktop=crates/production-runtime/desktop
-          xcrun swiftc "$desktop/scripts/check-pointer.swift" -o "$RUNNER_TEMP/pointer-driver"
-          sed 's|"$RUNNER_TEMP/permission-driver"$|"$RUNNER_TEMP/permission-driver" "$RUNNER_TEMP/pointer-driver"|' scripts/smoke-chromium-permission.sh | sed '/swiftc/s| "$RUNNER_TEMP/pointer-driver"||' > "$RUNNER_TEMP/run-permission.sh"
-          bash "$RUNNER_TEMP/run-permission.sh" run
+          bash scripts/run-chromium-pointer.sh permission

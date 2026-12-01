@@ -21,7 +21,9 @@ run)
   codesign --force --sign - "$app"
   codesign --verify --deep --strict "$app"
   xcrun swiftc "$desktop/scripts/chromium-input.swift" -o "$RUNNER_TEMP/permission-driver"
-  python3 scripts/test-chromium-permission.py "$app/Contents/MacOS/producer" "$RUNNER_TEMP/permission-driver"
+  extra=()
+  if [[ -n "${POINTER_DRIVER:-}" ]]; then extra+=("$POINTER_DRIVER"); fi
+  python3 scripts/test-chromium-permission.py "$app/Contents/MacOS/producer" "$RUNNER_TEMP/permission-driver" ${extra[@]+"${extra[@]}"}
   ;;
 *) exit 64 ;;
 esac
