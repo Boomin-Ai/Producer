@@ -111,7 +111,7 @@ static BOOL startEngine(NSError **error) {
     // or interpret a Producer file/room argument as a Chromium command.
 #ifdef NR_CEF_CAMERA_FIXTURE
     static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
-        "--use-fake-ui-for-media-stream", NULL};
+        NULL};
 #else
     static char *argv[2];
 #endif

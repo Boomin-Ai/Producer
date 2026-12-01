@@ -24,6 +24,11 @@ static BOOL openControl(NSView *parent, NSString *url) {
 }
 #endif
 
+static void inspectSheet(NSView *view, BOOL *origin, NSButton **deny) {
+    if ([view isKindOfClass:NSTextField.class] && [[(NSTextField *)view stringValue] hasPrefix:@"Allow http://127.0.0.1:"]) *origin = YES;
+    if ([view isKindOfClass:NSButton.class] && [[(NSButton *)view title] isEqual:@"Deny"]) *deny = (NSButton *)view;
+    for (NSView *v in view.subviews) inspectSheet(v, origin, deny);
+}
 int main(void) {
     @autoreleasepool {
         nr_chromium_prepare_application();
@@ -59,6 +64,17 @@ int main(void) {
 #endif
         [tab loadURL:[NSURL URLWithString:url]];
 #endif
+        [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer) {
+            NSWindow *sheet = window.attachedSheet;
+            if (!sheet) return;
+            BOOL origin = NO;
+            NSButton *deny = nil;
+            inspectSheet(sheet.contentView, &origin, &deny);
+            if (!origin || !deny) return;
+            NSLog(@"Observed Producer origin-specific consent sheet; choosing Deny.");
+            [timer invalidate];
+            [deny performClick:nil];
+        }];
         [window orderFront:nil];
         [NSApp run];
     }

@@ -7,25 +7,11 @@ PAGE = b"""<!doctype html><title>Choose camera</title><script>
 async function probe() {
   if (location.hash !== '#selected') return;
   const result = {};
-  const capture = async video => {
-    const stream = await navigator.mediaDevices.getUserMedia({video});
-    try {
-      const track = stream.getVideoTracks()[0];
-      const frame = await new ImageCapture(track).grabFrame();
-      if (!frame.width || !frame.height) throw Error('Empty frame');
-      return {label:track.label, id:track.getSettings().deviceId,
-        devices:await navigator.mediaDevices.enumerateDevices()};
-    } finally { stream.getTracks().forEach(track => track.stop()); }
-  };
   try {
-    const first = await capture(true);
-    result.preferred = first.label;
-    const other = first.devices.find(d => d.kind === 'videoinput' && d.label === 'fake_device_0');
-    if (!other) throw Error('Explicit camera not found');
-    const explicit = await capture({deviceId:{exact:other.deviceId}});
-    result.explicit = explicit.label;
-    result.distinct = explicit.id !== first.id;
-  } catch (error) { result.error = String(error); }
+    const stream = await navigator.mediaDevices.getUserMedia({video:true});
+    stream.getTracks().forEach(t => t.stop());
+    result.unexpected = 'granted';
+  } catch (error) { result.denied = error.name; }
   await fetch('/result', {method:'POST', body:JSON.stringify(result)});
 }
 addEventListener('hashchange', probe);
@@ -34,9 +20,7 @@ probe();
 
 
 def valid(result):
-    return (result.get('preferred') == 'fake_device_1'
-            and result.get('explicit') == 'fake_device_0'
-            and result.get('distinct') is True)
+    return result == {'denied':'NotAllowedError'}
 
 
 if __name__ == '__main__':
