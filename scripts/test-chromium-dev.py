@@ -35,6 +35,34 @@ PAGE = b"""<!doctype html><meta charset="utf-8"><title>Producer Chromium WebRTC 
 </script>"""
 
 
+def print_crash_stack(pid, start_time):
+    folders = [Path.home() / 'Library/Logs/DiagnosticReports', Path('/Library/Logs/DiagnosticReports')]
+    until = time.monotonic() + 8
+    while time.monotonic() < until:
+        for folder in folders:
+            for path in folder.glob('producer-*.ips'):
+                try:
+                    if path.stat().st_mtime < start_time:
+                        continue
+                    with path.open() as report:
+                        report.readline()  # macOS crash reports begin with a metadata object.
+                        crash = json.load(report)
+                    if crash.get('pid') != pid:
+                        continue
+                    images = crash['usedImages']
+                    threads = crash['threads']
+                    fault = threads[crash['faultingThread']]
+                    print('Crashed browser host thread:', file=sys.stderr)
+                    for frame in fault['frames'][:20]:
+                        image = images[frame['imageIndex']].get('name', '?')
+                        symbol = frame.get('symbol') or f"image offset {frame.get('imageOffset')}"
+                        print(f'  {image}: {symbol}', file=sys.stderr)
+                    return
+                except (OSError, ValueError, IndexError, KeyError):
+                    continue
+        time.sleep(0.5)
+
+
 def main(executable):
     reported = threading.Event()
     result = {}
@@ -72,6 +100,7 @@ def main(executable):
         env = dict(os.environ, PRODUCER_NATIVE_ROOM_HOME=directory,
                    PRODUCER_NO_AUTO_CAPTURE='1', PRODUCER_CHROMIUM_TEST_URL=url)
         log = Path(directory) / 'launch.log'
+        start_time = time.time()
         with log.open('wb') as output:
             child = subprocess.Popen([executable], env=env, start_new_session=True,
                                      stdout=output, stderr=subprocess.STDOUT)
@@ -90,6 +119,8 @@ def main(executable):
                 print(json.dumps(result, sort_keys=True), flush=True)
             except Exception:
                 print(log.read_text(errors='replace')[-12000:], file=sys.stderr)
+                if child.returncode is not None and child.returncode < 0:
+                    print_crash_stack(child.pid, start_time)
                 raise
             finally:
                 try:
