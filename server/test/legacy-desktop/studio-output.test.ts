@@ -2,7 +2,7 @@
 // the decision that keeps "broadcast the studio" from mirroring itself, and
 // (v0.4.48) that makes it mean every output rather than only the stream.
 import { describe, expect, it } from "vitest";
-import { outputSceneFor, studioToggleTarget } from "../../src/lib/studioOutput";
+import { outputSceneFor, studioToggleTarget } from "../../../src/lib/studioOutput";
 
 describe("outputSceneFor", () => {
   it("everyone sees the room while studio is off", () => {

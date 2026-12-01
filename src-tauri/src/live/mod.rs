@@ -31,8 +31,10 @@ mod presentation_probe;
 #[cfg(have_engine)]
 pub mod program_audio;
 #[cfg(all(have_engine, feature = "guest-rtc-pilot"))]
+#[path = "../../../crates/guest-runtime/native/rtc_ingest.rs"]
 pub mod rtc_ingest;
 #[cfg(all(have_engine, feature = "guest-rtc-pilot"))]
+#[path = "../../../crates/guest-runtime/native/rtc_media.rs"]
 pub mod rtc_media;
 #[cfg(all(have_engine, feature = "guest-rtc-pilot"))]
 pub mod rtc_program;
@@ -83,6 +85,7 @@ impl StudioSpotlightRect {
 #[cfg(have_engine)]
 pub mod engine;
 #[cfg(have_engine)]
+#[path = "../../../crates/guest-runtime/native/ffi.rs"]
 pub(crate) mod ffi;
 #[cfg(have_engine)]
 pub mod graph;

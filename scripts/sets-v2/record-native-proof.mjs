@@ -6,7 +6,7 @@ const digest = (file) =>
   crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const sources = [
   "engine/obs.lock",
-  "src-tauri/src/live/obs_min.h",
+  "crates/guest-runtime/native/obs_min.h",
   "src-tauri/src/live/sets_v2/contract.rs",
   "src-tauri/src/live/sets_v2/mod.rs",
   "src-tauri/src/live/sets_v2/resources.rs",

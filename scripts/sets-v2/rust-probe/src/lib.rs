@@ -7,7 +7,7 @@ mod performance_trace {
 }
 #[path = "../../../../src-tauri/src/live/dj_audio.rs"]
 mod dj_audio;
-#[path = "../../../../src-tauri/src/live/ffi.rs"]
+#[path = "../../../../crates/guest-runtime/native/ffi.rs"]
 mod ffi;
 // The standalone graphics adapter owns no sound library or playback controller.
 // App-level sound events are exercised by the native room integration checks.

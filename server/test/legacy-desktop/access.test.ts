@@ -1,7 +1,7 @@
 // Settings → Access stages changes and confirms them in plain words; this
 // covers the pure diff → sentences → ordered ops (src/lib/accessDiff.ts).
 import { describe, expect, it } from "vitest";
-import { changeSentence, diffMember, joinWords, planChanges, type Member } from "../../src/lib/accessDiff";
+import { changeSentence, diffMember, joinWords, planChanges, type Member } from "../../../src/lib/accessDiff";
 
 const member = (over: Partial<Member> = {}): Member => ({
   id: "m1",

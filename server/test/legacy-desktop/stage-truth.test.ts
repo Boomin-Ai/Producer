@@ -13,8 +13,8 @@ import {
   modStageReduce,
   modStageWish,
   type ModStageState,
-} from "../../src/lib/stageTruth";
-import { parseBoominFrame } from "../../src/lib/boominRoom";
+} from "../../../src/lib/stageTruth";
+import { parseBoominFrame } from "../../../src/lib/boominRoom";
 
 const G = "11111111-1111-4111-8111-111111111111";
 const H = "22222222-2222-4222-8222-222222222222";

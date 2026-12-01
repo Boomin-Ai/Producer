@@ -1,10 +1,10 @@
 import type {WeatherLocation} from '../../shared/set-runtime/weather';
 import {guests as guestsIpc} from './ipc';
-import type {Connection as ProviderConnection,AgentResult,WeatherResult} from '../../server/src/dataIntegrations/providers';
-import type {SocialConnection,SocialSnapshot,SocialQuery} from '../../shared/set-runtime/social';
-export type Connection=ProviderConnection|SocialConnection;
+import type {AgentResult,WeatherResult} from '../../server/src/dataIntegrations/providers';
+import type {SocialSnapshot,SocialQuery} from '../../shared/set-runtime/social';
+import type {Connection,SavedConnection} from '../../shared/set-runtime/savedConnection';
+export type {Connection,SavedConnection} from '../../shared/set-runtime/savedConnection';
 export type {AgentResult,WeatherResult,SocialSnapshot};
-export interface SavedConnection {connection:Connection;revision:number;hasSecret:boolean;status:'unverified'|'ready'|'error';error:string;testedAt:number|null}
 async function call<T>(endpoint:string,method:'GET'|'POST'|'DELETE',path:string,body?:unknown):Promise<T>{
  const result=await guestsIpc.request(endpoint,method,'/v1/app/data-integrations'+path,body);
  if(!result.available)throw Error('This workspace server does not support data integrations yet.');

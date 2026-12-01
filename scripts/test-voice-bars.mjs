@@ -19,7 +19,7 @@ const {chromium}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'playwrigh
 const browser=await chromium.launch({channel:'chrome'});
 try{
  const page=await browser.newPage();await page.setContent('<canvas id="voice"></canvas><canvas id="weather"></canvas><canvas id="ring"></canvas>');
- await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('src/features/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('src/features/presentation/shader-preview.js','utf8')});
+ await page.addScriptTag({content:'const PRODUCER_SHADER_KERNEL='+JSON.stringify(readFileSync('shared/presentation/shader-kernel.glsl','utf8'))+';'+readFileSync('shared/presentation/shader-preview.js','utf8')});
  const result=await page.evaluate(()=>{
   Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia(){throw Error('Preview must not open microphones');}}});
   const canvas=document.querySelector('#voice'),config={effect:'voiceBars',colors:['#142b3d','#62e5d5','#c5b2ff'],speed:1,intensity:1,scale:1,opacity:1,radius:20,quality:'medium',clock:'show'};

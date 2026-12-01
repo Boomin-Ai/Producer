@@ -13,8 +13,8 @@ import {
   seatFeeds,
   serializeModBoard,
   throwUpState,
-} from "../../src/lib/modBoard";
-import { MOD_FEED_NOT_PLACED, EMPTY_MOD_STAGE, HOST_ANSWER_MS, HOST_SILENT, NO_FREE_SLOT, modStageReduce, type ModStageState } from "../../src/lib/stageTruth";
+} from "../../../src/lib/modBoard";
+import { MOD_FEED_NOT_PLACED, EMPTY_MOD_STAGE, HOST_ANSWER_MS, HOST_SILENT, NO_FREE_SLOT, modStageReduce, type ModStageState } from "../../../src/lib/stageTruth";
 
 const SEAT = "33333333-3333-4333-8333-333333333333";
 const OTHER = "44444444-4444-4444-8444-444444444444";

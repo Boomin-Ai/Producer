@@ -3,7 +3,7 @@ import {Hono} from 'hono';
 import {readFileSync} from 'node:fs';
 import {authorSet,parseSetAuthoringInput} from '../src/dataIntegrations/setAuthoring';
 import {dataIntegrationRoutes} from '../src/dataIntegrations/routes';
-import {parsePackageText} from '../../src/features/presentation/validation';
+import {parsePackageText} from '../../shared/presentation/validation';
 import type {Connection} from '../src/dataIntegrations/providers';
 import type {Env} from '../src/env';
 import {fakeD1} from './d1';

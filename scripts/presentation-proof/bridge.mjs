@@ -3,8 +3,8 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
-const lottie=await readFile(new URL('../../src/features/presentation/vendor/lottie-light.js',import.meta.url),'utf8');
-const renderer = await readFile(new URL('../../src/features/presentation/frame.js', import.meta.url), 'utf8');
+const lottie=await readFile(new URL('../../shared/presentation/vendor/lottie-light.js',import.meta.url),'utf8');
+const renderer = await readFile(new URL('../../shared/presentation/frame.js', import.meta.url), 'utf8');
 const scriptSafe = text => text.replace(/</g, '\\u003c');
 function page(surface, nonce) {
   const frame = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; media-src data:; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:system-ui,sans-serif}*{box-sizing:border-box}#canvas{position:absolute;transform-origin:top left;overflow:hidden}</style><style id="motion"></style><div id="canvas"></div><script nonce="${nonce}">${lottie}\n${renderer}</script>`;

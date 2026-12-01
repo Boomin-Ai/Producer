@@ -86,7 +86,7 @@ finally{
  if(browser)await browser.close();if(native&&native.exitCode===null)await nativeExit;
  clearTimeout(watchdog);
  report.owner=await counts().catch(()=>null);
- report.source_sha256=Object.fromEntries(await Promise.all(['crates/guest-runtime/src/lib.rs','crates/guest-runtime/src/program.rs','crates/guest-session/src/lib.rs','src-tauri/src/rtc_owner.rs','src-tauri/src/rtc_control.rs','src-tauri/src/live/rtc_program.rs','scripts/test-native-program-return.mjs'].map(async file=>[file,createHash('sha256').update(await readFile(file)).digest('hex')])));
+ report.source_sha256=Object.fromEntries(await Promise.all(['crates/guest-runtime/src/lib.rs','crates/guest-runtime/src/program.rs','crates/guest-session/src/lib.rs','crates/guest-runtime/native/rtc_owner.rs','crates/guest-runtime/native/rtc_control.rs','src-tauri/src/live/rtc_program.rs','scripts/test-native-program-return.mjs'].map(async file=>[file,createHash('sha256').update(await readFile(file)).digest('hex')])));
  report.binary_sha256=createHash('sha256').update(await readFile(binary)).digest('hex');
  await writeFile(directory+'/native-program-proof.json',JSON.stringify(report,null,2)+'\n',{mode:0o600});console.log(JSON.stringify(report));
 }

@@ -9,7 +9,7 @@ const directory=await mkdtemp(join(tmpdir(),'producer-public-mcp-'));
 const transport=new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('./server.mjs',import.meta.url))],env:{...process.env,PRODUCER_SETS_DIR:directory,PRODUCER_ENABLE_PUBLISH:'1',PRODUCER_PUBLISH_CONFIG:join(directory,'no-login.json')},stderr:'pipe'});
 const client=new Client({name:'producer-publication-test',version:'1.0.0'});
 try {
- await writeFile(join(directory,'atmosphere.set.json'),await readFile('docs/shows/atmosphere.json'));
+ await writeFile(join(directory,'atmosphere.set.json'),await readFile(new URL('../../docs/shows/atmosphere.json', import.meta.url)));
  await client.connect(transport);
  const tools=(await client.listTools()).tools;
  assert.equal(tools.length,15);

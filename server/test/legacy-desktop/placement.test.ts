@@ -8,7 +8,7 @@ import {
   placementMenuStart,
   placementOptionLabel,
   placementOptions,
-} from "../../src/lib/placement";
+} from "../../../src/lib/placement";
 
 describe("placementLabel", () => {
   it('reads "In the <dock> dock" for the current placement', () => {

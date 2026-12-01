@@ -36,9 +36,9 @@ mod ffi {
         pub fn obs_reset_audio(info: *const AudioInfo) -> bool;
     }
 }
-#[path = "../../../../src-tauri/src/live/rtc_ingest.rs"]
+#[path = "../../../../crates/guest-runtime/native/rtc_ingest.rs"]
 mod rtc_ingest;
-#[path = "../../../../src-tauri/src/live/rtc_media.rs"]
+#[path = "../../../../crates/guest-runtime/native/rtc_media.rs"]
 mod rtc_media;
 pub struct Scenes {
     endpoints: Mutex<HashMap<String, Arc<rtc_ingest::Endpoint>>>,

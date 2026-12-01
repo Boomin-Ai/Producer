@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { defaultConfig, parseConfig, serializeConfig } from '../../src/lib/roomConfig';
-import { withSourceFilters, filterEditQueue } from '../../src/lib/sourceFilters';
-import { roomSession } from '../../src/lib/roomSession';
-import type { FilterState } from '../../src/lib/filters';
+import { defaultConfig, parseConfig, serializeConfig } from '../../../src/lib/roomConfig';
+import { withSourceFilters, filterEditQueue } from '../../../src/lib/sourceFilters';
+import { roomSession } from '../../../src/lib/roomSession';
+import type { FilterState } from '../../../src/lib/filters';
 const chain: FilterState[] = [
   {name:'Cutout',kind:'producer_person_mask',enabled:true,settings:{mode:'cut',quality:'balanced',feather:0.35,erode:0.25,edge_refine:0.65}},
   {name:'Green screen',kind:'chroma_key_filter_v2',enabled:false,settings:{similarity:412,smoothness:91}},
