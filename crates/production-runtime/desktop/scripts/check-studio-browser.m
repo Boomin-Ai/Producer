@@ -1,6 +1,6 @@
 // macOS GUI smoke test. From the desktop crate:
-// clang -fobjc-arc -fblocks -I native scripts/check-studio-browser.m native/studio_browser.m \
-//   -framework AppKit -framework WebKit -framework QuartzCore -o /tmp/check-studio-browser
+// clang -fobjc-arc -fblocks -I native scripts/check-studio-browser.m native/{studio_browser,chromium_tab,chromium_camera}.m \
+//   -framework AppKit -framework WebKit -framework QuartzCore -framework AVFoundation -o /tmp/check-studio-browser
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import "studio_browser.h"
@@ -10,6 +10,15 @@ static BOOL waitFor(BOOL (^condition)(void)) {
     while (!condition() && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.03]];
     return condition();
+}
+
+static NSButton *findButton(NSView *root, NSString *label) {
+    if ([root isKindOfClass:NSButton.class] && [root.accessibilityLabel isEqualToString:label]) return (NSButton *)root;
+    for (NSView *sub in root.subviews) {
+        NSButton *result = findButton(sub, label);
+        if (result) return result;
+    }
+    return nil;
 }
 
 // Exercise the real window.open / window.close round trip used by sign-in providers.
@@ -37,6 +46,20 @@ int main(void) { @autoreleasepool {
     if (panel == canvas || panel.superview != host) return 8;
     NSPoint middle = [page convertPoint:NSMakePoint(NSMidX(page.bounds), NSMidY(page.bounds)) toView:host.superview];
     if (![[host hitTest:middle] isDescendantOf:panel]) return 9;
+    NSButton *zoom = findButton(panel, @"Zoom in"), *reset = findButton(panel, @"Reset page zoom");
+    NSButton *maximize = findButton(panel, @"Maximize browser");
+    if (!zoom || !reset || !maximize) return 10;
+    [zoom performClick:nil];
+    if (fabs(page.pageZoom - 1.10) > .01) return 11;
+    [reset performClick:nil];
+    if (fabs(page.pageZoom - 1.0) > .01) return 12;
+    CGFloat compactWidth = NSWidth(panel.frame);
+    [maximize performClick:nil];
+    [host layoutSubtreeIfNeeded];
+    if (NSWidth(panel.frame) < compactWidth + 100) return 13;
+    [maximize performClick:nil];
+    [host layoutSubtreeIfNeeded];
+    if (fabs(NSWidth(panel.frame) - compactWidth) > 2) return 14;
     [page evaluateJavaScript:@"window.auth = window.open('about:blank'); void 0" completionHandler:nil];
     if (!waitFor(^BOOL{ return page.hidden; })) return 2;
     __block BOOL hasOpener = NO;
