@@ -88,8 +88,10 @@ static BOOL startEngine(NSError **error) {
     if (!prepareApplication()) return fail(error, @"Could not attach Chromium to the studio event loop.");
     NSString *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
         inDomains:NSUserDomainMask].firstObject.path;
-    NSString *root = [[support stringByAppendingPathComponent:bundle.bundleIdentifier ?: @"dev.producer"]
-        stringByAppendingPathComponent:@"Chromium"];
+    NSString *workspace = NSProcessInfo.processInfo.environment[@"PRODUCER_NATIVE_ROOM_HOME"];
+    NSString *profileBase = workspace.isAbsolutePath ? workspace :
+        [support stringByAppendingPathComponent:bundle.bundleIdentifier ?: @"dev.producer"];
+    NSString *root = [profileBase stringByAppendingPathComponent:@"Chromium"];
     if (![NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES
         attributes:nil error:error]) return NO;
     cef_settings_t settings = {.size=sizeof(settings), .persist_session_cookies=1};
