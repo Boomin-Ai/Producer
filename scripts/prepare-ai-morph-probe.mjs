@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {build} from 'esbuild';
 const dir=process.argv[2];if(!dir)throw Error('Supply a temporary probe directory.');fs.mkdirSync(dir,{recursive:true});
-const result=await build({stdin:{contents:"export {RehearsalSession} from './src/features/presentation/rehearsal';export {outputProjection} from './src/features/presentation/projection';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const result=await build({stdin:{contents:"export {RehearsalSession} from './shared/presentation/rehearsal';export {outputProjection} from './shared/presentation/projection';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {RehearsalSession,outputProjection}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 const original=Date.now;let now=10000;Date.now=()=>now;
 try{

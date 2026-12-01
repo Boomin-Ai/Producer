@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:`export * from './shared/authoring/session';export * from './src/features/presentation/authoring/service';export * from './src/features/presentation/authoring/catalog';export * from './src/features/presentation/authoring/compiler';export * from './src/features/presentation/layoutViews';export * from './src/features/presentation/schema';`,resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:`export * from './shared/authoring/session';export * from './shared/presentation/authoring/service';export * from './shared/presentation/authoring/catalog';export * from './shared/presentation/authoring/compiler';export * from './shared/presentation/layoutViews';export * from './shared/presentation/schema';`,resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const styleContract=api.presentationJsonSchema.$defs.node.anyOf[0].properties.styles;
 assert(styleContract.propertyNames.enum.includes('padding'));assert(!styleContract.propertyNames.enum.includes('marginBottom'),'exported authoring schema must reject styles the canonical importer rejects');

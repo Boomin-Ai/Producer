@@ -1,18 +1,17 @@
 # Shared Producer build requirements
 
 Read `docs/MACOS-BUILDS.md` before changing Mac setup, native features,
-packaging, signing, installers or releases. These requirements apply to both
-Intel and Apple Silicon. Use `make setup`, then `make check` and `make dev` for
-the bundled native development path. `bun run dev` is frontend-only;
-`tauri dev` without an engine is not a live/camera qualification build.
+packaging, signing, installers or releases. The Apple Silicon studio lives in `crates/production-runtime/desktop`.
+Use `make setup`, `make check` and `make dev` on an Apple Silicon Mac.
+Develop the general Tauri desktop on `maintenance/tauri-0.4`.
 
 - Supported production Mac builds must include a matching native live engine,
   browser/CEF helpers, recording muxer, and Producer's camera plugin/provider.
   Set `PRODUCER_REQUIRE_ENGINE=1` before Rust compilation and run the engine
   preflight. Do not silently ship an engine-less Intel replacement.
-- Keep `guest-rtc-production` in production Mac builds. The initial Intel
-  camera-only candidate did not qualify native guest RTC, audio, recording,
-  streaming, Metal, or performance. A compile pass is not physical media proof.
+- Build the native `producer-rtc` helper against the pinned WebRTC SDK for Apple
+  Silicon. Intel maintenance builds use `guest-rtc-production`. Verify media,
+  recording and streaming separately from a successful build.
 - Keep the existing engine lock and all architecture-specific checksums.
   Do not substitute arm64 binaries into an x86_64 bundle or change the global
   lock simply to rename a local engine. Respect the current Silicon source path.

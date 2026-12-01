@@ -5,7 +5,7 @@
 #include <obs.h>
 #include <assert.h>
 #include <stdio.h>
-#include "../src-tauri/src/live/person_mask.effect.h"
+#include "../engine/shaders/person_mask.effect.h"
 
 static void render(gs_effect_t *effect, gs_texture_t *image, gs_texture_t *mask,
                    gs_texrender_t *target, const char *technique, float strength, uint8_t *pixels)

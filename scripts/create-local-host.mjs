@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export {RehearsalSession} from './src/features/presentation/rehearsal';export {outputProjection} from './src/features/presentation/projection';",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export {RehearsalSession} from './shared/presentation/rehearsal';export {outputProjection} from './shared/presentation/projection';",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false});
 const {RehearsalSession,outputProjection}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const names=['Opening','The project','The workflow','Open floor'];
 const token=k=>({get:`tokens.${k}`}),value=k=>({get:`values.${k}`});

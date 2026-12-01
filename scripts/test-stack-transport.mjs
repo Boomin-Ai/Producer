@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const built=await build({stdin:{contents:"export {RehearsalSession,evaluate} from './src/features/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{contents:"export {RehearsalSession,evaluate} from './shared/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {RehearsalSession,evaluate}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const folder='/Users/klevelandbishop/Documents/boomin/docs/shows/';
 const combo=new RehearsalSession(JSON.parse(fs.readFileSync(folder+'shader-combo.show.json')),undefined,'rehearsal');

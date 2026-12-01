@@ -112,7 +112,7 @@ PYPATCH
 #
 # So: a `running` latch makes stop a no-op the second time, and every release is
 # null-checked and NULLs what it released. The host stopped restarting the vcam
-# on a studio toggle in the same release (src-tauri/src/live/studio.rs); this is
+# on a studio toggle in the same release; this is
 # the other half — the plugin must survive a double stop from ANY caller.
 python3 - "$WORK/plugin-main.mm" <<'PYSTOP'
 import sys

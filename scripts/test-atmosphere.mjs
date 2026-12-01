@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {build} from 'esbuild';
 import {atmosphereSample} from './sets-v2/atmosphere-sample.mjs';
-const built=await build({stdin:{contents:"export * from './src/features/presentation/rehearsal';export * from './src/features/presentation/projection';export * from './src/features/presentation/schema';export * from './shared/set-runtime/weather';export {weather,weatherLocations,weatherRequest} from './server/src/dataIntegrations/providers';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{contents:"export * from './shared/presentation/rehearsal';export * from './shared/presentation/projection';export * from './shared/presentation/schema';export * from './shared/set-runtime/weather';export {weather,weatherLocations,weatherRequest} from './server/src/dataIntegrations/providers';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const doc=api.parsePackage(JSON.parse(fs.readFileSync('docs/shows/atmosphere.json','utf8')));assert.equal(doc.show,undefined);assert.equal(doc.set.layouts.length,6);
 const session=new api.RehearsalSession(doc,undefined,'rehearsal');

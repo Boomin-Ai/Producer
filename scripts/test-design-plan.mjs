@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export * from './src/features/presentation/authoring/compiler';export * from './src/features/presentation/authoring/catalog';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export * from './shared/presentation/authoring/compiler';export * from './shared/presentation/authoring/catalog';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {compileDesignPlan,applyDesignEdits,designContext,packageRevision,AUTHORING_CATALOG}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const target={catalogRevision:2,features:[...AUTHORING_CATALOG.features]};
 const plan={schema:'producer.design-plan/1',id:'launch-studio',name:'Launch studio',background:'#101010',layouts:['landscape','portrait'].map(orientation=>({id:orientation,name:orientation,orientation,elements:[{id:'title',kind:'text',bounds:[30,20,900,100],text:'ROAD TO V1',field:'title',size:64},{id:'host',kind:'camera',bounds:[30,160,700,700],slot:'host'},{id:'voice',kind:'effect',bounds:[30,900,900,120],effect:'voiceBars'}]}))};

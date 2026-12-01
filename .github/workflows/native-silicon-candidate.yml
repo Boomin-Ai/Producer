@@ -18,13 +18,8 @@ jobs:
       PRODUCER_REQUIRE_ENGINE: '1'
     steps:
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/src-tauri/
       - name: Verify native Apple Silicon checkout
-        run: test ! -e src-tauri && test "$(uname -m)" = arm64
+        run: test ! -e src && test ! -e src-tauri && test "$(uname -m)" = arm64
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.0'

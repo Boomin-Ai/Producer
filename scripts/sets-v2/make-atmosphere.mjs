@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {build} from 'esbuild';
 import {atmosphereWorld} from '../scene3d/make-atmosphere.mjs';
 process.on('uncaughtException',e=>{console.error(e.message);process.exit(1);});
-const built=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const ink='#f6f8fa',muted='#c5d7e4',gold='#f2d3a5',ice='#bdeaf1';
 const get=get=>({get}),eq=(a,b)=>({op:'eq',args:[a,b]}),iff=(a,b,c)=>({op:'if',args:[a,b,c]}),cat=(...args)=>({op:'concat',args});

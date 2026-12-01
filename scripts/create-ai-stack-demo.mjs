@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export {RehearsalSession} from './src/features/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export {RehearsalSession} from './shared/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false});
 const {RehearsalSession}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const levels=[['APPLICATIONS','The experiences people use.','prism'],['AGENTS','Planning, tools, and purposeful action.','plasma'],['MODELS','Language, vision, and reasoning.','petals'],['DATA','Knowledge, context, and memory.','contours'],['COMPUTE','The engines behind intelligence.','grid']];
 const colors=['#071526','#215e91','#8ee8dc'];

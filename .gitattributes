@@ -27,9 +27,6 @@
 # Both desktop apps use the exact LF bytes of the updater key.
 shared/updater/producer.pub text eol=lf
 
-# Preserve the vendored reference preprocessing implementation verbatim.
-src-tauri/src/live/vendor/pphumanseg/pphumanseg.py whitespace=-blank-at-eol
-
 # Unified diff context preserves a leading space before Go tabs/empty lines.
 labs/guest-rtc/native/sfu-subscriber-report.patch whitespace=-blank-at-eol,-space-before-tab
 

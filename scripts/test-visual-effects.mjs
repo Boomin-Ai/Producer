@@ -2,7 +2,7 @@ process.on('uncaughtException',e=>{console.error(e.message);process.exit(1);});
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export * from './src/features/presentation/schema';export * from './src/features/presentation/projection';export * from './src/features/presentation/rehearsal';export * from './src/features/presentation/animation';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export * from './shared/presentation/schema';export * from './shared/presentation/projection';export * from './shared/presentation/rehearsal';export * from './shared/presentation/animation';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const {visualEffectsFixture:source}=await import('./sets-v2/visual-effects-fixture.mjs');
 const doc=api.parsePackage(source),session=new api.RehearsalSession(doc);const projection=api.outputProjection(doc,session.snapshot());
