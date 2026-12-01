@@ -146,6 +146,7 @@ static BOOL startEngine(NSError **error) {
 @property(nonatomic) BOOL creationStarted;
 @property(nonatomic) cef_browser_t *browser;
 @property(nonatomic) NSURL *pendingURL;
+@property(nonatomic,copy) void (^cancelMediaRequest)(void);
 @end
 
 // CEF retains each returned interface independently. Each object owns the tab
@@ -274,12 +275,15 @@ static int requestMedia(cef_permission_handler_t *self, cef_browser_t *browser, 
         return !tab.closed && tab.window.visible && !tab.isHiddenOrHasHiddenAncestor &&
             origin && [origin isEqual:secureOrigin(tab.URL)];
     };
+    __block BOOL finished = NO;
     void (^finish)(BOOL) = ^(BOOL grant) {
+        if (finished) return;
+        finished = YES;
         callback->cont(callback, grant && eligible() ? mask : 0);
         drop(callback);
     };
     drop(frame); drop(browser);
-    if (!eligible() || tab.window.attachedSheet || !mask ||
+    if (!eligible() || tab.cancelMediaRequest || tab.window.attachedSheet || !mask ||
         (mask & ~(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE | CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE))) {
         finish(NO);
         return 1;
@@ -289,11 +293,20 @@ static int requestMedia(cef_permission_handler_t *self, cef_browser_t *browser, 
     alert.messageText = [NSString stringWithFormat:@"Allow %@ to use your %@?", origin, devices];
     [alert addButtonWithTitle:@"Deny"];
     [alert addButtonWithTitle:@"Allow"];
+    tab.cancelMediaRequest = ^{
+        finish(NO);
+        if (alert.window.sheetParent) [alert.window.sheetParent endSheet:alert.window];
+    };
+    void (^complete)(BOOL) = ^(BOOL grant) {
+        if (finished) return;
+        tab.cancelMediaRequest = nil;
+        finish(grant);
+    };
     [alert beginSheetModalForWindow:tab.window completionHandler:^(NSModalResponse response) {
-        if (response != NSAlertSecondButtonReturn || !eligible()) { finish(NO); return; }
+        if (response != NSAlertSecondButtonReturn || !eligible()) { complete(NO); return; }
         void (^video)(BOOL) = ^(BOOL audioGranted) {
-            if (audioGranted && camera && eligible()) authorizeDevice(AVMediaTypeVideo, finish);
-            else finish(audioGranted);
+            if (audioGranted && camera && eligible()) authorizeDevice(AVMediaTypeVideo, complete);
+            else complete(audioGranted);
         };
         if (mic) authorizeDevice(AVMediaTypeAudio, video);
         else video(YES);
@@ -322,6 +335,10 @@ static int beforePopup(cef_life_span_handler_t *self, cef_browser_t *browser, ce
                        int *noJS) {
     NRChromiumTab *parent = owner(self);
     NSString *url = text(target);
+    // Input references on by-reference arguments also arrive with one transfer.
+    // CEF compares unchanged pointers on return without consuming them again.
+    drop(*client);
+    if (extra) drop(*extra);
     drop(browser); drop(frame);
     if (!gesture || parent.closed || !parent.openPopup ||
         (url.length && !allowedURL([NSURL URLWithString:url]))) return 1;
@@ -332,7 +349,6 @@ static int beforePopup(cef_life_span_handler_t *self, cef_browser_t *browser, ce
     if (!popup.window) return 1;
     [liveTabs addObject:popup];
     configureWindow(info, popup);
-    drop(*client);
     *client = clientFor(popup);
     return 0;
 }
@@ -428,6 +444,11 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
 - (void)close {
     if (_closed) return;
     _closed = YES;
+    if (_cancelMediaRequest) {
+        void (^cancel)(void) = _cancelMediaRequest;
+        _cancelMediaRequest = nil;
+        cancel();
+    }
     _pendingURL = nil;
     _stateChanged = nil;
     _openPopup = nil;
