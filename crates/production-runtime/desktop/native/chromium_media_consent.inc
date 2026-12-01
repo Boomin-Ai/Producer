@@ -41,8 +41,8 @@ static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
 @implementation NRBrowserMediaConsent {
     __weak NRChromiumTab *_tab;
     NSMutableArray<NRBrowserMediaRequest *> *_requests;
+    NRBrowserMediaRequest *_authorizingRequest;
     uint32_t _granted, _denied, _presented;
-    BOOL _checkingSystemPermission;
 }
 - (instancetype)initWithTab:(NRChromiumTab *)tab origin:(NSString *)origin {
     if ((self = [super init])) {
@@ -73,7 +73,7 @@ static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
 - (void)cancelPending {
     NSArray *requests = _requests.copy;
     [_requests removeAllObjects];
-    _checkingSystemPermission = NO;
+    _authorizingRequest = nil;
     [self dismissPrompt];
     for (NRBrowserMediaRequest *request in requests) [request finish:NO];
 }
@@ -98,29 +98,38 @@ static void authorizeDevice(AVMediaType media, void (^done)(BOOL)) {
 }
 - (void)processRequests {
     if (![self eligible]) { [self cancelPending]; return; }
-    if (_checkingSystemPermission || _presented) return;
-    NRBrowserMediaRequest *request = _requests.firstObject;
-    if (!request) return;
+    if (_authorizingRequest) return;
+    NRBrowserMediaRequest *request = nil;
+    for (NRBrowserMediaRequest *pending in _requests) {
+        if ((pending.mask & _denied) || !(pending.mask & ~_granted)) {
+            request = pending;
+            break;
+        }
+    }
+    // A site can request video and audio independently. An unanswered camera
+    // prompt must leave already-approved microphone requests free to proceed.
+    if (!request) {
+        if (!_presented && _requests.count) [self presentMask:_requests.firstObject.mask & ~_granted];
+        return;
+    }
     if (request.mask & _denied) {
-        [_requests removeObjectAtIndex:0];
+        [_requests removeObjectIdenticalTo:request];
         [request finish:NO];
         dispatch_async(dispatch_get_main_queue(), ^{ [self processRequests]; });
         return;
     }
-    uint32_t undecided = request.mask & ~_granted;
-    if (undecided) { [self presentMask:undecided]; return; }
-    _checkingSystemPermission = YES;
+    _authorizingRequest = request;
     // Recheck macOS authorization on each capture. A site choice alone never
     // grants access to a physical device for which macOS has withdrawn access.
     void (^finish)(BOOL) = ^(BOOL granted) {
-        if (self->_requests.firstObject != request) return; // Cancelled during a system prompt.
-        self->_checkingSystemPermission = NO;
-        [self->_requests removeObjectAtIndex:0];
+        if (self->_authorizingRequest != request) return; // Cancelled during a system prompt.
+        self->_authorizingRequest = nil;
+        [self->_requests removeObjectIdenticalTo:request];
         [request finish:granted && [self eligible]];
         dispatch_async(dispatch_get_main_queue(), ^{ [self processRequests]; });
     };
     void (^video)(BOOL) = ^(BOOL audioGranted) {
-        if (self->_requests.firstObject != request) return;
+        if (self->_authorizingRequest != request) return;
         if (audioGranted && (request.mask & cameraMask) && [self eligible])
             authorizeDevice(AVMediaTypeVideo, finish);
         else finish(audioGranted);
