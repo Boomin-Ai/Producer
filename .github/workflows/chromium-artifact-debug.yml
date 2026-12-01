@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: ${{ fromJSON(startsWith(github.ref_name, 'dev/chromium-debug/kvo/') && '["rune"]' || '["rune","appkit","minimal"]') }}
+        host: [camera]
     runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 12
     env:
