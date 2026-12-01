@@ -79,7 +79,13 @@ case "type", "replace":
     }
     exit(0)
 default:
-    guard let control=control(target) else {fail("No control named "+target)}
+    var found = control(target)
+    let deadline = Date().addingTimeInterval(8)
+    while found == nil && Date() < deadline {
+        Thread.sleep(forTimeInterval:0.1)
+        found = control(target)
+    }
+    guard let control=found else {fail("No control named "+target)}
     native=control
     let bounds=geometry(control)
     point=CGPoint(x:bounds.midX,y:bounds.midY)

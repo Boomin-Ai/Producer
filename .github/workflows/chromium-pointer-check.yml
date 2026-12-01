@@ -35,3 +35,21 @@ jobs:
           xcrun swiftc crates/production-runtime/desktop/scripts/check-pointer.swift -o "$RUNNER_TEMP/input-driver"
       - name: Check native and web controls, initial and successive clicks
         run: python3 scripts/test-chromium-input.py "$RUNNER_TEMP/Producer Chromium Dev.app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver" --reactivation
+
+  permission:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay native pointer decisions in a reactivated studio
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="${GITHUB_REF_NAME##*/}"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh run download "$id" -n producer-chromium-dev-arm64 -D "$RUNNER_TEMP/chromium-delivery"
+          gh run download "$id" -n test-only-site-permission-overlay -D "$RUNNER_TEMP/permission-overlay"
+          desktop=crates/production-runtime/desktop
+          xcrun swiftc "$desktop/scripts/check-pointer.swift" -o "$RUNNER_TEMP/pointer-driver"
+          sed 's|"$RUNNER_TEMP/permission-driver"$|"$RUNNER_TEMP/permission-driver" "$RUNNER_TEMP/pointer-driver"|' scripts/smoke-chromium-permission.sh | sed '/swiftc/s| "$RUNNER_TEMP/pointer-driver"||' > "$RUNNER_TEMP/run-permission.sh"
+          bash "$RUNNER_TEMP/run-permission.sh" run

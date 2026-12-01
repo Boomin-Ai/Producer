@@ -37,7 +37,7 @@ async function request(number) {
 </script>"""
 
 
-def main(executable, driver):
+def main(executable, driver, pointer=None):
     events = queue.Queue()
     camera_visible = threading.Event()
 
@@ -73,9 +73,9 @@ def main(executable, driver):
             self.send_response(204)
             self.end_headers()
 
-    def expect(choice, kind, number):
+    def expect(choice, kind, number, timeout=None):
         cold_start = (choice, kind, number) == ('Deny', 'request', 1)
-        deadline = time.monotonic() + (100 if cold_start else 30)
+        deadline = time.monotonic() + (timeout or (100 if cold_start else 30))
         while time.monotonic() < deadline:
             if child.poll() is not None:
                 raise RuntimeError(f'Studio exited with {child.returncode}')
@@ -97,26 +97,42 @@ def main(executable, driver):
         deny.choice, allow.choice = 'Deny', 'Allow'
         separate.choice = 'Separate'
         deny.next_url = f'http://127.0.0.1:{allow.server_port}/'
-        allow.next_url = f'http://127.0.0.1:{separate.server_port}/'
+        allow.next_url = None if pointer else f'http://127.0.0.1:{separate.server_port}/'
         for server in (deny, allow, separate):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         env = dict(os.environ, PRODUCER_NO_AUTO_CAPTURE='1', PRODUCER_NATIVE_ROOM_HOME=profile,
                    PRODUCER_CHROMIUM_TEST_URL=f'http://127.0.0.1:{deny.server_port}/')
         child = subprocess.Popen([executable], env=env, start_new_session=True)
         try:
+            missed_first = []
             for choice in ('Deny', 'Allow'):
                 for number in (1, 2):
                     expect(choice, 'request', number)
-                    if number == 1:
-                        subprocess.run([driver, str(child.pid), f'consent:{choice}'], timeout=25, check=True)
+                    kind = 'denied' if choice == 'Deny' else 'media'
+                    if number == 1 and pointer:
+                        duration = '0.025' if choice == 'Deny' else '0.24'
+                        subprocess.run([pointer, str(child.pid), f'background:{choice}:{duration}'], timeout=20, check=True)
+                        try:
+                            result = expect(choice, kind, number, 5)
+                            print(f'Reactivating physical {choice} succeeded on first click.', flush=True)
+                        except TimeoutError:
+                            missed_first.append(choice)
+                            print(f'Reactivating {choice} click missed. Testing a second click.', flush=True)
+                            subprocess.run([pointer,str(child.pid),f'stay:{choice}:0.1'],timeout=20,check=True)
+                            result = expect(choice, kind, number)
+                    else:
+                        if number == 1:
+                            subprocess.run([driver,str(child.pid),f'consent:{choice}'],timeout=25,check=True)
+                        result = expect(choice, kind, number)
                     if choice == 'Deny':
-                        result = expect(choice, 'denied', number)
                         assert result['reason'] == 'NotAllowedError', result
                     else:
-                        result = expect(choice, 'media', number)
                         assert result['audio'] == result['video'] == 'live', result
                         assert result['width'] > 0 and result['height'] > 0, result
                     print(f'{choice} request {number}: {result}', flush=True)
+            if pointer:
+                if missed_first: raise AssertionError(f'Reactivating clicks missed on {missed_first}')
+                return
             expect('Separate', 'request', 1)
             subprocess.run([driver, str(child.pid), 'consent:Allow'], timeout=25, check=True)
             live_audio(1)
