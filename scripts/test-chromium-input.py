@@ -86,6 +86,50 @@ def main(executable, driver, controls=None):
         try:
             wait_for(child, lambda rows: any(r['type'] == 'ready' and 'Chrome/' in r['agent'] for r in rows), 90, 'Chromium page')
             print('Chromium viewport bounds:', events[0].get('geometry'), flush=True)
+            if controls == '--reactivation':
+                failures = []
+                def command(mode, target, hold):
+                    subprocess.run([driver, str(child.pid), f'{mode}:{target}:{hold}'], check=True, timeout=12)
+                def check(label, fn):
+                    try:
+                        fn()
+                        print('PASS',label,flush=True)
+                    except Exception as error:
+                        failures.append(label)
+                        print('FAIL',label,str(error)[:1200],flush=True)
+                def pointer(mode, target, hold, predicate):
+                    offset = len(events)
+                    command(mode,target,hold)
+                    wait_for(child, lambda rows:any(predicate(r) for r in rows[offset:]), 3, target)
+                def field(row):
+                    return row['type']=='click' and row['trusted'] and row['active']
+                check('reactivating click in page', lambda:pointer('background','field',0.025,field))
+                check('second, longer click in page', lambda:pointer('stay','field',0.24,field))
+                def type_page():
+                    command('stay','type',0.1)
+                    wait_for(child,lambda rows:any(r['type']=='input' and r['trusted'] and r['value']=='studio' for r in rows),3,'typed DOM input')
+                check('webpage text focus and physical keyboard',type_page)
+                initial = next(r['geometry'] for r in events if r['type']=='ready')
+                scale = initial['scale']
+                def greater(row):
+                    return row['type']=='resize' and row['geometry']['scale'] > scale
+                check('reactivating click on native Zoom in',lambda:pointer('background','Zoom in',0.025,greater))
+                before = next((r['geometry']['scale'] for r in reversed(events) if r['type']=='resize'),scale)
+                check('second, longer click on native Zoom in',lambda:pointer('stay','Zoom in',0.24,lambda r:r['type']=='resize' and r['geometry']['scale']>before))
+                check('native zoom reset',lambda:pointer('stay','Reset page zoom',0.085,lambda r:r['type']=='resize' and r['geometry']['scale']==scale))
+                def address():
+                    command('background','Website address',0.08)
+                    command('stay','replace',0.1)
+                    command('stay','read-address',0.1)
+                check('reactivating pointer and keyboard in native address',address)
+                def near_miss():
+                    offset = len(events)
+                    pointer('activate','near-link',0.07,field)
+                    assert all(r['type'] not in ('login','link') for r in events[offset:]), events[offset:]
+                check('near miss lands in page without opening target',near_miss)
+                check('small link center opens popup',lambda:pointer('stay','link',0.07,lambda r:r['type']=='login'))
+                if failures: raise RuntimeError('Physical input failures: ' + ', '.join(failures))
+                return
             subprocess.run([driver, str(child.pid), 'click'], check=True, timeout=10)
             wait_for(child, lambda rows: any(r['type'] == 'click' and r['trusted'] and r['active'] for r in rows), 10, 'trusted click and focus')
             subprocess.run([driver, str(child.pid), 'type'], check=True, timeout=10)
