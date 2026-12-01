@@ -1,7 +1,7 @@
 // The custom Select's keyboard reducer (src/lib/selectKeys.ts): arrows,
 // wrap, disabled skipping, Home/End, Enter/Space/Escape, type-ahead.
 import { describe, expect, it } from "vitest";
-import { CLOSED_SELECT, TYPEAHEAD_MS, selectKeyReduce, stepIndex, typeaheadIndex } from "../../src/lib/selectKeys";
+import { CLOSED_SELECT, TYPEAHEAD_MS, selectKeyReduce, stepIndex, typeaheadIndex } from "../../../src/lib/selectKeys";
 
 const opts = [
   { value: "", label: "No seat" },

@@ -1,7 +1,7 @@
 // The Mods panel's seating sheet (src/lib/seatPick.ts): who is offered.
 import { describe, expect, it } from "vitest";
-import type { Member } from "../../src/lib/accessDiff";
-import { canSeat, memberLabel, seatCandidates } from "../../src/lib/seatPick";
+import type { Member } from "../../../src/lib/accessDiff";
+import { canSeat, memberLabel, seatCandidates } from "../../../src/lib/seatPick";
 
 const m = (id: string, over: Partial<Member> = {}): Member => ({
   id,

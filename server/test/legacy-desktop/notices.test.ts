@@ -2,7 +2,7 @@
 // FADES in place instead of vanishing; only the last faded one persists; a
 // new notice replaces it; errors never fade.
 import { describe, expect, it } from "vitest";
-import { fadeIn, pushIn, type Notice } from "../../src/lib/notices";
+import { fadeIn, pushIn, type Notice } from "../../../src/lib/notices";
 
 const mk = (id: number, over: Partial<Notice> = {}): Notice => ({ id, text: `n${id}`, tone: "info", ttl: 4000, ...over });
 

@@ -1,7 +1,7 @@
 // Home's ON AIR order (src/lib/roomOrder.ts): main stage first, then by
 // creation — and never by last_live_at, so leaving a room moves nothing.
 import { describe, expect, it } from "vitest";
-import { sortRooms } from "../../src/lib/roomOrder";
+import { sortRooms } from "../../../src/lib/roomOrder";
 
 const r = (id: string, created_at: string, last_live_at: string | null = null) => ({ id, created_at, last_live_at });
 

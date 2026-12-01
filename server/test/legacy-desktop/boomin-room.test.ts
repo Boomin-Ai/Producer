@@ -10,7 +10,7 @@ import {
   normalizeBoominInteraction,
   parseBoominFrame,
   scenesFromBoominConfig,
-} from "../../src/lib/boominRoom";
+} from "../../../src/lib/boominRoom";
 
 const pub = (channels: string[], action: string, payload: unknown) => JSON.stringify({ channels, action, payload });
 

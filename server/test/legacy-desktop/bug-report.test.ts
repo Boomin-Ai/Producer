@@ -6,7 +6,7 @@ import {
   redactSecrets,
   reportToText,
   trimLog,
-} from "../../src/lib/bugReport";
+} from "../../../src/lib/bugReport";
 
 // The log tail is the one field the user did not type, and a bug report becomes
 // a PUBLIC GitHub issue — so redaction is the part of this feature that has to

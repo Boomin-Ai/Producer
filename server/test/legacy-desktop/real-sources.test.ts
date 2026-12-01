@@ -10,8 +10,8 @@ import {
   parseConfig,
   serializeConfig,
   type RoomConfig,
-} from "../../src/lib/roomConfig";
-import { expandSlotBindings, lookPatch } from "../../src/lib/slotMath";
+} from "../../../src/lib/roomConfig";
+import { expandSlotBindings, lookPatch } from "../../../src/lib/slotMath";
 
 const legacyDefaults = () => [
   { id: "pip", name: "PiP", screen: true, camera: true },

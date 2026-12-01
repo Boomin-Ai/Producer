@@ -17,6 +17,7 @@ jobs:
             /*
             !/src/
             !/src-tauri/
+            !/server/test/legacy-desktop/
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -28,6 +29,13 @@ jobs:
           export PRODUCER_BROWSER_PATH="$(command -v google-chrome)"
           npm --prefix tools/producer-mcp test
           npm --prefix tools/producer-mcp run test:publication
+      - name: Build the guest web app and exercise the Worker
+        run: |
+          npm ci --prefix server
+          npm --prefix server run guest:typecheck
+          npm --prefix server run guest:build
+          npm --prefix server run typecheck
+          npm --prefix server test
       - name: Verify synthetic guest audio delivery
         run: |
           cc -std=c11 -Wall -Wextra -pthread scripts/native-tests/guest-audio-pull.c -o "$RUNNER_TEMP/guest-audio-pull"
