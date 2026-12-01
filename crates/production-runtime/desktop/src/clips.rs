@@ -478,6 +478,19 @@ fn chrono_label(ms: u128) -> String {
     )
 }
 type ExportTrack = (Arc<[u8]>, Vec<Arc<[u8]>>, f64, f64);
+fn muxer_command() -> Result<Command> {
+    #[cfg(target_os = "macos")]
+    {
+        let muxer = std::env::current_exe()?.with_file_name("ffmpeg");
+        ensure!(muxer.is_file(), "Clip muxer is missing from this build");
+        Ok(Command::new(muxer))
+    }
+    #[cfg(windows)]
+    {
+        Ok(crate::platform::ffmpeg())
+    }
+}
+
 fn export(
     folder: &Path,
     id: u128,
@@ -486,8 +499,6 @@ fn export(
     seconds: u32,
 ) -> Result<Vec<File>> {
     ensure!(folder.is_dir(), "Clip folder is unavailable");
-    let muxer = std::env::current_exe()?.with_file_name("ffmpeg");
-    ensure!(muxer.is_file(), "Clip muxer is missing from this build");
     let temp = tempfile::tempdir_in(folder)?;
     let mut result = Vec::new();
     for (index, (init, fragments, trim, duration)) in tracks.into_iter().enumerate() {
@@ -505,7 +516,7 @@ fn export(
         drop(file);
         let name = format!("clip-{id}-{}.mp4", format.label().to_lowercase());
         let dest = temp.path().join(&name);
-        let mut command = Command::new(&muxer);
+        let mut command = muxer_command()?;
         command
             .args(["-nostdin", "-v", "error", "-i"])
             .arg(&input)
@@ -730,8 +741,7 @@ mod tests {
         assert_eq!(clip.error, None);
         assert_eq!(clip.files.len(), 2);
         for f in &clip.files {
-            let tool = std::env::current_exe().unwrap().with_file_name("ffmpeg");
-            assert!(Command::new(tool)
+            assert!(muxer_command().unwrap()
                 .args(["-nostdin", "-v", "error", "-xerror", "-i"])
                 .arg(&f.path)
                 .args(["-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"])

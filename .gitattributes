@@ -37,3 +37,5 @@ assets/creator-library/sounds/**/catalog.csv -text whitespace=cr-at-eol
 
 # Frozen fixtures are identified and signed over exact bytes on every OS.
 protocol/v1/field-notes/** -text
+protocol/v1/listening-room/** -text
+protocol/v1/my-first-million/** -text

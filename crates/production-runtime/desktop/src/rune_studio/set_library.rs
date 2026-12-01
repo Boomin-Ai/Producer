@@ -509,11 +509,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                     card_width,
                     false,
                     move |s| {
-                        if std::process::Command::new("/usr/bin/open")
-                            .arg(&page)
-                            .spawn()
-                            .is_err()
-                        {
+                        if crate::desktop_os::open(&page).is_err() {
                             s.set_library.notice =
                                 "Couldn’t open the publication in your browser.".into();
                         }

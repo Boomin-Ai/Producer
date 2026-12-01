@@ -514,14 +514,11 @@ impl Chat {
                     path.exists(),
                     "No assistant turns logged in this studio yet."
                 );
-                let mut command = std::process::Command::new("/usr/bin/open");
                 if path.is_file() {
-                    command.arg("-t");
+                    crate::desktop_os::open_text(&path)?;
+                } else {
+                    crate::desktop_os::open(&path)?;
                 }
-                anyhow::ensure!(
-                    command.arg(path).status()?.success(),
-                    "Could not open the assistant logs."
-                );
                 Ok(())
             })();
             let _ = tx.send(result);

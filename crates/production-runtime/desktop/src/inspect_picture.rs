@@ -211,7 +211,7 @@ fn render(
         query.profile_gpu,
     )?;
     let mut receipt = json!({"set":query.set,"compiledSha256":digest,"layouts":pair,"pass":query.pass,
-        "backend":"Metal","deviceRegistryId":device,"seconds":query.time,"inputs":if query.disconnected {"disconnected"} else {"synthetic host and guest"}});
+        "backend":crate::platform::RENDERER_NAME,"deviceRegistryId":device,"seconds":query.time,"inputs":if query.disconnected {"disconnected"} else {"synthetic host and guest"}});
     if let Some(detail) = query.detail {
         receipt["detail"] = detail.save(dest)?;
     }

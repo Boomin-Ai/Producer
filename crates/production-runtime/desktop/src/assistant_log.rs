@@ -5,11 +5,13 @@ use serde_json::{json, Value};
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 pub fn directory(root: &Path) -> PathBuf {
     root.join("assistant-logs")
@@ -38,18 +40,19 @@ struct Event<'a> {
 impl Journal {
     pub fn start(root: &Path, generation: u64, data: Value) -> Result<Self> {
         let directory = directory(root);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&directory)
+        let mut builder = DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&directory)
             .context("Create assistant log folder")?;
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let id = format!("{stamp:020}-{}-{generation}", std::process::id());
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(directory.join(format!("{id}.jsonl")))
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(directory.join(format!("{id}.jsonl")))
             .context("Create assistant turn log")?;
         let journal = Self {
             id,
@@ -165,6 +168,7 @@ pub fn print(root: &Path, selection: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -178,10 +182,12 @@ mod tests {
         journal.record("late_event", json!({})).unwrap();
         let dir = directory(root.path());
         let file = dir.join(format!("{}.jsonl", journal.id));
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
             0o700
         );
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600

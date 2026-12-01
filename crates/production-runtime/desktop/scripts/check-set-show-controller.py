@@ -17,13 +17,14 @@ def check(binary, output):
         project_file = room / "room.json"
 
         def render(name, keys=()):
-            events = [dict({"type": "click", "key": step} if isinstance(step, str) else step,
-                           t=2.5 + index * 0.6) for index, step in enumerate(keys)]
+            events = [{"t": 2.5 + index * 0.6, **({"type": "click", "key": step} if isinstance(step, str) else step)}
+                      for index, step in enumerate(keys)]
+            frames = max(46, round((max((event["t"] for event in events), default=2.5) + 2.1) * 10))
             script = room / "actions.json"
             script.write_text(json.dumps(events))
             tree = output / f"{name}.json"
             subprocess.run([binary, "--realtime", "--size", "1380x980", "--fps", "10",
-                            "--frames", str(46 + 6 * len(events)), "--script", script,
+                            "--frames", str(frames), "--script", script,
                             "--tree", tree, "--snap", output / f"{name}.png"],
                            check=True, timeout=90, env=env)
             return {node["key"]: node for node in json.loads(tree.read_text())["elements"]
@@ -82,8 +83,9 @@ def check(binary, output):
         controller(render("clone-reopened"))
         marker = "Independent episode"
         render("edited-clone", ["edit-set", "editor-text-0", {"type": "key", "name": "a", "cmd": True},
-                                {"type": "type", "text": marker, "every": 0.01}, "save-set",
-                                "close-editor"])
+                                {"type": "type", "text": marker, "every": 0.01},
+                                {"type": "click", "key": "save-set", "t": 7.8},
+                                {"type": "click", "key": "close-editor", "t": 10.6}])
         saved = json.loads(project_file.read_text())["production"]["sets"]
         for orientation in ("landscape", "vertical"):
             assert marker in json.dumps(saved[clone]["layouts"][orientation]), orientation

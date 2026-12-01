@@ -129,6 +129,12 @@ pub fn direct_session_host(root: &Path) -> Result<(String, String, String)> {
         .append_pair("brandSlug", &binding.brand_slug);
     Ok((base.into(), sessions.into(), token))
 }
+#[cfg(windows)]
+pub fn copy_url(url: &str) -> Result<()> {
+    arboard::Clipboard::new()?.set_text(url)?;
+    Ok(())
+}
+#[cfg(target_os = "macos")]
 pub fn copy_url(url: &str) -> Result<()> {
     use std::{io::Write, process::{Command, Stdio}};
     let mut copy = Command::new("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn()?;
@@ -183,6 +189,11 @@ pub fn link(root: &Path, kind: LinkKind) -> Result<String> {
     Ok(url.to_string())
 }
 
+#[cfg(windows)]
+pub fn audience_access(_: &Path, _: bool) -> Result<()> {
+    anyhow::bail!("Changing audience access requires the Windows room channel transport")
+}
+#[cfg(target_os = "macos")]
 pub fn audience_access(root: &Path, enabled: bool) -> Result<()> {
     let (binding,token) = account(root)?;
     let session = api(&binding,&token,"POST","channel-ticket",Some(&json!({})))?;

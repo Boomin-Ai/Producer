@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -15,7 +16,9 @@ def render(binary, root, size, keys=(), open_studio=True, frames=125):
     if open_studio:
         env["PRODUCER_DEV_OPEN_LOCAL_ROOM"] = "1"
     (root / "boomin-session.json").write_text('{"local":true}')
-    actions = [dict({"type": "click", "key": key} if isinstance(key, str) else key, t=0.60 + i * 0.42) for i, key in enumerate(keys)]
+    actions = [dict({"type": "click", "key": key} if isinstance(key, str) else key, t=1.55 + i * 0.65) for i, key in enumerate(keys)]
+    if actions:
+        frames = max(frames, round((actions[-1]["t"] + 0.9) * 60))
     script = root / "click.json"
     script.write_text(json.dumps(actions))
     tree = root / "tree.json"
@@ -42,13 +45,15 @@ def check(binary, root):
     seed = root / "seed"
     result = render(binary, seed, "1150x720")
     assert {"monitor-0", "monitor-1", "program-transport"} <= result.keys()
-    for name, y, height in [("titlebar", 0, 44), ("statusbar", 696, 24)]:
-        assert result[f"studio-{name}-material"]["rect"] == [0, y, 1150, height]
-        assert result[f"studio-{name}-material"]["rect"] == result[f"studio-{name}"]["rect"]
+    for name, y, height in [("titlebar", 0, 47), ("statusbar", 695, 25)]:
+        assert result[f"studio-{name}"]["rect"] == [0, y, 1150, height]
 
-    for key in ("studios", "edit", "studio-link", "channels", "canvas-mode", "virtual-camera", "record", "broadcast"):
+    titlebar_start = 72 if sys.platform == "darwin" else 0
+    for key in ("studios", "edit", "studio-link", "channels", "virtual-camera", "record", "broadcast"):
         x, y, width, height = result[key]["rect"]
-        assert 72 <= x and 0 <= y and y + height <= 44
+        assert titlebar_start <= x and x + width <= 1150 and 0 <= y and y + height <= 47
+    output = render(binary, seed, "1150x720", ["virtual-camera"])
+    assert {"output-settings", "monitor-landscape", "monitor-portrait", "monitor-both"} <= output.keys()
     browsing = render(binary, seed, "1150x720", ["studios"])
     assert {"room-0", "manage-studio-0"} <= browsing.keys()
     card = browsing["studio-card-0"]["rect"]
@@ -70,14 +75,14 @@ def check(binary, root):
     assert "studio-shell" in reopened
 
     project = (seed / "room.json").read_text()
-    clips = root / "clips-switch"
-    panel_fixture(clips, project, "clips", "right")
     for keys, enabled in [((), False), (("clips-enable",), True), (("clips-enable", "clips-enable"), False)]:
-        elements = render(binary, clips, "1150x720", keys)
+        clips = root / f"clips-switch-{len(keys)}"
+        panel_fixture(clips, project, "clips", "right")
+        elements = render(binary, clips, "1150x720", keys, frames=350)
         assert elements["clips-enable"]["role"] == "switch"
         tree = json.loads((clips / "tree.json").read_text())
         rolling = any(n.get("text", "").startswith(("Buffering", "Rolling")) for n in tree["elements"])
-        assert rolling == enabled
+        assert rolling == enabled, (enabled, [n.get("text") for n in tree["elements"] if n.get("text")])
     shortcut = {"type": "key", "name": "e", "cmd": True}
     click = render(binary, seed, "1150x720", ["edit"])
     keyboard = render(binary, seed, "1150x720", [shortcut])
@@ -118,11 +123,11 @@ def check(binary, root):
         else:
             assert abs(ay - by) < 1 and bx >= ax + aw, edge
         assert "import-track" in mixed
-    for width in (620, 1300):
+    for width in (320, 1300):
         cards = render(binary, root / f"picker-{width}", f"{width}x820", ["new"], False)
         assert {"classic", "atmosphere-aerie", "clips", "pilot", "game-show"} <= cards.keys()
         assert "podcast" not in cards
-        assert (cards["classic"]["rect"][1] == cards["atmosphere-aerie"]["rect"][1]) == (width >= 696)
+        assert (cards["classic"]["rect"][1] == cards["atmosphere-aerie"]["rect"][1]) == (width == 1300)
     for width in (680, 1200):
         shell = root / f"shell-{width}"
         size = f"{width}x820"
@@ -135,11 +140,17 @@ def check(binary, root):
     profile = root / "sequence"
     panel_fixture(profile, project, "timeline", "bottom")
     sequence = render(binary, profile, "1150x720")
-    assert sequence["timeline-play"]["rect"][2] < 40
-    assert any(key.startswith("trim-") for key in sequence)
+    assert "dock-bottom-timeline" not in sequence
+    assert "timeline-play" not in sequence
     profile = root / "editor"
     panel_fixture(profile, project, "controls", "left")
-    editor = render(binary, profile, "1150x720", ["edit-set"])
+    project_file = profile / "room.json"
+    edit_room = json.loads(project_file.read_text())
+    pair = {"landscape": "landscape", "vertical": "vertical"}
+    edit_room.update(mountedSet="classic", mountedLayout=pair, scene="classic")
+    edit_room["roomScenes"][edit_room["activeScene"]].update(mountedSet="classic", mountedLayout=pair)
+    project_file.write_text(json.dumps(edit_room))
+    editor = render(binary, profile, "1150x720", ["edit-set", "inspect-content"])
     assert {"editor-output-0", "editor-output-1", "editor-fields"} <= editor.keys()
     for size in ("1150x720", "720x600"):
         modal = render(binary, profile, size, ["edit-set"])
@@ -160,15 +171,16 @@ def check(binary, root):
         assert "studio-shell" in closed and "set-modal-backdrop" not in closed
     controls = render(binary, profile, "1150x720")
     assert controls["edit-set"]["rect"][0] > controls["control-set-output"]["rect"][0]
-    for panel in json.loads(project)["workspace"]["panels"]:
+    panels = set(json.loads(project)["workspace"]["panels"]) - {"timeline"}
+    for panel in sorted(panels):
         for edge in ("left", "right", "top", "bottom"):
-            if panel == "timeline" and edge in ("left", "right"):
-                continue
             dock = root / f"panel-{panel}-{edge}"
             panel_fixture(dock, project, panel, edge)
-            nodes = render(binary, dock, "1150x720", frames=30)
+            nodes = render(binary, dock, "1150x720", frames=90)
             x, y, w, h = nodes[f"dock-{edge}-{panel}"]["rect"]
             assert w >= 100 and h >= 100 and x >= 0 and y >= 0, (panel, edge)
+            assert x + w <= 1150.01 and y + h <= 720.01, (panel, edge)
+            print(f"{panel} / {edge} passed", flush=True)
             if panel == "guests" and edge == "right":
                 assert "guest-link" in nodes and "guest-output-settings" not in nodes
                 assert "people-guest-status" not in nodes
@@ -197,14 +209,14 @@ def check(binary, root):
     for edge in ("top", "bottom"):
         profile = root / f"assistant-{edge}"
         panel_fixture(profile, project, "assistant", edge)
-        expanded = render(binary, profile, "1150x720", frames=30)
+        expanded = render(binary, profile, "1150x720", frames=90)
         assert {"assistant-transcript", "assistant-logs", "assistant-input"} <= expanded.keys()
         assert "assistant-quick" not in expanded
         path = profile / "room.json"
         doc = json.loads(path.read_text())
         doc["workspace"]["docks"][edge]["collapsed"] = True
         path.write_text(json.dumps(doc))
-        compact = render(binary, profile, "1150x720", frames=30)
+        compact = render(binary, profile, "1150x720", frames=90)
         assert "assistant-quick" in compact and "assistant-input" not in compact
         opened = render(binary, profile, "1150x720", ["assistant-open"])
         assert {"assistant-popout", "assistant-transcript", "assistant-logs", "assistant-input"} <= opened.keys()

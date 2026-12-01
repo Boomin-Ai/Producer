@@ -355,7 +355,7 @@ pub(crate) fn inspect_layout_pairs(
         }
         use sha2::{Digest, Sha256};
         let receipt = serde_json::json!({"set":id,"compiledSha256":format!("{:x}",Sha256::digest(serde_json::to_vec(&project.production.sets[id])?)),
-        "backend":"Metal","deviceRegistryId":renderer.native.device_registry_id(),"canvas":sizes,"maxPosterDimension":sample.max_dimension,
+        "backend":platform::RENDERER_NAME,"deviceRegistryId":renderer.native.device_registry_id(),"canvas":sizes,"maxPosterDimension":sample.max_dimension,
         "sourceSha256":project.authored_designs.get(id).map(|s| s.verified_revision(id,&project.production.sets[id])).transpose()?,
         "assetCatalogSha256":format!("{:x}",Sha256::digest(serde_json::to_vec(&project.production.assets)?)),
         "seconds":sample.seconds,"inputs":if sample.connected { "synthetic host and guest" } else { "disconnected" },"compileAndSampleMs":compile_ms,"pairs":receipts});
@@ -584,19 +584,24 @@ fn capture_outputs(
             "Render refused"
         );
         let frame = completions.wait(i, generation, submitted)?;
-        unsafe extern "C" {
-            fn nr_write_poster(
-                pixel: *mut std::ffi::c_void,
-                path: *const std::ffi::c_char,
-                max_dimension: u32,
-            ) -> bool;
-        }
         let path = out.join(["landscape.png", "portrait.png"][i]);
-        let cpath = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
-        ensure!(
-            unsafe { nr_write_poster(frame.ptr.as_ptr(), cpath.as_ptr(), max_dimension) },
-            "PNG export failed"
-        );
+        #[cfg(windows)]
+        frame.write_png(&path, max_dimension)?;
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn nr_write_poster(
+                    pixel: *mut std::ffi::c_void,
+                    path: *const std::ffi::c_char,
+                    max_dimension: u32,
+                ) -> bool;
+            }
+            let cpath = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+            ensure!(
+                unsafe { nr_write_poster(frame.ptr.as_ptr(), cpath.as_ptr(), max_dimension) },
+                "PNG export failed"
+            );
+        }
     }
     Ok(())
 }
@@ -645,7 +650,7 @@ pub fn filmstrip(args: &[String]) -> Result<()> {
     }
     let executable = std::env::current_exe()?;
     let report = serde_json::json!({"pid":std::process::id(),"executableSha256":format!("{:x}",Sha256::digest(std::fs::read(executable)?)),
-        "documentSha256":documents,"pairedFramesPerDocument":seconds*15,"fps":15,"source":"native Metal program output","inputs":"offline"});
+        "documentSha256":documents,"pairedFramesPerDocument":seconds*15,"fps":15,"source":format!("native {} program output",platform::RENDERER_NAME),"inputs":"offline"});
     std::fs::write(
         out.join("verification.json"),
         serde_json::to_string_pretty(&report)?,

@@ -12,6 +12,8 @@ mod panels;
 mod panel_frame;
 mod controls;
 mod theme;
+
+const EDIT_DOCK_SHORTCUT: &str = if cfg!(windows) { "Ctrl+E" } else { "⌘E" };
 mod people;
 mod publish;
 mod quick_controls;

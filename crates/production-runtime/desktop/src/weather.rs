@@ -103,7 +103,7 @@ pub fn search(query: &str) -> Result<Vec<Place>> {
         query.chars().count() >= 2 && query.len() <= 160,
         "Enter a city name of at least two characters"
     );
-    let result = Command::new("/usr/bin/curl")
+    let result = Command::new(crate::desktop_os::CURL)
         .args([
             "-q",
             "-fsS",
@@ -486,7 +486,7 @@ fn refresh_city(root: &Path, slot: CitySlot) -> Result<()> {
             return Ok(());
         }
     }
-    let response=Command::new("/usr/bin/curl").args(["-q","--silent","--show-error","--fail","--max-time","8","--max-filesize","262144","--get","https://api.open-meteo.com/v1/forecast","--data-urlencode",&format!("latitude={}",c.latitude),"--data-urlencode",&format!("longitude={}",c.longitude),"--data-urlencode",&format!("timezone={}",c.timezone),"-d","current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,apparent_temperature,surface_pressure","-d","hourly=temperature_2m","-d","daily=temperature_2m_max,temperature_2m_min,sunrise,sunset","-d","forecast_days=7"]).output()?;
+    let response=Command::new(crate::desktop_os::CURL).args(["-q","--silent","--show-error","--fail","--max-time","8","--max-filesize","262144","--get","https://api.open-meteo.com/v1/forecast","--data-urlencode",&format!("latitude={}",c.latitude),"--data-urlencode",&format!("longitude={}",c.longitude),"--data-urlencode",&format!("timezone={}",c.timezone),"-d","current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,apparent_temperature,surface_pressure","-d","hourly=temperature_2m","-d","daily=temperature_2m_max,temperature_2m_min,sunrise,sunset","-d","forecast_days=7"]).output()?;
     ensure!(response.status.success(), "Weather provider unavailable");
     let forecast: Forecast = serde_json::from_slice(&response.stdout)?;
     forecast.validate()?;

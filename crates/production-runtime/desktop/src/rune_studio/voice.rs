@@ -6,9 +6,12 @@ use super::*;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+#[cfg(target_os="macos")]
 use std::ffi::{c_char, c_void, CStr, CString};
+#[cfg(target_os="macos")]
 use std::ptr::NonNull;
 
+#[cfg(target_os="macos")]
 extern "C" {
     fn producer_voice_open(config: *const c_char) -> *mut c_void;
     fn producer_voice_close(session: *mut c_void);
@@ -16,14 +19,17 @@ extern "C" {
     fn producer_voice_send(session: *mut c_void, event: *const c_char);
 }
 
+#[cfg(target_os="macos")]
 struct Connection(NonNull<c_void>);
 
+#[cfg(target_os="macos")]
 impl Drop for Connection {
     fn drop(&mut self) {
         unsafe { producer_voice_close(self.0.as_ptr()) }
     }
 }
 
+#[cfg(target_os="macos")]
 impl Connection {
     fn send(&self, event: Value) {
         let encoded = CString::new(event.to_string()).unwrap();
@@ -37,6 +43,14 @@ impl Connection {
         event.ok()
     }
 
+}
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::Connection;
+
+impl Connection {
     fn reply(&self, call: &str, result: String) {
         self.send(
             json!({"type":"response.item.create","item":{"type":"function_call_output",
@@ -51,6 +65,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
         "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }
 
+#[cfg(target_os="macos")]
 fn local_clock() -> String {
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -62,6 +77,11 @@ fn local_clock() -> String {
         }
         CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned()
     }
+}
+
+#[cfg(windows)]
+fn local_clock() -> String {
+    chrono::Local::now().format("%A %Y-%m-%d %H:%M %:z").to_string()
 }
 
 fn config() -> Value {
@@ -120,8 +140,13 @@ pub(super) fn toggle(s: &mut Studio) {
         s.chat.voice = Voice::default();
         return;
     }
+    #[cfg(windows)]
+    let connection = Connection::open(config());
+    #[cfg(target_os="macos")]
+    let connection = {
     let cfg = CString::new(config().to_string()).unwrap();
-    let connection = NonNull::new(unsafe { producer_voice_open(cfg.as_ptr()) }).map(Connection);
+    NonNull::new(unsafe { producer_voice_open(cfg.as_ptr()) }).map(Connection)
+    };
     let status = if connection.is_some() { "Connecting to Duce…" } else { "Could not start Duce voice" };
     if connection.is_none() {
         s.error = status.into();

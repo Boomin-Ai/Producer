@@ -1,13 +1,24 @@
-use anyhow::{bail, Context, Result};
+#[cfg(windows)]
+#[path = "platform/windows.rs"]
+mod windows_backend;
+#[cfg(windows)]
+pub use windows_backend::*;
+#[cfg(windows)]
+pub(crate) const RENDERER_NAME: &str = "DX12";
+#[cfg(target_os = "macos")]
+pub(crate) const RENDERER_NAME: &str = "Metal";
+use anyhow::Result;
+#[cfg(target_os = "macos")]
+use {anyhow::{bail, Context}, producer_native_media::boundary::OutputSize, std::{ffi::{CStr, CString}, ptr::NonNull}};
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::CFRetained;
+#[cfg(target_os = "macos")]
 use objc2_core_video::CVPixelBuffer;
 use producer_native_media::boundary::{
-    OutputSize,
     audio_ring, AudioBlock, AudioConsumer, AudioProducer, AudioPushError, MediaFence, BLOCK_FRAMES,
 };
 use std::{
-    ffi::{c_char, c_void, CStr, CString},
-    ptr::NonNull,
+    ffi::{c_char, c_void},
     sync::{
         atomic::{AtomicI64, AtomicU64, Ordering},
         Arc, Condvar, Mutex, OnceLock,
@@ -93,9 +104,13 @@ pub struct GraphSpec {
 /// Immutable GPU text resources, prepared on the control lane. Metal command
 /// encoding retains textures until completion; swapping a scene never mutates
 /// a texture referenced by an in-flight frame.
+#[cfg(target_os = "macos")]
 pub struct TextCache(NonNull<c_void>);
+#[cfg(target_os = "macos")]
 unsafe impl Send for TextCache {}
+#[cfg(target_os = "macos")]
 unsafe impl Sync for TextCache {}
+#[cfg(target_os = "macos")]
 impl TextCache {
     pub fn dj_title(value: &str) -> Result<Self> {
         let value=CString::new(value)?;
@@ -116,15 +131,18 @@ impl TextCache {
             .context("Text cache exceeds native budget or could not be prepared")
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for TextCache {
     fn drop(&mut self) {
         unsafe { nr_text_cache_release(self.0.as_ptr()) }
     }
 }
+#[cfg(target_os="macos")]
 pub fn opaque_controls_preferred() -> bool {
     unsafe { nr_opaque_controls_preferred() != 0 }
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn nr_opaque_controls_preferred() -> i32;
     fn nr_device_registry_id(room: *mut c_void) -> u64;
@@ -257,9 +275,11 @@ unsafe extern "C" {
     fn CFRetain(value: *const c_void) -> *const c_void;
     fn CFRelease(value: *const c_void);
 }
+#[cfg(target_os="macos")]
 pub fn camera_inventory_revision() -> u64 {
     unsafe { nr_camera_inventory_revision() }
 }
+#[cfg(target_os = "macos")]
 pub fn cameras() -> serde_json::Value {
     unsafe {
         let ptr = nr_cameras();
@@ -272,6 +292,7 @@ pub fn cameras() -> serde_json::Value {
         json
     }
 }
+#[cfg(target_os = "macos")]
 pub fn camera_controls(id:&str,control:i32,value:i32)->serde_json::Value {
     let Ok(id)=CString::new(id) else{return serde_json::Value::Null};
     unsafe {
@@ -281,7 +302,9 @@ pub fn camera_controls(id:&str,control:i32,value:i32)->serde_json::Value {
         libc::free(ptr.cast());info
     }
 }
+#[cfg(target_os = "macos")]
 pub fn camera_effects(){unsafe{nr_camera_effects()}}
+#[cfg(target_os = "macos")]
 pub fn microphones() -> serde_json::Value {
     unsafe {
         let ptr = nr_microphones();
@@ -294,10 +317,12 @@ pub fn microphones() -> serde_json::Value {
         json
     }
 }
+#[cfg(target_os = "macos")]
 pub fn host_time() -> f64 {
     unsafe { nr_host_time() }
 }
 /// Immutable once published; retained buffers cannot be recycled into the native pool.
+#[cfg(target_os = "macos")]
 pub struct Frame {
     pub ptr: NonNull<c_void>,
     pub at: f64,
@@ -305,8 +330,11 @@ pub struct Frame {
     pub width: usize,
     pub height: usize,
 }
+#[cfg(target_os = "macos")]
 unsafe impl Send for Frame {}
+#[cfg(target_os = "macos")]
 unsafe impl Sync for Frame {}
+#[cfg(target_os = "macos")]
 impl Drop for Frame {
     fn drop(&mut self) {
         unsafe {
@@ -314,6 +342,7 @@ impl Drop for Frame {
         }
     }
 }
+#[cfg(target_os = "macos")]
 impl Frame {
     // Private host-to-RTC pipe: two little-endian u16 dimensions, followed by tightly packed NV12.
     pub fn write_stage_packet(&self, packet: &mut Vec<u8>) -> bool {
@@ -374,6 +403,15 @@ pub(crate) struct PosterFrames {
 }
 
 impl PosterFrames {
+    fn publish(&self, output: usize, frame: &Arc<Frame>) {
+        let mut frames = self.frames.lock().unwrap();
+        // A delayed previous readback cannot replace a newer private picture.
+        if frames[output].as_ref().is_none_or(|old| old.at <= frame.at) {
+            frames[output] = Some(frame.clone());
+            self.completed.notify_all();
+        }
+    }
+
     pub(crate) fn wait(&self, output: usize, generation: u64, submitted: f64) -> Result<Arc<Frame>> {
         let matches = |f: &Frame| f.generation == generation && f.at == submitted;
         let (mut frames, _) = self.completed.wait_timeout_while(
@@ -502,6 +540,7 @@ pub struct AudioDiagnostics {
     pub mix_missing_frames: u64,
     pub clock_skipped_frames: u64,
 }
+#[cfg(target_os = "macos")]
 extern "C" fn segment_callback(
     ctx: *mut c_void,
     session: u64,
@@ -533,11 +572,13 @@ extern "C" fn segment_callback(
         .recorder
         .event(session, track, kind, bytes, times, count) as i32
 }
+#[cfg(target_os = "macos")]
 pub fn preview_clip(path:&std::path::Path)->Result<()>{
     let path=CString::new(path.as_os_str().as_encoded_bytes())?;
     anyhow::ensure!(unsafe{nr_clip_preview(path.as_ptr())},"Could not preview the saved clip");
     Ok(())
 }
+#[cfg(target_os = "macos")]
 extern "C" fn clip_segment_callback(
     ctx:*mut c_void,session:u64,track:u32,kind:u32,data:*const u8,len:usize,
     spans:*const crate::recording::NativeSpan,count:usize,
@@ -549,6 +590,7 @@ extern "C" fn clip_segment_callback(
     let times=if count==0 {&[]}else{unsafe{std::slice::from_raw_parts(spans,count)}};
     shared.clips.event(session,track,kind,bytes,times) as i32
 }
+#[cfg(target_os = "macos")]
 extern "C" fn live_segment_callback(ctx:*mut c_void,session:u64,track:u32,kind:u32,data:*const u8,len:usize,_spans:*const crate::recording::NativeSpan,_count:usize)->i32{
     if len>producer_native_media::recording::MAX_SEGMENT_BYTES || (len>0 && data.is_null()){return 0}
     let shared=unsafe{&*(ctx as *const Shared)};
@@ -556,6 +598,7 @@ extern "C" fn live_segment_callback(ctx:*mut c_void,session:u64,track:u32,kind:u
     shared.broadcast.event(session,track as usize,kind,bytes);
     1
 }
+#[cfg(target_os = "macos")]
 extern "C" fn frame_callback(
     ctx: *mut c_void,
     source: u32,
@@ -581,12 +624,7 @@ extern "C" fn frame_callback(
     let frame = Arc::new(unsafe { Frame::retained(buffer, at, generation) });
     if index >= 3 {
         if let Some(private) = shared.poster_frames.get() {
-            let mut slots = private.frames.lock().unwrap();
-            // A delayed previous readback cannot replace a newer private picture.
-            if slots[index - 3].as_ref().is_none_or(|old| old.at <= frame.at) {
-                slots[index - 3] = Some(frame.clone());
-                private.completed.notify_one();
-            }
+            private.publish(index - 3, &frame);
         }
     }
     if let Ok(mut slot) = shared.frames[index].try_lock() {
@@ -703,7 +741,10 @@ pub struct InputShared {
     pub fence: MediaFence,
 }
 pub struct CaptureInput {
+    #[cfg(target_os = "macos")]
     ptr: NonNull<c_void>,
+    #[cfg(windows)]
+    _worker: windows_backend::Input,
     pub shared: Arc<InputShared>,
     pub audio: AudioConsumer,
 }
@@ -734,6 +775,12 @@ impl CaptureInput {
             origin,
             fence,
         });
+        #[cfg(windows)]
+        let _worker = windows_backend::Input::start(mic, device, shared.clone())?;
+        #[cfg(windows)]
+        return Ok(Self { _worker, shared, audio });
+        #[cfg(target_os = "macos")]
+        {
         let device = CString::new(device)?;
         let ptr = NonNull::new(unsafe {
             nr_input_create(
@@ -747,14 +794,22 @@ impl CaptureInput {
         })
         .context("Could not start capture endpoint")?;
         Ok(Self { ptr, shared, audio })
+        }
     }
-    pub fn start_camera(&self) {
+    pub fn start_camera(&mut self, _device: &str) -> Result<()> {
+        #[cfg(target_os = "macos")]
         unsafe { nr_capture(self.ptr.as_ptr(), 1, 0, 0) }
+        #[cfg(windows)]
+        if self._worker.is_finished() {
+            self._worker = windows_backend::Input::start(false, _device, self.shared.clone())?;
+        }
+        Ok(())
     }
     pub fn frame(&self) -> Option<Arc<Frame>> {
         self.shared.frame.lock().unwrap().clone()
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for CaptureInput {
     fn drop(&mut self) {
         unsafe {
@@ -762,6 +817,7 @@ impl Drop for CaptureInput {
         }
     }
 }
+#[cfg(target_os = "macos")]
 extern "C" fn input_frame_callback(
     ctx: *mut c_void,
     _source: u32,
@@ -781,6 +837,7 @@ extern "C" fn input_frame_callback(
         drop(previous);
     }
 }
+#[cfg(target_os = "macos")]
 extern "C" fn input_status_callback(ctx: *mut c_void, _source: u32, text: *const c_char) {
     if text.is_null() {
         return;
@@ -863,6 +920,7 @@ extern "C" fn input_audio_callback(ctx: *mut c_void, samples: *const f32, frames
         .audio_frames
         .fetch_add(frames as u64, Ordering::Relaxed);
 }
+#[cfg(target_os = "macos")]
 extern "C" fn status_callback(ctx: *mut c_void, index: u32, text: *const c_char) {
     if index >= 10 || text.is_null() {
         return;
@@ -878,12 +936,17 @@ extern "C" fn status_callback(ctx: *mut c_void, index: u32, text: *const c_char)
     );
 }
 // Submissions share immutable pool configuration. Resize and teardown take exclusive ownership.
+#[cfg(target_os = "macos")]
 struct RenderHandle(NonNull<c_void>);
+#[cfg(target_os = "macos")]
 unsafe impl Send for RenderHandle {}
+#[cfg(target_os = "macos")]
 unsafe impl Sync for RenderHandle {}
 pub type GradeSlots = Arc<std::sync::RwLock<[[f32; 4]; 8]>>;
 #[derive(Clone)]
+#[cfg(target_os = "macos")]
 pub struct RenderTarget(Arc<std::sync::RwLock<Option<RenderHandle>>>, GradeSlots);
+#[cfg(target_os = "macos")]
 impl RenderTarget {
     pub fn set_grades(&mut self, grades: GradeSlots) { self.1 = grades; }
     pub fn render(
@@ -936,6 +999,7 @@ impl RenderTarget {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub struct NativeRoom {
     pub target: RenderTarget,
     ptr: NonNull<c_void>,
@@ -943,7 +1007,9 @@ pub struct NativeRoom {
     pub shared: Arc<Shared>,
     pub audio: AudioConsumer,
 }
+#[cfg(target_os = "macos")]
 unsafe impl Send for NativeRoom {}
+#[cfg(target_os = "macos")]
 impl NativeRoom {
     pub(crate) fn set_rehearsal_timing(&mut self, active: bool) {
         unsafe { nr_set_rehearsal_timing(self.ptr.as_ptr(),active) }
@@ -1114,6 +1180,7 @@ impl NativeRoom {
         }
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for NativeRoom {
     fn drop(&mut self) {
         self.target.0.write().unwrap().take();
@@ -1123,12 +1190,15 @@ impl Drop for NativeRoom {
         }
     }
 }
+#[cfg(target_os = "macos")]
 pub struct Movie {
     ptr: NonNull<c_void>,
     pub duration: f64,
     pub start: f64,
 }
+#[cfg(target_os = "macos")]
 unsafe impl Send for Movie {}
+#[cfg(target_os = "macos")]
 impl Movie {
     pub fn open(path: &std::path::Path) -> Result<Self> {
         let path = CString::new(
@@ -1168,6 +1238,7 @@ impl Movie {
         }
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for Movie {
     fn drop(&mut self) {
         unsafe {
@@ -1176,11 +1247,14 @@ impl Drop for Movie {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub struct MovieAudio {
     ptr: NonNull<c_void>,
     pub start: f64,
 }
+#[cfg(target_os = "macos")]
 unsafe impl Send for MovieAudio {}
+#[cfg(target_os = "macos")]
 impl MovieAudio {
     pub fn open(path: &std::path::Path) -> Option<Self> {
         let p = CString::new(path.to_str()?).ok()?;
@@ -1201,6 +1275,7 @@ impl MovieAudio {
         }
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for MovieAudio {
     fn drop(&mut self) {
         unsafe {
@@ -1214,9 +1289,11 @@ mod tests {
     use super::{align_audio_start, trim_capture_overlap, Frame, Shared};
     use std::{sync::{mpsc, Arc}, thread, time::Duration};
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn broadcast_can_start_while_preview_frames_are_retained() {
-        use super::{Draw, NativeRoom, OutputSize, TextCache};
+        use super::{Draw, NativeRoom, TextCache};
+        use producer_native_media::boundary::OutputSize;
         let mut native = NativeRoom::new().unwrap();
         let size = OutputSize { width: 640, height: 360 };
         native.prepare([size, size]).unwrap();
@@ -1253,8 +1330,10 @@ mod tests {
 
     #[test]
     fn camera_grade_changes_only_the_selected_source_pixels() {
-        use super::{Draw, NativeRoom, OutputSize, TextCache};
+        use super::{Draw, NativeRoom, TextCache};
+        use producer_native_media::boundary::OutputSize;
         use std::{ffi::c_void, time::Instant};
+        #[cfg(target_os="macos")]
         unsafe extern "C" {
             fn CVPixelBufferLockBaseAddress(buffer: *mut c_void, flags: usize) -> i32;
             fn CVPixelBufferUnlockBaseAddress(buffer: *mut c_void, flags: usize) -> i32;
@@ -1286,6 +1365,13 @@ mod tests {
                 assert!(start.elapsed() < Duration::from_secs(5));
                 thread::sleep(Duration::from_millis(5));
             };
+            #[cfg(windows)]
+            {
+                let left=frame.bgra[32*4+1];let right=frame.bgra[96*4+1];
+                assert!(left>20,"Source missing");
+                if ev==0. {assert_eq!(left,right);} else {assert!(right>left+12);}
+            }
+            #[cfg(target_os="macos")]
             unsafe {
                 let pixel = frame.ptr.as_ptr();
                 assert_eq!(CVPixelBufferLockBaseAddress(pixel, 1), 0);

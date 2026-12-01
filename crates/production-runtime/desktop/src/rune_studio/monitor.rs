@@ -1,6 +1,9 @@
 use super::*;
-use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+use rune::native_surface::{ByteFrame, ColorInfo, Format};
+#[cfg(target_os = "macos")]
+use rune::native_surface::{Matrix, Transfer};
 use std::sync::Weak;
+#[cfg(target_os = "macos")]
 extern "C" {
     fn nr_monitor_planes(
         pixel: *mut std::ffi::c_void,
@@ -10,6 +13,17 @@ extern "C" {
         uv: *mut u8,
     ) -> i32;
 }
+#[cfg(windows)]
+fn pack(f: &Frame) -> Option<ByteFrame> {
+    Some(ByteFrame {
+        width: f.width as u32,
+        height: f.height as u32,
+        format: Format::Bgra,
+        color: ColorInfo::default(),
+        planes: [f.bgra.to_vec(), Vec::new()],
+    })
+}
+#[cfg(target_os = "macos")]
 fn pack(f: &Frame) -> Option<ByteFrame> {
     let (w, h) = (f.width, f.height);
     if w > 16384 || h > 16384 || w == 0 || h == 0 || (w | h) % 2 != 0 {

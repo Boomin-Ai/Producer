@@ -12,9 +12,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -193,12 +197,17 @@ struct Package {
 }
 
 fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .with_context(|| format!("Open {}", path.display()))?;
-    ensure!(file.metadata()?.is_file(), "Expected regular file");
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    options.custom_flags(windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0);
+    let file = options.open(path).with_context(|| format!("Open {}", path.display()))?;
+    let metadata = file.metadata()?;
+    #[cfg(windows)]
+    ensure!(metadata.file_attributes() & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT.0 == 0, "Expected regular file");
+    ensure!(metadata.is_file(), "Expected regular file");
     let mut data = Vec::new();
     file.take(limit + 1).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= limit, "File exceeds native budget");
@@ -274,12 +283,33 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
         serde_json::to_vec_pretty(&package)?,
     )?;
     // Publish exclusively. A simultaneous export or user-created folder always survives.
+    publish_directory(stage.path(), dst)
+}
+
+#[cfg(target_os = "macos")]
+fn publish_directory(src: &Path, dst: &Path) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let from = CString::new(stage.path().as_os_str().as_bytes())?;
+    let from = CString::new(src.as_os_str().as_bytes())?;
     let to = CString::new(dst.as_os_str().as_bytes())?;
     if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn publish_directory(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{core::PCWSTR, Win32::Storage::FileSystem::MoveFileW};
+    let wide = |path: &Path| -> Result<Vec<u16>> {
+        let mut bytes: Vec<_> = path.as_os_str().encode_wide().collect();
+        ensure!(!bytes.contains(&0), "Invalid path");
+        bytes.push(0);
+        Ok(bytes)
+    };
+    let from = wide(src)?;
+    let to = wide(dst)?;
+    unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()))? };
     Ok(())
 }
 

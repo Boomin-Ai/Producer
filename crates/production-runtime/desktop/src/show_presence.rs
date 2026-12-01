@@ -473,12 +473,16 @@ impl Worker {
 
 // NSURLSession owns the websocket and its bounded receive queue. Only this worker uses the handle.
 struct Socket {
+    #[cfg(not(windows))]
     ptr: *mut c_void,
+    #[cfg(windows)]
+    client: std::cell::RefCell<tokio_tungstenite::tungstenite::WebSocket<tokio_tungstenite::tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>>,
     configured: std::cell::Cell<bool>,
     initially_open: std::cell::Cell<bool>,
     renew_at: Instant,
     awaiting_authorization: Option<(String, Instant)>,
 }
+#[cfg(not(windows))]
 extern "C" {
     fn nr_brand_socket_open(url: *const c_char) -> *mut c_void;
     fn nr_brand_socket_send(s: *mut c_void, frame: *const c_char) -> bool;
@@ -500,11 +504,26 @@ impl Socket {
             "wss"
         })
         .map_err(|_| anyhow::anyhow!("Invalid control scheme"))?;
+        #[cfg(windows)]
+        let client={
+            use tokio_tungstenite::tungstenite::{connect,stream::MaybeTlsStream};
+            let (mut ws,_)=connect(url.as_str()).map_err(|_|anyhow::anyhow!("Could not connect to room controls"))?;
+            let tcp=match ws.get_mut(){MaybeTlsStream::Plain(t)=>t,MaybeTlsStream::Rustls(t)=>&mut t.sock,_=>bail!("Unsupported room control transport")};
+            tcp.set_read_timeout(Some(Duration::from_millis(5)))?;
+            tcp.set_write_timeout(Some(Duration::from_secs(3)))?;
+            std::cell::RefCell::new(ws)
+        };
+        #[cfg(not(windows))]
         let url = CString::new(url.as_str())?;
+        #[cfg(not(windows))]
         let ptr = unsafe { nr_brand_socket_open(url.as_ptr()) };
+        #[cfg(not(windows))]
         ensure!(!ptr.is_null(), "Could not open room controls");
         let socket = Self {
+            #[cfg(not(windows))]
             ptr,
+            #[cfg(windows)]
+            client,
             configured: false.into(),
             initially_open: false.into(),
             renew_at,
@@ -539,6 +558,22 @@ impl Socket {
             self.awaiting_authorization = None;
         }
     }
+    #[cfg(windows)]
+    fn send(&self, frame:Value)->Result<()>{
+        self.client.borrow_mut().send(tokio_tungstenite::tungstenite::Message::text(frame.to_string())).context("Send room control")?;Ok(())
+    }
+    #[cfg(windows)]
+    fn receive(&self)->Result<Option<Value>>{
+        use tokio_tungstenite::tungstenite::{Error,Message};
+        match self.client.borrow_mut().read(){
+            Ok(Message::Text(text))=>{ensure!(text.len()<32768,"Room control message too large");Ok(Some(serde_json::from_str(&text)?))},
+            Ok(Message::Close(_))=>bail!("Room control disconnected"),
+            Ok(_)=>Ok(None),
+            Err(Error::Io(e)) if matches!(e.kind(),std::io::ErrorKind::WouldBlock|std::io::ErrorKind::TimedOut)=>Ok(None),
+            Err(_)=>bail!("Room control disconnected"),
+        }
+    }
+    #[cfg(not(windows))]
     fn send(&self, frame: Value) -> Result<()> {
         let json = CString::new(frame.to_string())?;
         ensure!(
@@ -547,6 +582,7 @@ impl Socket {
         );
         Ok(())
     }
+    #[cfg(not(windows))]
     fn receive(&self) -> Result<Option<Value>> {
         let mut bytes = [0i8; 32768];
         match unsafe { nr_brand_socket_receive(self.ptr, bytes.as_mut_ptr(), bytes.len()) } {
@@ -558,6 +594,7 @@ impl Socket {
         }
     }
 }
+#[cfg(not(windows))]
 impl Drop for Socket {
     fn drop(&mut self) {
         unsafe { nr_brand_socket_close(self.ptr) }

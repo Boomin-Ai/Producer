@@ -39,8 +39,11 @@ fn render_worker(target: RenderTarget, state: Arc<State>, relief: bool)
     let (tx, rx) = std::sync::mpsc::sync_channel::<Arc<Slot>>(1);
     let name = if relief {"program-render-relief"} else {"program-render"};
     let worker = thread::Builder::new().name(name.into()).spawn(move || {
-        unsafe extern "C" { fn pthread_set_qos_class_self_np(class:u32,relative:i32)->i32; }
-        unsafe { pthread_set_qos_class_self_np(0x21,0); }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            extern "C" { fn pthread_set_qos_class_self_np(class:u32,relative:i32)->i32; }
+            pthread_set_qos_class_self_np(0x21,0);
+        }
         for slot in rx {
             if relief {
                 thread::sleep(slot.relief_at.saturating_duration_since(Instant::now()));
@@ -92,6 +95,7 @@ impl Clock {
         let worker=thread::Builder::new().name("program-video-clock".into()).spawn(move || {
             let period=Duration::from_nanos(1_000_000_000/30);
             // Interactive deadlines for local, paired program video.
+            #[cfg(target_os = "macos")]
             if !reference {
                 unsafe extern "C" {fn pthread_set_qos_class_self_np(class:u32,relative:i32)->i32;}
                 unsafe {pthread_set_qos_class_self_np(0x21,0);}

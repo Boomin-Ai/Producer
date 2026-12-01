@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify interrupted motion, slot recovery and protected type with the native Metal program.
+"""Verify interrupted motion, slot recovery and protected type with the native GPU program.
 
 Usage: qualify-material-continuity.py NATIVE_BINARY MATERIAL_STUDIES_JSON NEW_EVIDENCE_DIR
 The chart textures are frozen so pixel equality measures the material and source handoff.
@@ -30,7 +30,7 @@ def prepare_design(path):
     # a visible caption so matching phase cannot pass by silently retaining the first look.
     alternate = copy.deepcopy(by_id["path"])
     alternate["id"] = "handoff"
-    next(l for l in alternate["layers"] if l["id"] == "duo-masthead")["content"]["value"] = "Handoff"
+    next(l for l in alternate["layers"] if l["content"]["kind"] == "text")["content"]["value"] = "Handoff"
     design["looks"].append(alternate)
     materials["optical"]["motion"]["clock"] = "timeline"
 
@@ -163,10 +163,14 @@ def main():
             {"at":2.371,"layout":"path"},{"at":2.371,"guest":False},
             {"at":2.371,"host":False},{"at":2.371}])
         studies.save(out/"cut-trace.json",trace)
+        slots = next(look["layers"] for look in artwork["looks"] if look["id"] == "path")
+        captions = [layer for layer in slots if layer["content"]["kind"] == "text"]
+        assert len(captions) >= 2, "Need a second label that stays the same across the cut."
+        protected_caption = captions[-1]
         for idx,o in enumerate(studies.VIEWS):
             r = report["measurements"][o]
             path_rect = [.4785,.48,.041,.04] if idx == 0 else [.48,.46,.04,.042]
-            captions = ([.196875,.766,.23,.05] if idx == 0 else [.25,.791,.5,.031])
+            orientation = ("landscape", "vertical")[idx]
             for a,b in [(0,1),(2,3)]:
                 before, after = frame(path,a,o), frame(path,b,o)
                 assert studies.distance(before,after) > .005, ("cut failed",o,a)
@@ -175,16 +179,16 @@ def main():
                                     studies.region(frame(path,2,o),path_rect)) > 1
             base = frame(path,3,o)
             same(base,frame(path,6,o),("path reconnect",o))
-            slot_bounds = next(look["layers"] for look in artwork["looks"] if look["id"]=="path")
-            role_frames = {l["id"]:l[["landscape","vertical"][idx]] for l in slot_bounds if l["id"].endswith("-window")}
+            role_frames = {layer["id"]: layer[orientation] for layer in slots if layer["id"].endswith("-window")}
             for n, missing, present in [(4,"guest-window","host-window"),(5,"host-window","guest-window")]:
                 observed = frame(path,n,o)
                 assert studies.distance(studies.region(base,role_frames[missing]),studies.region(observed,role_frames[missing]))>10
                 same(studies.region(base,role_frames[present]),studies.region(observed,role_frames[present]),("surviving role",o,n))
-            plate = studies.region(base,captions)
+            bounds = protected_caption[orientation]
+            plate = studies.region(base, bounds)
             assert contrast(plate)>60
             for n in [0,4,5,6]:
-                same(plate,studies.region(frame(path,n,o),captions),("path type",o,n))
+                same(plate,studies.region(frame(path,n,o),bounds),("path type",o,n))
             r["protectedTypeMismatchPixels"]["emissivePath"]=0
             r["cutPathMismatchPixels"]=0
             r["recoveredDuoMismatchPixels"]=0

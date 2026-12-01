@@ -72,6 +72,14 @@ impl Media {
 #[derive(Default)]
 pub struct Session(Mutex<Media>);
 
+#[cfg(windows)]
+#[path="monkey_windows.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::nr_browser_collapse;
+#[cfg(windows)]
+use windows::*;
+#[cfg(not(windows))]
 extern "C" {
     fn nr_monkey_open(context: *const c_void, script: *const c_char, monkey: bool);
     fn nr_browser_end(context: *const c_void);
@@ -254,6 +262,7 @@ unsafe extern "C" fn nr_monkey_state(ctx: &Session, event: i32, id: u32) {
 unsafe extern "C" fn nr_monkey_wants_media(ctx: &Session, id: u32) -> bool {
     ctx.0.lock().unwrap().receiving(id)
 }
+#[cfg(not(windows))]
 #[no_mangle]
 unsafe extern "C" fn nr_monkey_video(
     ctx: &Session,

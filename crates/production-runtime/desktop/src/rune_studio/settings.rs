@@ -506,7 +506,7 @@ fn preferences(s: &Studio, name: &str, narrow: bool) -> El {
                 .child(button("shortcuts", if s.settings.shortcuts { "▾  Keyboard shortcuts" } else { "▸  Keyboard shortcuts" },
                     false, |s| s.settings.shortcuts = !s.settings.shortcuts).self_start());
             if s.settings.shortcuts {
-                body = body.child(detail("Edit studio layout", "⌘ E")).child(detail("Dismiss a menu", "Esc"));
+                body = body.child(detail("Edit studio layout", super::EDIT_DOCK_SHORTCUT)).child(detail("Dismiss a menu", "Esc"));
             }
             body
         }

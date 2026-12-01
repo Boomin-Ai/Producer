@@ -1,9 +1,12 @@
 //! Explicit, local-only guest transport probe for the Native Dev room.
 use crate::platform::Frame;
-use std::{collections::VecDeque, io::Read, os::{fd::OwnedFd, unix::net::UnixStream},
+use std::{collections::VecDeque,
     sync::{Arc,Mutex}, time::{Duration,Instant}};
-use anyhow::{bail, Context, Result};
-use std::{fs, path::Path, process::{Child, Command, Stdio}};
+use anyhow::{bail, Result};
+use std::io::Read;
+#[cfg(target_os = "macos")]
+use {anyhow::Context, std::{os::{fd::OwnedFd, unix::net::UnixStream}, process::{Command, Stdio}}};
+use std::{fs, path::Path, process::Child};
 
 #[derive(Default)]
 struct Media {
@@ -20,7 +23,7 @@ struct Media {
 #[derive(Clone)]
 pub struct Guest(Arc<Mutex<Media>>, Arc<std::path::PathBuf>, Arc<Mutex<VecDeque<(u64,[i16;480])>>>);
 impl Guest {
-    pub fn from_socket(run:std::path::PathBuf, reader:UnixStream)->Result<Self> {
+    pub fn from_socket(run:std::path::PathBuf, reader:impl Read + Send + 'static)->Result<Self> {
         let guest=Self(Arc::default(),Arc::new(run),Arc::new(Mutex::new(VecDeque::with_capacity(12))));
         let receiver=guest.clone();
         std::thread::Builder::new().name("producer-rtc-media".into()).spawn(move ||{
@@ -43,7 +46,7 @@ impl Guest {
         fs::write(self.1.join("stall.json"),serde_json::to_vec(&serde_json::json!({"start":start,"end":end}))?)?;
         Ok(())
     }
-    fn receive(&self, mut pipe: UnixStream) -> std::io::Result<()> {
+    fn receive(&self, mut pipe: impl Read) -> std::io::Result<()> {
         let mut pixels = vec![0u8;160*90*4];
         loop {
             let mut kind = [0];
@@ -73,7 +76,7 @@ impl Guest {
                         let mut header=[0u8;4];pipe.read_exact(&mut header)?;
                         (u16::from_le_bytes([header[0],header[1]]) as usize,u16::from_le_bytes([header[2],header[3]]) as usize)
                     }else{(160,90)};
-                    let valid = if kind[0] == b'N' {
+                    let valid = if matches!(kind[0],b'N'|b'W') {
                         Frame::valid_stage_size(w, h)
                     } else {
                         (1..=640).contains(&w) && (1..=360).contains(&h)
@@ -146,6 +149,11 @@ impl Guest {
 pub struct Probe(Option<Child>);
 
 impl Probe {
+    #[cfg(windows)]
+    pub fn start(&mut self, _: &Path) -> Result<(u32, Guest)> {
+        bail!("The local RTC witness requires the Apple Silicon sidecar")
+    }
+    #[cfg(target_os = "macos")]
     pub fn start(&mut self, root: &Path) -> Result<(u32,Guest)> {
         if let Some(child) = &mut self.0 {
             if child.try_wait()?.is_none() { bail!("Witness call already running"); }
