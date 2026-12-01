@@ -46,6 +46,12 @@ def main(executable, driver):
             pass
 
         def do_GET(self):
+            if self.server.choice == 'Separate' and self.path == '/microphone-frame':
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'<!doctype html><title>Independent microphone capture</title>')
+                return
             if self.server.choice == 'Separate' and self.path == '/wait-camera':
                 events.put(('Separate', {'type':'camera-started', 'number':1}))
                 self.send_response(204 if camera_visible.wait(25) else 408)

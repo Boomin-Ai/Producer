@@ -2,8 +2,8 @@
 <script>
 const send = (type, number, details={}) =>
   fetch('/result', {method:'POST',body:JSON.stringify({type, number, ...details})});
-async function microphone(number) {
-  const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+async function microphone(number, mediaDevices = navigator.mediaDevices) {
+  const stream = await mediaDevices.getUserMedia({audio:true});
   const track = stream.getAudioTracks()[0];
   const reader = new MediaStreamTrackProcessor({track}).readable.getReader();
   try {
@@ -28,7 +28,14 @@ async function camera(number) {
   const pending = camera(1);
   // Only continue once the native driver has observed the unanswered camera prompt.
   await fetch('/wait-camera');
-  await microphone(2);
+  // Blink serializes device requests made from one document. An independent
+  // same-origin document delivers a second request to the same native tab.
+  const frame = document.createElement('iframe');
+  frame.src = '/microphone-frame';
+  const loaded = new Promise(resolve => { frame.onload = resolve; });
+  document.body.appendChild(frame);
+  await loaded;
+  await microphone(2, frame.contentWindow.navigator.mediaDevices);
   await pending;
   await camera(2);
   await microphone(3);
