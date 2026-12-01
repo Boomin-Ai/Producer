@@ -90,7 +90,13 @@ def debug_crash(executable, env):
             print(trace.read().decode(errors='replace')[-32000:], file=sys.stderr)
 
 
-def main(executable):
+def rtc_ok(result):
+    return (re.search(r'\bChrome/[1-9][0-9]*\.', result.get('agent', ''))
+            and result.get('secure') is True and result.get('media') == 'function'
+            and result.get('audio') is True and result.get('video') is True)
+
+
+def main(executable, page=PAGE, validate=rtc_ok):
     reported = threading.Event()
     result = {}
 
@@ -105,7 +111,7 @@ def main(executable):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
-            self.wfile.write(PAGE)
+            self.wfile.write(page)
 
         def do_POST(self):
             if self.path != '/result':
@@ -138,10 +144,7 @@ def main(executable):
                         raise RuntimeError(f'Browser host exited with {child.returncode}')
                     if time.monotonic() > deadline:
                         raise TimeoutError('No result arrived from the embedded Chromium tab')
-                if not (re.search(r'\bChrome/[1-9][0-9]*\.', result.get('agent', ''))
-                        and result.get('secure') is True
-                        and result.get('media') == 'function'
-                        and result.get('audio') is True and result.get('video') is True):
+                if not validate(result):
                     raise RuntimeError(f'Browser WebRTC check failed: {result}')
                 print(json.dumps(result, sort_keys=True), flush=True)
             except Exception:

@@ -109,9 +109,14 @@ static BOOL startEngine(NSError **error) {
     settings.cache_path = cefText([root stringByAppendingPathComponent:@"Default"]);
     // Only the studio controls Chromium switches. Never inherit third-party flags
     // or interpret a Producer file/room argument as a Chromium command.
+#ifdef NR_CEF_CAMERA_FIXTURE
+    static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
+        "--use-fake-ui-for-media-stream", NULL};
+#else
     static char *argv[2];
+#endif
     argv[0] = (*_NSGetArgv())[0];
-    cef_main_args_t args = {.argc=1, .argv=argv};
+    cef_main_args_t args = {.argc=sizeof(argv)/sizeof(argv[0]) - 1, .argv=argv};
     int ok = initializeCEF(&args, &settings, NULL, NULL);
     free(settings.browser_subprocess_path.str);
     free(settings.framework_dir_path.str);

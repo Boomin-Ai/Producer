@@ -1,0 +1,44 @@
+"""Assert which simulated camera actually delivers video through Chromium."""
+from pathlib import Path
+import runpy
+import sys
+
+PAGE = b"""<!doctype html><title>Choose camera</title><script>
+async function probe() {
+  if (location.hash !== '#selected') return;
+  const result = {};
+  const capture = async video => {
+    const stream = await navigator.mediaDevices.getUserMedia({video});
+    try {
+      const track = stream.getVideoTracks()[0];
+      const frame = await new ImageCapture(track).grabFrame();
+      if (!frame.width || !frame.height) throw Error('Empty frame');
+      return {label:track.label, id:track.getSettings().deviceId,
+        devices:await navigator.mediaDevices.enumerateDevices()};
+    } finally { stream.getTracks().forEach(track => track.stop()); }
+  };
+  try {
+    const first = await capture(true);
+    result.preferred = first.label;
+    const other = first.devices.find(d => d.kind === 'videoinput' && d.label === 'fake_device_0');
+    if (!other) throw Error('Explicit camera not found');
+    const explicit = await capture({deviceId:{exact:other.deviceId}});
+    result.explicit = explicit.label;
+    result.distinct = explicit.id !== first.id;
+  } catch (error) { result.error = String(error); }
+  await fetch('/result', {method:'POST', body:JSON.stringify(result)});
+}
+addEventListener('hashchange', probe);
+probe();
+</script>"""
+
+
+def valid(result):
+    return (result.get('preferred') == 'fake_device_1'
+            and result.get('explicit') == 'fake_device_0'
+            and result.get('distinct') is True)
+
+
+if __name__ == '__main__':
+    smoke = runpy.run_path(str(Path(__file__).with_name('test-chromium-dev.py')))
+    smoke['main'](sys.argv[1], PAGE, valid)

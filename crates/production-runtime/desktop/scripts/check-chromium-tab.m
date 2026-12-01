@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "chromium_tab.h"
+#import "chromium_camera.h"
 #ifdef NR_CEF_MINIMAL_CONTROL
 #include <dlfcn.h>
 #include "include/capi/cef_browser_capi.h"
@@ -41,6 +42,21 @@ int main(void) {
         if (!openControl(window.contentView, url)) return 2;
 #else
         window.contentView = tab;
+#ifdef NR_CEF_CAMERA_FIXTURE
+        __weak NRChromiumTab *page = tab;
+        __block BOOL selected = NO;
+        tab.stateChanged = ^{
+            if (selected || ![page.title isEqual:@"Choose camera"]) return;
+            selected = YES;
+            NSError *selectionError = nil;
+            if (!nr_chromium_set_camera(@"/dev/video1", &selectionError) ||
+                ![nr_chromium_selected_camera() isEqual:@"/dev/video1"]) {
+                NSLog(@"Camera preference failed: %@", selectionError);
+                exit(3);
+            }
+            [page loadURL:[NSURL URLWithString:[url stringByAppendingString:@"#selected"]]];
+        };
+#endif
         [tab loadURL:[NSURL URLWithString:url]];
 #endif
         [window orderFront:nil];
