@@ -17,7 +17,11 @@ use uuid::Uuid;
 /// Panels contributed by the built-in Boomin integration to the studio's dock picker.
 pub const STUDIO_PANELS: &[crate::workspace::PanelId] = &[crate::workspace::PanelId::Network];
 
-const VAULT: &str = "ai.boomin.producer.native.account";
+const VAULT: &str = if crate::CHROMIUM_DEV_BUILD {
+    "ai.boomin.producer.chromium-dev.account"
+} else {
+    "ai.boomin.producer.native.account"
+};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Login {
     key: String,
@@ -93,6 +97,9 @@ fn state(base: &Path) -> PathBuf {
     base.join("boomin-session.json")
 }
 fn production_login() -> Result<Option<Login>> {
+    if crate::CHROMIUM_DEV_BUILD {
+        return Ok(None);
+    }
     let Some(home) = std::env::var_os("HOME") else {
         return Ok(None);
     };

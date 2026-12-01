@@ -18,7 +18,11 @@ use std::{
     time::Instant,
 };
 
-const SERVICE: &str = "dev.producer.native.live-destinations";
+const SERVICE: &str = if crate::CHROMIUM_DEV_BUILD {
+    "ai.boomin.producer.chromium-dev.live-destinations"
+} else {
+    "dev.producer.native.live-destinations"
+};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Destination {
     pub id: String,

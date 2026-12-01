@@ -66,6 +66,7 @@ use std::{
     path::PathBuf,
 
 };
+const CHROMIUM_DEV_BUILD: bool = option_env!("PRODUCER_CHROMIUM_DEV").is_some();
 static ACTIVE_ROOT:std::sync::RwLock<Option<PathBuf>>=std::sync::RwLock::new(None);
 fn root()->PathBuf{ACTIVE_ROOT.read().unwrap().clone().unwrap_or_else(workspace_root)}
 fn workspace_root() -> PathBuf {
@@ -84,7 +85,13 @@ fn workspace_root() -> PathBuf {
         })
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").expect("User home directory"))
-                .join(if cfg!(debug_assertions) { "Library/Application Support/Producer Native Dev" } else { "Library/Application Support/ai.boomin.producer/native" })
+                .join(if CHROMIUM_DEV_BUILD {
+                    "Library/Application Support/Producer Chromium Dev"
+                } else if cfg!(debug_assertions) {
+                    "Library/Application Support/Producer Native Dev"
+                } else {
+                    "Library/Application Support/ai.boomin.producer/native"
+                })
         })
 }
 fn main() -> Result<()> {

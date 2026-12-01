@@ -12,7 +12,11 @@ use std::{
 };
 
 struct Vault;
-const SERVICE: &str = "ai.boomin.producer.native-dev.assistant";
+const SERVICE: &str = if crate::CHROMIUM_DEV_BUILD {
+    "ai.boomin.producer.chromium-dev.assistant"
+} else {
+    "ai.boomin.producer.native-dev.assistant"
+};
 impl CredentialVault for Vault {
     fn load(&self) -> Result<Option<CredentialStore>, String> {
         match security_framework::passwords::get_generic_password(SERVICE, "chatgpt") {

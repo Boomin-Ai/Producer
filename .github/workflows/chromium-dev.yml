@@ -1,0 +1,46 @@
+name: Chromium studio development build
+on:
+  push:
+    branches: [dev/chromium-appkit-browser]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  chromium-studio:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 100
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CARGO_INCREMENTAL: '0'
+      PRODUCER_REQUIRE_ENGINE: '1'
+      PRODUCER_CHROMIUM_DEV: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/production-runtime/desktop
+      - name: Set up the Apple Silicon development bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = arm64
+          brew install simde
+          bash scripts/native-silicon-candidate.sh build
+          bash scripts/chromium-dev.sh sdk
+      - name: Compile the native studio and Chromium browser
+        run: bash scripts/native-silicon-candidate.sh compile
+      - name: Package and verify the Chromium development app
+        run: bash scripts/chromium-dev.sh package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: producer-chromium-dev-arm64
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/chromium-delivery/Producer-Chromium-Dev-arm64.tar.gz
+            ${{ runner.temp }}/chromium-delivery/SHA256SUMS
