@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -38,6 +39,46 @@ func click() {
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.12)
     }
+}
+func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
+}
+func press(_ label: String) {
+    let root = AXUIElementCreateApplication(pid)
+    var pending = (attribute(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    var visited = 0
+    while let element = pending.popLast(), visited < 3000 {
+        visited += 1
+        if [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute].contains(where: {
+            (attribute(element, $0) as? String) == label
+        }) {
+            if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success { return }
+        }
+        pending += (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    }
+    fail("Could not press native control \(label) after inspecting \(visited) elements")
+}
+let command = CommandLine.arguments[2]
+if command.hasPrefix("press:") {
+    press(String(command.dropFirst(6)))
+    exit(0)
+}
+if command.hasPrefix("drag:") {
+    let parts = command.split(separator: ":")
+    guard parts.count == 3, let width = Double(parts[1]), let delta = Double(parts[2]) else { fail("Expected browser width and drag distance") }
+    let x = frame.maxX - 6 - (width + 16) + 4
+    let y = frame.midY
+    func post(_ kind: CGEventType, _ dx: Double) {
+        let event = CGEvent(mouseEventSource: source, mouseType: kind,
+                            mouseCursorPosition: CGPoint(x: x + dx, y: y), mouseButton: .left)!
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.07)
+    }
+    post(.mouseMoved, 0); post(.leftMouseDown, 0)
+    for step in 1...8 { post(.leftMouseDragged, delta * Double(step) / 8) }
+    post(.leftMouseUp, delta)
+    exit(0)
 }
 switch CommandLine.arguments[2] {
 case "click", "link": click()

@@ -18,16 +18,17 @@ PAGE = b"""<!doctype html><meta charset="utf-8"><title>Native input regression</
 const field = document.querySelector('textarea');
 const report = (type, event) => fetch('/event', {method:'POST',body:JSON.stringify({
   type, trusted:event?.isTrusted, value:field.value, active:document.activeElement === field,
-  key:event?.key, agent:navigator.userAgent, geometry:type==="ready" ? {width:innerWidth,height:innerHeight,
+  key:event?.key, agent:navigator.userAgent, geometry:(type==="ready" || type==="resize") ? {width:innerWidth,height:innerHeight,scale:devicePixelRatio,
     field:field.getBoundingClientRect().toJSON(),link:document.querySelector("#login").getBoundingClientRect().toJSON()} : undefined
 })});
 for (const type of ['click','keydown','input']) field.addEventListener(type, e => report(type,e));
 document.querySelector('#login').addEventListener('click', e => report('link',e));
+window.addEventListener('resize', () => report('resize'));
 requestAnimationFrame(() => requestAnimationFrame(() => report('ready')));
 </script>"""
 
 
-def main(executable, driver):
+def main(executable, driver, controls=None):
     condition = threading.Condition()
     events = []
 
@@ -92,6 +93,25 @@ def main(executable, driver):
             keys = sorted(r['key'] for r in events if r['type'] == 'keydown' and r['trusted'])
             assert keys == sorted('studio'), keys
             print('Full Rune Chromium page received a trusted click, six trusted physical keydowns and the typed value studio.', flush=True)
+            if controls == '--panel-controls':
+                initial = next(item['geometry'] for item in events if item['type'] == 'ready')
+                def action(command, expected):
+                    first = len(events)
+                    subprocess.run([driver, str(child.pid), command], check=True, timeout=20)
+                    def matching(rows):
+                        return next((r['geometry'] for r in reversed(rows[first:])
+                                     if r['type'] == 'resize' and expected(r['geometry'])), None)
+                    wait_for(child, matching, 10, command)
+                    geometry = matching(events)
+                    print(command, geometry['width'], geometry['height'], geometry['scale'], flush=True)
+                    return geometry
+                width = initial['width']
+                action('press:Zoom in', lambda g: g['scale'] > initial['scale'] and g['width'] < width)
+                action('press:Reset page zoom', lambda g: g['scale'] == initial['scale'] and abs(g['width'] - width) < 3)
+                wide = action(f'drag:{width}:-110', lambda g: g['width'] >= width + 106)
+                action('press:Maximize browser', lambda g: g['width'] > wide['width'] + 80 and g['height'] > initial['height'] + 30)
+                restored = action('press:Restore browser size', lambda g: abs(g['width'] - wide['width']) < 3 and abs(g['height'] - initial['height']) < 3)
+                action(f"drag:{restored['width']}:85", lambda g: g['width'] < restored['width'] - 81)
             subprocess.run([driver, str(child.pid), 'link'], check=True, timeout=10)
             wait_for(child, lambda rows: any(r['type'] == 'link' and r['trusted'] for r in rows), 10, 'trusted click on the 92x44 Log In link')
             wait_for(child, lambda rows: any(r['type'] == 'login' and 'Chrome/' in r['agent'] and r['hasOpener'] for r in rows), 15, 'new Chromium login tab with its opener')

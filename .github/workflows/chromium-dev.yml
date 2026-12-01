@@ -49,3 +49,7 @@ jobs:
             ${{ runner.temp }}/chromium-delivery/SHA256SUMS
       - name: Verify Chromium and WebRTC inside the packaged app
         run: bash scripts/smoke-chromium-dev.sh
+      - name: Verify native browser input, page zoom and panel resizing
+        run: |
+          xcrun swiftc crates/production-runtime/desktop/scripts/chromium-input.swift -o "$RUNNER_TEMP/input-driver"
+          python3 scripts/test-chromium-input.py "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver" --panel-controls
