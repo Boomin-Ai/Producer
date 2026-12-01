@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>Microphone while camera consent is pending</title>
+<script>
+const send = (type, number, details={}) =>
+  fetch('/result', {method:'POST',body:JSON.stringify({type, number, ...details})});
+async function microphone(number) {
+  const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+  const track = stream.getAudioTracks()[0];
+  const reader = new MediaStreamTrackProcessor({track}).readable.getReader();
+  try {
+    const {value} = await reader.read();
+    await send('microphone', number, {state:track.readyState, frames:value.numberOfFrames});
+    value.close();
+  } finally {
+    await reader.cancel();
+    track.stop();
+  }
+}
+async function camera(number) {
+  try {
+    const media = await navigator.mediaDevices.getUserMedia({video:true});
+    media.getTracks().forEach(track => track.stop());
+    await send('unexpected-camera-grant', number);
+  } catch (error) { await send('camera-denied', number, {reason:error.name}); }
+}
+(async () => {
+  await send('request',1);
+  await microphone(1);
+  const pending = camera(1);
+  // Only continue once the native driver has observed the unanswered camera prompt.
+  await fetch('/wait-camera');
+  await microphone(2);
+  await pending;
+  await camera(2);
+  await microphone(3);
+})().catch(error => send('error', 0, {reason:String(error)}));
+</script>

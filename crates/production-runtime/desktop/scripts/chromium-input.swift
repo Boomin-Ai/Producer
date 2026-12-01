@@ -100,7 +100,7 @@ if command.hasPrefix("press:") {
     guard let control = button(label), AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else { fail("Could not press native control \(label)") }
     exit(0)
 }
-if command.hasPrefix("consent:") {
+if command.hasPrefix("consent:") || command.hasPrefix("observe:") {
     let label = String(command.dropFirst(8))
     guard ["Allow", "Deny"].contains(label) else { fail("Expected a site permission choice") }
     let deadline = Date().addingTimeInterval(10)
@@ -116,6 +116,10 @@ if command.hasPrefix("consent:") {
           AXValueGetValue(s as! AXValue, .cgSize, &size), size.width > 0, size.height > 0
     else { fail("Invalid \(label) bounds") }
     let center = CGPoint(x: origin.x + size.width/2, y: origin.y + size.height/2)
+    if command.hasPrefix("observe:") {
+        print("Observed unanswered native consent at \(center)")
+        exit(0)
+    }
     for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
         let event = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: center, mouseButton: .left)!
         event.setIntegerValueField(.mouseEventClickState, value: 1)

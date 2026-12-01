@@ -1,6 +1,7 @@
 """Verify native pointer consent in Rune and the requesting site's actual media result."""
 import json
 import os
+from pathlib import Path
 import queue
 import signal
 import subprocess
@@ -38,12 +39,18 @@ async function request(number) {
 
 def main(executable, driver):
     events = queue.Queue()
+    camera_visible = threading.Event()
 
     class Site(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
+            if self.server.choice == 'Separate' and self.path == '/wait-camera':
+                events.put(('Separate', {'type':'camera-started', 'number':1}))
+                self.send_response(204 if camera_visible.wait(25) else 408)
+                self.end_headers()
+                return
             if self.path != '/':
                 self.send_error(404)
                 return
@@ -51,7 +58,10 @@ def main(executable, driver):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
-            self.wfile.write(PAGE.replace('NEXT', json.dumps(self.server.next_url)).encode())
+            if self.server.choice == 'Separate':
+                self.wfile.write(Path(__file__).with_name('check-chromium-pending-camera.html').read_bytes())
+            else:
+                self.wfile.write(PAGE.replace('NEXT', json.dumps(self.server.next_url)).encode())
 
         def do_POST(self):
             size = int(self.headers.get('Content-Length', 0))
@@ -78,10 +88,17 @@ def main(executable, driver):
             return result
         raise TimeoutError(f'{choice}: no {kind} result for request #{number}')
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), Site) as deny, ThreadingHTTPServer(('127.0.0.1', 0), Site) as allow, tempfile.TemporaryDirectory(prefix='producer-site-permission-') as profile:
+    def live_audio(number):
+        result = expect('Separate', 'microphone', number)
+        assert result['state'] == 'live' and result['frames'] > 0, result
+        print(f'Independent microphone request {number}: {result}', flush=True)
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Site) as deny, ThreadingHTTPServer(('127.0.0.1', 0), Site) as allow, ThreadingHTTPServer(('127.0.0.1', 0), Site) as separate, tempfile.TemporaryDirectory(prefix='producer-site-permission-') as profile:
         deny.choice, allow.choice = 'Deny', 'Allow'
-        deny.next_url, allow.next_url = f'http://127.0.0.1:{allow.server_port}/', None
-        for server in (deny, allow):
+        separate.choice = 'Separate'
+        deny.next_url = f'http://127.0.0.1:{allow.server_port}/'
+        allow.next_url = f'http://127.0.0.1:{separate.server_port}/'
+        for server in (deny, allow, separate):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         env = dict(os.environ, PRODUCER_NO_AUTO_CAPTURE='1', PRODUCER_NATIVE_ROOM_HOME=profile,
                    PRODUCER_CHROMIUM_TEST_URL=f'http://127.0.0.1:{deny.server_port}/')
@@ -100,6 +117,19 @@ def main(executable, driver):
                         assert result['audio'] == result['video'] == 'live', result
                         assert result['width'] > 0 and result['height'] > 0, result
                     print(f'{choice} request {number}: {result}', flush=True)
+            expect('Separate', 'request', 1)
+            subprocess.run([driver, str(child.pid), 'consent:Allow'], timeout=25, check=True)
+            live_audio(1)
+            expect('Separate', 'camera-started', 1)
+            subprocess.run([driver, str(child.pid), 'observe:Deny'], timeout=25, check=True)
+            camera_visible.set()
+            live_audio(2)
+            subprocess.run([driver, str(child.pid), 'consent:Deny'], timeout=25, check=True)
+            for number in (1, 2):
+                result = expect('Separate', 'camera-denied', number)
+                assert result['reason'] == 'NotAllowedError', result
+                print(f'Independent camera request {number}: {result}', flush=True)
+            live_audio(3)
         except Exception:
             if child.poll() is None:
                 for command in ([driver, str(child.pid), 'windows'],
@@ -121,6 +151,8 @@ def main(executable, driver):
                 except subprocess.TimeoutExpired:
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
+            camera_visible.set()
+            separate.shutdown()
             deny.shutdown()
             allow.shutdown()
 
