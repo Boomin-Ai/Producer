@@ -1,6 +1,6 @@
 # Producer Native Dev with Rune
 
-An isolated macOS development application, not the production desktop. The existing Tauri app, production library, account credentials, backend and releases are unchanged.
+This crate builds the Apple Silicon Producer studio. Local development and signed release bundles use different packaging and profiles. See the [Mac packaging guide](../../../docs/MACOS-BUILDS.md#rune-apple-silicon-candidate).
 
 ## Ownership
 
