@@ -137,6 +137,8 @@ def main(executable, driver, controls=None):
                     command('stay','type',0.1)
                     wait_for(child,lambda rows:any(r['type']=='input' and r['trusted'] and r['value']=='studio' for r in rows),3,'typed DOM input')
                 check('webpage text focus and physical keyboard',type_page)
+                check('reactivating long click in page',lambda:pointer('background','field',0.24,field))
+                check('successive short click in page',lambda:pointer('stay','field',0.025,field))
                 initial = next(r['geometry'] for r in events if r['type']=='ready')
                 scale = initial['scale']
                 def greater(row):
