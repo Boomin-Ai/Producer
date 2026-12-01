@@ -1,0 +1,21 @@
+name: Verify independent microphone requests during camera consent
+on:
+  push:
+    branches: ['dev/mixed-consent/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mixed-consent:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="${GITHUB_REF_NAME##*/}"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh run download "$id" -n producer-chromium-dev-arm64 -D "$RUNNER_TEMP/chromium-delivery"
+          gh run download "$id" -n test-only-site-permission-overlay -D "$RUNNER_TEMP/permission-overlay"
+          bash scripts/smoke-chromium-permission.sh run
