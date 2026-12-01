@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/obs_bridge.m");
     println!("cargo:rerun-if-changed=../../crates/guest-runtime/native/guest_ingest.c");
     println!("cargo:rerun-if-changed=../../crates/guest-runtime/native/guest_ingest.h");
+    println!("cargo:rerun-if-changed=../../crates/guest-runtime/native/obs_min.h");
     println!("cargo:rerun-if-changed=src/physical_audio.mm");
     println!("cargo:rerun-if-changed=src/physical_camera.mm");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {

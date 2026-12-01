@@ -20,7 +20,9 @@ fn main() {
                 .expect("OBS proof requires an explicit installed engine");
             let frameworks = std::path::Path::new(&engine).join("Frameworks");
             assert!(frameworks.join("libobs.framework").is_dir());
-            println!("cargo:rerun-if-changed={}", source.display());
+            println!("cargo:rerun-if-changed=native/guest_ingest.c");
+            println!("cargo:rerun-if-changed=native/guest_ingest.h");
+            println!("cargo:rerun-if-changed=native/obs_min.h");
             println!("cargo:rerun-if-env-changed=PRODUCER_ENGINE_DIR");
             println!("cargo:rustc-link-search=framework={}", frameworks.display());
             println!("cargo:rustc-link-lib=framework=libobs");
