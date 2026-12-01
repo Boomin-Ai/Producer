@@ -21,6 +21,10 @@ const report = (type, event) => fetch('/event', {method:'POST',body:JSON.stringi
   key:event?.key, agent:navigator.userAgent, geometry:(type==="ready" || type==="resize") ? {width:innerWidth,height:innerHeight,scale:devicePixelRatio,
     field:field.getBoundingClientRect().toJSON(),link:document.querySelector("#login").getBoundingClientRect().toJSON()} : undefined
 })});
+for (const type of ['pointerdown', 'pointerup']) document.addEventListener(type, event => fetch('/event', {
+  method:'POST',body:JSON.stringify({type, node:event.target.id, x:event.clientX, y:event.clientY, trusted:event.isTrusted})
+}), true);
+window.addEventListener('pagehide', () => navigator.sendBeacon('/event', JSON.stringify({type:'pagehide',path:location.pathname})));
 for (const type of ['click','keydown','input']) field.addEventListener(type, e => report(type,e));
 document.querySelector('#login').addEventListener('click', e => report('link',e));
 window.addEventListener('resize', () => report('resize'));
@@ -100,7 +104,10 @@ def main(executable, driver, controls=None):
                 def pointer(mode, target, hold, predicate):
                     offset = len(events)
                     command(mode,target,hold)
-                    wait_for(child, lambda rows:any(predicate(r) for r in rows[offset:]), 3, target)
+                    try:
+                        wait_for(child, lambda rows:any(predicate(r) for r in rows[offset:]), 3, target)
+                    finally:
+                        print('DOM events after',target,[e for e in events[offset:] if e['type'] in ('pointerdown','pointerup','click','pagehide','link')],flush=True)
                 def field(row):
                     return row['type']=='click' and row['trusted'] and row['active']
                 check('reactivating click in page', lambda:pointer('background','field',0.025,field))

@@ -90,14 +90,18 @@ case "link": point=link
 case "near-link": point=CGPoint(x:link.x-56,y:link.y)
 case "read-address":
     guard let address=control("Website address"), let value=attr(address,kAXValueAttribute) as? String,
-          value.contains("studio") else { fail("Native website-address control did not receive physical typing") }
+          value.hasPrefix("http://127.0.0.1:") && value.hasSuffix("#studio") else { fail("Native website-address control did not receive physical typing") }
     print("Verified text in native website address")
     exit(0)
 case "type", "replace":
     if target == "replace" {
         for down in [true,false] {
-            let event=CGEvent(keyboardEventSource:source,virtualKey:0,keyDown:down)!
+            let event=CGEvent(keyboardEventSource:source,virtualKey:124,keyDown:down)!
             event.flags=[.maskCommand]; event.post(tap:.cghidEventTap)
+        }
+        for down in [true,false] {
+            let event=CGEvent(keyboardEventSource:source,virtualKey:20,keyDown:down)!
+            event.flags=[.maskShift]; event.post(tap:.cghidEventTap)
         }
     }
     for key: CGKeyCode in [1,17,32,2,34,31] {
