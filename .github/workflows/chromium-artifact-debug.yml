@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 12
     env:
       GH_TOKEN: ${{ github.token }}
-      PRODUCER_CHROMIUM_FORCE_LLDB: '1'
+      PRODUCER_CHROMIUM_FORCE_LLDB: '0'
       PRODUCER_CHROMIUM_TRACE_KVO: ${{ startsWith(github.ref_name, 'dev/chromium-debug/kvo/') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
