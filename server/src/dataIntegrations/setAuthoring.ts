@@ -1,5 +1,5 @@
-import {parsePackageText,PackageValidationError} from '../../../src/features/presentation/validation';
-import type {PresentationPackage} from '../../../src/features/presentation/schema';
+import {parsePackageText,PackageValidationError} from '../../../shared/presentation/validation';
+import type {PresentationPackage} from '../../../shared/presentation/schema';
 import {ProviderError,type Connection} from './providers';
 
 export const AUTHORING_PROMPT_LIMIT=4000;

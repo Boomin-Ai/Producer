@@ -131,19 +131,15 @@ Then in Producer: **Use my own server**, paste the URL and your primary token.
 
 ## Develop
 
-For native live features on either Intel or Apple Silicon macOS, use
-`make setup` then `make dev`. See the [shared Mac build contract](docs/MACOS-BUILDS.md)
-for required engine components, signing and release checks. The frontend-only
-loop does not verify camera permissions, room output or virtual-camera setup.
+Apple Silicon ships the Rune studio from `crates/production-runtime/desktop`.
+Run `make setup`, `make check`, and `make dev` on an Apple Silicon Mac for the
+local Rust development build. To assemble the complete release bundle with the
+camera, engine, and RTC helpers, follow [the packaging guide](docs/MACOS-BUILDS.md#rune-apple-silicon-candidate).
 
-Requires [Bun](https://bun.sh) ≥ 1.3 and [Rust](https://rustup.rs) (stable).
-On Windows: Visual Studio Build Tools (MSVC) + WebView2. On macOS: Xcode
-Command Line Tools. Full setup in [CONTRIBUTING.md](./CONTRIBUTING.md).
-
-```sh
-bun install
-bun run tauri dev
-```
+Intel Mac, Windows, and Linux receive the Tauri maintenance release through
+the general download channel. See [Contributing](CONTRIBUTING.md) for its
+development commands. The Cloudflare Worker and browser guest client live in
+`server/`.
 
 ## How it stays free
 

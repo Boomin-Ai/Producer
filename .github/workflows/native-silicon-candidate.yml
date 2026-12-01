@@ -1,9 +1,13 @@
 name: Native Apple Silicon candidate
 on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
   push:
     branches: [release/native-silicon-candidate, release/native-silicon-050, release/studio-guests-0.5.53, release/studio-browser-0.5.54]
 permissions:
   contents: read
+  actions: read
 jobs:
   candidate:
     runs-on: blacksmith-6vcpu-macos-15
@@ -43,7 +47,16 @@ jobs:
         run: bash scripts/native-silicon-candidate.sh test
       - name: Compile native release executable
         run: bash scripts/native-silicon-candidate.sh compile
+      - name: Archive unsigned verification bundle
+        if: github.event_name != 'push'
+        run: tar -czf "$RUNNER_TEMP/Producer-verification.tar.gz" -C "$RUNNER_TEMP/native-stage" Producer.app
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
+        with:
+          name: Producer-verification
+          path: ${{ runner.temp }}/Producer-verification.tar.gz
       - name: Provision, sign, and notarize
+        if: github.event_name == 'push'
         env:
           PRODUCER_NOTARY_RECEIPT_DIR: ${{ runner.temp }}/native-notary-receipts
           SIGN_IDENT: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -55,6 +68,7 @@ jobs:
           NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: bash scripts/native-silicon-candidate.sh sign
       - name: Verify and sign the notarized updater archive
+        if: github.event_name == 'push'
         env:
           PRODUCER_UPDATER_SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PRODUCER_UPDATER_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -75,6 +89,7 @@ jobs:
           (cd "$out" && shasum -a 256 *.dmg *.tar.gz *.sig > SHA256SUMS)
           python3 scripts/native-silicon-update-feed.py "$VERSION" "$out" "$out/macos-arm64.json"
       - name: Upgrade the previous signed install and verify its camera provider
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,6 +100,7 @@ jobs:
           (cd "$RUNNER_TEMP" && echo "5029506dea1eacd1cc7aa4f652fbbb6b78a4be89c08ee15e77e0f6a35f455e52  $previous" | shasum -a 256 -c -)
           python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.5.53
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
         with:
           name: Producer-Silicon-candidate-${{ github.sha }}
           path: ${{ runner.temp }}/native-delivery/
@@ -96,7 +112,7 @@ jobs:
           path: ${{ runner.temp }}/native-verification/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'push'
         with:
           name: Producer-Silicon-notary-${{ github.sha }}
           path: ${{ runner.temp }}/native-notary-receipts/

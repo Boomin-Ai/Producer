@@ -6,7 +6,12 @@
 import appleSiliconUpdate from "./updates/macos-arm64.json" with { type: "json" };
 
 const REPO = "Boomin-Ai/producer";
-const APPLE_SILICON_RELEASE = `native-silicon-${appleSiliconUpdate.version}`;
+const RELEASE_TAG = {
+  macos: `native-silicon-${appleSiliconUpdate.version}`,
+  "macos-intel": undefined,
+  windows: undefined,
+  linux: undefined,
+};
 
 const PLATFORMS = {
   "macos": [/aarch64.*\.dmg$/i],
@@ -390,7 +395,7 @@ export default {
     }
 
     if (url.pathname === "/download/meta.json") {
-      const [rel, silicon] = await Promise.all([publicRelease(), publicRelease(APPLE_SILICON_RELEASE)]);
+      const [rel, silicon] = await Promise.all([publicRelease(), publicRelease(RELEASE_TAG.macos)]);
       if (!rel) return new Response("{}", { status: 503, headers: { "content-type": "application/json" } });
       const meta = { version: rel.tag_name, platforms: {} };
       for (const [key, patterns] of Object.entries(PLATFORMS)) {
@@ -398,7 +403,7 @@ export default {
         const asset = source?.assets.find((a) => patterns.some((re) => re.test(a.name)));
         if (asset) meta.platforms[key] = key === "macos"
           ? { name: asset.name, size: asset.size, version: source.tag_name.replace(/^native-silicon-/, "") }
-          : { name: asset.name, size: asset.size };
+          : { name: asset.name, size: asset.size, version: source.tag_name.replace(/^v/, "") };
       }
       return new Response(JSON.stringify(meta), {
         headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
@@ -423,7 +428,7 @@ export default {
       return route ? publicPage(req, route, url.pathname) : env.ASSETS.fetch(req);
     }
 
-    const rel = await publicRelease(m[1] === "macos" ? APPLE_SILICON_RELEASE : undefined);
+    const rel = await publicRelease(RELEASE_TAG[m[1]]);
     if (!rel || !rel.assets) return new Response("Release temporarily unavailable.", { status: 503 });
 
     const patterns = PLATFORMS[m[1]];

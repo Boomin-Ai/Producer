@@ -1,6 +1,6 @@
-import {AUTHORING_CATALOG,requireFeatures,type AuthoringTarget} from '../../../src/features/presentation/authoring/catalog';
-import {DESIGN_INSTRUCTIONS} from '../../../src/features/presentation/authoring/brief';
-import {presentationJsonSchema} from '../../../src/features/presentation/schema';
+import {AUTHORING_CATALOG,requireFeatures,type AuthoringTarget} from '../../../shared/presentation/authoring/catalog';
+import {DESIGN_INSTRUCTIONS} from '../../../shared/presentation/authoring/brief';
+import {presentationJsonSchema} from '../../../shared/presentation/schema';
 import {requestAuthoringText} from './setAuthoring';
 import {ProviderError,type Connection} from './providers';
 export type DesignInput={prompt:string;target:AuthoringTarget;context?:unknown;baseRevision?:string};

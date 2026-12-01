@@ -1,5 +1,5 @@
 import {authorDesign,parseDesignInput} from './designAuthoring';
-import {AUTHORING_CATALOG} from '../../../src/features/presentation/authoring/catalog';
+import {AUTHORING_CATALOG} from '../../../shared/presentation/authoring/catalog';
 import {authorSet,parseSetAuthoringInput,AUTHORING_BASE_BYTES} from './setAuthoring';
 import {dataAdapterRegistry} from './registry';
 import {readObjects,cachedObject,writeObjects,type CachePolicy} from './objectCache';
