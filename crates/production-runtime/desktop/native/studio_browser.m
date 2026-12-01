@@ -188,16 +188,22 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
         _notice.hidden = NO;
         return;
     }
-    __weak NRStudioBrowser *browser = self;
-    tab.stateChanged = ^{ [browser refresh]; };
     BOOL firstPage = _views.count == 0;
-    [self attachPage:tab];
+    [self attachChromiumTab:tab];
     if (firstPage) {
         NSString *probe = NSProcessInfo.processInfo.environment[@"PRODUCER_CHROMIUM_TEST_URL"];
         NSURL *url = probe ? [NSURL URLWithString:probe] : nil;
         if ([url.scheme isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"] && !url.user && !url.password)
             [tab loadURL:url];
     }
+}
+- (void)attachChromiumTab:(NRChromiumTab *)tab {
+    __weak NRStudioBrowser *browser = self;
+    __weak NRChromiumTab *page = tab;
+    tab.stateChanged = ^{ [browser refresh]; };
+    tab.openPopup = ^(NRChromiumTab *popup) { [browser attachChromiumTab:popup]; };
+    tab.pageClosed = ^{ [browser closePage:page]; };
+    [self attachPage:tab];
 }
 - (void)newWebKitTab:(id)sender {
     WKWebView *web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:[WKWebViewConfiguration new]];
@@ -313,6 +319,8 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     if ([page isKindOfClass:NRChromiumTab.class]) {
         NRChromiumTab *tab = (NRChromiumTab *)page;
         tab.stateChanged = nil;
+        tab.openPopup = nil;
+        tab.pageClosed = nil;
         [tab close];
         [self removePage:page preferred:nil];
         return;
