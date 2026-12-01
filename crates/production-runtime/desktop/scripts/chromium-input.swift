@@ -12,6 +12,10 @@ guard CommandLine.arguments.count == 3, let pid = Int32(CommandLine.arguments[1]
       app.bundleIdentifier == "ai.boomin.producer.chromium-dev" else {
     fail("Expected the running Chromium development bundle")
 }
+if CommandLine.arguments[2] == "quit" {
+    guard app.terminate() else { fail("Could not request normal studio termination") }
+    exit(0)
+}
 guard CGPreflightPostEventAccess() else { fail("The runner does not permit native event posting") }
 guard app.activate(options: [.activateIgnoringOtherApps]) else { fail("Could not activate studio") }
 Thread.sleep(forTimeInterval: 0.4)
