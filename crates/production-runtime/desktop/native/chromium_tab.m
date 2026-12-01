@@ -50,7 +50,25 @@ static cef_string_t cefText(NSString *value) {
 - (void)sendEvent:(NSEvent *)event {
     BOOL previous = self.isHandlingSendEvent;
     self.handlingSendEvent = YES;
-    @try { [super sendEvent:event]; }
+    @try {
+        NSWindow *window = event.window;
+        if (event.type == NSEventTypeLeftMouseDown && window && (!self.active || !window.keyWindow) &&
+            !(event.modifierFlags & NSEventModifierFlagCommand)) {
+            // Chromium 127 treats the first down on an inactive window as an
+            // activation click. Activate on a real click in the embedded page
+            // before AppKit dispatches this same event to its actual target.
+            NSView *content = window.contentView;
+            NSPoint point = [content.superview convertPoint:event.locationInWindow fromView:nil];
+            for (NSView *hit = [content hitTest:point]; hit; hit = hit.superview) {
+                if ([hit isKindOfClass:NRChromiumTab.class]) {
+                    [self activateIgnoringOtherApps:YES];
+                    [window makeKeyAndOrderFront:nil];
+                    break;
+                }
+            }
+        }
+        [super sendEvent:event];
+    }
     @finally { self.handlingSendEvent = previous; }
 }
 @end
