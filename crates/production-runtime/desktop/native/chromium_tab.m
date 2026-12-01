@@ -1,4 +1,5 @@
 #import "chromium_tab.h"
+#import "chromium_camera.h"
 #import <math.h>
 
 static BOOL fail(NSError **error, NSString *description) {
@@ -25,6 +26,8 @@ static __typeof__(&cef_do_message_loop_work) pumpCEF;
 static __typeof__(&cef_shutdown) shutdownCEF;
 static __typeof__(&cef_browser_host_create_browser) createBrowser;
 static __typeof__(&cef_string_userfree_utf16_free) freeString;
+static __typeof__(&cef_request_context_get_global_context) globalContext;
+static __typeof__(&cef_value_create) createValue;
 static NSTimer *pumpTimer;
 static NSHashTable<NRChromiumTab *> *liveTabs;
 
@@ -73,13 +76,15 @@ static BOOL startEngine(NSError **error) {
         return fail(error, @"The Chromium browser helper is missing from this build.");
     void *lib = dlopen(binary.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
     if (!lib) return fail(error, @"The bundled Chromium framework could not be loaded.");
+    globalContext = dlsym(lib, "cef_request_context_get_global_context");
+    createValue = dlsym(lib, "cef_value_create");
     initializeCEF = dlsym(lib, "cef_initialize");
     pumpCEF = dlsym(lib, "cef_do_message_loop_work");
     shutdownCEF = dlsym(lib, "cef_shutdown");
     createBrowser = dlsym(lib, "cef_browser_host_create_browser");
     freeString = dlsym(lib, "cef_string_userfree_utf16_free");
     __typeof__(&cef_version_info) version = dlsym(lib, "cef_version_info");
-    if (!initializeCEF || !pumpCEF || !shutdownCEF || !createBrowser || !freeString ||
+    if (!globalContext || !createValue || !initializeCEF || !pumpCEF || !shutdownCEF || !createBrowser || !freeString ||
         !version || version(0) != CEF_VERSION_MAJOR || version(1) != CEF_VERSION_MINOR ||
         version(2) != CEF_VERSION_PATCH || version(3) != CEF_COMMIT_NUMBER)
         return fail(error, @"The bundled Chromium framework does not match this build.");
@@ -96,7 +101,7 @@ static BOOL startEngine(NSError **error) {
     if (!realpath(root.fileSystemRepresentation, resolved))
         return fail(error, @"Could not resolve the Chromium profile directory.");
     root = [NSFileManager.defaultManager stringWithFileSystemRepresentation:resolved length:strlen(resolved)];
-    cef_settings_t settings = {.size=sizeof(settings), .persist_session_cookies=1};
+    cef_settings_t settings = {.size=sizeof(settings), .persist_session_cookies=1, .chrome_runtime=1};
     settings.browser_subprocess_path = cefText(helper);
     settings.framework_dir_path = cefText(framework);
     settings.main_bundle_path = cefText(bundle.bundlePath);
@@ -224,6 +229,59 @@ static void drop(void *ptr) {
     cef_base_ref_counted_t *base = ptr;
     if (base) base->release(base);
 }
+// Chromium 127 ranks camera names internally. Its migration code resolves the
+// raw AVFoundation uniqueID to Chromium's own device label before ranking. This
+// also respects origin-salted deviceId constraints specified by the website.
+static NSString *const defaultCameraKey = @"media.default_video_capture_Device";
+static NSString *const cameraRankingKey = @"media.video_input.user_preference_ranking";
+NSString *nr_chromium_selected_camera(void) {
+    cef_request_context_t *ctx = pumpTimer ? globalContext() : NULL;
+    if (!ctx) return nil;
+    cef_string_t key = cefText(defaultCameraKey);
+    cef_value_t *value = ctx->base.get_preference(&ctx->base, &key);
+    cef_string_userfree_t raw = value ? value->get_string(value) : NULL;
+    NSString *selected = raw ? text(raw) : nil;
+    if (raw) freeString(raw);
+    free(key.str);
+    drop(value);
+    drop(ctx);
+    return selected.length ? selected : nil;
+}
+BOOL nr_chromium_set_camera(NSString *deviceID, NSError **error) {
+    cef_request_context_t *ctx = pumpTimer ? globalContext() : NULL;
+    if (!ctx) return fail(error, @"Open a Chromium tab before choosing a camera.");
+    cef_preference_manager_t *prefs = &ctx->base;
+    cef_string_t legacy = cefText(defaultCameraKey), ranking = cefText(cameraRankingKey), detail = {0};
+    BOOL ok = prefs->can_set_preference(prefs, &legacy) && prefs->can_set_preference(prefs, &ranking);
+    cef_value_t *previous = ok ? prefs->get_preference(prefs, &legacy) : NULL;
+    cef_value_t *value = NULL;
+    if (ok && deviceID.length) {
+        value = createValue();
+        cef_string_t idText = cefText(deviceID);
+        ok = value && value->set_string(value, &idText);
+        free(idText.str);
+    }
+    if (ok) {
+        ok = prefs->set_preference(prefs, &legacy, value, &detail);
+        value = NULL; // CEF consumed the input reference.
+    }
+    if (ok && !prefs->set_preference(prefs, &ranking, NULL, &detail)) {
+        // Restore the former selection if the new ranking cannot be applied.
+        cef_string_t rollback = {0};
+        prefs->set_preference(prefs, &legacy, previous, &rollback);
+        if (rollback.dtor) rollback.dtor(rollback.str);
+        previous = NULL;
+        ok = NO;
+    }
+    NSString *message = text(&detail);
+    if (detail.dtor) detail.dtor(detail.str);
+    free(legacy.str);
+    free(ranking.str);
+    drop(previous);
+    drop(value);
+    drop(ctx);
+    return ok || fail(error, message.length ? message : @"Chromium could not save the camera preference.");
+}
 static BOOL allowedURL(NSURL *url) {
     if ([url.absoluteString isEqual:@"about:blank"]) return YES;
     if (!url.host.length || url.user || url.password) return NO;
@@ -327,6 +385,9 @@ static void closeBrowser(cef_browser_t *browser) {
 }
 static cef_client_t *clientFor(NRChromiumTab *tab);
 static void configureWindow(cef_window_info_t *info, NRChromiumTab *tab) {
+    // Use Chromium's profile-backed WebRTC device ranking, with the native
+    // child NSView supplied by CEF's Alloy window style.
+    info->runtime_style = CEF_RUNTIME_STYLE_ALLOY;
     info->parent_view = (__bridge void *)tab;
     info->bounds = (cef_rect_t){0, 0, MAX(1, (int)tab.bounds.size.width), MAX(1, (int)tab.bounds.size.height)};
 }
@@ -483,6 +544,8 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
 }
 @end
 #else
+NSString *nr_chromium_selected_camera(void) { return nil; }
+BOOL nr_chromium_set_camera(NSString *deviceID, NSError **error) { return fail(error, @"Chromium is unavailable in this build."); }
 void nr_chromium_prepare_application(void) {}
 @implementation NRChromiumTab
 + (instancetype)tabWithError:(NSError **)error {
