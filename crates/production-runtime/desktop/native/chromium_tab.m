@@ -1,4 +1,5 @@
 #import "chromium_tab.h"
+#import <math.h>
 
 static BOOL fail(NSError **error, NSString *description) {
     if (error) *error = [NSError errorWithDomain:@"ProducerChromium" code:1
@@ -451,6 +452,19 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     host->set_focus(host, 1);
     drop(host);
 }
+- (CGFloat)pageZoom {
+    if (!_browser || _closed) return 1;
+    cef_browser_host_t *host = _browser->get_host(_browser);
+    double factor = pow(1.2, host->get_zoom_level(host));
+    drop(host);
+    return factor;
+}
+- (void)setPageZoom:(CGFloat)factor {
+    if (!_browser || _closed || factor <= 0) return;
+    cef_browser_host_t *host = _browser->get_host(_browser);
+    host->set_zoom_level(host, log(factor) / log(1.2));
+    drop(host);
+}
 - (void)goBack { if (_browser && !_closed) _browser->go_back(_browser); }
 - (void)reload { if (_browser && !_closed) _browser->reload(_browser); }
 - (void)close {
@@ -477,6 +491,8 @@ void nr_chromium_prepare_application(void) {}
 }
 - (void)loadURL:(NSURL *)url {}
 - (void)focusContents {}
+- (CGFloat)pageZoom { return 1; }
+- (void)setPageZoom:(CGFloat)factor {}
 - (void)goBack {}
 - (void)reload {}
 - (void)close {}

@@ -1,11 +1,14 @@
 #import <AppKit/AppKit.h>
 #import "studio_browser.h"
 #import "chromium_tab.h"
+#import "chromium_camera.h"
+#import <math.h>
 
 @protocol NRPageInfo
 @property(nonatomic, readonly) NSURL *URL;
 @property(nonatomic, readonly) NSString *title;
 @property(nonatomic, readonly) BOOL canGoBack;
+@property(nonatomic) CGFloat pageZoom;
 @end
 
 @interface WKWebView (NRPageInfo) <NRPageInfo>
@@ -22,6 +25,31 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     return button;
 }
 
+@interface NRBrowserResizeHandle : NSView
+@property(nonatomic,copy) void (^adjustWidth)(CGFloat delta);
+@end
+
+@implementation NRBrowserResizeHandle {
+    CGFloat _lastX;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor]; }
+- (void)drawRect:(NSRect)dirtyRect {
+    CGFloat height = MIN(38, NSHeight(self.bounds));
+    [NSColor.tertiaryLabelColor setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMidX(self.bounds)-1.5, NSMidY(self.bounds)-height/2, 3, height)
+        xRadius:1.5 yRadius:1.5] fill];
+}
+- (void)mouseDown:(NSEvent *)event { _lastX = event.locationInWindow.x; }
+- (void)mouseDragged:(NSEvent *)event {
+    CGFloat x = event.locationInWindow.x;
+    if (self.adjustWidth) self.adjustWidth(_lastX - x);
+    _lastX = x;
+}
+- (BOOL)accessibilityPerformIncrement { if (self.adjustWidth) self.adjustWidth(32); return YES; }
+- (BOOL)accessibilityPerformDecrement { if (self.adjustWidth) self.adjustWidth(-32); return YES; }
+@end
+
 @implementation NRStudioBrowser {
     NSView *_panel, *_pages;
     __weak NSWindow *_window;
@@ -29,7 +57,12 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     NSStackView *_bar;
     NSPopUpButton *_tabs;
     NSTextField *_address, *_notice;
-    NSButton *_back, *_shortcut;
+    NSButton *_back, *_shortcut, *_zoomOut, *_zoomIn, *_zoomReset, *_maximize;
+    NRBrowserResizeHandle *_resizeHandle;
+    NSArray<NSLayoutConstraint *> *_normalBounds, *_expandedBounds;
+    NSLayoutConstraint *_preferredWidth, *_defaultWidthLimit;
+    __weak NSView *_canvas;
+    BOOL _maximized;
     NSURL *_shortcutURL;
     NSMutableArray<NSView<NRPageInfo> *> *_views;
     NSStackView *_chromiumStart;
@@ -69,16 +102,29 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
         [host addSubview:_panel positioned:NSWindowAbove relativeTo:canvas];
     }
     _panel.translatesAutoresizingMaskIntoConstraints = NO;
-    NSLayoutConstraint *idealWidth = [_panel.widthAnchor constraintEqualToAnchor:canvas.widthAnchor multiplier:.58];
-    idealWidth.priority = NSLayoutPriorityDefaultHigh;
-    [NSLayoutConstraint activateConstraints:@[
+    _canvas = canvas;
+    _preferredWidth = [_panel.widthAnchor constraintEqualToAnchor:canvas.widthAnchor multiplier:.58];
+    _preferredWidth.priority = NSLayoutPriorityDefaultHigh;
+    NSLayoutConstraint *minimum = [_panel.widthAnchor constraintGreaterThanOrEqualToConstant:365];
+    minimum.priority = NSLayoutPriorityDefaultHigh + 1;
+    _normalBounds = @[
         [_panel.topAnchor constraintEqualToAnchor:canvas.topAnchor constant:50],
         [_panel.bottomAnchor constraintEqualToAnchor:canvas.bottomAnchor constant:-28],
+        minimum
+    ];
+    _expandedBounds = @[
+        [_panel.topAnchor constraintEqualToAnchor:canvas.topAnchor constant:6],
+        [_panel.bottomAnchor constraintEqualToAnchor:canvas.bottomAnchor constant:-6],
+        [_panel.leadingAnchor constraintEqualToAnchor:canvas.leadingAnchor constant:6]
+    ];
+    [NSLayoutConstraint activateConstraints:@[
         [_panel.trailingAnchor constraintEqualToAnchor:canvas.trailingAnchor constant:-6],
-        [_panel.widthAnchor constraintLessThanOrEqualToAnchor:canvas.widthAnchor constant:-12],
-        [_panel.widthAnchor constraintGreaterThanOrEqualToConstant:365],
-        [_panel.widthAnchor constraintLessThanOrEqualToConstant:920], idealWidth
+        [_panel.widthAnchor constraintLessThanOrEqualToAnchor:canvas.widthAnchor constant:-12]
     ]];
+    _defaultWidthLimit = [_panel.widthAnchor constraintLessThanOrEqualToConstant:920];
+    _defaultWidthLimit.active = YES;
+    [NSLayoutConstraint activateConstraints:_normalBounds];
+    _preferredWidth.active = YES;
 
     _tabs = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _tabs.target = self; _tabs.action = @selector(switchTab:);
@@ -89,17 +135,25 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [_address setAccessibilityLabel:@"Website address"];
     _address.target = self; _address.action = @selector(navigate:);
     _address.cell.usesSingleLineMode = YES;
+    _maximize = button(@"arrow.up.left.and.arrow.down.right", @"Maximize browser", self, @selector(toggleMaximize:));
     _bar = [NSStackView stackViewWithViews:@[_tabs,
         button(@"plus", _chromiumDev ? @"New Chromium tab" : @"New tab", self, @selector(newTab:)),
         button(@"xmark", @"Close tab", self, @selector(closeActive:)),
-        button(@"sidebar.right", @"Collapse browser", self, @selector(hide:))]];
+        _maximize, button(@"sidebar.right", @"Collapse browser", self, @selector(hide:))]];
     if (_chromiumDev) {
         NSButton *webkit = [NSButton buttonWithTitle:@"WebKit" target:self action:@selector(newWebKitTab:)];
         webkit.toolTip = @"Open a WebKit tab";
         [_bar insertArrangedSubview:webkit atIndex:2];
+        [_bar insertArrangedSubview:[NRCameraPicker button] atIndex:3];
     }
+    _zoomOut = button(@"minus.magnifyingglass", @"Zoom out", self, @selector(changeZoom:));
+    _zoomIn = button(@"plus.magnifyingglass", @"Zoom in", self, @selector(changeZoom:));
+    _zoomReset = [NSButton buttonWithTitle:@"100%" target:self action:@selector(changeZoom:)];
+    _zoomReset.bezelStyle = NSBezelStyleTexturedRounded;
+    _zoomReset.toolTip = @"Reset page zoom";
+    [_zoomReset setAccessibilityLabel:_zoomReset.toolTip];
     NSStackView *navigation = [NSStackView stackViewWithViews:@[_back,
-        button(@"arrow.clockwise", @"Reload page", self, @selector(reload:)), _address]];
+        button(@"arrow.clockwise", @"Reload page", self, @selector(reload:)), _address, _zoomOut, _zoomReset, _zoomIn]];
     _pages = [NSView new];
     if (_chromiumDev) {
         _chromiumStart = [NSStackView stackViewWithViews:@[
@@ -132,11 +186,77 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
         [navigation.widthAnchor constraintEqualToAnchor:_bar.widthAnchor],
         [_pages.widthAnchor constraintEqualToAnchor:_bar.widthAnchor]
     ]];
+    _resizeHandle = [NRBrowserResizeHandle new];
+    [_resizeHandle setAccessibilityElement:YES];
+    [_resizeHandle setAccessibilityRole:NSAccessibilitySplitterRole];
+    [_resizeHandle setAccessibilityLabel:@"Browser panel width"];
+    __weak NRStudioBrowser *weakBrowser = self;
+    _resizeHandle.adjustWidth = ^(CGFloat delta) { [weakBrowser resizeBy:delta]; };
+    [_panel addSubview:_resizeHandle];
+    _resizeHandle.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [_resizeHandle.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor],
+        [_resizeHandle.widthAnchor constraintEqualToConstant:8],
+        [_resizeHandle.topAnchor constraintEqualToAnchor:_panel.topAnchor],
+        [_resizeHandle.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor]
+    ]];
+    [_tabs setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_address setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     [_tabs setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [_address setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(hostClosed:)
         name:NSWindowWillCloseNotification object:window];
     return self;
+}
+- (void)resizeBy:(CGFloat)delta {
+    if (_maximized || delta == 0) return;
+    _defaultWidthLimit.active = NO;
+    _defaultWidthLimit = nil;
+    CGFloat maximum = MAX(0, NSWidth(_canvas.bounds) - 12);
+    CGFloat width = MIN(maximum, MAX(MIN(365, maximum), NSWidth(_panel.frame) + delta));
+    _preferredWidth.active = NO;
+    _preferredWidth = [_panel.widthAnchor constraintEqualToConstant:width];
+    _preferredWidth.priority = NSLayoutPriorityDefaultHigh;
+    _preferredWidth.active = YES;
+    [_canvas layoutSubtreeIfNeeded];
+}
+- (void)toggleMaximize:(id)sender {
+    _maximized = !_maximized;
+    _defaultWidthLimit.active = NO;
+    _preferredWidth.active = NO;
+    [NSLayoutConstraint deactivateConstraints:(_maximized ? _normalBounds : _expandedBounds)];
+    [NSLayoutConstraint activateConstraints:(_maximized ? _expandedBounds : _normalBounds)];
+    _preferredWidth.active = !_maximized;
+    _defaultWidthLimit.active = !_maximized;
+    _resizeHandle.hidden = _maximized;
+    NSString *label = _maximized ? @"Restore browser size" : @"Maximize browser";
+    _maximize.image = [NSImage imageWithSystemSymbolName:(_maximized ? @"arrow.down.right.and.arrow.up.left" : @"arrow.up.left.and.arrow.down.right")
+                               accessibilityDescription:label];
+    _maximize.toolTip = label;
+    [_maximize setAccessibilityLabel:label];
+    [_canvas layoutSubtreeIfNeeded];
+    [self focusPage];
+}
+- (void)changeZoom:(id)sender {
+    if (!_active) return;
+    static const NSInteger levels[] = {50, 67, 80, 90, 100, 110, 125, 150, 175, 200};
+    NSInteger current = lround(_active.pageZoom * 100), target = 100;
+    if (sender == _zoomOut) {
+        target = levels[0];
+        for (NSInteger level = 0; level < 10 && levels[level] < current; ++level) target = levels[level];
+    } else if (sender == _zoomIn) {
+        target = levels[9];
+        for (NSInteger level = 9; level >= 0 && levels[level] > current; --level) target = levels[level];
+    }
+    _active.pageZoom = target / 100.0;
+    [self displayZoom:target];
+    [self focusPage];
+}
+- (void)displayZoom:(NSInteger)percent {
+    _zoomReset.title = [NSString stringWithFormat:@"%ld%%", (long)percent];
+    _zoomReset.enabled = _active != nil && percent != 100;
+    _zoomOut.enabled = _active != nil && percent > 50;
+    _zoomIn.enabled = _active != nil && percent < 200;
 }
 - (BOOL)visible { return !_panel.hidden && _panel.superview != nil; }
 - (void)setShortcutTitle:(NSString *)title url:(NSURL *)url {
@@ -257,6 +377,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     if (_active) [_tabs selectItemAtIndex:[_views indexOfObject:_active]];
     if (!_address.currentEditor || !_address.currentEditor.string.length) _address.stringValue = _active.URL.absoluteString ?: @"";
     _back.enabled = _active.canGoBack;
+    [self displayZoom:_active ? lround(_active.pageZoom * 100) : 100];
     WKWebView *webkit = [_active isKindOfClass:WKWebView.class] ? (WKWebView *)_active : nil;
     _shortcut.hidden = !webkit || webkit.URL || webkit.loading ||
         webkit.navigationDelegate != self || [_openers objectForKey:webkit];
