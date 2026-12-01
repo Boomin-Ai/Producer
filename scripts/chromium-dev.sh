@@ -48,6 +48,20 @@ package)
     -lc++ -lpthread -lsandbox -framework AppKit -framework Cocoa -framework IOSurface \
     -o "$executable"
   test "$(lipo -archs "$executable")" = arm64
+  # Chromium selects these role-specific bundles by name even with an
+  # explicit browser_subprocess_path. Mirror the SDK's macOS helper suffixes.
+  for role in Alerts GPU Plugin Renderer; do
+    name="Producer Browser Helper ($role)"
+    variant="$(dirname "$helper")/$name.app"
+    mkdir -p "$variant/Contents/MacOS"
+    cp "$executable" "$variant/Contents/MacOS/$name"
+    info="$variant/Contents/Info.plist"
+    cp "$helper/Contents/Info.plist" "$info"
+    plutil -replace CFBundleExecutable -string "$name" "$info"
+    plutil -replace CFBundleName -string "$name" "$info"
+    identifier=$(printf '%s' "$role" | tr '[:upper:]' '[:lower:]')
+    plutil -replace CFBundleIdentifier -string "dev.producer.chromium.helper.$identifier" "$info"
+  done
   mv "$stage/Producer.app" "$app"
   plist="$app/Contents/Info.plist"
   plutil -replace CFBundleIdentifier -string ai.boomin.producer.chromium-dev "$plist"
