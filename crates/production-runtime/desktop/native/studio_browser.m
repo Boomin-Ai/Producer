@@ -25,6 +25,56 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     return button;
 }
 
+@interface NRBrowserPermissionButton : NSButton
+- (void)cancelPointerPress;
+@end
+
+@implementation NRBrowserPermissionButton {
+    BOOL _pointerDown;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)cancelPointerPress {
+    if (!_pointerDown) return;
+    _pointerDown = NO;
+    [self highlight:NO];
+}
+- (BOOL)containsPointer:(NSEvent *)event {
+    if (event.window != self.window || !self.enabled || self.isHiddenOrHasHiddenAncestor) return NO;
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    return NSPointInRect(point, self.visibleRect);
+}
+- (void)mouseDown:(NSEvent *)event {
+    [self cancelPointerPress];
+    if ((event.modifierFlags & NSEventModifierFlagCommand) || ![self containsPointer:event]) return;
+    // Keep the press in AppKit's normal dispatch loop while CEF pumps events.
+    // A release over the same visible control commits the site's choice.
+    _pointerDown = YES;
+    [self highlight:YES];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (_pointerDown) [self highlight:[self containsPointer:event]];
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!_pointerDown) return;
+    BOOL accepted = [self containsPointer:event];
+    [self cancelPointerPress];
+    if (accepted) [self sendAction:self.action to:self.target];
+}
+@end
+
+static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *identifier, id target, SEL action) {
+    NRBrowserPermissionButton *control = [[NRBrowserPermissionButton alloc] initWithFrame:NSZeroRect];
+    control.title = title;
+    control.identifier = identifier;
+    control.target = target;
+    control.action = action;
+    control.bezelStyle = NSBezelStyleRounded;
+    [control setButtonType:NSButtonTypeMomentaryPushIn];
+    [control.widthAnchor constraintEqualToConstant:64].active = YES;
+    return control;
+}
+
 @interface NRBrowserResizeHandle : NSView
 @property(nonatomic,copy) void (^adjustWidth)(CGFloat delta);
 @end
@@ -56,6 +106,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     __weak NSResponder *_studioResponder;
     NSStackView *_bar, *_permissionRow;
     NSTextField *_permissionLabel;
+    NRBrowserPermissionButton *_permissionDeny, *_permissionAllow;
     NSPopUpButton *_tabs;
     NSTextField *_address, *_notice;
     NSButton *_back, *_shortcut, *_zoomOut, *_zoomIn, *_zoomReset, *_maximize;
@@ -180,14 +231,9 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
             forOrientation:NSLayoutConstraintOrientationHorizontal];
         [_permissionLabel setContentHuggingPriority:NSLayoutPriorityDefaultLow
             forOrientation:NSLayoutConstraintOrientationHorizontal];
-        NSButton *deny = [NSButton buttonWithTitle:@"Deny" target:self action:@selector(denyBrowserMedia:)];
-        NSButton *allow = [NSButton buttonWithTitle:@"Allow" target:self action:@selector(allowBrowserMedia:)];
-        deny.identifier = @"ProducerBrowserPermissionDeny";
-        allow.identifier = @"ProducerBrowserPermissionAllow";
-        // Keep both targets still as a site changes which devices it requests.
-        [deny.widthAnchor constraintEqualToConstant:64].active = YES;
-        [allow.widthAnchor constraintEqualToConstant:64].active = YES;
-        _permissionRow = [NSStackView stackViewWithViews:@[_permissionLabel, deny, allow]];
+        _permissionDeny = permissionButton(@"Deny", @"ProducerBrowserPermissionDeny", self, @selector(denyBrowserMedia:));
+        _permissionAllow = permissionButton(@"Allow", @"ProducerBrowserPermissionAllow", self, @selector(allowBrowserMedia:));
+        _permissionRow = [NSStackView stackViewWithViews:@[_permissionLabel, _permissionDeny, _permissionAllow]];
         _permissionRow.distribution = NSStackViewDistributionFill;
         _permissionRow.spacing = 8;
         [_permissionRow setAccessibilityLabel:@"Browser media permission"];
@@ -243,6 +289,8 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [_address setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(hostClosed:)
         name:NSWindowWillCloseNotification object:window];
+    if (_chromiumDev) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cancelPermissionPress:)
+        name:NSWindowDidResignKeyNotification object:window];
     return self;
 }
 - (void)resizeBy:(CGFloat)delta {
@@ -337,6 +385,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 }
 - (void)collapse {
     if (!self.visible) return;
+    [self cancelPermissionPress:nil];
     [_window makeFirstResponder:_studioResponder ?: _window.contentView];
     _panel.hidden = YES;
 }
@@ -414,6 +463,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 - (void)selectPage:(NSView<NRPageInfo> *)web {
     if (![_views containsObject:web]) return;
     if (_address.currentEditor) [_window endEditingFor:_address];
+    if (_active != web) [self cancelPermissionPress:nil];
     _active = web;
     for (NSView *view in _views) view.hidden = view != web;
     _notice.hidden = YES;
@@ -426,6 +476,10 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 - (void)denyBrowserMedia:(id)sender {
     if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active answerMediaPermission:NO];
 }
+- (void)cancelPermissionPress:(NSNotification *)notification {
+    [_permissionDeny cancelPointerPress];
+    [_permissionAllow cancelPointerPress];
+}
 - (void)refresh {
     if (_permissionRow) {
         NSString *message = [_active isKindOfClass:NRChromiumTab.class] ?
@@ -433,7 +487,10 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
         // Chromium also reports title, loading and history changes. Keep
         // those updates from invalidating the native permission row's layout.
         NSString *label = message ?: @"";
-        if (![_permissionLabel.stringValue isEqualToString:label]) _permissionLabel.stringValue = label;
+        if (![_permissionLabel.stringValue isEqualToString:label]) {
+            [self cancelPermissionPress:nil];
+            _permissionLabel.stringValue = label;
+        }
         BOOL hidden = !message.length;
         if (_permissionRow.hidden != hidden) _permissionRow.hidden = hidden;
     }

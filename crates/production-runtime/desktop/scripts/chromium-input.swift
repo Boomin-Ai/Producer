@@ -100,8 +100,9 @@ if command.hasPrefix("press:") {
     guard let control = button(label), AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else { fail("Could not press native control \(label)") }
     exit(0)
 }
-if command.hasPrefix("consent:") || command.hasPrefix("observe:") {
-    let label = String(command.dropFirst(8))
+if command.hasPrefix("consent:") || command.hasPrefix("observe:") || command.hasPrefix("cancel:") {
+    let cancel = command.hasPrefix("cancel:")
+    let label = String(command.dropFirst(cancel ? 7 : 8))
     guard ["Allow", "Deny"].contains(label) else { fail("Expected a site permission choice") }
     let deadline = Date().addingTimeInterval(10)
     var control = button(label)
@@ -120,13 +121,16 @@ if command.hasPrefix("consent:") || command.hasPrefix("observe:") {
         print("Observed unanswered native consent at \(center)")
         exit(0)
     }
-    for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        let event = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: center, mouseButton: .left)!
+    let outside = CGPoint(x: center.x, y: center.y + size.height + 28)
+    let events: [(CGEventType, CGPoint)] = [(.mouseMoved, center), (.leftMouseDown, center)] +
+        (cancel ? [(.leftMouseDragged, outside), (.leftMouseUp, outside)] : [(.leftMouseUp, center)])
+    for (kind, location) in events {
+        let event = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: location, mouseButton: .left)!
         event.setIntegerValueField(.mouseEventClickState, value: 1)
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.09)
     }
-    print("Posted mouse down/up over native \(label) at \(center)")
+    print("Posted native \(label) press at \(center), release at \(cancel ? outside : center)")
     exit(0)
 }
 if command.hasPrefix("drag:") {

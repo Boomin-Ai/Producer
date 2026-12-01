@@ -124,6 +124,8 @@ def main(executable, driver):
                         assert result['width'] > 0 and result['height'] > 0, result
                     print(f'{choice} request {number}: {result}', flush=True)
             expect('Separate', 'request', 1)
+            subprocess.run([driver, str(child.pid), 'cancel:Allow'], timeout=25, check=True)
+            subprocess.run([driver, str(child.pid), 'observe:Allow'], timeout=25, check=True)
             subprocess.run([driver, str(child.pid), 'consent:Allow'], timeout=25, check=True)
             live_audio(1)
             expect('Separate', 'camera-started', 1)
