@@ -395,7 +395,7 @@ impl Studio {
             name: TextEdit::new(""),
             starter: None,
             pending: None,
-            quiet: std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some(),
+            quiet: crate::CHROMIUM_DEV_BUILD || std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some(),
             resize: None,
             pending_resize: None,
             editing_docks: false,

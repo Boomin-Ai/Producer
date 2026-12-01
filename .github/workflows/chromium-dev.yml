@@ -47,10 +47,3 @@ jobs:
             ${{ runner.temp }}/chromium-delivery/SHA256SUMS
       - name: Verify Chromium and WebRTC inside the packaged app
         run: bash scripts/smoke-chromium-dev.sh
-      - name: Inspect a failed browser launch
-        if: failure()
-        run: |
-          for report in "$HOME"/Library/Logs/DiagnosticReports/{producer,"Producer Browser Helper"}*.ips; do
-            [[ -f "$report" ]] || continue
-            head -c 40000 "$report"
-          done
