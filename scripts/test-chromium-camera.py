@@ -8,7 +8,7 @@ let started = false;
 const bounded = (promise, step) => Promise.race([promise, new Promise((_,reject) =>
     setTimeout(() => reject(Error(step + ' timed out; ' + document.visibilityState)), 12000))]);
 async function probe() {
-  if (location.hash !== '#selected' || started) return;
+  if (started) return;
   started = true;
   const result = {};
   const capture = async video => {
@@ -32,7 +32,6 @@ async function probe() {
   } catch (error) { result.error = String(error); }
   await fetch('/result', {method:'POST', body:JSON.stringify(result)});
 }
-addEventListener('hashchange', probe);
 probe();
 </script>"""
 

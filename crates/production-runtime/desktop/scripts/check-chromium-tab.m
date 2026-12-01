@@ -47,21 +47,24 @@ int main(void) {
 #else
         window.contentView = tab;
 #ifdef NR_CEF_CAMERA_FIXTURE
-        __weak NRChromiumTab *page = tab;
-        __block BOOL selected = NO;
-        tab.stateChanged = ^{
-            if (selected || ![page.title isEqual:@"Choose camera"]) return;
-            selected = YES;
+        // Wait for CEF's profile once, then load the test document exactly once.
+        // No DOM title or hash transition is required to trigger capture.
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+        [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer) {
             NSError *selectionError = nil;
-            if (!nr_chromium_set_camera(@"/dev/video1", &selectionError) ||
-                ![nr_chromium_selected_camera() isEqual:@"/dev/video1"]) {
+            if (!nr_chromium_set_camera(@"/dev/video1", &selectionError)) {
+                if (deadline.timeIntervalSinceNow > 0) return;
                 NSLog(@"Camera preference failed: %@", selectionError);
                 exit(3);
             }
-            [page loadURL:[NSURL URLWithString:[url stringByAppendingString:@"#selected"]]];
-        };
-#endif
+            [timer invalidate];
+            if (![nr_chromium_selected_camera() isEqual:@"/dev/video1"]) exit(3);
+            NSLog(@"Camera preference set; loading loopback fixture");
+            [tab loadURL:[NSURL URLWithString:url]];
+        }];
+#else
         [tab loadURL:[NSURL URLWithString:url]];
+#endif
 #endif
         [window makeKeyAndOrderFront:nil];
 #ifdef NR_CEF_CAMERA_FIXTURE
