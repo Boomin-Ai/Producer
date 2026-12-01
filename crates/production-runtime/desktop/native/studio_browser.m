@@ -68,7 +68,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     NSMutableArray<NSView<NRPageInfo> *> *_views;
     NSStackView *_chromiumStart;
     BOOL _chromiumDev;
-    id _diagnosticsShortcut;
+    id _browserEvents;
     __weak NRChromiumTab *_diagnosticsTab;
     NSMapTable<WKWebView *, WKWebView *> *_openers;
     NSView<NRPageInfo> *_active;
@@ -138,6 +138,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [_address setAccessibilityLabel:@"Website address"];
     _address.target = self; _address.action = @selector(navigate:);
     _address.cell.usesSingleLineMode = YES;
+    [(NSTextFieldCell *)_address.cell setSendsActionOnEndEditing:NO];
     _maximize = button(@"arrow.up.left.and.arrow.down.right", @"Maximize browser", self, @selector(toggleMaximize:));
     _bar = [NSStackView stackViewWithViews:@[_tabs,
         button(@"plus", _chromiumDev ? @"New Chromium tab" : @"New tab", self, @selector(newTab:)),
@@ -216,11 +217,16 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [_resizeHandle setAccessibilityLabel:@"Browser panel width"];
     __weak NRStudioBrowser *weakBrowser = self;
     if (_chromiumDev) {
-        _diagnosticsShortcut = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+        NSEventMask mouseDown = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
+        _browserEvents = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | mouseDown handler:^NSEvent *(NSEvent *event) {
             NRStudioBrowser *browser = weakBrowser;
+            if (!browser || event.window != browser->_window) return event;
+            if (event.type != NSEventTypeKeyDown) {
+                [browser preparePageClick:event];
+                return event;
+            }
             NSEventModifierFlags modifiers = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-            if (browser && event.window == browser->_window &&
-                modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
+            if (modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
                 [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"i"]) {
                 [browser openWebRTCDiagnostics:nil];
                 return nil;
@@ -334,6 +340,18 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 - (void)focusPage {
     if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active focusContents];
     else [_window makeFirstResponder:_active];
+}
+- (void)preparePageClick:(NSEvent *)event {
+    NSText *editor = _address.currentEditor;
+    if (!self.visible || !editor || _window.firstResponder != editor ||
+        ![_active isKindOfClass:NRChromiumTab.class]) return;
+    NSPoint point = [_panel.superview convertPoint:event.locationInWindow fromView:nil];
+    NSView *hit = [_panel hitTest:point];
+    if (![hit isDescendantOf:_active]) return;
+    // Relinquish the native address field before AppKit dispatches the
+    // original pointer event to Chromium's renderer.
+    [_window endEditingFor:_address];
+    [self focusPage];
 }
 - (void)collapse {
     if (!self.visible) return;
@@ -563,9 +581,9 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 }
 - (void)invalidate {
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    if (_diagnosticsShortcut) {
-        [NSEvent removeMonitor:_diagnosticsShortcut];
-        _diagnosticsShortcut = nil;
+    if (_browserEvents) {
+        [NSEvent removeMonitor:_browserEvents];
+        _browserEvents = nil;
     }
     [self collapse];
     for (NSView<NRPageInfo> *page in _views.copy) [self closePage:page];
