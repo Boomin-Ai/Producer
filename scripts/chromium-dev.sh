@@ -57,7 +57,7 @@ package)
   # This test build uses the existing engine for studio operation. It must not
   # offer installation of the release app's camera system extensions.
   rm -rf "$app/Contents/Library/SystemExtensions"
-  for name in producer producer-core producer-rtc ffmpeg gh; do
+  for name in producer-core producer-rtc ffmpeg gh; do
     codesign --force --sign - "$app/Contents/MacOS/$name"
   done
   engine="$(bash scripts/prepare-macos-engine.sh --arm64 --print-path)"
