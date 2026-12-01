@@ -1,0 +1,37 @@
+name: Debug packaged Chromium studio
+on:
+  push:
+    branches: ['dev/chromium-debug/**']
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Chromium studio development build run ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRODUCER_CHROMIUM_FORCE_LLDB: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the exact archived development build
+        env:
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          run_id="${INPUT_RUN_ID:-${GITHUB_REF_NAME##*/}}"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.path')
+          test "$workflow" = '.github/workflows/chromium-dev.yml'
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name producer-chromium-dev-arm64 --dir "$RUNNER_TEMP/artifact"
+          (cd "$RUNNER_TEMP/artifact" && shasum -a 256 -c SHA256SUMS)
+          mkdir -p "$RUNNER_TEMP/native-stage"
+          tar -xzf "$RUNNER_TEMP/artifact/Producer-Chromium-Dev-arm64.tar.gz" -C "$RUNNER_TEMP/native-stage"
+          codesign --verify --deep --strict "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app"
+      - name: Run the packaged browser with a bounded debugger replay
+        run: python3 scripts/test-chromium-dev.py "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app/Contents/MacOS/producer"

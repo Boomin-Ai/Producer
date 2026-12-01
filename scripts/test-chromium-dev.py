@@ -57,10 +57,31 @@ def print_crash_stack(pid, start_time):
                         image = images[frame['imageIndex']].get('name', '?')
                         symbol = frame.get('symbol') or f"image offset {frame.get('imageOffset')}"
                         print(f'  {image}: {symbol}', file=sys.stderr)
-                    return
+                    return bool(fault['frames'])
                 except (OSError, ValueError, IndexError, KeyError):
                     continue
         time.sleep(0.5)
+
+
+def debug_crash(executable, env):
+    with tempfile.TemporaryDirectory(prefix='producer-chromium-lldb-') as profile:
+        debug_env = dict(env, PRODUCER_NATIVE_ROOM_HOME=profile)
+        commands = [
+            'xcrun', 'lldb', '--batch', '-o', 'settings set target.disable-aslr false',
+            '-o', 'run', '-k', 'thread backtrace', '-k', 'register read',
+            '-k', 'thread backtrace all -c 4', '--', executable,
+        ]
+        with tempfile.TemporaryFile() as trace:
+            debugger = subprocess.Popen(commands, env=debug_env, start_new_session=True,
+                                        stdout=trace, stderr=subprocess.STDOUT)
+            try:
+                debugger.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                os.killpg(debugger.pid, signal.SIGKILL)
+                debugger.wait()
+                print('LLDB replay reached its 60-second limit.', file=sys.stderr)
+            trace.seek(0)
+            print(trace.read().decode(errors='replace')[-32000:], file=sys.stderr)
 
 
 def main(executable):
@@ -120,7 +141,9 @@ def main(executable):
             except Exception:
                 print(log.read_text(errors='replace')[-12000:], file=sys.stderr)
                 if child.returncode is not None and child.returncode < 0:
-                    print_crash_stack(child.pid, start_time)
+                    frames = print_crash_stack(child.pid, start_time)
+                    if not frames or os.environ.get('PRODUCER_CHROMIUM_FORCE_LLDB') == '1':
+                        debug_crash(executable, env)
                 raise
             finally:
                 try:
