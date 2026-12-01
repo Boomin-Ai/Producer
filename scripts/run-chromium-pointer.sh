@@ -15,6 +15,10 @@ codesign --force --sign - "$peer/.."
 export POINTER_FOCUS_PEER_PID=$!
 trap 'kill "$POINTER_FOCUS_PEER_PID" || true' EXIT
 case "$1" in
-input) python3 scripts/test-chromium-input.py "$RUNNER_TEMP/Producer Chromium Dev.app/Contents/MacOS/producer" "$driver" --reactivation ;;
+input)
+  export POINTER_VIEW_MEASURE="$RUNNER_TEMP/measure-chromium.dylib"
+  xcrun clang -fobjc-arc -g -dynamiclib -framework AppKit "$desktop/scripts/measure-chromium-view.m" -o "$POINTER_VIEW_MEASURE"
+  codesign --force --sign - "$POINTER_VIEW_MEASURE"
+  python3 scripts/test-chromium-input.py "$RUNNER_TEMP/Producer Chromium Dev.app/Contents/MacOS/producer" "$driver" --reactivation ;;
 permission) POINTER_DRIVER="$driver" bash scripts/smoke-chromium-permission.sh run ;;
 esac

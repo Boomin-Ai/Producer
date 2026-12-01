@@ -124,6 +124,12 @@ default:
     point=CGPoint(x:bounds.midX,y:bounds.midY)
     print("Control geometry:",target,bounds)
 }
+if ["field","link","near-link"].contains(target) {
+    guard let raw=ProcessInfo.processInfo.environment["POINTER_COORDS"],
+          let coords=(try? JSONSerialization.jsonObject(with:Data(raw.utf8))) as? [String:[Double]],
+          let measured=coords[target], measured.count==2 else { fail("Missing measured native page coordinates") }
+    point=CGPoint(x:measured[0],y:measured[1])
+}
 guard windows().first(where:{$0.rect.contains(point)})?.pid == pid else {fail("Another window obscures Studio at target coordinate")}
 var hit: AXUIElement?
 let code = native == nil ? AXError.noValue : AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)

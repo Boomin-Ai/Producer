@@ -1,6 +1,7 @@
 """Prove native clicks, focus and typing reach a page in the packaged Rune studio."""
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -92,8 +93,28 @@ def main(executable, driver, controls=None):
             print('Chromium viewport bounds:', events[0].get('geometry'), flush=True)
             if controls == '--reactivation':
                 failures = []
+                library = os.environ['POINTER_VIEW_MEASURE']
+                expr = ('script f=lldb.target.FindFunctions("NRMeasureFixtureViewport").GetContextAtIndex(0).GetFunction(); '
+                        'addr=f.GetStartAddress().GetLoadAddress(lldb.target); o=lldb.SBExpressionOptions(); '
+                        'o.SetLanguage(lldb.eLanguageTypeObjC); o.SetTimeoutInMicroSeconds(4000000); '
+                        'print(lldb.process.GetThreadAtIndex(0).GetFrameAtIndex(0).EvaluateExpression("((const char *(*)(void))%d)()" % addr, o).GetSummary())')
+                trace = subprocess.run(['xcrun','lldb','--batch','--attach-pid',str(child.pid),'-o',
+                                        f'process load "{library}"','-o',expr,'-o','process detach'],
+                                       capture_output=True,text=True,timeout=25)
+                print(trace.stdout[-3000:],trace.stderr[-1000:],flush=True)
+                rect = re.search(r'CEF_VIEW ([.0-9-]+) ([.0-9-]+) ([.0-9-]+) ([.0-9-]+) (\w+)',trace.stdout)
+                if not rect: raise RuntimeError('Could not measure actual native CEF child viewport')
+                x,y,w,h = map(float,rect.groups()[:4])
+                initial = next(r['geometry'] for r in events if r['type']=='ready')
+                assert abs(w-initial['width'])<=2 and abs(h-initial['height'])<=2, (rect.groups(), initial)
+                link = initial['link']
+                coords = {'field': (x+w*0.60, y+h*0.55),
+                          'link': (x+link['x']+link['width']/2, y+link['y']+link['height']/2),
+                          'near-link': (x+link['x']-10,y+link['y']+link['height']/2)}
+                point_env = dict(os.environ, POINTER_COORDS=json.dumps(coords))
+
                 def command(mode, target, hold):
-                    subprocess.run([driver, str(child.pid), f'{mode}:{target}:{hold}'], check=True, timeout=12)
+                    subprocess.run([driver, str(child.pid), f'{mode}:{target}:{hold}'], check=True, timeout=12,env=point_env)
                 def check(label, fn):
                     try:
                         fn()
@@ -129,6 +150,8 @@ def main(executable, driver, controls=None):
                     command('stay','replace',0.1)
                     command('stay','read-address',0.1)
                 check('reactivating pointer and keyboard in native address',address)
+                check('same known textarea center after address editing',lambda:pointer('stay','field',0.08,field))
+                check('successive click at same textarea center after address editing',lambda:pointer('stay','field',0.14,field))
                 def near_miss():
                     offset = len(events)
                     pointer('activate','near-link',0.07,field)
