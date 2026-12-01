@@ -50,7 +50,7 @@ jobs:
           brew install simde
           bash scripts/native-silicon-candidate.sh build
           bash scripts/chromium-dev.sh sdk
-          python3 scripts/prepare-chromium-audio-fixture.py "$RUNNER_TEMP/microphone.wav"
+          python3 scripts/prepare-chromium-audio-fixture.py "$RUNNER_TEMP/Producer Chromium Dev.app/Contents/Resources/microphone.wav"
       - name: Build the synthetic microphone executable
         if: matrix.mode == 'microphone'
         run: |
