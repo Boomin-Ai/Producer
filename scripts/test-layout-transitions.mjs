@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {build} from 'esbuild';
-const result=await build({stdin:{contents:"export {RehearsalSession} from './src/features/presentation/rehearsal';export {outputProjection} from './src/features/presentation/projection';export {authoredCrossfadeMs,sampleTrack} from './src/features/presentation/animation';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const result=await build({stdin:{contents:"export {RehearsalSession} from './shared/presentation/rehearsal';export {outputProjection} from './shared/presentation/projection';export {authoredCrossfadeMs,sampleTrack} from './shared/presentation/animation';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {RehearsalSession,outputProjection,authoredCrossfadeMs,sampleTrack}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 const doc=JSON.parse(fs.readFileSync('docs/shows/ai-signal.show.json'));
 const original=Date.now;let now=10000;Date.now=()=>now;

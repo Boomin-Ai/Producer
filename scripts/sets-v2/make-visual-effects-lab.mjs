@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {build} from 'esbuild';
 import {visualEffectsFixture} from './visual-effects-fixture.mjs';
-const built=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const doc=structuredClone(visualEffectsFixture),base=doc.set.layouts[0];
 doc.set.controls=[];doc.set.initialLayout='ready';doc.set.viewController='effects';doc.set.initialView='ready';

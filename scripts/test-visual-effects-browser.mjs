@@ -8,7 +8,7 @@ try{
  const page=await browser.newPage({viewport:{width:1320,height:780}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:1436/');
  await page.evaluate(async doc=>{
   const R=await import('/node_modules/.vite/deps/react.js'),React=R.default??R,D=await import('/node_modules/.vite/deps/react-dom_client.js');
-  const {SetPreview}=await import('/src/features/presentation/SetPreview.tsx'),{RehearsalSession}=await import('/src/features/presentation/rehearsal.ts'),{outputProjection}=await import('/src/features/presentation/projection.ts'),{compileRoomScene}=await import('/src/features/sets-v2/roomCompiler.ts');
+  const {SetPreview}=await import('/shared/presentation/SetPreview.tsx'),{RehearsalSession}=await import('/shared/presentation/rehearsal.ts'),{outputProjection}=await import('/shared/presentation/projection.ts'),{compileRoomScene}=await import('/shared/sets-v2/roomCompiler.ts');
   const session=new RehearsalSession(doc);window.fixture=doc;window.session=session;
   const p=outputProjection(doc,session.snapshot());window.effectPlan=await compileRoomScene(p,{definitionId:doc.id,instanceId:'effect-proof',canvasId:'reveal',target:{id:'program',orientation:'landscape',width:1280,height:720,scaling:'contain'},bindings:{host:'camera-proof'}});
   const host=document.createElement('div');host.style.width='1280px';document.body.replaceChildren(host);

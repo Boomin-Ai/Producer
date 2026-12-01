@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';export {outputProjection} from './src/features/presentation/projection';export {RehearsalSession} from './src/features/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';export {outputProjection} from './shared/presentation/projection';export {RehearsalSession} from './shared/presentation/rehearsal';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const {parsePackage,outputProjection,RehearsalSession}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const doc=parsePackage(JSON.parse(readFileSync('docs/shows/voice-gallery.json','utf8')));
 assert.equal(doc.set.layouts.length,30);assert.equal(doc.set.controls.length,34);

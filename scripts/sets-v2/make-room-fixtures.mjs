@@ -3,15 +3,15 @@ const {chromium}=await import(process.env.PRODUCER_PLAYWRIGHT_MODULE??'/private/
 const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
 try{
  const page=await browser.newPage();await page.goto('http://127.0.0.1:1436/');
- const files=['src/features/presentation/fixtures/head-to-head.json','src/features/presentation/fixtures/signal-desk.json','/Users/klevelandbishop/Documents/boomin/docs/shows/atlanta-culture.json'];
+ const files=['shared/presentation/fixtures/head-to-head.json','shared/presentation/fixtures/signal-desk.json','/Users/klevelandbishop/Documents/boomin/docs/shows/atlanta-culture.json'];
  const folder=process.env.PRODUCER_ROOM_FIXTURES??'/private/tmp/producer-sets-v2-room-fixtures';fs.mkdirSync(folder,{recursive:true});let count=0;
  for(const file of files){
   const doc=JSON.parse(fs.readFileSync(file,'utf8'));
   for(const layout of doc.set.layouts){
    const plan=await page.evaluate(async({doc,layout})=>{
-    const {RehearsalSession}=await import('/src/features/presentation/rehearsal.ts');
-    const {outputProjection}=await import('/src/features/presentation/projection.ts');
-    const {compileRoomScene}=await import('/src/features/sets-v2/roomCompiler.ts');
+    const {RehearsalSession}=await import('/shared/presentation/rehearsal.ts');
+    const {outputProjection}=await import('/shared/presentation/projection.ts');
+    const {compileRoomScene}=await import('/shared/sets-v2/roomCompiler.ts');
     const session=new RehearsalSession(doc,undefined,'prepare');
     const snapshot={...session.snapshot(),layoutId:layout.id};
     const projection=outputProjection(doc,snapshot);projection.revision=1;

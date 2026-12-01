@@ -137,8 +137,7 @@ local Rust development build. To assemble the complete release bundle with the
 camera, engine, and RTC helpers, follow [the packaging guide](docs/MACOS-BUILDS.md#rune-apple-silicon-candidate).
 
 Intel Mac, Windows, and Linux receive the Tauri maintenance release through
-the general download channel. See [Contributing](CONTRIBUTING.md) for its
-development commands. The Cloudflare Worker and browser guest client live in
+the general download channel. The [maintenance branch](https://github.com/Boomin-Ai/Producer/tree/maintenance/tauri-0.4) contains that desktop and its build instructions. The Cloudflare Worker and browser guest client live in
 `server/`.
 
 ## How it stays free

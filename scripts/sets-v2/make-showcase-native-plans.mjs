@@ -6,7 +6,7 @@ const {chromium}=await import('/private/tmp/producer-sets-v2-browser/node_module
 const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
 try{
  const page=await browser.newPage();await page.goto('http://127.0.0.1:1436/');
- await page.evaluate(async()=>{window.Session=(await import('/src/features/presentation/rehearsal.ts')).RehearsalSession;window.project=(await import('/src/features/presentation/projection.ts')).outputProjection;window.compile=(await import('/src/features/sets-v2/roomCompiler.ts')).compileRoomScene;});
+ await page.evaluate(async()=>{window.Session=(await import('/shared/presentation/rehearsal.ts')).RehearsalSession;window.project=(await import('/shared/presentation/projection.ts')).outputProjection;window.compile=(await import('/shared/sets-v2/roomCompiler.ts')).compileRoomScene;});
  const answer=JSON.parse(fs.readFileSync('/private/tmp/producer-just-facts-managed-answer.json','utf8')).result;
  for(const id of ['head-to-head-grand-arena','decision-room','open-floor','atmosphere','just-facts']){
   const layouts=await page.evaluate(async({id,answer})=>{

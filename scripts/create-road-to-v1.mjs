@@ -68,7 +68,7 @@ export async function createRoadToV1(options={}){
     initialLayout:'sea-landscape',assets,values:{liveCaption:{type:'text',default:'',maxLength:4096},seaStrength:{type:'number',default:1.5,min:0,max:2},sensitivity:{type:'number',default:1.25,min:0,max:2},motion:{type:'number',default:.55,min:0,max:4},glow:{type:'number',default:.7,min:0,max:1}},feeds:{},slots:[{id:'host',label:'Host camera'}],components:{},layouts,controls,
     controlArrangement:{sections:[{id:'composition',label:'Composition',controls:layouts.map(l=>`set:${l.id}`)},{id:'lighting',label:'Voice and lighting',controls:['set:sensitivity','set:motion','set:glow','set:sea-strength']}],minimized:[...layouts.map(l=>`set:${l.id}`),'set:sensitivity']},
   }};
-  const bundle=await build({stdin:{contents:"export {parsePackage} from './src/features/presentation/schema';",resolveDir:root},bundle:true,platform:'node',format:'esm',write:false});
+  const bundle=await build({stdin:{contents:"export {parsePackage} from './shared/presentation/schema';",resolveDir:root},bundle:true,platform:'node',format:'esm',write:false});
   const {parsePackage}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
   const doc=parsePackage(raw),json=JSON.stringify(doc);
   if(Buffer.byteLength(json)>40*1024*1024)throw Error('Road To V1 package exceeds the 40 MB import limit.');

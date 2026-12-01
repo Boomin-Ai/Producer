@@ -1,4 +1,4 @@
-import {parseWorld} from '../../src/features/presentation/scene3d/contract.mjs';
+import {parseWorld} from '../../shared/presentation/scene3d/contract.mjs';
 /** Motion accents only. The photographed architecture supplies the environment;
  * Three.js adds restrained light movement and condition-specific precipitation. */
 export function atmosphereWorld(portrait=false){

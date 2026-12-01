@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo_dir="$PWD"
-lab_dir="$repo_dir/src-tauri/target/cutout-lab"
+lab_dir="$repo_dir/engine/cache/cutout-lab"
 source_dir="$lab_dir/engine-source"
 engine_contents="${PRODUCER_ENGINE_DIR:-/Applications/Producer.app/Contents}"
 bash scripts/build-cutout-metal-lab.sh --prepare-only

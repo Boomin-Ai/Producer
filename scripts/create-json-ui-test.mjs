@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
-const bundle=await build({stdin:{contents:"export {RehearsalSession} from './src/features/presentation/rehearsal';export {outputProjection} from './src/features/presentation/projection';",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false});
+const bundle=await build({stdin:{contents:"export {RehearsalSession} from './shared/presentation/rehearsal';export {outputProjection} from './shared/presentation/projection';",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false});
 const {RehearsalSession,outputProjection}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const ink='#f2f5ef',mint='#b9e5ca',muted='#a8bec3';
 const get=path=>({get:path}),v=key=>get(`values.${key}`),eq=(a,b)=>({op:'eq',args:[a,b]}),pick=(condition,a,b)=>({op:'if',args:[condition,a,b]}),concat=(...args)=>({op:'concat',args});

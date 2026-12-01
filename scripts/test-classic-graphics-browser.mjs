@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {chromium} from '../tools/producer-mcp/node_modules/playwright-core/index.mjs';
-const built=await build({stdin:{resolveDir:process.cwd(),contents:"export * from './src/features/presentation/rehearsal';export * from './src/features/presentation/projection';"},bundle:true,platform:'node',format:'esm',write:false});
+const built=await build({stdin:{resolveDir:process.cwd(),contents:"export * from './shared/presentation/rehearsal';export * from './shared/presentation/projection';"},bundle:true,platform:'node',format:'esm',write:false});
 const {RehearsalSession,outputProjection}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const doc=JSON.parse(readFileSync('docs/shows/classic.json')),session=new RehearsalSession(doc);
 session.send({type:'control',action:{type:'layout.select',layoutId:'break-landscape'}});

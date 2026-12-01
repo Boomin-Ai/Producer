@@ -3,8 +3,8 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/engine-lib.sh"
 STAGE="${1:?usage: build-extracted-browser.sh engine-stage}"
-SOURCE="$REPO_ROOT/src-tauri/target/cutout-lab/engine-source"
-WORK="$REPO_ROOT/src-tauri/target/extracted-browser"
+SOURCE="$REPO_ROOT/engine/cache/cutout-lab/engine-source"
+WORK="$REPO_ROOT/engine/cache/extracted-browser"
 ARCH="$(uname -m)"
 mkdir -p "$WORK/include/nlohmann" "$WORK/objects"
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$WORK/module-cache}"
@@ -59,7 +59,7 @@ curl -fsSL "https://raw.githubusercontent.com/obsproject/obs-websocket/$WEB_PIN/
 
 FLAGS=(-std=c++17 -O2 -fPIC -mmacosx-version-min=13.0
   -I "$SOURCE/libobs" -I "$SOURCE/frontend/api" -I "$WORK/include"
-  -I "$REPO_ROOT/src-tauri/target/cutout-lab/simde" -I "$CEF"
+  -I "$REPO_ROOT/engine/cache/cutout-lab/simde" -I "$CEF"
   -I "$WORK/browser" -I "$WORK/browser/deps" -F "$STAGE/Frameworks")
 clang++ "${FLAGS[@]}" -dynamiclib "$SOURCE/frontend/api/obs-frontend-api.cpp" \
   -framework libobs -Wl,-install_name,@rpath/obs-frontend-api.dylib \

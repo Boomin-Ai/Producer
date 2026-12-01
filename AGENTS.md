@@ -1,10 +1,9 @@
 # Shared Producer build requirements
 
 Read `docs/MACOS-BUILDS.md` before changing Mac setup, native features,
-packaging, signing, installers or releases. These requirements apply to both
-Intel and Apple Silicon. Use `make setup`, then `make check` and `make dev` for
-the bundled native development path. `bun run dev` is frontend-only;
-`tauri dev` without an engine is not a live/camera qualification build.
+packaging, signing, installers or releases. The Apple Silicon studio lives in `crates/production-runtime/desktop`.
+Use `make setup`, `make check` and `make dev` on an Apple Silicon Mac.
+Develop the general Tauri desktop on `maintenance/tauri-0.4`.
 
 - Supported production Mac builds must include a matching native live engine,
   browser/CEF helpers, recording muxer, and Producer's camera plugin/provider.

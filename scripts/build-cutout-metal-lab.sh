@@ -2,7 +2,7 @@
 # Build/test only the pinned Metal backend; used by the lab and local engine extraction.
 set -euo pipefail
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
-lab_dir="$repo_dir/src-tauri/target/cutout-lab"
+lab_dir="$repo_dir/engine/cache/cutout-lab"
 engine_contents="${PRODUCER_ENGINE_DIR:-/Applications/Producer.app/Contents}"
 obs_commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["obs"]["commit"])' "$repo_dir/engine/obs.lock")"
 source_dir="$lab_dir/engine-source"

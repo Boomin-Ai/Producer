@@ -4,10 +4,10 @@ const browser=await chromium.launch({executablePath:'/Applications/Google Chrome
 try{
  const page=await browser.newPage();await page.goto('http://127.0.0.1:1436/');
  const result=await page.evaluate(async()=>{
-  const {PreparedScenes,layoutProjections,moduleViewProjections,valueControlProjections,sceneIdentity,warmInventory,preparationInventory,morphTargets,runtimePlan}=await import('/src/features/sets-v2/preparedScenes.ts');
-  const {HEAD_TO_HEAD}=await import('/src/features/presentation/fixtures.ts');
-  const {RehearsalSession}=await import('/src/features/presentation/rehearsal.ts');
-  const {compileRoomScene}=await import('/src/features/sets-v2/roomCompiler.ts');
+  const {PreparedScenes,layoutProjections,moduleViewProjections,valueControlProjections,sceneIdentity,warmInventory,preparationInventory,morphTargets,runtimePlan}=await import('/shared/sets-v2/preparedScenes.ts');
+  const {HEAD_TO_HEAD}=await import('/shared/presentation/fixtures.ts');
+  const {RehearsalSession}=await import('/shared/presentation/rehearsal.ts');
+  const {compileRoomScene}=await import('/shared/sets-v2/roomCompiler.ts');
   const session=new RehearsalSession(HEAD_TO_HEAD,undefined,'prepare');
   const inventory=layoutProjections(session),calls=[],cache=new Set();let revision=0,compiles=0,updates=0;
   const specs=inventory.map(i=>({projection:i.projection,layout:i.layout,phase:i.phase,definition:session.package.id,instance:'test-room',bindings:{},target:{id:'program',orientation:'landscape',width:1280,height:720,scaling:'contain'},targets:morphTargets(inventory.map(i=>i.projection),i.projection),assetVersion:'v1'}));
