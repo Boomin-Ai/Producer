@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          git merge-base --is-ancestor "$SOURCE" HEAD
           git diff --exit-code "$SOURCE" -- crates engine shared/updater
           bash scripts/prepare-macos-engine.sh --arm64
           engine=$(bash scripts/prepare-macos-engine.sh --arm64 --print-path)
@@ -67,3 +67,44 @@ jobs:
           run live broadcast::program_acceptance::fresh_program_through_room_live_controls
           run export clips::tests::rolling_capture_exports_both_and_reopens_library
           run disconnect broadcast::tests::paired_rtmp_outputs_survive_one_disconnect
+
+  transfer-signed-candidate:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Producer-Silicon-candidate-bfd6260bd8e95233643697928484f301204afc87
+          run-id: 46816904008
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Attach the verified installer and updater to the existing draft
+        working-directory: delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: native-silicon-0.5.55
+          SOURCE: bfd6260bd8e95233643697928484f301204afc87
+          RELEASE_ID: '465864330'
+        run: |
+          set -euo pipefail
+          test "$(cat source-revision.txt)" = "$SOURCE"
+          sha256sum --check SHA256SUMS
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" |
+            jq -e --arg tag "$RELEASE" --arg sha "$SOURCE" '.draft and .tag_name == $tag and .target_commitish == $sha'
+          for name in Producer_0.5.55_aarch64.app.tar.gz Producer_0.5.55_aarch64.dmg; do
+            assets=$(gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets")
+            asset=$(jq -c --arg n "$name" '.[] | select(.name == $n)' <<<"$assets")
+            if [[ -n "$asset" ]]; then
+              if [[ $(jq -r .state <<<"$asset") == uploaded ]]; then
+                test "$(jq -r .digest <<<"$asset")" = "sha256:$(sha256sum "$name" | cut -d' ' -f1)"
+                continue
+              fi
+              test "$(jq -r .state <<<"$asset")" = starter
+              gh api --method DELETE "repos/$GH_REPO/releases/assets/$(jq -r .id <<<"$asset")"
+            fi
+            gh release upload "$RELEASE" "$name"
+          done

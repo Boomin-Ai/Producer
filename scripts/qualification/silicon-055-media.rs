@@ -22,7 +22,9 @@ fn release_media_qualification_records_and_exports() {
     let settings = clips::Settings { seconds: 3, output: clips::Output::Both, ..Default::default() };
     success(RoomCommand::ClipsConfigure { settings: settings.clone() });
     success(RoomCommand::ClipsEnable { enabled: true });
-    assert_eq!(send(RoomCommand::ClipsConfigure { settings })["ok"], false);
+    let change_during_capture = clips::Settings { seconds: 4, ..settings };
+    let change = send(RoomCommand::ClipsConfigure { settings: change_during_capture });
+    assert_eq!(change["ok"], false, "{change}");
     success(RoomCommand::Record { enabled: true });
 
     let clip_deadline = Instant::now() + Duration::from_secs(20);
