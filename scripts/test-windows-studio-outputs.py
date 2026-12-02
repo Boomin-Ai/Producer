@@ -293,9 +293,10 @@ def run(args):
                 raise RuntimeError(f"Concurrent output failure: {rows[-1]}")
         markers = staging.api("/native-audio-markers")
         write(out / "linux-received-audio.json", markers)
-        if (abs(time.time() - markers["updatedUnix"]) > 8 or markers["markerHz"] != [541, 913, 1301]
-                or markers["djAndSoundboardSeconds"] < 40 or markers["matchedSeconds"][0] > .5):
-            raise RuntimeError(f"Linux guest did not receive the mix-minus program return: {markers}")
+        remote_mix_ok = (abs(time.time() - markers["updatedUnix"]) <= 8
+                         and markers["markerHz"] == [541, 913, 1301]
+                         and markers["djAndSoundboardSeconds"] >= 40
+                         and markers["matchedSeconds"][0] <= .5)
         local("clipsSave")
         wait_for(lambda: list((root / "clips").glob("*.mp4")), "saved clip")
         local("record", enabled=False)
@@ -304,6 +305,8 @@ def run(args):
         receiver.wait(15)
     verifier = Path(__file__).with_name("verify-windows-output-playback.py")
     subprocess.run([sys.executable, verifier, out], check=True)
+    if not remote_mix_ok:
+        raise RuntimeError("Linux guest did not receive the expected mix-minus program return")
 
 
 if __name__ == "__main__":
