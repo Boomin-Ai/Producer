@@ -7,9 +7,8 @@ use cpal::{
 use producer_native_media::boundary::{BLOCK_FRAMES, BLOCK_SAMPLES};
 use std::{
     io::Read,
-    os::windows::process::CommandExt,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc, Arc,
@@ -28,8 +27,7 @@ impl Drop for Decoder {
 pub fn decode(path: &Path, limit: usize) -> Result<Box<[f32]>> {
     ensure!(path.is_file(), "Audio file is missing");
     let mut decoder = Decoder(
-        Command::new("ffmpeg")
-            .creation_flags(0x08000000)
+        crate::platform::ffmpeg()
             .args([
                 "-hide_banner",
                 "-loglevel",

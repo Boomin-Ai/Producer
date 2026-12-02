@@ -1,7 +1,7 @@
 name: Windows Rune candidate
 on:
   push:
-    branches: [candidate/windows-rune-0.5.5]
+    branches: [candidate/windows-rune-0.5.5, candidate/windows-rune-0.5.55]
 permissions:
   contents: read
 jobs:
@@ -37,3 +37,58 @@ jobs:
           $env:PLAYWRIGHT_PATH = "$env:RUNNER_TEMP/guest-test/node_modules/playwright-core"
           $env:PRODUCER_TEST_BROWSER = 'chromium'
           node scripts/test-windows-rtc-audio.cjs "$env:RUNNER_TEMP/producer-media/rtc/producer-rtc.exe" "$env:RUNNER_TEMP/guest-test/audio.json"
+      - name: Build native production Studio
+        shell: pwsh
+        run: ./scripts/dev-native-windows.ps1 -Action Build -Profile release
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $builder = Join-Path $env:RUNNER_TEMP innosetup-6.4.3.exe
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe' -OutFile $builder
+          if ((Get-FileHash $builder).Hash -ne 'f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b') { throw 'Installer compiler checksum mismatch' }
+          $compiler = Join-Path $env:RUNNER_TEMP inno
+          $p = Start-Process $builder -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="{0}"' -f $compiler) -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode) { throw "Installer compiler setup failed ($($p.ExitCode))" }
+          ./scripts/package-native-windows.ps1 -StudioDir "$PWD/target-native-windows/release" -RtcDir "$env:RUNNER_TEMP/producer-media/rtc" -WorkDir "$env:RUNNER_TEMP/installer-work" -OutputDir "$env:RUNNER_TEMP/installer" -Iscc "$compiler/ISCC.exe"
+      - name: Install and exercise the packaged Studio
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter '*-setup.exe'
+          $installed = Join-Path $env:RUNNER_TEMP 'Installed Producer Studio'
+          $p = Start-Process $setup.FullName -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}"' -f $installed) -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode) { throw "Studio installation failed ($($p.ExitCode))" }
+          python scripts/test-installed-windows-studio.py "$installed" "$env:RUNNER_TEMP/installer-test"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/test-windows-rtc-audio.cjs "$installed/rtc/producer-rtc.exe" "$env:RUNNER_TEMP/installer-test/web-guest.json"
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/guest-test/node_modules/playwright-core
+          PRODUCER_TEST_BROWSER: chromium
+      - uses: actions/upload-artifact@v4
+        with:
+          name: producer-native-windows-x64
+          path: ${{ runner.temp }}/installer/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installed-studio-tests
+          path: |
+            ${{ runner.temp }}/installer-test/studio.log
+            ${{ runner.temp }}/installer-test/sets/previews/
+            ${{ runner.temp }}/installer-test/web-guest.json
+          if-no-files-found: ignore
+  attest:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: producer-native-windows-x64
+          path: installer
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: installer/*-setup.exe
