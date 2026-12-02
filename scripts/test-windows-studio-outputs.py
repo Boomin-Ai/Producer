@@ -291,11 +291,20 @@ def run(args):
                              clipError=clip.get("error"), streamError=stream.get("error"),
                              destinations=stream["destinations"], layout=state.get("programLayout"),
                              guestAudio=state.get("guestAudioReceived"), guestVideo=state.get("guestVideoReceived"),
-                             localReceive=state["producerRtc"].get("stats"),
-                             linuxReceive=remote("state")["rtc"].get("stats")))
+                             localReceiveAt=time.monotonic(), localReceive=state["producerRtc"].get("stats"),
+                             linuxReceive=remote("state")["rtc"].get("stats"), linuxReceiveAt=time.monotonic()))
             write(out / "samples.json", rows)
             if not state["recording"] or not clip["enabled"] or clip.get("error") or stream.get("error"):
                 raise RuntimeError(f"Concurrent output failure: {rows[-1]}")
+        received_rates = {}
+        for receiver_name in ("localReceive", "linuxReceive"):
+            first, last = rows[0], rows[-1]
+            interval = last[receiver_name + "At"] - first[receiver_name + "At"]
+            received_rates[receiver_name] = {
+                kind: (last[receiver_name][counter] - first[receiver_name][counter]) / interval
+                for kind, counter in (("videoFps", "receivedVideoFrames"), ("audioBlocksPerSecond", "receivedAudioBlocks"))
+            }
+        write(out / "rtc-rates.json", received_rates)
         markers = staging.api("/native-audio-markers")
         write(out / "linux-received-audio.json", markers)
         remote_mix_ok = (abs(time.time() - markers["updatedUnix"]) <= 8
@@ -310,6 +319,8 @@ def run(args):
         receiver.wait(15)
     verifier = Path(__file__).with_name("verify-windows-output-playback.py")
     subprocess.run([sys.executable, verifier, out], check=True)
+    if any(rate["videoFps"] < 27 or rate["audioBlocksPerSecond"] < 90 for rate in received_rates.values()):
+        raise RuntimeError(f"Incoming Studio media fell behind during the output run: {received_rates}")
     if not remote_mix_ok:
         raise RuntimeError("Linux guest did not receive the expected mix-minus program return")
 
