@@ -7,6 +7,8 @@ import os
 from contextlib import ExitStack
 import struct
 import sys
+import threading
+import weakref
 from fractions import Fraction
 
 import av
@@ -16,16 +18,23 @@ import numpy as np
 class Fragments:
     def __init__(self, output):
         self.output = output
+        self.output_lock = threading.Lock()
         self.pending = bytearray()
         self.init = bytearray()
         self.fragment = bytearray()
 
     def emit(self, kind, data, spans=()):
-        self.output.write(struct.pack("<BIB", kind, len(data), len(spans)))
-        for span in spans:
-            self.output.write(struct.pack("<qqiiI", *span))
-        self.output.write(data)
-        self.output.flush()
+        with self.output_lock:
+            self.output.write(struct.pack("<BIB", kind, len(data), len(spans)))
+            for span in spans:
+                self.output.write(struct.pack("<qqiiI", *span))
+            self.output.write(data)
+            self.output.flush()
+
+    def return_slot(self, slot):
+        with self.output_lock:
+            self.output.write(struct.pack("<BIB", 4, slot, 0))
+            self.output.flush()
 
     def write(self, data):
         self.pending.extend(data)
@@ -100,7 +109,7 @@ def encode(source, dest, width, height, audio):
     except av.FFmpegError:
         if writer.init or writer.pending: raise
         container,video,sound=open_container("libx264")
-    with container, ExitStack() as resources:
+    with ExitStack() as resources, container:
         mapping=None
         if path := os.getenv("PRODUCER_FRAME_MAP"):
             file=resources.enter_context(open(path,"rb"))
@@ -129,15 +138,11 @@ def encode(source, dest, width, height, audio):
                     if slot>=3 or w*h*4>span or mapping is None:
                         raise ValueError("Invalid shared frame")
                     pixels=np.ndarray((h,w,4), dtype=np.uint8, buffer=mapping, offset=slot*span)
-                    frame=av.VideoFrame(w,h,format="bgra")
-                    plane=frame.planes[0]
-                    target=np.ndarray((h,w,4), dtype=np.uint8, buffer=plane,
-                                      strides=(plane.line_size,4,1))
-                    np.copyto(target,pixels)
-                    del target,plane
+                    # PyAV holds this array while libavcodec or the repeated-frame
+                    # path still refers to its AVBuffer. Reuse is safe only then.
+                    frame=av.VideoFrame.from_numpy_buffer(pixels, format="bgra")
+                    weakref.finalize(pixels, writer.return_slot, slot)
                     del pixels
-                    dest.write(struct.pack("<BIB",4,slot,0))
-                    dest.flush()
                 else:
                     frame=av.VideoFrame.from_ndarray(np.frombuffer(data,dtype=np.uint8).reshape(h,w,4),format="bgra")
                 if frame.width!=width or frame.height!=height or frame.format.name!=video.pix_fmt:
@@ -150,6 +155,7 @@ def encode(source, dest, width, height, audio):
             frame.pts=pts
             for packet in stream.encode(frame):
                 container.mux(packet)
+        previous_video = frame = None
         for stream in (video,sound):
             if stream:
                 for packet in stream.encode(None):

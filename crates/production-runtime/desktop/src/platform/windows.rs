@@ -675,7 +675,14 @@ impl NativeRoom {
             let mut slot=slot.lock().unwrap();
             if let Some(enc)=slot.as_ref(){
                 let (mixed,mic)=pcm.get_or_insert_with(||(Arc::<[f32]>::from(samples),Arc::<[f32]>::from(original)));
-                if let Err(e)=enc.audio(&self.shared,mixed.clone(),mic.clone()){self.shared.set_status(9,e.to_string());slot.take();}
+                if let Err(error) = enc.audio(&self.shared, mixed.clone(), mic.clone()) {
+                    self.shared.set_status(9, error.to_string());
+                    let failed = slot.take();
+                    drop(slot);
+                    // Closing a failed codec can wait for its queued packets
+                    // and process exit. Other outputs must keep their audio clock.
+                    std::thread::spawn(move || drop(failed));
+                }
             }
         }
     }
