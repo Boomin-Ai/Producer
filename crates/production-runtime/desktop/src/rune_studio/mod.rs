@@ -15,6 +15,8 @@ mod theme;
 
 const EDIT_DOCK_SHORTCUT: &str = if cfg!(windows) { "Ctrl+E" } else { "⌘E" };
 mod people;
+#[cfg(windows)]
+pub(crate) use people::discord_slots;
 mod publish;
 mod quick_controls;
 mod publish_options;
@@ -653,7 +655,7 @@ impl Studio {
         let status = self.live.as_ref().map(|l| l.handle.monkey.status()).unwrap_or_default();
         accounts |= self.people.monkey_status != status;
         self.people.monkey_status = status;
-        if crate::BUNDLED_CHROMIUM {
+        if crate::DISCORD_GUEST_CAPTURE {
             let roster = crate::discord::roster();
             accounts |= self.people.discord_roster != roster;
             self.people.discord_roster = roster;

@@ -84,14 +84,14 @@ impl AudioQueue {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 pub struct Camera {
     pub id: u32,
     pub name: String,
     pub audio: bool,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Roster {
     pub open: bool,
     pub scope: String,

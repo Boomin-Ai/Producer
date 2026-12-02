@@ -3075,7 +3075,7 @@ fn control(
         if observed["sessionId"]==state.producer_rtc["sessionId"] && state.producer_rtc["role"]=="host" {state.producer_rtc["stageTimeMs"]=history.elapsed_ms().into();}
         if peer.is_some() {if let Some(guest)=&observed_guest {state.producer_rtc["programAudio"]=guest.program_audio_vitals();}}
         state.monkey_staged = handle.monkey.frame().is_some();
-        if crate::BUNDLED_CHROMIUM {
+        if crate::DISCORD_GUEST_CAPTURE {
             state.discord_guest_video_ready = crate::discord::video_ready();
         }
         (state.guest_audio_received, state.guest_video_received) = observed_guest.as_ref().map(|g| g.recent_media()).unwrap_or_default();
@@ -3526,7 +3526,7 @@ fn render_loop(
         }
         let measure_speakers = !preview && visuals.at(position).has_speaker_split();
         let mut discord_slots = [None; 2];
-        if crate::BUNDLED_CHROMIUM && !preview && guest.is_none() && crate::discord::on_stage() {
+        if crate::DISCORD_GUEST_CAPTURE && !preview && guest.is_none() && crate::discord::on_stage() {
             let visible = visuals.at(position).browser_guest_slots();
             discord_slots = project.guest_video_slots();
             for (slot, visible) in discord_slots.iter_mut().zip(visible) {

@@ -81,7 +81,7 @@ use std::{
 
 };
 const CHROMIUM_DEV_BUILD: bool = option_env!("PRODUCER_CHROMIUM_DEV").is_some();
-const BUNDLED_CHROMIUM: bool = option_env!("PRODUCER_BUNDLED_CHROMIUM").is_some();
+const DISCORD_GUEST_CAPTURE: bool = cfg!(windows) || option_env!("PRODUCER_BUNDLED_CHROMIUM").is_some();
 static ACTIVE_ROOT:std::sync::RwLock<Option<PathBuf>>=std::sync::RwLock::new(None);
 fn root()->PathBuf{ACTIVE_ROOT.read().unwrap().clone().unwrap_or_else(workspace_root)}
 fn workspace_root() -> PathBuf {

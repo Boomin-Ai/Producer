@@ -578,7 +578,7 @@ fn monkey_card(
     card
 }
 
-fn discord_slots(snap: &Snapshot) -> [bool; 2] {
+pub(crate) fn discord_slots(snap: &Snapshot) -> [bool; 2] {
     let project = &snap.project;
     if !matches!(snap.program_kind.as_str(), "set" | "show") {
         return [false; 2];

@@ -29,7 +29,8 @@ pub enum Phase {
 }
 
 #[repr(i32)]
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Action {
     Take = 1,
     Off = 2,
@@ -164,12 +165,13 @@ impl Session {
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(1)),
         )
     }
-    pub fn control(&self, action: Action, expected: u32) {
+    pub fn control(&self, action: Action, expected: u32) { self.try_control(action, expected); }
+    pub fn try_control(&self, action: Action, expected: u32) -> bool {
         let mut m = self.0.lock().unwrap();
         if !matches!(action, Action::Start | Action::Quit)
             && (expected == 0 || m.id != expected || !m.fresh())
         {
-            return;
+            return false;
         }
         let phase = match (action, m.phase) {
             (Action::Start, Phase::Ready) => Phase::Starting,
@@ -186,13 +188,14 @@ impl Session {
                 | Phase::CameraOff
                 | Phase::Taking,
             ) => Phase::Skipping,
-            _ => return,
+            _ => return false,
         };
         m.reset(phase, if action == Action::Quit { 0 } else { expected });
         drop(m);
         unsafe {
             nr_monkey_action((self as *const Self).cast(), action as i32, expected);
         }
+        true
     }
     pub fn frame(&self) -> Option<Arc<Frame>> {
         let m = self.0.try_lock().ok()?;

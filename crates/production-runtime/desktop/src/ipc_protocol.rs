@@ -15,9 +15,61 @@ pub enum AssistantRequest {
 enum OutputRequest {
     OutputFrameTiming,
 }
+#[cfg(windows)]
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+enum GuestRequest {
+    BrowserGuests,
+    BrowserShow,
+    BrowserHide,
+    MonkeyOpen,
+    MonkeyControl { action: crate::monkey::Action, id: u32 },
+    DiscordOpen,
+    DiscordStage { scope: String, id: u32, enabled: bool },
+}
+
+#[cfg(windows)]
+impl GuestRequest {
+    fn run(self, handle: &Handle) -> Result<serde_json::Value> {
+        use crate::monkey::{Action, Phase};
+        let monkey = &handle.monkey;
+        match self {
+            Self::BrowserGuests => {}
+            Self::BrowserShow => monkey.open_browser(false),
+            Self::BrowserHide => unsafe { crate::monkey::nr_browser_collapse() },
+            Self::MonkeyOpen => monkey.open(),
+            Self::DiscordOpen => monkey.open_discord()?,
+            Self::MonkeyControl { action, id } => {
+                if action == Action::Take {
+                    anyhow::ensure!(crate::rune_studio::discord_slots(&handle.snapshot())[0]
+                        && handle.rtc_feed.lock().unwrap().is_none() && !crate::discord::on_stage(),
+                        "Guest slot unavailable");
+                }
+                anyhow::ensure!(monkey.try_control(action, id), "Action unavailable for current match");
+            }
+            Self::DiscordStage { scope, id, enabled } => {
+                if enabled {
+                    anyhow::ensure!(handle.rtc_feed.lock().unwrap().is_none()
+                        && !matches!(monkey.status().0, Phase::OnAir | Phase::Taking), "Guest slot unavailable");
+                }
+                let roster = crate::discord::roster();
+                anyhow::ensure!(roster.scope == scope && roster.cameras.iter().any(|c| c.id == id),
+                    "Discord guest unavailable");
+                crate::discord::stage(&scope, id, enabled, crate::rune_studio::discord_slots(&handle.snapshot()));
+                anyhow::ensure!(crate::discord::roster().staged.contains(&Some(id)) == enabled, "Guest slot unavailable");
+            }
+        }
+        let (phase, id, audio) = monkey.status();
+        Ok(serde_json::json!({"ok":true,"browserVisible":monkey.browser_visible(),
+            "monkey":{"phase":format!("{phase:?}"),"id":id,"audio":audio},
+            "discord":crate::discord::roster(),"discordVideoReady":crate::discord::video_ready()}))
+    }
+}
 pub const MAX_REQUEST: u64 = 256 * 1024;
 
 pub fn dispatch(handle: &Handle, bytes: &[u8]) -> Result<serde_json::Value> {
+    #[cfg(windows)]
+    if let Ok(command) = serde_json::from_slice::<GuestRequest>(bytes) { return command.run(handle); }
     if let Ok(command) = serde_json::from_slice::<AssistantRequest>(bytes) {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let mut queue = handle.assistant_requests.lock().unwrap();
@@ -78,6 +130,8 @@ pub fn validate(json: &str) -> Result<()> {
     if json.len() > MAX_REQUEST as usize {
         bail!("Control request too large");
     }
+    #[cfg(windows)]
+    if serde_json::from_str::<GuestRequest>(json).is_ok() { return Ok(()); }
     if serde_json::from_str::<AssistantRequest>(json).is_err()
         && serde_json::from_str::<OutputRequest>(json).is_err()
     {

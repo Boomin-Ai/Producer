@@ -187,7 +187,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .justify_center().window_drag()
             .child(title(room_title, 14., 600., TEXT).shrink().help_when_truncated(room_title)))
         .child(tool("studio-browser", "browser", "Studio browser", s.browser_visible, |s| {
-            if let Some(live) = &s.live { live.handle.monkey.open_browser(false); }
+            if let Some(live) = &s.live { if cfg!(windows) && live.handle.monkey.browser_visible() {
+                    unsafe { crate::monkey::nr_browser_collapse(); }
+                } else { live.handle.monkey.open_browser(false); } }
         }))
         .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
             copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");

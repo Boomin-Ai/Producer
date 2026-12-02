@@ -29,11 +29,15 @@ class StudioBrowser : Form {
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
+    static Process studioProcess;
     static IntPtr StudioWindow() {
         ProcessInfo info;int written;
         if(NtQueryInformationProcess(Process.GetCurrentProcess().Handle,0,out info,Marshal.SizeOf(typeof(ProcessInfo)),out written)!=0)return IntPtr.Zero;
         var parent=Process.GetProcessById(info.ParentPid.ToInt32());
         if(parent.ProcessName!="producer-native-room")return IntPtr.Zero;
+        studioProcess=parent;
+        parent.Exited+=(sender,args)=>Environment.Exit(0);
+        parent.EnableRaisingEvents=true;
         IntPtr result=IntPtr.Zero;
         EnumWindows(delegate(IntPtr hwnd,IntPtr arg){
             uint pid;GetWindowThreadProcessId(hwnd,out pid);
@@ -56,6 +60,13 @@ class StudioBrowser : Form {
             return cp;
         }
     }
+    bool collapsed;
+    void SetCollapsed(bool value) {
+        collapsed=value;
+        FitPanel();
+        Emit(new {visible=!collapsed});
+        if(!collapsed){Show();Activate();}
+    }
     void FitPanel() {
         Rect r;
         if(!GetClientRect(studio,out r)){Close();return;}
@@ -70,7 +81,7 @@ class StudioBrowser : Form {
         if(browserWidth.HasValue)width=Math.Max(1,Math.Min(r.Right-2*inset,Math.Max(D(365),D(browserWidth.Value))));
         int height=Math.Max(1,r.Bottom-top-D(28));
         if(browserHeight.HasValue)height=Math.Min(height,Math.Max(D(220),D(browserHeight.Value)));
-        var next=new System.Drawing.Rectangle(r.Right-inset-width,top,width,height);
+        var next=new System.Drawing.Rectangle(collapsed ? -width-1 : r.Right-inset-width,top,width,height);
         if(next!=lastBounds){SetWindowPos(Handle,IntPtr.Zero,next.X,next.Y,width,height,0x10);lastBounds=next;}
     }
     System.Drawing.Rectangle lastBounds;
@@ -236,7 +247,7 @@ class StudioBrowser : Form {
         if(ClientSize.Width>10 && ClientSize.Height>10){using(var box=RoundBox(ClientRectangle,D(10))){var old=Region;Region=new Region(box);if(old!=null)old.Dispose();}}
         Invalidate();
     }
-    readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 1100000 };
+    readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 2100000 };
     readonly string profile;
     CoreWebView2Environment environment;
     WebView2 monkey;
@@ -246,16 +257,20 @@ class StudioBrowser : Form {
     static bool DiscordChannel(string url){
         Uri uri;
         return Uri.TryCreate(url,UriKind.Absolute,out uri) && uri.Scheme=="https" &&
-            uri.Host=="discord.com" && uri.IsDefaultPort && uri.AbsolutePath.StartsWith("/channels/",StringComparison.Ordinal);
+            uri.Host=="discord.com" && uri.IsDefaultPort && System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath, @"^/channels/[0-9]{16,22}/[0-9]{16,22}(/|$)");
     }
     readonly Timer backstage = new Timer { Interval=67 };
-    bool tickPending;
+    bool tickPending,closing;
     static bool Trusted(string url) {
         Uri u;
         return Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" &&
             (u.Host=="monkey.app" || u.Host=="www.monkey.app") && u.IsDefaultPort;
     }
-    void Emit(object message) {Console.Out.WriteLine(json.Serialize(message));Console.Out.Flush();}
+    void Emit(object message) {
+        if(closing)return;
+        try{Console.Out.WriteLine(json.Serialize(message));Console.Out.Flush();}
+        catch(IOException){Close();}
+    }
     WebView2 Current {get{return active;}}
     void DropTab(WebView2 view){
         if(view==null)return;
@@ -266,7 +281,7 @@ class StudioBrowser : Form {
         }
         int i=views.IndexOf(view);views.Remove(view);pages.Controls.Remove(view);view.Dispose();
         SelectView(views.Count==0?null:views[Math.Min(i,views.Count-1)]);
-        if(views.Count==0)Hide();
+        if(views.Count==0)SetCollapsed(true);
     }
     public StudioBrowser(string path,IntPtr parent) {
         studio=parent;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;AutoScaleMode=AutoScaleMode.None;
@@ -283,7 +298,7 @@ class StudioBrowser : Form {
         picker=Tool("Browser tabs",PickTab);
         plus=Tool("New tab",async ()=>await Add(false,null));
         closeTab=Tool("Close tab",()=>DropTab(Current));
-        collapse=Tool("Collapse browser",()=>Hide());
+        collapse=Tool("Collapse browser",()=>SetCollapsed(true));
         back=Tool("Back",()=>{if(Current!=null && Current.CanGoBack)Current.GoBack();});
         reload=Tool("Reload page",()=>{if(!Blank(Current))Current.Reload();});
         zoomOut=ZoomButton("-","Zoom out",()=>Zoom(-10));
@@ -293,9 +308,12 @@ class StudioBrowser : Form {
         Resize+=(o,e)=>LayoutChrome();LayoutChrome();
         address.KeyDown+=(s,e)=>{if(e.KeyCode!=Keys.Enter || Current==null)return;Uri u;
             if(Uri.TryCreate(address.Text.Contains("://")?address.Text:"https://"+address.Text,UriKind.Absolute,out u) && (u.Scheme=="https"||u.Scheme=="http"))Current.Source=u;e.SuppressKeyPress=true;};
-        VisibleChanged+=(s,e)=>Emit(new {visible=Visible});
+        VisibleChanged+=(s,e)=>Emit(new {visible=Visible && !collapsed});
         backstage.Tick+=async (s,e)=>{
+            if(closing || IsDisposed)return;
+            try{
             FitPanel();
+            if(closing || IsDisposed)return;
             if(!discordPending){
                 foreach(var tab in discordTabs){
                     if(!DiscordChannel(tab.Key.CoreWebView2.Source))continue;
@@ -306,14 +324,35 @@ class StudioBrowser : Form {
             }
             var view=monkey;
             if(tickPending || view==null || view.CoreWebView2==null ||
-                (Visible && Current==view) || !Trusted(view.CoreWebView2.Source))return;
+                !Trusted(view.CoreWebView2.Source))return;
             tickPending=true;
-            try{await view.ExecuteScriptAsync("window.producerMonkeyTick?.()");}
+            try{
+                string packets=await view.ExecuteScriptAsync("window.producerMonkeyPoll?.('') ?? null");
+                if(view==monkey && !view.IsDisposed && Trusted(view.CoreWebView2.Source) &&
+                    packets!="null" && packets.Length<2100000){
+                    var batch=json.Deserialize<object[]>(packets);
+                    if(batch!=null && batch.Length<=17){
+                        foreach(var item in batch){
+                            var packet=item as Dictionary<string,object>;
+                            if(packet==null || !packet.ContainsKey("type") || !packet.ContainsKey("id"))continue;
+                            string kind=packet["type"] as string;
+                            if(Array.IndexOf(new[]{"ready","searching","pending","match","noCamera","pulse","skipFailed","audio","video"},kind)<0)continue;
+                            object data;packet.TryGetValue("data",out data);
+                            Emit(new {type=kind,id=packet["id"],data=data as string});
+                        }
+                    }
+                }
+            }
             catch(InvalidOperationException){/* Tab closed during evaluation. */}
             catch(System.Runtime.InteropServices.COMException){/* Web process exited. */}
             finally{tickPending=false;}
+            }catch(COMException error){
+                if(error.ErrorCode!=unchecked((int)0x8007139F))throw;
+                // The WebView controller may already be closing when a timer message arrives.
+            }catch(ObjectDisposedException){}
         };
         backstage.Start();
+        FormClosing+=(s,e)=>{closing=true;backstage.Stop();};
         FormClosed+=(s,e)=>backstage.Dispose();
         Shown+=async (s,e)=>{try{
             FitPanel();
@@ -324,15 +363,15 @@ class StudioBrowser : Form {
                 if(line==null)break;
                 var cmd=json.Deserialize<Dictionary<string,object>>(line);
                 if(cmd.ContainsKey("end"))break;
-                if(cmd.ContainsKey("hide"))Hide();
+                if(cmd.ContainsKey("hide"))SetCollapsed(true);
                 if(cmd.ContainsKey("closeMonkey"))DropTab(monkey);
                 if(cmd.ContainsKey("open")){
-                    bool match=(bool)cmd["open"];Show();Activate();
+                    bool match=(bool)cmd["open"];SetCollapsed(false);
                     if(match && monkey!=null)SelectView(monkey);
                     else if(match || views.Count==0)await Add(match,match?"https://www.monkey.app":null);
                 }
                 if(cmd.ContainsKey("openDiscord")){
-                    Show();Activate();
+                    SetCollapsed(false);
                     var existing=views.Find(view=>view.Source!=null && view.Source.Host=="discord.com");
                     if(existing!=null)SelectView(existing);
                     else await Add(false,"https://discord.com/channels/@me");
@@ -414,8 +453,7 @@ class StudioBrowser : Form {
                 if(Array.IndexOf(new[]{"ready","searching","pending","match","noCamera","pulse","skipFailed","audio","video"},type)<0)return;
                 Console.Out.WriteLine(packet);Console.Out.Flush();
             };
-            var script=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"monkey.js"))
-                .Replace("window.webkit.messageHandlers.monkeyStudio","window.chrome.webview");
+            var script=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"monkey.js"));
             await core.AddScriptToExecuteOnDocumentCreatedAsync(@"
                 if (window===top && location.protocol==='https:' &&
                     ['monkey.app','www.monkey.app'].includes(location.host) && navigator.mediaDevices) {
@@ -440,5 +478,5 @@ class StudioBrowser : Form {
         if(url!=null)core.Navigate(url);
         return web;
     }
-    [STAThread] static void Main(string[] args){SetProcessDpiAwarenessContext(new IntPtr(-4));var parent=StudioWindow();if(parent==IntPtr.Zero)return;Application.EnableVisualStyles();Application.Run(new StudioBrowser(args[0],parent));}
+    [STAThread] static void Main(string[] args){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});SetProcessDpiAwarenessContext(new IntPtr(-4));var parent=StudioWindow();if(parent==IntPtr.Zero)return;Application.EnableVisualStyles();Application.Run(new StudioBrowser(args[0],parent));}
 }
