@@ -220,6 +220,11 @@ async def main():
                 done.set()
                 return
             if pc.connectionState != 'connected':
+                dtls = pc.getTransceivers()[0].sender.transport
+                event(stats=dict(sampleMonotonicSeconds=time.monotonic(),
+                                 ice=dtls.transport.state, dtls=dtls.state,
+                                 rxBytes=dtls._RTCDtlsTransport__rx_bytes,
+                                 txBytes=dtls._RTCDtlsTransport__tx_bytes))
                 continue
             stats = dict(sampleMonotonicSeconds=time.monotonic(), sentFreshProgramFrames=media.fresh_program_frames, sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
             ice = pc.getTransceivers()[0].sender.transport.transport
