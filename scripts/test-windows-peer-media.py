@@ -54,18 +54,35 @@ class PeerMedia(unittest.TestCase):
 
     def test_hardware_feedback_preserves_open_nvenc_session(self):
         encoder = ProgramH264()
-        frame = av.VideoFrame.from_ndarray(np.zeros((180,320,4),dtype=np.uint8),format="bgra")
+        frame = av.VideoFrame.from_ndarray(np.zeros((360,640,4),dtype=np.uint8),format="bgra")
         frame.pts, frame.time_base = 0, Fraction(1,90000)
         self.assertTrue(list(encoder._encode_frame(frame, True)))
         if encoder.backend != "h264_nvenc":
             self.skipTest("The native GPU qualification machine covers NVENC feedback")
         hardware = encoder.codec
-        for index, rate in enumerate((700_000, 1_800_000, 1_200_000), start=1):
+        texture = np.random.default_rng(541).integers(0, 256, (420,704,4), dtype=np.uint8)
+        texture[:,:,3] = 255
+        # All three bitrate windows use the same moving crop. Ignore the
+        # initial two seconds after each change so rate control can settle.
+        payloads = []
+        pts = 0
+        for rate in (700_000, 1_800_000, 700_000):
             encoder.target_bitrate = rate
-            frame.pts = index * 3000
-            self.assertTrue(list(encoder._encode_frame(frame, False)))
-            self.assertIs(encoder.codec, hardware)
-            self.assertEqual(encoder.codec.bit_rate, rate)
+            payload = 0
+            for index in range(180):
+                x,y = (index*7)%64, (index*11)%60
+                pixels = np.ascontiguousarray(texture[y:y+360,x:x+640])
+                frame = av.VideoFrame.from_numpy_buffer(pixels, format="bgra")
+                pts += 3000
+                frame.pts, frame.time_base = pts, Fraction(1,90000)
+                packets = list(encoder._encode_frame(frame, index==0))
+                self.assertTrue(packets)
+                self.assertIs(encoder.codec, hardware)
+                self.assertEqual(encoder.codec.bit_rate, rate)
+                if index >= 60:
+                    payload += sum(map(len, packets))
+            payloads.append(payload)
+        self.assertGreater(payloads[1], 1.35 * max(payloads[0],payloads[2]), payloads)
 
     def test_video_and_audio_arrive_as_complete_native_studio_packets(self):
         media = SimpleNamespace(muted=False, guest=False, video_frames=0, audio_frames=0)
