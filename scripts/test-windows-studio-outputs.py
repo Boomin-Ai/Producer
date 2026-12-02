@@ -291,6 +291,11 @@ def run(args):
             write(out / "samples.json", rows)
             if not state["recording"] or not clip["enabled"] or clip.get("error") or stream.get("error"):
                 raise RuntimeError(f"Concurrent output failure: {rows[-1]}")
+        markers = staging.api("/native-audio-markers")
+        write(out / "linux-received-audio.json", markers)
+        if (abs(time.time() - markers["updatedUnix"]) > 8 or markers["markerHz"] != [541, 913, 1301]
+                or markers["djAndSoundboardSeconds"] < 40 or markers["matchedSeconds"][0] > .5):
+            raise RuntimeError(f"Linux guest did not receive the mix-minus program return: {markers}")
         local("clipsSave")
         wait_for(lambda: list((root / "clips").glob("*.mp4")), "saved clip")
         local("record", enabled=False)
