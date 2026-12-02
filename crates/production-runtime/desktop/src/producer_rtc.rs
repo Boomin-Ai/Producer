@@ -126,6 +126,9 @@ impl Peer {
             host.as_ref().map(|(origin, _, _)| origin.clone()).unwrap_or_default()
         };
         let allow_relay = staging_relay(root, rehearsal, &origin);
+        #[cfg(windows)]
+        let send_program = join.is_none() && (!rehearsal || (allow_relay && origin == QA_SIGNALING_ORIGIN
+            && std::env::var("PRODUCER_STAGING_REHEARSAL").as_deref() == Ok("1")));
         let helper=std::env::current_exe()?.parent().context("Find Producer directory")?.join(HELPER);
         #[cfg(target_os="macos")]
         let (mut child,media,stage_writer,stage_fd)={
@@ -162,12 +165,12 @@ impl Peer {
             stage_file.as_file().set_len(1920*1080*4)?;
             let stage_map=unsafe { memmap2::MmapMut::map_mut(stage_file.as_file())? };
             command.env("PRODUCER_STAGE_MAP",stage_file.path());
-            if join.is_none() && !rehearsal { command.arg("--program-audio"); }
+            if send_program { command.arg("--program-audio"); }
             command.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             if !allow_relay{command.env_remove("PRODUCER_STAGING_ICE_FILE");}
             if join.is_some(){command.arg("--stage-monitor");}
             if start_muted{command.arg("--start-muted");}
-            if rehearsal{command.arg("--rehearsal");}
+            if rehearsal && !send_program {command.arg("--rehearsal");}
             if portrait{command.arg("--portrait");}
             if lan{command.arg("--lan");}
             let mut child=command.spawn().context("Open bundled Windows Producer RTC peer")?;
@@ -184,7 +187,7 @@ impl Peer {
         let thread_state=observed.clone();
         let input=Arc::new(Mutex::new(input));
         #[cfg(windows)]
-        let program_audio = if join.is_none() && !rehearsal {
+        let program_audio = if send_program {
             let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(4);
             let pipe = input.clone();
             std::thread::Builder::new().name("rtc-program-audio".into()).spawn(move || {
