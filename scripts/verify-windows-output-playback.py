@@ -63,6 +63,9 @@ def verify(files, vertical, duration, directory, label):
         raise ValueError(f"{label}: missing video or audio")
     db = np.array(levels)
     matched = db.min(axis=1) > -48
+    audible = np.flatnonzero(matched)
+    worst_silence = (max(0, int(np.max(np.diff(audible))) - 1) * 8192 / 48000
+                     if len(audible) >= 2 else None)
     times = np.array(times)
     images = np.array(views, dtype=float)
     # The fixture changes from Classic Interview to Discussion near the end.
@@ -95,6 +98,7 @@ def verify(files, vertical, duration, directory, label):
            "guestColorSeconds": round(float(guest_seconds), 2), "guestRedRange": round(float(guest_range), 2),
            "shotDifference": round(float(shot_delta), 2), "beforeNoise": round(float(before_noise),2),
            "secondsWithAllTones": round(matched.sum()*8192/48000, 2),
+           "longestMarkerDropoutSeconds": round(worst_silence, 2) if worst_silence is not None else None,
            "peakDbBySource": dict(zip(("guest", "DJ", "soundboard"), db.max(axis=0).round(1).tolist()))}
     if sizes != ({(1080,1920)} if vertical else {(1920,1080)}): errors.append("Unexpected picture size")
     if offset < duration: errors.append("Output too short")
@@ -102,7 +106,10 @@ def verify(files, vertical, duration, directory, label):
     if guest_seconds < 30 or guest_range < 120: errors.append("Staged guest picture")
     if moving.mean() < .5: errors.append("Moving picture continuity")
     if shot_delta < max(2, before_noise*2): errors.append("Shot difference")
-    if row["secondsWithAllTones"] < 40: errors.append("Missing audio markers")
+    # Each one-second take fragment drops its trailing partial FFT window.
+    min_mix_seconds = 50 if len(files) > 1 else 54
+    if row["secondsWithAllTones"] < min_mix_seconds or worst_silence is None or worst_silence > 1:
+        errors.append("Missing or interrupted audio markers")
     return dict(row, errors=errors)
 
 
