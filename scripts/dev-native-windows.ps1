@@ -4,7 +4,8 @@ param(
     # Optional Microsoft.Windows.SDK.CPP + .x64 NuGet extraction root.
     [string]$SdkNugetRoot = '',
     [string[]]$AppArgs = @(),
-    [ValidateSet('debug', 'release')][string]$CargoProfile = 'debug'
+    [ValidateSet('debug', 'release')][string]$CargoProfile = 'debug',
+    [switch]$CpuOnlyTests
 )
 $ErrorActionPreference = 'Stop'
 $savedEnvironment = @{}
@@ -45,7 +46,14 @@ Push-Location $desktopDir
 try {
     $command = switch ($Action) { 'Test' { 'test' } 'Check' { 'check' } default { 'build' } }
     [string[]]$profileArgs = if ($CargoProfile -eq 'release') { @('--release') } else { @() }
-    & cargo +1.99.1 $command @profileArgs --locked -j 4
+    [string[]]$testArgs = @()
+    if ($CpuOnlyTests) {
+        if ($Action -ne 'Test') { throw '-CpuOnlyTests requires -Action Test.' }
+        $gpuTest = 'posters::thumbnail_tests::output_graph_rasterizes_into_a_reduced_size_thumbnail'
+        Write-Warning "CPU-only runner omits physical DX12 regression: $gpuTest"
+        $testArgs = @('--', '--skip', $gpuTest)
+    }
+    & cargo +1.99.1 $command @profileArgs --locked -j 4 @testArgs
     if ($LASTEXITCODE -ne 0) { throw "Producer desktop $command failed ($LASTEXITCODE)." }
     if ($Action -in 'Run','Build') {
         & (Join-Path $PSScriptRoot 'build-windows-browser.ps1') -OutputDir (Join-Path $env:CARGO_TARGET_DIR $CargoProfile) -SdkDir $env:PRODUCER_WEBVIEW2_SDK
