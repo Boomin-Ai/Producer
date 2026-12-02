@@ -78,6 +78,10 @@ class Staging:
             raise RuntimeError(f"Linux Studio {op}: {result.get('error')}")
         return result
 
+    def shot(self, look):
+        if not self.api("/native-test-set", {"look": look}).get("ok"):
+            raise RuntimeError(f"Linux Studio did not apply the {look} shot")
+
     def ice(self):
         servers = []
         for row in self.api("/turn", {})["iceServers"]:
@@ -136,7 +140,7 @@ def best_effort(method, *args, **kwargs):
         print(f"Cleanup {args}: {e}", file=sys.stderr)
 
 
-def pair(host, guest, local):
+def pair(host, guest, local, change_shot=None):
     def rtc(peer):
         reply = peer("state")
         return reply["state"]["producerRtc"] if peer is local else reply["rtc"]
@@ -179,7 +183,10 @@ def pair(host, guest, local):
                     raise RuntimeError(f"{name} stopped receiving media")
             samples[name] = sample
         if "videoFramesPerSecond" not in samples["host"]:
-            time.sleep(12)
+            time.sleep(6)
+            if change_shot:
+                change_shot()
+            time.sleep(6)
     return samples
 
 
@@ -273,7 +280,12 @@ def run(args):
             stack.callback(best_effort, local, stop_op, **({"enabled":False} if kwargs else {}))
         results = {}
         for title, host, guest in [("linuxHost", remote, local), ("windowsHost", local, remote)]:
-            results[title] = pair(host, guest, local)
+            change_shot = None
+            if title == "linuxHost":
+                staging.shot("opening")
+                def change_shot():
+                    staging.shot("interview")
+            results[title] = pair(host, guest, local, change_shot)
             write(out / "connections.json", results)
             if failure := local("clipsStatus")["clips"].get("error"):
                 raise RuntimeError(f"Clips failed while pairing {title}: {failure}")
