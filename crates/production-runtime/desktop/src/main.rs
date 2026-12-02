@@ -7,6 +7,9 @@ mod headline;
 mod glb;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod virtual_camera;
+#[cfg(windows)]
+#[path="virtual_camera_windows.rs"]
+mod virtual_camera;
 #[cfg(debug_assertions)]
 mod authoring_bench;
 mod posters;

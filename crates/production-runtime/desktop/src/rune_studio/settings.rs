@@ -314,6 +314,10 @@ fn output(s: &Studio, compact: bool) -> El {
             "Orientation",
             "Landscape or portrait per destination",
         ));
+    #[cfg(windows)]
+    {
+        body = body.child(title("Virtual camera", 18., 650., TEXT));
+    }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let (status, can_install) = s.settings.virtual_camera.current.as_ref()
@@ -329,12 +333,23 @@ fn output(s: &Studio, compact: bool) -> El {
                 |_| crate::virtual_camera::install(),
             ));
         }
+    }
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+    {
         if s.live.is_some() {
             if s.camera.active() {
                 body = body.child(button("stop-camera", "Stop virtual camera", true, |s| {
                     s.camera.stop()
                 }));
             } else {
+                #[cfg(windows)]
+                {
+                    body = body.child(button("start-camera-only", "Start camera only", false, |s| {
+                        if let Some(l) = &s.live {
+                            s.camera.start_camera(l.handle.clone())
+                        }
+                    }));
+                }
                 for (portrait, name) in [(false, "Start landscape"), (true, "Start portrait")] {
                     body = body.child(button(name, name, false, move |s| {
                         if let Some(l) = &s.live {

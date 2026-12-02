@@ -358,7 +358,7 @@ struct Studio {
     expanded_layout_controls: std::collections::BTreeSet<String>,
     slot_picker: Option<(String, String)>,
     headline_notice: Option<(String, &'static str)>,
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     camera: crate::virtual_camera::Camera,
 }
 impl Studio {
@@ -446,7 +446,7 @@ impl Studio {
             compact_control: None,
             slot_picker: None,
             headline_notice: None,
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
             camera: Default::default(),
         }
     }
@@ -532,7 +532,7 @@ impl Studio {
                         }
                     }
                 }
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
                 self.camera.stop();
                 self.editor = None;
                 self.quick_controls = Default::default();
@@ -773,7 +773,7 @@ impl Studio {
     }
     fn stop(&mut self) {
         self.wake_stop.store(true, Ordering::Release);
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
         self.camera.stop();
         if let Some(l) = self.live.take() {
             let h = l.handle.clone();

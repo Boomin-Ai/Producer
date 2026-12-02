@@ -67,18 +67,46 @@ class StudioBrowser : Form {
         double scale=GetDpiForWindow(studio)/96.0;
         int inset=(int)Math.Round(6*scale),top=(int)Math.Round(50*scale);
         int width=Math.Max(1,Math.Min(r.Right-2*inset,(int)Math.Round(Math.Min(920*scale,Math.Max(365*scale,r.Right*.58)))));
-        int height=Math.Max(1,r.Bottom-top-(int)Math.Round(28*scale));
+        if(browserWidth.HasValue)width=Math.Max(1,Math.Min(r.Right-2*inset,Math.Max(D(365),D(browserWidth.Value))));
+        int height=Math.Max(1,r.Bottom-top-D(28));
+        if(browserHeight.HasValue)height=Math.Min(height,Math.Max(D(220),D(browserHeight.Value)));
         var next=new System.Drawing.Rectangle(r.Right-inset-width,top,width,height);
         if(next!=lastBounds){SetWindowPos(Handle,IntPtr.Zero,next.X,next.Y,width,height,0x10);lastBounds=next;}
     }
     System.Drawing.Rectangle lastBounds;
+    double? browserWidth,browserHeight;
+    readonly Panel widthGrip=new Panel{Cursor=Cursors.SizeWE,AccessibleName="Resize browser width"};
+    readonly Panel heightGrip=new Panel{Cursor=Cursors.SizeNS,AccessibleName="Resize browser height"};
+    void ResizeGrip(Panel grip,bool horizontal){
+        Point start=Point.Empty;
+        int size=0;
+        grip.MouseDown+=(sender,args)=>{
+            if(args.Button!=MouseButtons.Left)return;
+            start=Cursor.Position;
+            size=horizontal?Width:Height;
+            grip.Capture=true;
+        };
+        grip.MouseMove+=(sender,args)=>{
+            if(!grip.Capture)return;
+            var now=Cursor.Position;
+            var scale=GetDpiForWindow(studio)/96.0;
+            if(horizontal)browserWidth=(size+start.X-now.X)/scale;
+            else browserHeight=(size+now.Y-start.Y)/scale;
+            FitPanel();
+        };
+        grip.MouseUp+=(sender,args)=>grip.Capture=false;
+        grip.DoubleClick+=(sender,args)=>{
+            if(horizontal)browserWidth=null;else browserHeight=null;
+            FitPanel();
+        };
+    }
     static readonly Color DockColor=Color.FromArgb(43,43,43), FieldColor=Color.FromArgb(61,61,61), Accent=Color.FromArgb(62,164,228);
     readonly Panel pages=new Panel(),field=new Panel();
     readonly TextBox address=new TextBox{BorderStyle=BorderStyle.None,BackColor=FieldColor,ForeColor=Color.White,AccessibleName="Website address"};
     readonly List<WebView2> views=new List<WebView2>();
     readonly ToolTip tips=new ToolTip();
     WebView2 active;
-    Button picker,plus,closeTab,collapse,back,reload;
+    Button picker,plus,closeTab,collapse,back,reload,zoomOut,zoomReset,zoomIn,camera;
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wParam,string text);
     int D(double points){return (int)Math.Round(points*GetDpiForWindow(studio)/96.0);}
     static GraphicsPath RoundBox(RectangleF r,float radius){
@@ -123,23 +151,88 @@ class StudioBrowser : Form {
         active=view;
         foreach(var v in views)v.Visible=v==view && !Blank(v);
         address.Text=Blank(view)?"":view.Source.AbsoluteUri;
-        back.Enabled=view!=null && view.CanGoBack;picker.Invalidate();
+        back.Enabled=view!=null && view.CanGoBack;picker.Invalidate();UpdateZoom();camera.Visible=view!=null && view==monkey && !Blank(view) && Trusted(view.Source.AbsoluteUri);LayoutChrome();
         if(Blank(view))address.Focus();else view.Focus();
     }
     void PickTab(){
         var menu=new ContextMenuStrip{ShowImageMargin=false,BackColor=FieldColor,ForeColor=Color.White};
         foreach(var v in views){var item=menu.Items.Add(TabTitle(v));var chosen=v;item.Click+=(o,e)=>SelectView(chosen);}
-        menu.Closed+=(o,e)=>menu.Dispose();menu.Show(picker,0,picker.Height);
+        menu.Closed+=(o,e)=>BeginInvoke(new Action(menu.Dispose));menu.Show(picker,0,picker.Height);
+    }
+    void Zoom(int delta){
+        var view=Current;
+        if(view==null || view.CoreWebView2==null)return;
+        double percent=delta==0?100:Math.Round(view.ZoomFactor*100)+delta;
+        view.ZoomFactor=Math.Max(50,Math.Min(200,percent))/100;
+        UpdateZoom();
+    }
+    void UpdateZoom(){
+        zoomReset.Text=(Current==null || Current.CoreWebView2==null?100:Math.Round(Current.ZoomFactor*100))+"%";
+    }
+    Button ZoomButton(string label,string name,Action action){
+        var button=new Button{Text=label,AccessibleName=name,FlatStyle=FlatStyle.Flat,BackColor=DockColor,ForeColor=Color.WhiteSmoke};
+        button.FlatAppearance.BorderColor=Color.FromArgb(72,72,72);
+        tips.SetToolTip(button,name);
+        button.Click+=(o,e)=>action();
+        Controls.Add(button);
+        return button;
+    }
+    async void PickCamera(){
+        var view=Current;
+        if(view!=monkey || view==null || !Trusted(view.CoreWebView2.Source))return;
+        var core=view.CoreWebView2;
+        string slot=json.Serialize("__producerCameraList_"+Guid.NewGuid().ToString("N"));
+        string result="null";
+        try{
+            await core.ExecuteScriptAsync("navigator.mediaDevices.enumerateDevices().then(ds=>window["+slot+"]=ds.filter(d=>d.kind==='videoinput'&&d.deviceId).map(d=>[d.deviceId,d.label]),()=>window["+slot+"]=[]);void 0");
+            for(int attempt=0;attempt<20 && result=="null";attempt++){
+                await Task.Delay(75);
+                if(view!=Current || !Trusted(core.Source))return;
+                result=await core.ExecuteScriptAsync("window["+slot+"] ?? null");
+            }
+            await core.ExecuteScriptAsync("delete window["+slot+"]");
+        }
+        catch(InvalidOperationException){return;}
+        catch(COMException){return;}
+        if(view!=Current || !Trusted(core.Source))return;
+        var devices=json.Deserialize<string[][]>(result);
+        string selected=await core.ExecuteScriptAsync("localStorage.getItem('producer-camera-device') || ''");
+        if(view!=Current || !Trusted(core.Source))return;
+        var menu=new ContextMenuStrip();
+        Action<string,string> add=(label,id)=>{
+            var item=new ToolStripMenuItem(label){Checked=selected==json.Serialize(id)};
+            menu.Items.Add(item);
+            item.Click+=async (o,e)=>{
+                try{
+                    if(view!=Current || !Trusted(core.Source))return;
+                    string saved=await core.ExecuteScriptAsync("localStorage.setItem('producer-camera-device',"+json.Serialize(id)+");localStorage.getItem('producer-camera-device')");
+                    if(view!=Current || !Trusted(core.Source))return;
+                    if(saved!=json.Serialize(id)){tips.Show("Camera selection could not be saved",camera,2500);return;}
+                    core.Reload();
+                }catch(InvalidOperationException){}catch(COMException){}
+            };
+        };
+        add("Browser default","");
+        if(devices!=null)foreach(var device in devices)add(String.IsNullOrEmpty(device[1])?"Camera "+menu.Items.Count:device[1],device[0]);
+        if(menu.Items.Count==1)menu.Items.Add("Allow camera access to list devices").Enabled=false;
+        menu.Closed+=(o,e)=>BeginInvoke(new Action(menu.Dispose));
+        menu.Show(camera,0,camera.Height);
     }
     void LayoutChrome(){
-        if(picker==null || reload==null)return;
+        if(picker==null || camera==null)return;
         int x=D(8),w=ClientSize.Width-2*x,gap=D(6),button=D(26),h=D(23),y=x;
         int first=Math.Max(1,w-3*(button+gap));picker.SetBounds(x,y,first,h);
         plus.SetBounds(x+first+gap,y,button,h);closeTab.SetBounds(plus.Right+gap,y,button,h);collapse.SetBounds(closeTab.Right+gap,y,button,h);
         y+=h+gap;back.SetBounds(x,y,button,h);reload.SetBounds(back.Right+gap,y,button,h);
-        field.SetBounds(reload.Right+gap,y,Math.Max(1,ClientSize.Width-x-reload.Right-gap),h);
+        zoomIn.SetBounds(ClientSize.Width-x-button,y,button,h);
+        zoomReset.SetBounds(zoomIn.Left-gap-D(52),y,D(52),h);
+        zoomOut.SetBounds(zoomReset.Left-gap-button,y,button,h);
+        camera.SetBounds(zoomOut.Left-gap-D(62),y,D(62),h);
+        field.SetBounds(reload.Right+gap,y,Math.Max(1,(camera.Visible?camera.Left:zoomOut.Left)-reload.Right-2*gap),h);
         address.SetBounds(D(5),(h-address.PreferredHeight)/2,Math.Max(1,field.Width-D(10)),address.PreferredHeight);
         y+=h+gap;pages.SetBounds(x,y,Math.Max(1,w),Math.Max(1,ClientSize.Height-y-x));
+        widthGrip.SetBounds(D(1),D(12),D(6),Math.Max(1,ClientSize.Height-D(24)));
+        heightGrip.SetBounds(D(12),ClientSize.Height-D(7),Math.Max(1,ClientSize.Width-D(24)),D(6));
         if(ClientSize.Width>10 && ClientSize.Height>10){using(var box=RoundBox(ClientRectangle,D(10))){var old=Region;Region=new Region(box);if(old!=null)old.Dispose();}}
         Invalidate();
     }
@@ -167,7 +260,10 @@ class StudioBrowser : Form {
         studio=parent;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;AutoScaleMode=AutoScaleMode.None;
         profile=path;Text="Producer Studio Browser";Width=1000;Height=730;BackColor=DockColor;
         Font=new Font("Segoe UI",10f);DoubleBuffered=true;
-        Controls.Add(pages);Controls.Add(field);field.BackColor=FieldColor;field.Controls.Add(address);
+        Controls.Add(pages);Controls.Add(field);
+        Controls.Add(widthGrip);Controls.Add(heightGrip);
+        ResizeGrip(widthGrip,true);ResizeGrip(heightGrip,false);
+        widthGrip.BringToFront();heightGrip.BringToFront();field.BackColor=FieldColor;field.Controls.Add(address);
         address.HandleCreated+=(o,e)=>SendMessage(address.Handle,0x1501,new IntPtr(1),"Enter a website");
         address.GotFocus+=(o,e)=>field.Invalidate();address.LostFocus+=(o,e)=>field.Invalidate();
         field.Paint+=(o,e)=>{using(var pen=new Pen(address.Focused?Accent:Color.FromArgb(98,98,98),address.Focused?D(3):1))e.Graphics.DrawRectangle(pen,1,1,field.Width-3,field.Height-3);};
@@ -178,6 +274,10 @@ class StudioBrowser : Form {
         collapse=Tool("Collapse browser",()=>Hide());
         back=Tool("Back",()=>{if(Current!=null && Current.CanGoBack)Current.GoBack();});
         reload=Tool("Reload page",()=>{if(!Blank(Current))Current.Reload();});
+        zoomOut=ZoomButton("-","Zoom out",()=>Zoom(-10));
+        zoomReset=ZoomButton("100%","Reset page zoom",()=>Zoom(0));
+        zoomIn=ZoomButton("+","Zoom in",()=>Zoom(10));
+        camera=ZoomButton("Camera","Choose Monkey camera",PickCamera);camera.Visible=false;
         Resize+=(o,e)=>LayoutChrome();LayoutChrome();
         address.KeyDown+=(s,e)=>{if(e.KeyCode!=Keys.Enter || Current==null)return;Uri u;
             if(Uri.TryCreate(address.Text.Contains("://")?address.Text:"https://"+address.Text,UriKind.Absolute,out u) && (u.Scheme=="https"||u.Scheme=="http"))Current.Source=u;e.SuppressKeyPress=true;};
@@ -225,11 +325,12 @@ class StudioBrowser : Form {
         var web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=DockColor};
         pages.Controls.Add(web);views.Add(web);
         await web.EnsureCoreWebView2Async(environment);SelectView(web);
+        web.ZoomFactorChanged+=(o,e)=>{if(Current==web)UpdateZoom();};
         var core=web.CoreWebView2;
         core.Settings.AreHostObjectsAllowed=false;
         core.DocumentTitleChanged+=(s,e)=>picker.Invalidate();
         core.HistoryChanged+=(s,e)=>{if(Current==web)back.Enabled=web.CanGoBack;};
-        core.SourceChanged+=(s,e)=>{if(Current==web){address.Text=Blank(web)?"":core.Source;web.Visible=!Blank(web);picker.Invalidate();}if(match && !Trusted(core.Source))Emit(new {type="pending",id=0});};
+        core.SourceChanged+=(s,e)=>{if(Current==web){address.Text=Blank(web)?"":core.Source;web.Visible=!Blank(web);picker.Invalidate();camera.Visible=match && Trusted(core.Source);LayoutChrome();}if(match && !Trusted(core.Source))Emit(new {type="pending",id=0});};
         core.NewWindowRequested+=async(s,e)=>{var def=e.GetDeferral();try{
             var popup=await Add(false,null);e.NewWindow=popup.CoreWebView2;e.Handled=true;
         }finally{def.Complete();}};
@@ -240,13 +341,45 @@ class StudioBrowser : Form {
                 if(web!=monkey || !Trusted(e.Source)||!Trusted(core.Source))return;
                 var packet=e.WebMessageAsJson;if(packet.Length>1050000)return;
                 var data=json.Deserialize<Dictionary<string,object>>(packet);
-                if(data==null || !data.ContainsKey("type") || !data.ContainsKey("id"))return;
+                if(data==null || !data.ContainsKey("type"))return;
                 string type=data["type"] as string;
+                if(type=="cameraSelection"){
+                    object ok,error;
+                    if(data.TryGetValue("ok",out ok) && ok is bool && !(bool)ok && Visible && Current==web){
+                        data.TryGetValue("error",out error);
+                        string message=Convert.ToString(error);
+                        if(message=="NotReadableError")message="Camera could not be opened. Check whether another app is using it.";
+                        else if(message=="NotAllowedError")message="Allow camera access for Monkey.";
+                        else message="Monkey could not open the selected camera.";
+                        tips.Show(message,camera,3500);
+                    }
+                    return;
+                }
+                if(!data.ContainsKey("id"))return;
                 if(Array.IndexOf(new[]{"ready","searching","pending","match","noCamera","pulse","skipFailed","audio","video"},type)<0)return;
                 Console.Out.WriteLine(packet);Console.Out.Flush();
             };
             var script=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"monkey.js"))
                 .Replace("window.webkit.messageHandlers.monkeyStudio","window.chrome.webview");
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(@"
+                if (window===top && location.protocol==='https:' &&
+                    ['monkey.app','www.monkey.app'].includes(location.host) && navigator.mediaDevices) {
+                    const media=navigator.mediaDevices;
+                    const request=media.getUserMedia.bind(media);
+                    const report=(ok,error)=>window.chrome.webview.postMessage({type:'cameraSelection',ok,error});
+                    media.getUserMedia=function(constraints){
+                        const id=localStorage.getItem('producer-camera-device');
+                        if(!id || !constraints || !constraints.video)return request(constraints);
+                        const video=Object.assign({},constraints.video);
+                        delete video.groupId;
+                        delete video.advanced;
+                        video.deviceId={exact:id};
+                        return request(Object.assign({},constraints,{video})).catch(error=>{
+                            if(error.name!=='OverconstrainedError')throw error;
+                            return request(Object.assign({},constraints,{video:{deviceId:{exact:id}}}));
+                        }).then(stream=>{report(true,'');return stream;},error=>{report(false,error.name);throw error;});
+                    };
+                }");
             await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
         }
         if(url!=null)core.Navigate(url);
