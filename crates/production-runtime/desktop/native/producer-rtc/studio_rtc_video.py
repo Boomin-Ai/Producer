@@ -22,7 +22,7 @@ class ProgramH264(H264Encoder):
         codec.gop_size = 60
         codec.profile = "Baseline"
         if self.backend == "h264_nvenc":
-            codec.options = {"preset":"p1", "tune":"ull", "zerolatency":"1", "forced-idr":"1"}
+            codec.options = {"preset":"p1", "tune":"ull", "zerolatency":"1", "delay":"0", "forced-idr":"1"}
         else:
             codec.thread_count = 2
             codec.options = {"preset":"ultrafast", "tune":"zerolatency", "sc_threshold":"0"}
@@ -31,6 +31,11 @@ class ProgramH264(H264Encoder):
 
     def _encode_frame(self, frame, force_keyframe):
         codec = self.codec
+        # FFmpeg applies NVENC bitrate changes to the open hardware session on
+        # the next encode. REMB often changes several times during guest join.
+        if (codec is not None and self.backend == "h264_nvenc"
+                and abs(self.target_bitrate - codec.bit_rate) > codec.bit_rate * .1):
+            codec.bit_rate = self.target_bitrate
         if (codec is None or codec.width != frame.width or codec.height != frame.height
                 or abs(self.target_bitrate - codec.bit_rate) > codec.bit_rate * .1):
             try:

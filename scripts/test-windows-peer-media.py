@@ -52,6 +52,21 @@ class PeerMedia(unittest.TestCase):
             decoded = next(video.decode(video=0))
         self.assertEqual((decoded.width,decoded.height), (320,180))
 
+    def test_hardware_feedback_preserves_open_nvenc_session(self):
+        encoder = ProgramH264()
+        frame = av.VideoFrame.from_ndarray(np.zeros((180,320,4),dtype=np.uint8),format="bgra")
+        frame.pts, frame.time_base = 0, Fraction(1,90000)
+        self.assertTrue(list(encoder._encode_frame(frame, True)))
+        if encoder.backend != "h264_nvenc":
+            self.skipTest("The native GPU qualification machine covers NVENC feedback")
+        hardware = encoder.codec
+        for index, rate in enumerate((700_000, 1_800_000, 1_200_000), start=1):
+            encoder.target_bitrate = rate
+            frame.pts = index * 3000
+            self.assertTrue(list(encoder._encode_frame(frame, False)))
+            self.assertIs(encoder.codec, hardware)
+            self.assertEqual(encoder.codec.bit_rate, rate)
+
     def test_video_and_audio_arrive_as_complete_native_studio_packets(self):
         media = SimpleNamespace(muted=False, guest=False, video_frames=0, audio_frames=0)
         pipe = BytesIO()
