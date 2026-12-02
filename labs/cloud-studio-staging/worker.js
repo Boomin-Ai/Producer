@@ -1,3 +1,6 @@
+import nativePeer from "./native_peer.py";
+import rtcIO from "./studio_rtc_io.py";
+import rtcVideo from "./studio_rtc_video.py";
 import compactResult from "./native_command_result.py";
 import startup from "./native_startup.py";
 import markers from "./studio_markers.py";
@@ -14,6 +17,11 @@ async function installLinuxPeerTransport(box) {
   const path = "/tmp/native-rtc";
   const dir = await box.exec("mkdir -p /tmp/native-rtc");
   if (!dir.success) throw new Error("Could not prepare Linux Studio transport");
+  await box.writeFile(path + "/studio_rtc_io.py", rtcIO);
+  await box.writeFile(path + "/studio_rtc_video.py", rtcVideo);
+  const native = "/tmp/native-studio-b0b72f5/rtc/producer-rtc.py";
+  const present = await box.exec("test -f " + native);
+  if (present.success) await box.writeFile(native, nativePeer);
   await box.writeFile(path + "/studio_dtls.py", dtlsFix);
   await box.writeFile(path + "/studio_markers.py", markers);
   await box.writeFile(path + "/sitecustomize.py", startup);

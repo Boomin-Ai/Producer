@@ -70,9 +70,12 @@ def install():
         init(peer,*args,**kwargs)
         async def stats():
             while peer.connectionState != "closed":
-                for value in (await peer.getStats()).values():
-                    if value.type == "inbound-rtp" and value.kind == "video":
-                        meter.network = dict(packetsReceived=value.packetsReceived, packetsLost=value.packetsLost, jitterTicks=value.jitter)
+                inbound = [row for row in (await peer.getStats()).values()
+                           if row.type == "inbound-rtp" and row.kind == "video"]
+                if inbound:
+                    main = max(inbound, key=lambda row: row.packetsReceived)
+                    meter.network = dict(packetsReceived=sum(row.packetsReceived for row in inbound),
+                                         packetsLost=sum(row.packetsLost for row in inbound), jitterTicks=main.jitter)
                 await asyncio.sleep(1)
         asyncio.get_event_loop().create_task(stats())
     RTCPeerConnection.__init__ = peer_init
