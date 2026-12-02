@@ -227,7 +227,9 @@ async def main():
                                  txBytes=dtls._RTCDtlsTransport__tx_bytes))
                 continue
             stats = dict(sampleMonotonicSeconds=time.monotonic(), sentFreshProgramFrames=media.fresh_program_frames, sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
-            ice = pc.getTransceivers()[0].sender.transport.transport
+            dtls = pc.getTransceivers()[0].sender.transport
+            stats["dtlsVersion"] = dtls._ssl.get_protocol_version_name()
+            ice = dtls.transport
             # aiortc's public stats omit the nominated ICE candidate pair.
             for pair in ice._connection._nominated.values():
                 stats.update(local=pair.local_candidate.type, remote=pair.remote_candidate.type)
