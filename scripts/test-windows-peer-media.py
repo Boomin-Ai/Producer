@@ -1,4 +1,5 @@
 """Qualify CPU fallback bitstreams and the native Studio guest pipe."""
+import asyncio
 from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
@@ -11,11 +12,30 @@ import av
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/production-runtime/desktop/native/producer-rtc"))
+from windows_peer import Camera
 from studio_rtc_io import StudioMediaWriter
 from studio_rtc_video import ProgramH264
 
 
 class PeerMedia(unittest.TestCase):
+    def test_host_waits_for_a_new_program_surface(self):
+        async def exchange():
+            frame = av.VideoFrame(320,180,"yuv420p")
+            media = SimpleNamespace(guest=False, camera=True, picture=frame, surface_frames=1,
+                                    surface_ready=asyncio.Event(), fresh_program_frames=0, outgoing_frames=0)
+            track = Camera(media)
+            first = await track.recv()
+            first_pts = first.pts
+            pending = asyncio.create_task(track.recv())
+            await asyncio.sleep(.05)
+            self.assertFalse(pending.done())
+            media.surface_frames += 1
+            media.surface_ready.set()
+            second = await asyncio.wait_for(pending, 1)
+            self.assertGreater(second.pts, first_pts)
+            self.assertEqual(media.fresh_program_frames, 2)
+        asyncio.run(exchange())
+
     def test_software_fallback_gives_the_packetizer_decodable_h264(self):
         class CpuOnly(ProgramH264):
             def _open(self, frame):
