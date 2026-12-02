@@ -22,6 +22,7 @@ mod set_library;
 mod layout_posters;
 mod second_controller;
 mod set_sources;
+mod show_cues;
 mod timeline;
 mod updates;
 mod release_show;

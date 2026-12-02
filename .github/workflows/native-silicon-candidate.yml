@@ -10,6 +10,7 @@ on:
       - release/studio-guests-0.5.53
       - release/studio-browser-0.5.54
       - release/chromium-studio-0.5.55
+      - release/native-show-cues-056
 permissions:
   contents: read
   actions: read
@@ -98,11 +99,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --depth=1 origin 29fb9dd936d9b52d7303af5c3b89cf0dd80901db
-          previous=Producer_0.5.54_aarch64.app.tar.gz
-          gh release download native-silicon-0.5.54 --pattern "$previous" --dir "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP" && echo "67d7f894dcc210c30cbd9a8db187accd42e36683d7b1a70fabca536312d5c8a1  $previous" | shasum -a 256 -c -)
-          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.5.54
+          git fetch --depth=1 origin bfd6260bd8e95233643697928484f301204afc87
+          previous=Producer_0.5.55_aarch64.app.tar.gz
+          gh release download native-silicon-0.5.55 --pattern "$previous" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && echo "0e475efe501bab40a48630d847bb8ce0749847af84c92a310929af853d2ed080  $previous" | shasum -a 256 -c -)
+          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.5.55
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:

@@ -2225,6 +2225,9 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
         if shots_open {
             shots = shots.child(layout_buttons(s, snap, &target, shot_area, LayoutPlacement::Panel));
         }
+        if let Some(cues) = super::show_cues::section(key, set, on) {
+            shots = shots.child(cues);
+        }
         let sources = super::set_sources::rows(s,key,pair,&slots);
         let mut b = col().gap(5.);
         let uses = |uniform: &str| {
