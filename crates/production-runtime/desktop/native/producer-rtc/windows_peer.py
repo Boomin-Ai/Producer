@@ -51,6 +51,8 @@ class PeerMedia:
         self.program_audio = "--program-audio" in sys.argv
         self.program_tail = bytearray()
         self.picture = None
+        self.surface_ready = asyncio.Event()
+        self.fresh_program_frames = 0
         self.mic_blocks = deque(maxlen=12)
         self.speaker_blocks = deque(maxlen=12)
         self.devices = []
@@ -105,9 +107,30 @@ class Camera(VideoStreamTrack):
     def __init__(self, media):
         super().__init__()
         self.media = media
+        self.seen_surface = 0
+        self.first_time = None
+        self.last_time = self.last_pts = 0
 
     async def recv(self):
-        pts, base = await self.next_timestamp()
+        media = self.media
+        # Once Studio publishes a program surface, each transmitted host frame
+        # is backed by a new render. Camera controls can wake a waiting sender.
+        if not media.guest and media.picture is not None and media.camera:
+            while self.seen_surface == media.surface_frames and media.camera:
+                media.surface_ready.clear()
+                await media.surface_ready.wait()
+            if media.camera:
+                self.seen_surface = media.surface_frames
+                media.fresh_program_frames += 1
+        else:
+            await asyncio.sleep(max(0, self.last_time + 1/30 - time.monotonic()))
+        self.last_time = time.monotonic()
+        if self.first_time is None:
+            self.first_time = self.last_time
+            self.last_pts = -1
+        pts = max(self.last_pts+1, round((self.last_time-self.first_time)*90000))
+        self.last_pts = pts
+        base = Fraction(1,90000)
         self.media.outgoing_frames += 1
         image = self.media.picture if self.media.camera else None
         if image is None:
@@ -198,7 +221,7 @@ async def main():
                 return
             if pc.connectionState != 'connected':
                 continue
-            stats = dict(sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
+            stats = dict(sentFreshProgramFrames=media.fresh_program_frames, sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
             ice = pc.getTransceivers()[0].sender.transport.transport
             # aiortc's public stats omit the nominated ICE candidate pair.
             for pair in ice._connection._nominated.values():
@@ -228,10 +251,12 @@ async def main():
                 media.picture=surface.reformat(width=w,height=h,format="yuv420p")
                 del surface,pixels
                 media.surface_frames += 1
+                media.surface_ready.set()
                 event(stageFrameCopied=True)
             elif 'frame' in cmd:
                 media.picture=Image.open(io.BytesIO(base64.b64decode(cmd['frame']))).convert('RGB')
                 media.surface_frames += 1
+                media.surface_ready.set()
             elif cmd.get('offer'):
                 await description(await pc.createOffer())
             elif 'description' in cmd:
@@ -243,7 +268,7 @@ async def main():
                 media.staged=bool(cmd['stage'])
                 if tally and tally.readyState=='open':tally.send(bytes([media.staged]))
             elif 'camera' in cmd:
-                media.camera=bool(cmd['camera']);event(cameraEnabled=media.camera)
+                media.camera=bool(cmd['camera']);media.surface_ready.set();event(cameraEnabled=media.camera)
             elif 'microphone' in cmd:
                 media.mic=bool(cmd['microphone']);event(microphoneEnabled=media.mic)
             elif 'guestMuted' in cmd:

@@ -201,7 +201,8 @@ impl Peer {
                 let _file=stage_file;
                 let index=if guest_side {0} else if portrait {4} else {3};
                 let mut previous=None;
-                let interval=Duration::from_nanos(1_000_000_000 / 30);
+                // Sample each new renderer publication without a second 30 Hz phase.
+                let interval=Duration::from_millis(12);
                 let mut next=Instant::now();
                 while !done.load(Ordering::Acquire) {
                     let now=Instant::now();
