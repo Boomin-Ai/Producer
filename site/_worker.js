@@ -9,7 +9,7 @@ const REPO = "Boomin-Ai/producer";
 const RELEASE_TAG = {
   macos: `native-silicon-${appleSiliconUpdate.version}`,
   "macos-intel": undefined,
-  windows: undefined,
+  windows: "native-windows-0.5.55",
   linux: undefined,
 };
 
@@ -395,15 +395,17 @@ export default {
     }
 
     if (url.pathname === "/download/meta.json") {
-      const [rel, silicon] = await Promise.all([publicRelease(), publicRelease(RELEASE_TAG.macos)]);
+      const [rel, silicon, windows] = await Promise.all([
+        publicRelease(), publicRelease(RELEASE_TAG.macos), publicRelease(RELEASE_TAG.windows),
+      ]);
       if (!rel) return new Response("{}", { status: 503, headers: { "content-type": "application/json" } });
       const meta = { version: rel.tag_name, platforms: {} };
       for (const [key, patterns] of Object.entries(PLATFORMS)) {
-        const source = key === "macos" ? silicon : rel;
+        const source = key === "macos" ? silicon : key === "windows" ? windows : rel;
         const asset = source?.assets.find((a) => patterns.some((re) => re.test(a.name)));
-        if (asset) meta.platforms[key] = key === "macos"
-          ? { name: asset.name, size: asset.size, version: source.tag_name.replace(/^native-silicon-/, "") }
-          : { name: asset.name, size: asset.size, version: source.tag_name.replace(/^v/, "") };
+        if (asset) meta.platforms[key] = {
+          name: asset.name, size: asset.size, version: source.tag_name.replace(/^(?:native-(?:silicon|windows)-|v)/, ""),
+        };
       }
       return new Response(JSON.stringify(meta), {
         headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
