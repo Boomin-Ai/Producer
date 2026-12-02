@@ -169,6 +169,8 @@ def pair(host, guest, local):
                 seconds = sample["t"] - first["t"]
                 sample["audioBlocksPerSecond"] = round((sample["receivedAudioBlocks"] - first["receivedAudioBlocks"]) / seconds, 2)
                 sample["videoFramesPerSecond"] = round((sample["receivedVideoFrames"] - first["receivedVideoFrames"]) / seconds, 2)
+                if "sourceVideoFrames" in sample and "sourceVideoFrames" in first:
+                    sample["sourceFramesPerSecond"] = round((sample["sourceVideoFrames"] - first["sourceVideoFrames"]) / seconds, 2)
                 if min(sample["audioBlocksPerSecond"], sample["videoFramesPerSecond"]) <= 0:
                     raise RuntimeError(f"{name} stopped receiving media")
             samples[name] = sample
@@ -304,6 +306,10 @@ def run(args):
                 kind: (last[receiver_name][counter] - first[receiver_name][counter]) / interval
                 for kind, counter in (("videoFps", "receivedVideoFrames"), ("audioBlocksPerSecond", "receivedAudioBlocks"))
             }
+            if first[receiver_name].get("sourceVideoFrames") is not None:
+                received_rates[receiver_name]["sourceFps"] = (
+                    last[receiver_name]["sourceVideoFrames"] - first[receiver_name]["sourceVideoFrames"]
+                ) / interval
         write(out / "rtc-rates.json", received_rates)
         markers = staging.api("/native-audio-markers")
         write(out / "linux-received-audio.json", markers)
