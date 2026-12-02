@@ -3,6 +3,7 @@ import rtcIO from "./studio_rtc_io.py";
 import rtcVideo from "./studio_rtc_video.py";
 import compactResult from "./native_command_result.py";
 import startup from "./native_startup.py";
+import testSet from "./native_test_set.json";
 import markers from "./studio_markers.py";
 import dtlsFix from "./studio_dtls.py";
 import { getSandbox } from "@cloudflare/sandbox";
@@ -84,6 +85,15 @@ export default {
         const info=await box.exec("ps -eo pid,ppid,comm,nlwp,%cpu,rss --sort=-%cpu | head -18; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.max; ls /dev/dri 2>/dev/null || true; tail -c 800 /tmp/native-runtime.log");
         return Response.json({output:info.stdout});
       }
+      if (path === "/native-test-set" && request.method === "POST") {
+        const {look}=await request.json();
+        if (!["opening","interview","classic"].includes(look)) return new Response("Unknown fixture look",{status:400});
+        const cmd=look==="classic" ? {op:"runSegment",show:"classic",segment:"interview"} :
+          {op:"setMount",id:"studio-duet",layout:{landscape:look+"-landscape",vertical:look+"-vertical"}};
+        const compact=Buffer.from(compactResult).toString("base64");
+        const result=await box.exec(`cd /tmp/native-studio-e2ed61b && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '${JSON.stringify(cmd)}' | python3 -c "$(echo ${compact}|base64 -d)" setMount`);
+        return Response.json(result.success?JSON.parse(result.stdout):{error:"Could not select the Studio test look"},{status:result.success?200:500});
+      }
       if (path === "/native-command" && request.method==="POST") {
         const cmd=await request.json();
         if(!["state","rtcStart","rtcLink","rtcMedia","rtcStage","rtcAdmit","rtcEnd","quit"].includes(cmd.op))return new Response("Unsupported",{status:400});
@@ -120,6 +130,8 @@ export default {
         const url = new URL(await request.text());
         if (url.protocol !== "https:" || !url.hostname.endsWith(".blob.core.windows.net") && !url.hostname.endsWith(".actions.githubusercontent.com")) return new Response("Invalid artifact host",{status:400});
         await box.writeFile("/tmp/native-artifact-url",url.href);
+        await box.mkdir("/tmp/native-fixture",{recursive:true});
+        await box.writeFile("/tmp/native-fixture/set.json",JSON.stringify(testSet));
         const run=await box.exec(`(set -eu
           umask 077
           mkdir -p /tmp/native-studio-e2ed61b/rtc /tmp/native-profile
@@ -137,7 +149,10 @@ export default {
           DEBIAN_FRONTEND=noninteractive apt-get install -qq -y xvfb xauth libasound2 libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers libegl1 ffmpeg >/tmp/native-deps.log
           export PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1
           xvfb-run -a ./producer-native-room --snap /tmp/native-studio.png --tree /tmp/native-tree.json --frames 30 --size 1280x800
-          test -s /tmp/native-studio.png)
+          test -s /tmp/native-studio.png
+          if ! python3 -c 'import json; assert "studio-duet" in json.load(open("/tmp/native-profile/room.json"))["production"]["sets"]' 2>/dev/null; then
+            ./producer-native-room --import-authored-set /tmp/native-fixture studio-duet
+          fi)
         `,{timeout:180000});
         if(!run.success)return Response.json({error:run.stderr.slice(-1400)},{status:500});
         await installLinuxPeerTransport(box);

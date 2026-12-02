@@ -1,0 +1,510 @@
+{
+  "version": 1,
+  "id": "studio-duet",
+  "design": {
+    "version": 1,
+    "source": {
+      "id": "studio-duet",
+      "looks": [
+        {
+          "id": "opening",
+          "layers": [
+            {
+              "content": {
+                "fit": "cover",
+                "kind": "source",
+                "source": "camera"
+              },
+              "id": "picture",
+              "landscape": [
+                0,
+                0,
+                0.69,
+                0.78
+              ],
+              "vertical": [
+                0,
+                0,
+                1,
+                0.56
+              ]
+            },
+            {
+              "content": {
+                "fit": "cover",
+                "kind": "source",
+                "source": "rtc-guest"
+              },
+              "id": "second-camera",
+              "landscape": [
+                0.7,
+                0,
+                0.3,
+                0.78
+              ],
+              "vertical": [
+                0,
+                0.57,
+                1,
+                0.25
+              ]
+            },
+            {
+              "content": {
+                "kind": "text",
+                "value": "On the Record"
+              },
+              "id": "headline",
+              "landscape": [
+                0.05,
+                0.78,
+                0.9,
+                0.2
+              ],
+              "vertical": [
+                0.05,
+                0.84,
+                0.9,
+                0.13
+              ]
+            }
+          ]
+        },
+        {
+          "id": "interview",
+          "layers": [
+            {
+              "content": {
+                "fit": "cover",
+                "kind": "source",
+                "source": "rtc-guest"
+              },
+              "id": "picture",
+              "landscape": [
+                0,
+                0,
+                0.69,
+                0.78
+              ],
+              "vertical": [
+                0,
+                0,
+                1,
+                0.56
+              ]
+            },
+            {
+              "content": {
+                "fit": "cover",
+                "kind": "source",
+                "source": "camera"
+              },
+              "id": "second-camera",
+              "landscape": [
+                0.7,
+                0,
+                0.3,
+                0.78
+              ],
+              "vertical": [
+                0,
+                0.57,
+                1,
+                0.25
+              ]
+            },
+            {
+              "content": {
+                "kind": "text",
+                "value": "In Conversation"
+              },
+              "id": "headline",
+              "landscape": [
+                0.05,
+                0.78,
+                0.9,
+                0.2
+              ],
+              "vertical": [
+                0.05,
+                0.84,
+                0.9,
+                0.13
+              ]
+            }
+          ]
+        }
+      ],
+      "op": "authorSet"
+    },
+    "sourceHash": "e6893818a4330809ad9e809d1b57402d471ffe2640bf6bbaa22043796fef7cfc",
+    "setHash": "c5fedbaf15a24e79b346957716ee4d16d776bac546de24fb6d265cc36e39db71"
+  },
+  "set": {
+    "canvasFit": "contain",
+    "graphs": {
+      "compose": {
+        "profile": "producer.render/1",
+        "clock": "timeline",
+        "passes": [
+          {
+            "kind": "composite",
+            "id": "out"
+          }
+        ]
+      }
+    },
+    "outputGraphs": {
+      "interview-landscape": "compose",
+      "interview-vertical": "compose",
+      "opening-landscape": "compose",
+      "opening-vertical": "compose"
+    },
+    "layouts": {
+      "interview-landscape": {
+        "orientation": "landscape",
+        "width": 1920,
+        "height": 1080,
+        "root": {
+          "id": "stage",
+          "frame": {
+            "x": 0.0,
+            "y": 0.0,
+            "width": 1920.0,
+            "height": 1080.0
+          },
+          "flow": {
+            "kind": "overlay"
+          },
+          "content": {
+            "kind": "group"
+          },
+          "children": [
+            {
+              "id": "picture",
+              "frame": {
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1324.8,
+                "height": 842.4
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "rtc-guest",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "second-camera",
+              "frame": {
+                "x": 1344.0,
+                "y": 0.0,
+                "width": 576.0,
+                "height": 842.4
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "camera",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "headline",
+              "frame": {
+                "x": 96.0,
+                "y": 842.4,
+                "width": 1728.0,
+                "height": 216.0
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "text",
+                "value": "In Conversation",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "children": [],
+              "bindings": []
+            }
+          ],
+          "bindings": []
+        }
+      },
+      "interview-vertical": {
+        "orientation": "vertical",
+        "width": 1080,
+        "height": 1920,
+        "root": {
+          "id": "stage",
+          "frame": {
+            "x": 0.0,
+            "y": 0.0,
+            "width": 1080.0,
+            "height": 1920.0
+          },
+          "flow": {
+            "kind": "overlay"
+          },
+          "content": {
+            "kind": "group"
+          },
+          "children": [
+            {
+              "id": "picture",
+              "frame": {
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1080.0,
+                "height": 1075.2
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "rtc-guest",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "second-camera",
+              "frame": {
+                "x": 0.0,
+                "y": 1094.3999999999999,
+                "width": 1080.0,
+                "height": 480.0
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "camera",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "headline",
+              "frame": {
+                "x": 54.0,
+                "y": 1612.8,
+                "width": 972.0,
+                "height": 249.60000000000002
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "text",
+                "value": "In Conversation",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "children": [],
+              "bindings": []
+            }
+          ],
+          "bindings": []
+        }
+      },
+      "opening-landscape": {
+        "orientation": "landscape",
+        "width": 1920,
+        "height": 1080,
+        "root": {
+          "id": "stage",
+          "frame": {
+            "x": 0.0,
+            "y": 0.0,
+            "width": 1920.0,
+            "height": 1080.0
+          },
+          "flow": {
+            "kind": "overlay"
+          },
+          "content": {
+            "kind": "group"
+          },
+          "children": [
+            {
+              "id": "picture",
+              "frame": {
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1324.8,
+                "height": 842.4
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "camera",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "second-camera",
+              "frame": {
+                "x": 1344.0,
+                "y": 0.0,
+                "width": 576.0,
+                "height": 842.4
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "rtc-guest",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "headline",
+              "frame": {
+                "x": 96.0,
+                "y": 842.4,
+                "width": 1728.0,
+                "height": 216.0
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "text",
+                "value": "On the Record",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "children": [],
+              "bindings": []
+            }
+          ],
+          "bindings": []
+        }
+      },
+      "opening-vertical": {
+        "orientation": "vertical",
+        "width": 1080,
+        "height": 1920,
+        "root": {
+          "id": "stage",
+          "frame": {
+            "x": 0.0,
+            "y": 0.0,
+            "width": 1080.0,
+            "height": 1920.0
+          },
+          "flow": {
+            "kind": "overlay"
+          },
+          "content": {
+            "kind": "group"
+          },
+          "children": [
+            {
+              "id": "picture",
+              "frame": {
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1080.0,
+                "height": 1075.2
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "camera",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "second-camera",
+              "frame": {
+                "x": 0.0,
+                "y": 1094.3999999999999,
+                "width": 1080.0,
+                "height": 480.0
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "source",
+                "source": "rtc-guest",
+                "fit": "cover"
+              },
+              "children": [],
+              "bindings": []
+            },
+            {
+              "id": "headline",
+              "frame": {
+                "x": 54.0,
+                "y": 1612.8,
+                "width": 972.0,
+                "height": 249.60000000000002
+              },
+              "flow": {
+                "kind": "overlay"
+              },
+              "content": {
+                "kind": "text",
+                "value": "On the Record",
+                "font": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "children": [],
+              "bindings": []
+            }
+          ],
+          "bindings": []
+        }
+      }
+    },
+    "theme": {},
+    "actions": {},
+    "controls": []
+  },
+  "dependencies": {
+    "sources": {
+      "camera": {
+        "kind": "live",
+        "role": "hostCamera"
+      },
+      "rtc-guest": {
+        "kind": "live",
+        "role": "guest"
+      }
+    },
+    "components": {},
+    "assets": {
+      "system-font": {
+        "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "kind": "font",
+        "available": null
+      }
+    },
+    "files": []
+  }
+}
