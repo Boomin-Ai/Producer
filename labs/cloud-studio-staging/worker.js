@@ -1,3 +1,4 @@
+import compactResult from "./native_command_result.py";
 import startup from "./native_startup.py";
 import markers from "./studio_markers.py";
 import dtlsFix from "./studio_dtls.py";
@@ -79,7 +80,8 @@ export default {
         const cmd=await request.json();
         if(!["state","rtcStart","rtcLink","rtcMedia","rtcStage","rtcAdmit","rtcEnd","quit"].includes(cmd.op))return new Response("Unsupported",{status:400});
         const encoded=Buffer.from(JSON.stringify(cmd)).toString("base64");
-        const res=await box.exec(`cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request "$(echo ${encoded}|base64 -d)"`);
+        const compact=Buffer.from(compactResult).toString("base64");
+        const res=await box.exec(`cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request "$(echo ${encoded}|base64 -d)" | python3 -c "$(echo ${compact}|base64 -d)" ${cmd.op}`);
         if(!res.success)return Response.json({error:res.stderr.slice(-400)},{status:503});
         const result=JSON.parse(res.stdout);
         return Response.json(cmd.op==="state"?{error:result.state?.error,ok:result.ok,rtc:result.state?.producerRtc,guestAudio:result.state?.guestAudioReceived}:result);
