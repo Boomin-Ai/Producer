@@ -84,7 +84,7 @@ export default {
         const res=await box.exec(`cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request "$(echo ${encoded}|base64 -d)" | python3 -c "$(echo ${compact}|base64 -d)" ${cmd.op}`);
         if(!res.success)return Response.json({error:res.stderr.slice(-400)},{status:503});
         const result=JSON.parse(res.stdout);
-        return Response.json(cmd.op==="state"?{error:result.state?.error,ok:result.ok,rtc:result.state?.producerRtc,guestAudio:result.state?.guestAudioReceived}:result);
+        return Response.json(result);
       }
       if(path==="/native-rtc-setup" && request.method==="POST"){
         const cfg=await request.json();
