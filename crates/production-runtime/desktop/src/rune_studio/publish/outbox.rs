@@ -36,6 +36,7 @@ impl Post {
         serde_json::to_writer(&mut tmp, self)?;
         tmp.as_file().sync_all()?;
         tmp.persist(dir.join("post.json"))?;
+        #[cfg(unix)]
         fs::File::open(dir)?.sync_all()?;
         Ok(())
     }
@@ -59,8 +60,10 @@ impl Post {
                     .context("Missing media extension")?
             ));
             let dst = staging.path().join(&relative);
-            fs::copy(&*path, &dst).context("Could not save media to the delivery queue")?;
-            fs::File::open(&dst)?.sync_all()?;
+            let mut input = fs::File::open(&*path).context("Could not open media for the delivery queue")?;
+            let mut output = fs::File::create_new(&dst).context("Could not save media to the delivery queue")?;
+            std::io::copy(&mut input, &mut output)?;
+            output.sync_all()?;
             copied.insert(path.clone(), relative.clone());
             *path = relative;
             Ok(())
@@ -75,6 +78,7 @@ impl Post {
         }
         self.save(staging.path())?;
         fs::rename(staging.path(), root.join(&self.id))?;
+        #[cfg(unix)]
         fs::File::open(root)?.sync_all()?;
         Ok(self)
     }
@@ -199,6 +203,7 @@ async fn transmit(api: &Api, dir: &Path, post: &Post, target: &Destination) -> R
         serde_json::to_writer(&mut file, &body)?;
         file.as_file().sync_all()?;
         file.persist(&receipt)?;
+        #[cfg(unix)]
         fs::File::open(dir)?.sync_all()?;
         body
     };

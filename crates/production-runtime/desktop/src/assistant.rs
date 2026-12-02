@@ -19,7 +19,7 @@ const SERVICE: &str = if crate::CHROMIUM_DEV_BUILD {
 };
 impl CredentialVault for Vault {
     fn load(&self) -> Result<Option<CredentialStore>, String> {
-        match security_framework::passwords::get_generic_password(SERVICE, "chatgpt") {
+        match crate::credentials::get_generic_password(SERVICE, "chatgpt") {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(|_| "Reconnect your Assistant account.".into()),
@@ -29,7 +29,7 @@ impl CredentialVault for Vault {
     }
     fn save(&self, store: &CredentialStore) -> Result<(), String> {
         let bytes = serde_json::to_vec(store).map_err(|e| e.to_string())?;
-        security_framework::passwords::set_generic_password(SERVICE, "chatgpt", &bytes)
+        crate::credentials::set_generic_password(SERVICE, "chatgpt", &bytes)
             .map_err(|e| e.to_string())
     }
 }
@@ -103,7 +103,7 @@ pub fn connect() -> Result<String> {
         }
         let (_, url) = c.begin(None).await.map_err(anyhow::Error::msg)?;
         ensure!(
-            Command::new("/usr/bin/open").arg(&url).status()?.success(),
+            crate::desktop_os::open(&url).is_ok(),
             "Open the ChatGPT sign-in page again."
         );
         Ok("Complete ChatGPT sign-in in your browser, then send your prompt.".into())

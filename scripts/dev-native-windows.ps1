@@ -1,0 +1,60 @@
+param(
+    [ValidateSet('Check', 'Build', 'Test', 'Run')][string]$Action = 'Run',
+    [string]$TargetDir = $env:CARGO_TARGET_DIR,
+    # Optional Microsoft.Windows.SDK.CPP + .x64 NuGet extraction root.
+    [string]$SdkNugetRoot = '',
+    [string[]]$AppArgs = @()
+)
+$ErrorActionPreference = 'Stop'
+$savedEnvironment = @{}
+foreach ($name in @('PATH', 'LIB', 'INCLUDE', 'CARGO_TARGET_DIR')) {
+    $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$repo = Split-Path $PSScriptRoot -Parent
+$desktopDir = Join-Path $repo 'crates\production-runtime\desktop'
+if (-not $TargetDir) { $TargetDir = Join-Path $repo 'target-native-windows' }
+$env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath($TargetDir)
+
+# Use the installed MSVC tools without changing the system PATH or defaults.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path $vswhere)) { throw 'Visual Studio C++ Build Tools are required.' }
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'MSVC x64 build tools were not found.' }
+$vc = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
+$env:PATH = "$($vc.FullName)\bin\Hostx64\x64;$env:PATH"
+$env:LIB = "$($vc.FullName)\lib\x64;$env:LIB"
+$env:INCLUDE = "$($vc.FullName)\include;$env:INCLUDE"
+if ($SdkNugetRoot) {
+    $sdk = Join-Path $SdkNugetRoot 'microsoft.windows.sdk.cpp\c'
+    $sdkLib = Join-Path $SdkNugetRoot 'microsoft.windows.sdk.cpp.x64\c'
+    $version = Get-ChildItem "$sdk\Include" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $version -or -not (Test-Path "$sdkLib\um\x64\kernel32.lib")) { throw 'Incomplete NuGet Windows SDK.' }
+    $env:PATH = "$sdk\bin\$($version.Name)\x64;$env:PATH"
+    $env:LIB = "$sdkLib\um\x64;$sdkLib\ucrt\x64;$env:LIB"
+    $env:INCLUDE = "$($version.FullName)\ucrt;$($version.FullName)\shared;$($version.FullName)\um;$env:INCLUDE"
+} else {
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+    $version = Get-ChildItem "$sdk\Include" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $version) { throw 'Install Windows SDK or pass -SdkNugetRoot.' }
+    $env:PATH = "$sdk\bin\$($version.Name)\x64;$env:PATH"
+    $env:LIB = "$sdk\Lib\$($version.Name)\um\x64;$sdk\Lib\$($version.Name)\ucrt\x64;$env:LIB"
+    $env:INCLUDE = "$($version.FullName)\ucrt;$($version.FullName)\shared;$($version.FullName)\um;$env:INCLUDE"
+}
+Push-Location $desktopDir
+try {
+    $command = switch ($Action) { 'Test' { 'test' } 'Check' { 'check' } default { 'build' } }
+    & cargo +1.99.1 $command --locked -j 4
+    if ($LASTEXITCODE -ne 0) { throw "Producer desktop $command failed ($LASTEXITCODE)." }
+    if ($Action -in 'Run','Build') {
+        & (Join-Path $PSScriptRoot 'build-windows-browser.ps1') -OutputDir (Join-Path $env:CARGO_TARGET_DIR debug) -SdkDir $env:PRODUCER_WEBVIEW2_SDK
+    }
+    if ($Action -eq 'Run') {
+        & (Join-Path $env:CARGO_TARGET_DIR 'debug\producer-native-room.exe') @AppArgs
+        if ($LASTEXITCODE -ne 0) { throw "Producer desktop exited with $LASTEXITCODE." }
+    }
+} finally {
+    Pop-Location
+    foreach ($name in $savedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+    }
+}

@@ -29,12 +29,14 @@ pub(crate) fn save(path:&Path, value:&impl Serialize)->Result<()> {
     serde_json::to_writer(&mut file,value)?;
     file.flush()?;file.sync_all()?;
     fs::rename(tmp,path)?;
+    #[cfg(unix)]
     File::open(path.parent().unwrap())?.sync_all()?;
     Ok(())
 }
 impl Journal {
     pub fn open(root:&Path)->Result<Self> {
         let dir=root.join("take-operations");fs::create_dir_all(&dir)?;
+        #[cfg(unix)]
         File::open(root)?.sync_all()?;
         let path=dir.join("grant.json");
         let grant=if path.exists(){serde_json::from_slice(&fs::read(path)?)?}else{
@@ -103,6 +105,7 @@ impl Journal {
                             "pid":std::process::id(),"checkpointWaitMs":3200
                         }))?;
                         std::thread::sleep(std::time::Duration::from_millis(3200));
+                        #[cfg(unix)]
                         unsafe { libc::raise(libc::SIGKILL); }
                         std::process::abort();
                     }

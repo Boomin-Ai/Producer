@@ -602,6 +602,13 @@ fn discord_card(s: &Studio, live: &Live, staged: &[Option<StageGuest>; 2]) -> El
     let roster = &s.people.discord_roster;
     let slots = discord_slots(&live.snapshot);
     let mut header = row().gap(6.).items_center().child(title("Discord", 12., 650., TEXT).grow(1.));
+    #[cfg(windows)]
+    let mut header = header.child(button("discord-open", "Open", false, |s| {
+        if let Some(live)=&s.live {
+            if let Err(error)=live.handle.monkey.open_discord(){s.error=error.to_string();}
+        }
+    }).h(24.));
+
     let project = &live.snapshot.project;
     let discussion = crate::studio_presets::discussion_pair();
     if roster.cameras.len() > 1 && !slots[1] && project.mounted_set.as_deref() == Some("classic")
@@ -702,7 +709,7 @@ pub(super) fn panel(s: &Studio, mut body: El, in_popout: bool) -> El {
     }
     let audience_anchor = if in_popout { COMPACT_TRIGGER } else { "audience-link" };
     body = body.gap(7.).child(audience_controls(s, actions, "audience-link", audience_anchor));
-    if discord.open {
+    if discord.open || cfg!(windows) {
         body = body.child(discord_card(s, live, &staged));
     }
     if monkey.0 != crate::monkey::Phase::Closed {

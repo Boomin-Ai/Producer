@@ -1625,9 +1625,7 @@ fn dock(
     list.min_h(0.).min_w(0.)
 }
 fn open_clip_path(path: &std::path::Path, reveal: bool) -> anyhow::Result<String> {
-    let mut command = std::process::Command::new("/usr/bin/open");
-    if reveal { command.arg("-R"); }
-    anyhow::ensure!(command.arg(path).status()?.success(), "Could not open {}", path.display());
+    if reveal {crate::desktop_os::reveal(path)?;} else {crate::desktop_os::open(path)?;}
     Ok(String::new())
 }
 

@@ -407,7 +407,13 @@ impl Api {
             "Invalid upload destination"
         );
         // Pass the signed URL privately and let curl stream the file from disk.
-        let mut child = Command::new("/usr/bin/curl")
+        let mut command = Command::new(crate::desktop_os::CURL);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let mut child = command
             .args([
                 "--disable",
                 "--globoff",
@@ -520,6 +526,7 @@ pub(super) fn platform(raw: &str) -> &str {
         other => other,
     }
 }
+#[cfg(target_os = "macos")]
 fn schedule_utc(input: &str) -> Result<String> {
     let output = Command::new("/bin/date")
         .args([
@@ -549,6 +556,48 @@ fn schedule_utc(input: &str) -> Result<String> {
     ensure!(utc.status.success(), "Invalid schedule");
     Ok(String::from_utf8(utc.stdout)?.trim().to_owned())
 }
+#[cfg(windows)]
+fn schedule_utc(input: &str) -> Result<String> {
+    use windows::Win32::{
+        Foundation::SYSTEMTIME,
+        System::{
+            SystemInformation::GetSystemTime,
+            Time::{SystemTimeToTzSpecificLocalTimeEx, TzSpecificLocalTimeToSystemTimeEx},
+        },
+    };
+    let bytes = input.as_bytes();
+    ensure!(
+        bytes.len() == 16 && bytes[4] == b'-' && bytes[7] == b'-'
+            && bytes[10] == b' ' && bytes[13] == b':',
+        "Enter a local date and time as YYYY-MM-DD HH:MM"
+    );
+    let part = |start, end| -> Result<u16> {
+        let digits = &bytes[start..end];
+        ensure!(digits.iter().all(u8::is_ascii_digit), "Enter a valid local date and time");
+        Ok(std::str::from_utf8(digits)?.parse()?)
+    };
+    let local = SYSTEMTIME {
+        wYear: part(0, 4)?,
+        wMonth: part(5, 7)?,
+        wDay: part(8, 10)?,
+        wHour: part(11, 13)?,
+        wMinute: part(14, 16)?,
+        ..Default::default()
+    };
+    let parts = |s: SYSTEMTIME| (s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond);
+    let mut utc = SYSTEMTIME::default();
+    let mut check = SYSTEMTIME::default();
+    // Windows resolves the time in the current system zone with its DST rules.
+    unsafe {
+        TzSpecificLocalTimeToSystemTimeEx(None, &local, &mut utc)
+            .context("Enter a valid local date and time")?;
+        SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut check)?;
+        ensure!(parts(check) == parts(local), "Enter a valid local date and time");
+        ensure!(parts(utc) > parts(GetSystemTime()), "Choose a time in the future");
+    }
+    Ok(format!("{:04}-{:02}-{:02}T{:02}:{:02}:00Z", utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute))
+}
+
 fn worker<T: Send + 'static>(
     s: &Studio,
     run: impl FnOnce(Api, tokio::runtime::Runtime) -> Result<T> + Send + 'static,
@@ -915,7 +964,7 @@ pub(super) fn poll(s: &mut Studio) -> bool {
         p.refreshing = None;
         p.next = None;
         p.notice = match result {
-            Ok(Done::Browser(url)) => match Command::new("/usr/bin/open").arg(url).spawn() {
+            Ok(Done::Browser(url)) => match crate::desktop_os::open(url) {
                 Ok(_) => "Finish connecting in your browser, then refresh accounts.".into(),
                 Err(e) => e.to_string(),
             },
@@ -1732,6 +1781,7 @@ fn accounts_tool() -> El {
         .size(28., 28.)
 }
 
+#[cfg(target_os = "macos")]
 fn local_date(input: &str) -> String {
     // Boomin returns UTC timestamps, optionally with fractional seconds.
     if !(input.ends_with('Z') || input.ends_with("+00:00")) { return input.into(); }
@@ -1746,6 +1796,37 @@ fn local_date(input: &str) -> String {
         if libc::strftime(buffer.as_mut_ptr(),buffer.len(),c"%b %e · %H:%M %Z".as_ptr(),&local)==0{return input.into();}
         std::ffi::CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned()
     }
+}
+
+#[cfg(windows)]
+fn local_date(input: &str) -> String {
+    use windows::Win32::{Foundation::SYSTEMTIME, System::Time::SystemTimeToTzSpecificLocalTimeEx};
+    let local = || -> Option<String> {
+        let stamp = input.get(..19)?;
+        let tail = input.get(19..)?;
+        let suffix = tail.strip_suffix('Z').or_else(|| tail.strip_suffix("+00:00"))?;
+        if !suffix.is_empty() && !suffix.strip_prefix('.').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        }) {
+            return None;
+        }
+        let part = |start, end| stamp.get(start..end)?.parse::<u16>().ok();
+        if stamp.get(4..5)? != "-" || stamp.get(7..8)? != "-" || stamp.get(10..11)? != "T"
+            || stamp.get(13..14)? != ":" || stamp.get(16..17)? != ":" {
+            return None;
+        }
+        let utc = SYSTEMTIME {
+            wYear: part(0, 4)?, wMonth: part(5, 7)?, wDay: part(8, 10)?,
+            wHour: part(11, 13)?, wMinute: part(14, 16)?, wSecond: part(17, 19)?,
+            ..Default::default()
+        };
+        let mut local = SYSTEMTIME::default();
+        unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()? };
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let month = months.get(usize::from(local.wMonth.checked_sub(1)?))?;
+        Some(format!("{month} {} · {:02}:{:02} local", local.wDay, local.wHour, local.wMinute))
+    };
+    local().unwrap_or_else(|| input.into())
 }
 
 fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool, hidden_header: bool) -> El {

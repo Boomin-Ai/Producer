@@ -1,0 +1,31 @@
+name: Linux Studio staging candidate
+on:
+  push:
+    branches: [candidate/linux-rune-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  studio:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Studio build and rendering dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential clang cmake pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev mesa-vulkan-drivers xvfb ffmpeg libfontconfig1-dev libssl-dev
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Build actual Rune Studio
+        run: cargo +1.99.1 build --locked --manifest-path crates/production-runtime/desktop/Cargo.toml --bin producer-native-room
+      - name: Render Studio with Rune
+        run: |
+          mkdir -p evidence
+          xvfb-run -a env PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/profile" PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 crates/production-runtime/desktop/target/debug/producer-native-room --snap "$PWD/evidence/studio.png" --tree "$PWD/evidence/tree.json" --frames 30 --size 1280x800
+          test -s evidence/studio.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rune-studio
+          path: |
+            crates/production-runtime/desktop/target/debug/producer-native-room
+            evidence/

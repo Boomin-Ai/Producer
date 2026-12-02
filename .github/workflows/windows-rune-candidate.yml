@@ -1,0 +1,39 @@
+name: Windows Rune candidate
+on:
+  push:
+    branches: [candidate/windows-rune-0.5.5]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install FFmpeg for DJ, soundboard, and playback tests
+        shell: pwsh
+        run: |
+          choco install ffmpeg --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffmpeg -version
+      - name: Test Windows native studio
+        shell: pwsh
+        run: ./scripts/dev-native-windows.ps1 -Action Test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package Windows media peer
+        shell: pwsh
+        run: |
+          python -m pip install aiortc==1.14.0 sounddevice==0.5.3 numpy==2.2.6 pyinstaller==6.17.0 pillow==12.1.1
+          ./scripts/build-windows-rtc.ps1 -Python (Get-Command python).Source -OutputDir "$env:RUNNER_TEMP/producer-media"
+      - name: Verify Windows audio with the Producer web guest
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/guest-test" playwright-core@1.56.1
+          & "$env:RUNNER_TEMP/guest-test/node_modules/.bin/playwright-core.cmd" install chromium
+          $env:PLAYWRIGHT_PATH = "$env:RUNNER_TEMP/guest-test/node_modules/playwright-core"
+          $env:PRODUCER_TEST_BROWSER = 'chromium'
+          node scripts/test-windows-rtc-audio.cjs "$env:RUNNER_TEMP/producer-media/rtc/producer-rtc.exe" "$env:RUNNER_TEMP/guest-test/audio.json"

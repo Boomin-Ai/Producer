@@ -308,6 +308,7 @@ struct Picture {
     jpeg: String,
 }
 
+#[cfg(not(windows))]
 extern "C" {
     fn nr_browser_decode_frame(data: *const u8, len: usize, width: *mut usize, height: *mut usize) -> *mut c_void;
 }
@@ -329,10 +330,28 @@ static PICTURES: LazyLock<Option<PictureDecoder>> = LazyLock::new(|| {
                     continue;
                 }
                 let Ok(jpeg) = STANDARD.decode(picture.jpeg) else { continue };
+                #[cfg(windows)]
+                let frame = {
+                    let mut decoder=image::ImageReader::with_format(std::io::Cursor::new(jpeg),image::ImageFormat::Jpeg);
+                    let mut limits=image::Limits::default();
+                    limits.max_image_width=Some(1920);
+                    limits.max_image_height=Some(1080);
+                    decoder.limits(limits);
+                    let Ok(image)=decoder.decode() else {continue};
+                    let mut pixels=image.into_rgba8();
+                    let (w,h)=pixels.dimensions();
+                    for px in pixels.chunks_exact_mut(4){px.swap(0,2);}
+                    let Some(mut frame)=Frame::guest(&pixels,w as usize,h as usize) else {continue};
+                    frame.at=picture.at;
+                    Arc::new(frame)
+                };
+                #[cfg(not(windows))]
+                let frame = {
                 let (mut width, mut height) = (0, 0);
                 let ptr = unsafe { nr_browser_decode_frame(jpeg.as_ptr(), jpeg.len(), &mut width, &mut height) };
                 let Some(ptr) = NonNull::new(ptr) else { continue };
-                let frame = Arc::new(Frame { ptr, width, height, generation: 0, at: picture.at });
+                Arc::new(Frame { ptr, width, height, generation: 0, at: picture.at })
+                };
                 let mut guests = GUESTS.lock().unwrap();
                 if guests.matches_capture(picture.tab, &picture.scope, picture.revision) {
                     let history = guests.frames.entry(picture.id).or_default();
@@ -356,7 +375,7 @@ extern "C" fn nr_discord_capture_script() -> *const c_char {
 }
 
 #[no_mangle]
-extern "C" fn nr_discord_select_tab(tab: i32) {
+pub(crate) extern "C" fn nr_discord_select_tab(tab: i32) {
     let mut guests = GUESTS.lock().unwrap();
     if tab != guests.tab && !guests.on_stage() {
         guests.reset(tab);
@@ -364,12 +383,12 @@ extern "C" fn nr_discord_select_tab(tab: i32) {
 }
 
 #[no_mangle]
-extern "C" fn nr_discord_tab_on_stage(tab: i32) -> bool {
+pub(crate) extern "C" fn nr_discord_tab_on_stage(tab: i32) -> bool {
     GUESTS.lock().is_ok_and(|guests| tab == guests.tab && guests.on_stage())
 }
 
 #[no_mangle]
-extern "C" fn nr_discord_close_tab(tab: i32) {
+pub(crate) extern "C" fn nr_discord_close_tab(tab: i32) {
     let mut guests = GUESTS.lock().unwrap();
     if tab == guests.tab {
         guests.reset(0);
@@ -378,7 +397,7 @@ extern "C" fn nr_discord_close_tab(tab: i32) {
 
 /// Write a JSON argument array for the next evaluation in the selected tab.
 #[no_mangle]
-unsafe extern "C" fn nr_discord_capture_selection(tab: i32, data: *mut u8, capacity: usize) -> usize {
+pub(crate) unsafe extern "C" fn nr_discord_capture_selection(tab: i32, data: *mut u8, capacity: usize) -> usize {
     let guests = GUESTS.lock().unwrap();
     if tab != guests.tab || data.is_null() {
         return 0;
@@ -393,7 +412,7 @@ unsafe extern "C" fn nr_discord_capture_selection(tab: i32, data: *mut u8, capac
 }
 
 #[no_mangle]
-unsafe extern "C" fn nr_discord_capture_result(tab: i32, bytes: *const u8, len: usize) -> bool {
+pub(crate) unsafe extern "C" fn nr_discord_capture_result(tab: i32, bytes: *const u8, len: usize) -> bool {
     let received = platform::host_time();
     if bytes.is_null() || len == 0 || len > 786_432 {
         return false;

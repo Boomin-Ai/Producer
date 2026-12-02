@@ -5,10 +5,16 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{fs, path::Path, time::Instant};
 
+#[cfg(target_os = "macos")]
 fn peak_resident_bytes() -> Option<i64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     (unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0)
         .then(|| unsafe { usage.assume_init() }.ru_maxrss)
+}
+
+#[cfg(windows)]
+fn peak_resident_bytes() -> Option<i64> {
+    None
 }
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -60,7 +66,7 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     timings.sort_by(f64::total_cmp);
     let report = json!({"set":id,"warmSamples":100,"cold":cold,"warmMedianMs":(timings[49]+timings[50])/2.,
-        "warmP95Ms":timings[94],"metric":"local edit through all operator review PNGs at 384px from full-sized Metal outputs",
+        "warmP95Ms":timings[94],"metric":format!("local edit through all operator review PNGs at 384px from full-sized {} outputs",crate::platform::RENDERER_NAME),
         "samples":samples});
     fs::write(Path::new(&args[3]), serde_json::to_vec_pretty(&report)?)?;
     println!(

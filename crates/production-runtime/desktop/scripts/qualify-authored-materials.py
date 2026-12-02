@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the private Metal renderer on editable materials and a separate Signal Room studio.
+"""Run the private GPU renderer on editable materials and a separate Signal Room studio.
 
 Usage: qualify-authored-materials.py NEW_ROOM_BINARY SIGNAL_ROOM_AUTHORSET_JSON NEW_EVIDENCE_DIR
 Requires Pillow and NumPy. No account, webcam or running studio is accessed.
@@ -66,7 +66,8 @@ def swatches(signal):
     looks.append(dict(id="display", material="display", layers=[plaque, label("DISPLAY")]))
     return {
         "op": "authorSet", "id": "material-studies", "looks": looks,
-        "materials": dict(signal["materials"],
+        "styles": signal.get("styles", {}),
+        "materials": dict({duo["material"]: signal["materials"][duo["material"]]},
                           perimeter=dict(kind="perimeter", layer="picture", widthPx=13,
                                          color="#A12DFF", highlight="#FF9233", motion=MOTION),
                           optical=dict(kind="refraction", layer="picture", displacementPx=25,
@@ -158,7 +159,7 @@ def filmstrip(directory, name, frames):
 def review(out, rows):
     def section(title, summary, image):
         return f'<section><h2>{html.escape(title)}</h2><p>{html.escape(summary)}</p><img alt="{html.escape(title)} native landscape and portrait filmstrip" src="{image}.jpg"></section>'
-    out.joinpath("index.html").write_text('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Native Material Studies</title><style>*{box-sizing:border-box}body{margin:0 auto;max-width:1200px;padding:clamp(24px,6vw,80px);background:#13171d;color:#f3ebda;font:16px/1.5 system-ui}h1{font-size:clamp(32px,6vw,74px);letter-spacing:-.045em;line-height:1.05;margin:.4em 0}p{color:#b6c5d5;max-width:72ch}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:32px}h2{margin:24px 0 4px}section{border-top:1px solid #526274}img{width:100%;height:auto}</style><h1>Native material studies</h1><p>Each row is one frozen time on the Metal program path. Landscape and portrait share the same time. Generated blue and amber video charts make changes in crop, motion and refraction visible.</p><main>''' + ''.join(section(*row) for row in rows) + '</main></html>')
+    out.joinpath("index.html").write_text('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Native Material Studies</title><style>*{box-sizing:border-box}body{margin:0 auto;max-width:1200px;padding:clamp(24px,6vw,80px);background:#13171d;color:#f3ebda;font:16px/1.5 system-ui}h1{font-size:clamp(32px,6vw,74px);letter-spacing:-.045em;line-height:1.05;margin:.4em 0}p{color:#b6c5d5;max-width:72ch}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:32px}h2{margin:24px 0 4px}section{border-top:1px solid #526274}img{width:100%;height:auto}</style><h1>Native material studies</h1><p>Each row is one frozen time on the native GPU program path. Landscape and portrait share the same time. Generated blue and amber video charts make changes in crop, motion and refraction visible.</p><main>''' + ''.join(section(*row) for row in rows) + '</main></html>')
 
 
 def main():

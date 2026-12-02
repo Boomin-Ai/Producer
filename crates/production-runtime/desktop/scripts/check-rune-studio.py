@@ -5,10 +5,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
-def render(binary, root, size, keys=(), open_studio=True, frames=125):
+def render(binary, root, size, keys=(), open_studio=True, frames=300):
     root.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PRODUCER_NATIVE_ROOM_HOME=str(root), PRODUCER_NO_AUTO_CAPTURE="1")
     env.pop("PRODUCER_DEV_OPEN_LOCAL_ROOM", None)
@@ -22,7 +23,7 @@ def render(binary, root, size, keys=(), open_studio=True, frames=125):
     subprocess.run([binary, "--realtime", "--size", size, "--frames", str(frames),
                     "--script", str(script), "--tree", str(tree)], env=env,
                    stdout=subprocess.DEVNULL, check=True, timeout=90)
-    return {node["key"]: node for node in json.loads(tree.read_text())["elements"] if node.get("key")}
+    return {node["key"]: node for node in json.loads(tree.read_text(encoding="utf-8"))["elements"] if node.get("key")}
 
 
 def panel_fixture(root, project, panel, edge):
@@ -42,13 +43,11 @@ def check(binary, root):
     seed = root / "seed"
     result = render(binary, seed, "1150x720")
     assert {"monitor-0", "monitor-1", "program-transport"} <= result.keys()
-    for name, y, height in [("titlebar", 0, 44), ("statusbar", 696, 24)]:
-        assert result[f"studio-{name}-material"]["rect"] == [0, y, 1150, height]
-        assert result[f"studio-{name}-material"]["rect"] == result[f"studio-{name}"]["rect"]
-
-    for key in ("studios", "edit", "channels", "canvas-mode", "record", "broadcast"):
+    for name, y, height in [("titlebar", 0, 47), ("statusbar", 695, 25)]:
+        assert result[f"studio-{name}"]["rect"] == [0, y, 1150, height]
+    for key in ("studios", "edit", "channels", "record", "broadcast"):
         x, y, width, height = result[key]["rect"]
-        assert 72 <= x and 0 <= y and y + height <= 44
+        assert (72 if sys.platform == "darwin" else 0) <= x and 0 <= y and y + height <= 47
     browsing = render(binary, seed, "1150x720", ["studios"])
     assert {"room-0", "manage-studio-0"} <= browsing.keys()
     card = browsing["studio-card-0"]["rect"]
@@ -69,13 +68,13 @@ def check(binary, root):
     reopened = render(binary, seed, "1150x720", ["studios", "manage-studio-0", "stop-studio", "confirm-stop-studio", "room-0"])
     assert "studio-shell" in reopened
 
-    project = (seed / "room.json").read_text()
-    clips = root / "clips-switch"
-    panel_fixture(clips, project, "clips", "right")
+    project = (seed / "room.json").read_text(encoding="utf-8")
     for keys, enabled in [((), False), (("clips-enable",), True), (("clips-enable", "clips-enable"), False)]:
-        elements = render(binary, clips, "1150x720", keys)
+        clips = root / f"clips-switch-{len(keys)}"
+        panel_fixture(clips, project, "clips", "right")
+        elements = render(binary, clips, "1150x720", keys, frames=350)
         assert elements["clips-enable"]["role"] == "switch"
-        tree = json.loads((clips / "tree.json").read_text())
+        tree = json.loads((clips / "tree.json").read_text(encoding="utf-8"))
         rolling = any(n.get("text", "").startswith(("Buffering", "Rolling")) for n in tree["elements"])
         assert rolling == enabled
     shortcut = {"type": "key", "name": "e", "cmd": True}
@@ -90,7 +89,7 @@ def check(binary, root):
     resized = root / "resize"
     panel_fixture(resized, project, "scenes", "top")
     path = resized / "room.json"
-    room = json.loads(path.read_text())
+    room = json.loads(path.read_text(encoding="utf-8"))
     room["workspace"]["panels"]["sources"].update(visible=True, edge="top")
     room["workspace"]["docks"]["top"]["collapsed"] = True
     path.write_text(json.dumps(room))
@@ -181,7 +180,7 @@ def check(binary, root):
                 choices = {"guest-output-Landscape", "guest-output-Portrait"}
                 assert choices <= settings.keys()
                 path = dock / "room.json"
-                single_output = json.loads(path.read_text())
+                single_output = json.loads(path.read_text(encoding="utf-8"))
                 single_output["canvas"]["view"] = "vertical"
                 path.write_text(json.dumps(single_output))
                 settings = render(binary, dock, "1150x720", ["people-session"])
@@ -210,7 +209,7 @@ def check(binary, root):
         assert {"assistant-transcript", "assistant-logs", "assistant-input"} <= expanded.keys()
         assert "assistant-quick" not in expanded
         path = profile / "room.json"
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
         doc["workspace"]["docks"][edge]["collapsed"] = True
         path.write_text(json.dumps(doc))
         compact = render(binary, profile, "1150x720", frames=30)

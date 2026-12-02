@@ -164,9 +164,7 @@ impl History {
                     .focusable(true)
                     .help("Open published post")
                     .on_press(move |_: &mut Studio| {
-                        let _ = std::process::Command::new("/usr/bin/open")
-                            .arg(url.as_str())
-                            .spawn();
+                        let _ = crate::desktop_os::open(url.as_str());
                     });
             }
             b = b.child(card);
