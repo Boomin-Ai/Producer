@@ -35,7 +35,7 @@ class ProgramH264(H264Encoder):
                 or abs(self.target_bitrate - codec.bit_rate) > codec.bit_rate * .1):
             try:
                 self.codec = self._open(frame)
-            except av.FFmpegError:
+            except (av.FFmpegError, av.codec.codec.UnknownCodecError):
                 if self.backend != "h264_nvenc":
                     raise
                 self.backend = "libx264"
