@@ -148,6 +148,8 @@ async def receive(track, media):
 
 
 async def main():
+    from studio_dtls import install as install_dtls_transport
+    install_dtls_transport()
     loop=asyncio.get_running_loop()
     media=PeerMedia()
     stage_map=None
