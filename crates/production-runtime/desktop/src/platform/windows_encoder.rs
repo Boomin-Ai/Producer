@@ -10,7 +10,7 @@ pub(super) struct Track {
     pub source:usize, pub width:u32, pub height:u32, pub audio:bool
 }
 struct Block { pcm:Arc<[f32]>, frame:Option<Arc<Frame>> }
-pub(super) struct Encoder {
+pub(crate) struct Encoder {
     dest:Destination, id:u64,
     inputs:Vec<(usize,SyncSender<Block>)>,
     workers:Vec<thread::JoinHandle<()>>,
@@ -22,7 +22,7 @@ fn emit(shared:&Shared,dest:Destination,id:u64,track:u32,kind:u32,bytes:&[u8],sp
         Destination::Stream=>{shared.broadcast.event(id,track as usize,kind,bytes);true}
     }
 }
-fn read_events(mut pipe:impl Read,shared:Weak<Shared>,dest:Destination,id:u64,track:u32, returned:&mpsc::Sender<usize>)->Result<()> {
+fn read_events(mut pipe:impl Read,shared:Weak<Shared>,dest:Destination,id:u64,track:u32, returned:&mpsc::Sender<usize>, initialized:mpsc::Sender<()>)->Result<()> {
     loop {
         let mut header=[0;6];pipe.read_exact(&mut header)?;
         let kind=header[0] as u32;
@@ -38,6 +38,7 @@ fn read_events(mut pipe:impl Read,shared:Weak<Shared>,dest:Destination,id:u64,tr
         let mut bytes=vec![0;len];pipe.read_exact(&mut bytes)?;
         let shared=shared.upgrade().context("Studio closed")?;
         ensure!(emit(&shared,dest,id,track,kind,&bytes,spans,count),"Studio rejected encoded output");
+        if kind==0 {initialized.send(()).context("Encoder start cancelled")?;}
         if kind==2{return Ok(())}
     }
 }
@@ -47,9 +48,11 @@ fn packet(pipe:&mut impl Write,tag:u8,pts:i64,w:u32,h:u32,data:&[u8])->Result<()
     pipe.write_all(data)?;Ok(())
 }
 impl Encoder {
-    pub fn start(shared:&Arc<Shared>,dest:Destination,id:u64,tracks:Vec<Track>)->Result<Self>{
+    pub(super) fn start(shared:&Arc<Shared>,dest:Destination,id:u64,tracks:Vec<Track>)->Result<Self>{
         let exe=std::env::current_exe()?.with_file_name("rtc").join("producer-rtc.exe");
         let mut enc=Self{dest,id,inputs:vec![],workers:vec![]};
+        let (initialized, ready_tracks) = mpsc::channel();
+        let track_count = tracks.len();
         for (index,track) in tracks.into_iter().enumerate(){
             let slot_bytes=track.width as usize*track.height as usize*4;
             let file=tempfile::NamedTempFile::new()?;
@@ -62,12 +65,13 @@ impl Encoder {
             let mut input=std::io::BufWriter::new(child.stdin.take().unwrap());let mut output=child.stdout.take().unwrap();
 
             let owner=Arc::downgrade(shared);let monitor=owner.clone();
+            let track_ready = initialized.clone();
             enc.workers.push(thread::spawn(move||{
                 let result=(||->Result<()>{
                     let mut ready=[0;5];
                     output.read_exact(&mut ready).context("Initialize Studio encoder")?;
                     ensure!(&ready==b"READY","Invalid encoder startup");
-                    read_events(output,owner,dest,id,index as u32,&returned)
+                    read_events(output,owner,dest,id,index as u32,&returned,track_ready)
                 })();
                 if let Err(e)=result{
                     if let Some(s)=monitor.upgrade(){emit(&s,dest,id,index as u32,3,e.to_string().as_bytes(),Default::default(),0);}
@@ -99,6 +103,15 @@ impl Encoder {
                 }
                 drop(input);let _=child.wait();
             }));
+        }
+        // Startup runs on the control lane. Admit all tracks together only once
+        // their codec and muxer have delivered an init segment. Python launch and
+        // NVENC initialization can exceed the entire real-time PCM queue.
+        drop(initialized);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        for _ in 0..track_count {
+            ready_tracks.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .context("Windows encoder did not initialize all tracks")?;
         }
         Ok(enc)
     }

@@ -16,6 +16,7 @@ use std::{
 
 #[path="windows_encoder.rs"]
 mod encoder;
+pub(crate) use encoder::Encoder as WindowsEncoder;
 use encoder::{Destination,Encoder,Track};
 #[path = "capture.rs"]
 mod capture;
@@ -652,24 +653,13 @@ impl NativeRoom {
         }
     }
 
-    fn start_encoder(&self,index:usize,dest:Destination,id:u64,tracks:Vec<Track>)->Result<()> {
-        let mut slot=self.encoders[index].lock().unwrap();ensure!(slot.is_none(),"Encoder already running");
-        *slot=Some(Encoder::start(&self.shared,dest,id,tracks)?);Ok(())
+    pub(crate) fn attach_encoder(&self, index: usize, encoder: Encoder) -> Result<()> {
+        let mut slot = self.encoders[index].lock().unwrap();
+        ensure!(slot.is_none(), "Encoder already running");
+        *slot = Some(encoder);
+        Ok(())
     }
-    pub fn record(&self,id:u64,header:&producer_native_media::recording::RecordingHeader)->Result<()> {
-        let mut tracks=Vec::new();
-        for t in &header.tracks{
-            let source=match t.source.as_str(){"program-landscape"=>3,"program-vertical"=>4,"camera"=>0,"screen"=>1,"microphone"=>5,_=>bail!("Unsupported recording source")};
-            tracks.push(Track{source,width:t.width,height:t.height,audio:t.audio});
-        }
-        self.start_encoder(0,Destination::Take,id,tracks)
-    }
-    fn program_tracks(outputs:&[usize],sizes:[OutputSize;2])->Vec<Track>{outputs.iter().map(|&i|Track{source:i+3,width:sizes[i].width,height:sizes[i].height,audio:true}).collect()}
-    pub fn start_broadcast(&self,id:u64,outputs:&[usize],sizes:[OutputSize;2])->Result<()> {self.start_encoder(2,Destination::Stream,id,Self::program_tracks(outputs,sizes))}
-    pub fn start_clips(&self,id:u64,settings:crate::clips::Settings,sizes:[OutputSize;2])->Result<()> {
-        let outputs:Vec<_>=settings.output.tracks().iter().map(|&name|usize::from(name=="program-vertical")).collect();
-        self.start_encoder(1,Destination::Clips,id,Self::program_tracks(&outputs,sizes))
-    }
+
     pub fn stop_record(&self){self.shared.recorder.finalizing();self.encoders[0].lock().unwrap().take();}
     pub fn stop_clips(&self){self.encoders[1].lock().unwrap().take();}
     pub fn stop_broadcast(&self){self.encoders[2].lock().unwrap().take();}
@@ -683,6 +673,27 @@ impl NativeRoom {
             }
         }
     }
+}
+
+pub(crate) fn prepare_record_encoder(shared: &Arc<Shared>, id: u64,
+    header: &producer_native_media::recording::RecordingHeader) -> Result<Encoder> {
+    let mut tracks = Vec::new();
+    for track in &header.tracks {
+        let source = match track.source.as_str() {
+            "program-landscape" => 3, "program-vertical" => 4, "camera" => 0,
+            "screen" => 1, "microphone" => 5, _ => bail!("Unsupported recording source"),
+        };
+        tracks.push(Track { source, width: track.width, height: track.height, audio: track.audio });
+    }
+    Encoder::start(shared, Destination::Take, id, tracks)
+}
+
+pub(crate) fn prepare_program_encoder(shared: &Arc<Shared>, id: u64,
+    outputs: &[usize], sizes: [OutputSize; 2], clips: bool) -> Result<Encoder> {
+    let tracks = outputs.iter().map(|&i| Track {
+        source: i + 3, width: sizes[i].width, height: sizes[i].height, audio: true,
+    }).collect();
+    Encoder::start(shared, if clips { Destination::Clips } else { Destination::Stream }, id, tracks)
 }
 
 #[cfg(test)]

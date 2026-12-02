@@ -949,6 +949,8 @@ enum RenderOp {
     },
     MicrophoneDevice(String),
     Record(u64, producer_native_media::recording::RecordingHeader),
+    #[cfg(windows)]
+    AttachEncoder(usize, platform::WindowsEncoder),
     StopRecord,
     StartBroadcast(u64,Vec<usize>), StopBroadcast,
     StartClips(u64,crate::clips::Settings),
@@ -974,6 +976,23 @@ struct Renderer {
     stats: Arc<Mutex<RenderStats>>,
 }
 impl Renderer {
+    fn output_request(&self, _media: &Arc<Shared>, op: RenderOp) -> Result<()> {
+        #[cfg(windows)]
+        let op = {
+            let canvas = self.prepared.lock().unwrap().0.canvas.clone();
+            let sizes = [canvas.landscape, canvas.vertical];
+            match op {
+                RenderOp::Record(id, header) => RenderOp::AttachEncoder(0, platform::prepare_record_encoder(_media, id, &header)?),
+                RenderOp::StartClips(id, settings) => {
+                    let lanes: Vec<_> = settings.output.tracks().iter().map(|&s| usize::from(s == "program-vertical")).collect();
+                    RenderOp::AttachEncoder(1, platform::prepare_program_encoder(_media, id, &lanes, sizes, true)?)
+                }
+                RenderOp::StartBroadcast(id, lanes) => RenderOp::AttachEncoder(2, platform::prepare_program_encoder(_media, id, &lanes, sizes, false)?),
+                other => other,
+            }
+        };
+        self.request(op)
+    }
     fn request(&self, op: RenderOp) -> Result<()> {
         let next = match &op {
             RenderOp::Layout { project, plan, .. } | RenderOp::Publish { project, plan, .. } | RenderOp::Adopt { project, plan, .. } | RenderOp::Take {project, plan, ..} => Some((project.clone(),plan.clone())),
@@ -1638,7 +1657,7 @@ fn apply(
                     asset_refs,
                 };
                 let session = media.recorder.start(path.clone(), header.clone())?;
-                if let Err(e) = render.request(RenderOp::Record(session, header)) {
+                if let Err(e) = render.output_request(&media, RenderOp::Record(session, header)) {
                     media.recorder.event(
                         session,
                         0,
@@ -2121,7 +2140,7 @@ fn control(
                         crate::clips::CaptureRecovery::Restart(session, settings) => RenderOp::StartClips(session, settings),
                         crate::clips::CaptureRecovery::Stop => RenderOp::StopClips,
                     };
-                    if let Err(error) = render.request(operation) {
+                    if let Err(error) = render.output_request(&media, operation) {
                         media.clips.end(Some(error.to_string()));
                     }
                 }
@@ -2717,7 +2736,7 @@ fn control(
                         RoomCommand::BroadcastStart => {
                             anyhow::ensure!(state.producer_rtc["role"]!="guest","Only the host can start streaming");
                             let (epoch,outputs)=media.broadcast.begin(&crate::workspace_root(),&root)?;
-                            if let Err(e)=render.request(RenderOp::StartBroadcast(epoch,outputs)){
+                            if let Err(e)=render.output_request(&media, RenderOp::StartBroadcast(epoch,outputs)){
                                 media.broadcast.end(Some(e.to_string()));return Err(e);
                             }
                         }
@@ -2750,7 +2769,7 @@ fn control(
                         RoomCommand::ClipsConfigure{settings}=>clips.configure(settings)?,
                         RoomCommand::ClipsEnable{enabled:true}=>{
                             let (session,settings)=clips.begin()?;
-                            if let Err(err)=render.request(RenderOp::StartClips(session,settings)){clips.end(Some(err.to_string()));return Err(err);}
+                            if let Err(err)=render.output_request(&media, RenderOp::StartClips(session,settings)){clips.end(Some(err.to_string()));return Err(err);}
                         }
                         RoomCommand::ClipsEnable{enabled:false}=>{render.request(RenderOp::StopClips)?;clips.end(None);}
                         RoomCommand::ClipsSave=>clips.save()?,
@@ -3431,13 +3450,24 @@ fn render_loop(
                         transport.duration = plan.sequences["main"].duration;
                         samples.resize(plan.sequences["main"].tracks.len(), None);
                     }
+                    #[cfg(windows)]
+                    RenderOp::AttachEncoder(index, encoder) => {
+                        native.attach_encoder(index, encoder)?;
+                        if index == 0 { recording = true; state.error = None; }
+                    }
+                    #[cfg(windows)]
+                    RenderOp::Record(..) | RenderOp::StartBroadcast(..) | RenderOp::StartClips(..) =>
+                        anyhow::bail!("Windows encoder must be prepared before rendering"),
+                    #[cfg(not(windows))]
                     RenderOp::Record(session, header) => {
                         state.error = None;
                         native.record(session, &header)?;
                         recording = true;
                     }
+                    #[cfg(not(windows))]
                     RenderOp::StartBroadcast(epoch,outputs)=>native.start_broadcast(epoch,&outputs,[project.canvas.landscape,project.canvas.vertical])?,
                     RenderOp::StopBroadcast=>native.stop_broadcast(),
+                    #[cfg(not(windows))]
                     RenderOp::StartClips(session,settings)=>{
                         native.start_clips(session,settings,[project.canvas.landscape,project.canvas.vertical])?;
                     }
