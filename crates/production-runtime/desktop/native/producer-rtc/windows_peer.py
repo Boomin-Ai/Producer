@@ -247,9 +247,14 @@ async def main():
                 if min(width,height,w,h)<=0 or stage_map is None or width*height*4>len(stage_map):
                     raise ValueError("Invalid stage surface")
                 pixels=np.ndarray((height,width,4),np.uint8,buffer=stage_map)
-                surface=av.VideoFrame.from_numpy_buffer(pixels,format="bgra")
-                media.picture=surface.reformat(width=w,height=h,format="yuv420p")
-                del surface,pixels
+                # Own the pixels before acknowledging the reusable mapping. NVENC
+                # accepts a native BGRA surface and does color conversion on the GPU.
+                if sys.platform == "win32" and not media.guest and (width,height)==(w,h):
+                    media.picture=av.VideoFrame.from_numpy_buffer(pixels.copy(),format="bgra")
+                else:
+                    surface=av.VideoFrame.from_numpy_buffer(pixels,format="bgra")
+                    media.picture=surface.reformat(width=w,height=h,format="yuv420p")
+                del pixels
                 media.surface_frames += 1
                 media.surface_ready.set()
                 event(stageFrameCopied=True)

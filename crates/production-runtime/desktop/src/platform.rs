@@ -430,6 +430,8 @@ pub struct Shared {
     pub broadcast:crate::broadcast::Broadcast,
     pub clips:crate::clips::Clips,
     pub frames: [Mutex<Option<Arc<Frame>>>; 5],
+    #[cfg(windows)]
+    pub(crate) output_ready: [std::sync::Condvar; 2],
     pub(crate) poster_frames: OnceLock<PosterFrames>,
     // Access each timestamp under its corresponding program frame slot lock.
     pub first_revision_at: [AtomicU64; 2],
@@ -466,6 +468,8 @@ impl Shared {
                 broadcast:Default::default(),
                 clips:Default::default(),
                 frames: std::array::from_fn(|_| Mutex::new(None)),
+                #[cfg(windows)]
+                output_ready: Default::default(),
                 poster_frames: OnceLock::new(),
                 statuses: std::array::from_fn(|_| Mutex::new(String::new())),
                 first_revision_at: Default::default(),

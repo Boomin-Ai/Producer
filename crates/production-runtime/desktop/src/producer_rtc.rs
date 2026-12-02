@@ -238,11 +238,10 @@ impl Peer {
             })?;
         }
         #[cfg(windows)]
-        let slot_available=Arc::new(AtomicBool::new(true));
+        let (surface_copied, acknowledgements)=std::sync::mpsc::sync_channel(1);
         #[cfg(windows)]
         {
             let done=peer.cancel.clone();
-            let available=slot_available.clone();
             let input=peer.input.clone();
             let guest_side=join.is_some();
             std::thread::Builder::new().name("producer-windows-stage-return".into()).spawn(move||{
@@ -250,14 +249,33 @@ impl Peer {
                 let _file=stage_file;
                 let index=if guest_side {0} else if portrait {4} else {3};
                 let mut previous=None;
-                // The renderer owns the 30 Hz clock. A second 30 Hz sampler
-                // can repeatedly miss its next surface at the phase boundary.
-                let interval=Duration::from_millis(12);
-                let mut next=Instant::now();
+                let mut outstanding=false;
                 while !done.load(Ordering::Acquire) {
-                    let now=Instant::now();
-                    if now<next { std::thread::sleep(next-now); continue; }
-                    let frame=program.lock().unwrap().as_ref().and_then(|s|s.frame(index));
+                    if outstanding {
+                        match acknowledgements.recv_timeout(Duration::from_millis(100)) {
+                            Ok(())=>outstanding=false,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>continue,
+                            Err(_)=>break,
+                        }
+                    }
+                    let shared=program.lock().unwrap().clone();
+                    let Some(shared)=shared else {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    let frame=if guest_side {
+                        std::thread::sleep(Duration::from_millis(4));
+                        shared.frame(index)
+                    } else {
+                        // Wake on publication so scheduling jitter cannot skip a whole
+                        // frame between the readback and the RTC sender's next tick.
+                        let slot=shared.frames[index].lock().unwrap();
+                        let (slot,_)=shared.output_ready[index-3].wait_timeout_while(
+                            slot, Duration::from_millis(100),
+                            |f| f.as_ref().map(|f|f.at)==previous,
+                        ).unwrap();
+                        slot.clone()
+                    };
                     if let Some(f)=frame.filter(|f|Some(f.at)!=previous) {
                         previous=Some(f.at);
                         let (w,h)=if guest_side {(640,360)} else {
@@ -265,15 +283,11 @@ impl Peer {
                             (((f.width as f64*scale) as usize & !1).max(2),((f.height as f64*scale) as usize & !1).max(2))
                         };
                         if f.bgra.len()<=stage_map.len() && f.bgra.len()==4*f.width*f.height {
-                            if available.swap(false,Ordering::AcqRel) {
-                                next=now+interval;
-                                stage_map[..f.bgra.len()].copy_from_slice(&f.bgra);
-                                if Self::write(&input,&json!({"stageFrame":[f.width,f.height,w,h]})).is_err(){break;}
-                            } else { previous=None; }
-                            std::thread::sleep(Duration::from_millis(2));
+                            stage_map[..f.bgra.len()].copy_from_slice(&f.bgra);
+                            if Self::write(&input,&json!({"stageFrame":[f.width,f.height,w,h]})).is_err(){break;}
+                            outstanding=true;
                             continue;
                         }
-                        next=now+interval;
                         let mut rgb=Vec::with_capacity(w*h*3);
                         for y in 0..h {for x in 0..w {
                             let i=4*((y*f.height/h)*f.width+x*f.width/w);
@@ -285,7 +299,6 @@ impl Peer {
                             if Self::write(&input,&json!({"frame":base64::engine::general_purpose::STANDARD.encode(jpg)})).is_err(){break;}
                         }
                     }
-                    std::thread::sleep(Duration::from_millis(2));
                 }
             })?;
         }
@@ -293,7 +306,7 @@ impl Peer {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(event)=serde_json::from_str::<Value>(&line) else {continue};
                 #[cfg(windows)]
-                if event.get("stageFrameCopied")==Some(&Value::Bool(true)) {slot_available.store(true,Ordering::Release);continue;}
+                if event.get("stageFrameCopied")==Some(&Value::Bool(true)) {let _=surface_copied.try_send(());continue;}
                 let mut s=thread_state.lock().unwrap();
                 if let Some(d)=event.get("description") {
                     s.code=Some(d.clone()); s.status["codeReady"]=json!(true);

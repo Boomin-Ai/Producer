@@ -392,6 +392,7 @@ impl RenderTarget {
             let previous = slot.replace(frame);
             self.0.counts[output + 3].fetch_add(1, Ordering::Relaxed);
             drop(slot);
+            self.0.output_ready[output].notify_all();
             drop(previous);
         }
         state.last = at;

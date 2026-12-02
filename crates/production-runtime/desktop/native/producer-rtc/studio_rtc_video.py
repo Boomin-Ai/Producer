@@ -17,7 +17,7 @@ class ProgramH264(H264Encoder):
         codec.width, codec.height = frame.width, frame.height
         codec.framerate, codec.time_base = Fraction(30, 1), Fraction(1, 30)
         codec.bit_rate = self.target_bitrate
-        codec.pix_fmt = "yuv420p"
+        codec.pix_fmt = "bgra" if self.backend == "h264_nvenc" and frame.format.name == "bgra" else "yuv420p"
         codec.max_b_frames = 0
         codec.gop_size = 60
         codec.profile = "Baseline"
