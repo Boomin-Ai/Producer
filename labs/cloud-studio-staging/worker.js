@@ -103,6 +103,7 @@ export default {
         return Response.json({ok:res.success},{status:res.success?200:500});
       }
       if (path === "/native-restart" && request.method === "POST") {
+        await installLinuxPeerTransport(box);
         await box.exec(`python3 -c 'import json,pathlib; p=pathlib.Path("/tmp/native-profile/room.json"); d=json.loads(p.read_text()); d.get("inputs",{}).pop("camera",None);d.get("inputs",{}).pop("microphone",None);p.write_text(json.dumps(d))' `);
         const current=await box.exec("pgrep -x producer-native >/dev/null; cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null");
         if(current.success)return Response.json({ready:true});
@@ -111,9 +112,9 @@ export default {
         return Response.json({ready:status.success,diagnostic:status.stdout},{status:status.success?200:503});
       }
       if (path === "/native-status" && request.method === "GET") {
-        const result=await box.exec("cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}'");
+        const result=await box.exec("cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null");
         if(!result.success)return Response.json({error:result.stderr.slice(-600)},{status:503});
-        return Response.json({ready:true,response:JSON.parse(result.stdout).ok});
+        return Response.json({ready:true});
       }
       if (path === "/native-studio" && request.method === "POST") {
         const url = new URL(await request.text());
