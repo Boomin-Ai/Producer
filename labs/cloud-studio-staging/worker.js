@@ -22,7 +22,10 @@ async function installLinuxPeerTransport(box) {
   await box.writeFile(path + "/studio_rtc_video.py", rtcVideo);
   const native = "/tmp/native-studio-4af2196/rtc/producer-rtc.py";
   const present = await box.exec("test -f " + native);
-  if (present.success) await box.writeFile(native, nativePeer);
+  if (present.success) {
+    await box.writeFile(native, nativePeer);
+    await box.writeFile(native.replace("producer-rtc.py","studio_dtls.py"),dtlsFix);
+  }
   await box.writeFile(path + "/studio_dtls.py", dtlsFix);
   await box.writeFile(path + "/studio_markers.py", markers);
   await box.writeFile(path + "/sitecustomize.py", startup);
@@ -108,7 +111,7 @@ export default {
         const cfg=await request.json();
         await box.writeFile("/tmp/native-profile/rtc-signaling.json",JSON.stringify({origin:new URL(request.url).origin,createKey:brokerKey}));
         await box.writeFile("/tmp/native-profile/ice.json",JSON.stringify(cfg));
-        const res=await box.exec("(chmod 600 /tmp/native-profile/ice.json /tmp/native-profile/rtc-signaling.json && apt-get install -qq -y libportaudio2 >/tmp/native-audio.log && python3 -m pip install --quiet --target /tmp/native-rtc aiortc==1.14.0 sounddevice==0.5.3 numpy==2.2.6 pillow==12.1.1 >/tmp/native-python.log 2>&1)",{timeout:180000});
+        const res=await box.exec("(chmod 600 /tmp/native-profile/ice.json /tmp/native-profile/rtc-signaling.json && apt-get install -qq -y libportaudio2 >/tmp/native-audio.log && python3 -m pip install --quiet --target /tmp/native-rtc cryptography==50.0.2 pyOpenSSL==26.4.0 aiortc==1.14.0 sounddevice==0.5.3 numpy==2.2.6 pillow==12.1.1 >/tmp/native-python.log 2>&1)",{timeout:180000});
         if(res.success) await installLinuxPeerTransport(box);
         return Response.json({ok:res.success},{status:res.success?200:500});
       }

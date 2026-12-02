@@ -1,5 +1,5 @@
 """Keep complete DTLS records together on aiortc 1.14's OpenSSL memory BIO."""
-from aiortc.rtcdtlstransport import RTCDtlsTransport
+from aiortc.rtcdtlstransport import RTCCertificate, RTCDtlsTransport
 from OpenSSL import SSL
 
 
@@ -39,5 +39,18 @@ async def flush_records(transport):
         transport._RTCDtlsTransport__tx_packets += 1
 
 
+# RFC 6347, section 4.1: the version on this record format is {254,253}.
+DTLS_1_2_VERSION = 0xFEFD
+_create_ssl_context = RTCCertificate._create_ssl_context
+
+
+def _studio_ssl_context(certificate, *args, **kwargs):
+    context = _create_ssl_context(certificate, *args, **kwargs)
+    context.set_max_proto_version(DTLS_1_2_VERSION)
+    return context
+
+
 def install():
+    # OpenSSL 4.1 can otherwise negotiate DTLS 1.3's different record header.
+    RTCCertificate._create_ssl_context = _studio_ssl_context
     RTCDtlsTransport._write_ssl = flush_records
