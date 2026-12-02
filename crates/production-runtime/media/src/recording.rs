@@ -161,6 +161,22 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     f.write_all(bytes).map_err(io)?;
     f.sync_all().map_err(io)
 }
+fn replace_head(pending: &Path, head: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Indexers and readers can briefly open either path without FILE_SHARE_DELETE.
+        // Keep the published checkpoint readable and retry the same atomic rename.
+        for delay_ms in [5, 10, 20, 40, 80, 160, 320] {
+            match fs::rename(pending, head) {
+                Err(err) if matches!(err.raw_os_error(), Some(5 | 32 | 33)) => {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                }
+                result => return result,
+            }
+        }
+    }
+    fs::rename(pending, head)
+}
 fn check_header(h: &RecordingHeader) -> Result<()> {
     if h.version != 1
         || h.room.is_empty()
@@ -370,7 +386,7 @@ impl RecordingStore {
             .ok_or(Error::Limit("take revision"))?;
         let pending = self.root.join("head.pending");
         write_new(&pending, &serde_json::to_vec(&next).map_err(io)?)?;
-        fs::rename(&pending, self.root.join("head.json")).map_err(io)?;
+        replace_head(&pending, &self.root.join("head.json")).map_err(io)?;
         sync_dir(&self.root)?;
         self.head = next;
         Ok(())

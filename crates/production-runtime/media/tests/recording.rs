@@ -355,3 +355,25 @@ fn disjoint_final_mux_spans_commit_and_reopen_without_extending_common_coverage(
     }
     assert_eq!(h.common_end().unwrap(), spans[1].end().unwrap());
 }
+
+#[cfg(windows)]
+#[test]
+fn temporary_windows_reader_does_not_end_recording() {
+    use std::{os::windows::fs::OpenOptionsExt, time::Duration};
+    let t = Temp::new();
+    let mut store = create(&t);
+    let head_reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ without FILE_SHARE_DELETE
+        .open(t.0.join("head.json"))
+        .unwrap();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        drop(head_reader);
+    });
+    store.append(0, b"first orientation", span(0)).unwrap();
+    reader.join().unwrap();
+    store.append(1, b"second orientation", span(0)).unwrap();
+    store.finish().unwrap();
+    assert_eq!(RecordingStore::inspect(&t.0).unwrap().1.state, TakeState::Saved);
+}
