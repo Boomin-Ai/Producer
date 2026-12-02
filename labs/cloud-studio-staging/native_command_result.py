@@ -10,7 +10,7 @@ def compact(op, reply):
     if op == "state":
         state = reply.get("state", {})
         result.update(rtc=state.get("producerRtc"), guestAudio=state.get("guestAudioReceived"))
-        result["engine"] = {name:state[name] for name in ("outputFrames","renderFrames","refusedFrames","skippedRenderDeadlines","sourceFrames","program","layout","activeSet") if name in state and not isinstance(state[name],dict)}
+        result["engine"] = {name:state[name] for name in ("outputFrames","renderFrames","refusedFrames","skippedRenderDeadlines","sourceFrames","program","layout","activeSet","cpuP99Ms","nativeStatus","programKind","videoDrawSlotMasks") if name in state and not isinstance(state[name],dict)}
         if state.get("error") and not result.get("error"):
             result["error"] = state["error"]
     return result
