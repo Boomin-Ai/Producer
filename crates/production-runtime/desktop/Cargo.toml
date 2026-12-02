@@ -99,6 +99,12 @@ debug = 0
 incremental = false
 overflow-checks = true
 
+# Match production optimization on the software-rendered Linux staging machine.
+# Keep the staging-only guest credentials and rehearsal fixtures available.
+[profile.staging]
+inherits = "release"
+debug-assertions = true
+
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754" }

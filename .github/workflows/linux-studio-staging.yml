@@ -20,20 +20,20 @@ jobs:
           sudo apt-get install -y build-essential clang cmake pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev mesa-vulkan-drivers xvfb ffmpeg libfontconfig1-dev libssl-dev
           rustup toolchain install 1.99.1 --profile minimal
       - name: Build actual Rune Studio
-        run: cargo +1.99.1 build --locked --manifest-path crates/production-runtime/desktop/Cargo.toml --bin producer-native-room
+        run: cargo +1.99.1 build --profile staging --locked --manifest-path crates/production-runtime/desktop/Cargo.toml --bin producer-native-room
       - name: Bundle Studio RTC peer
         run: |
-          install -Dm644 crates/production-runtime/desktop/native/producer-rtc/windows_peer.py crates/production-runtime/desktop/target/debug/rtc/producer-rtc.py
-          install -m644 crates/production-runtime/desktop/native/producer-rtc/studio_{dtls,rtc_io,rtc_video}.py crates/production-runtime/desktop/target/debug/rtc/
+          install -Dm644 crates/production-runtime/desktop/native/producer-rtc/windows_peer.py crates/production-runtime/desktop/target/staging/rtc/producer-rtc.py
+          install -m644 crates/production-runtime/desktop/native/producer-rtc/studio_{dtls,rtc_io,rtc_video}.py crates/production-runtime/desktop/target/staging/rtc/
       - name: Render Studio with Rune
         run: |
           mkdir -p evidence
-          xvfb-run -a env PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/profile" PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 crates/production-runtime/desktop/target/debug/producer-native-room --snap "$PWD/evidence/studio.png" --tree "$PWD/evidence/tree.json" --frames 30 --size 1280x800
+          xvfb-run -a env PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/profile" PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 crates/production-runtime/desktop/target/staging/producer-native-room --snap "$PWD/evidence/studio.png" --tree "$PWD/evidence/tree.json" --frames 30 --size 1280x800
           test -s evidence/studio.png
       - name: Verify persistent Studio operator engine
         run: |
           export PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/service-profile"
-          studio=crates/production-runtime/desktop/target/debug/producer-native-room
+          studio=crates/production-runtime/desktop/target/staging/producer-native-room
           "$studio" --serve-studio >evidence/service.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -44,6 +44,6 @@ jobs:
         with:
           name: linux-rune-studio
           path: |
-            crates/production-runtime/desktop/target/debug/producer-native-room
-            crates/production-runtime/desktop/target/debug/rtc/
+            crates/production-runtime/desktop/target/staging/producer-native-room
+            crates/production-runtime/desktop/target/staging/rtc/
             evidence/
