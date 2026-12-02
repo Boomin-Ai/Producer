@@ -20,7 +20,16 @@ jobs:
           ffmpeg -version
       - name: Test Windows native studio
         shell: pwsh
-        run: ./scripts/dev-native-windows.ps1 -Action Test
+        run: |
+          # Windows Server has no physical GPU. Make Microsoft's software DX12
+          # adapter available beside the test binaries for the real Set graph check.
+          $warp = Join-Path $env:RUNNER_TEMP warp.zip
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg' -OutFile $warp
+          if ((Get-FileHash $warp).Hash -ne '700769c2beeea43561f0a0e4337532fbd712be37db8a005ab72f17823f34f3f5') { throw 'WARP package checksum mismatch' }
+          Expand-Archive $warp "$env:RUNNER_TEMP/warp"
+          $testBins = New-Item -Type Directory -Force "$PWD/target-native-windows/debug/deps"
+          Copy-Item "$env:RUNNER_TEMP/warp/build/native/bin/x64/d3d10warp.dll" $testBins
+          ./scripts/dev-native-windows.ps1 -Action Test
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
