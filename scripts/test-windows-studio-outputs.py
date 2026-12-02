@@ -166,11 +166,15 @@ def pair(host, guest, local):
             sample = {"t": time.monotonic(), **rtc(peer)["stats"]}
             if name in samples:
                 first = samples[name]
-                seconds = sample["t"] - first["t"]
+                seconds = sample["sampleMonotonicSeconds"] - first["sampleMonotonicSeconds"]
+                if seconds <= 0:
+                    raise RuntimeError(f"{name} reported stale media counters")
                 sample["audioBlocksPerSecond"] = round((sample["receivedAudioBlocks"] - first["receivedAudioBlocks"]) / seconds, 2)
                 sample["videoFramesPerSecond"] = round((sample["receivedVideoFrames"] - first["receivedVideoFrames"]) / seconds, 2)
                 if "sourceVideoFrames" in sample and "sourceVideoFrames" in first:
                     sample["sourceFramesPerSecond"] = round((sample["sourceVideoFrames"] - first["sourceVideoFrames"]) / seconds, 2)
+                if name == "host":
+                    sample["freshProgramFps"] = round((sample["sentFreshProgramFrames"] - first["sentFreshProgramFrames"]) / seconds, 2)
                 if min(sample["audioBlocksPerSecond"], sample["videoFramesPerSecond"]) <= 0:
                     raise RuntimeError(f"{name} stopped receiving media")
             samples[name] = sample
@@ -301,7 +305,7 @@ def run(args):
         received_rates = {}
         for receiver_name in ("localReceive", "linuxReceive"):
             first, last = rows[0], rows[-1]
-            interval = last[receiver_name + "At"] - first[receiver_name + "At"]
+            interval = last[receiver_name]["sampleMonotonicSeconds"] - first[receiver_name]["sampleMonotonicSeconds"]
             received_rates[receiver_name] = {
                 kind: (last[receiver_name][counter] - first[receiver_name][counter]) / interval
                 for kind, counter in (("videoFps", "receivedVideoFrames"), ("audioBlocksPerSecond", "receivedAudioBlocks"))
@@ -309,6 +313,10 @@ def run(args):
             if first[receiver_name].get("sourceVideoFrames") is not None:
                 received_rates[receiver_name]["sourceFps"] = (
                     last[receiver_name]["sourceVideoFrames"] - first[receiver_name]["sourceVideoFrames"]
+                ) / interval
+            if receiver_name == "localReceive":
+                received_rates[receiver_name]["freshProgramFps"] = (
+                    last[receiver_name]["sentFreshProgramFrames"] - first[receiver_name]["sentFreshProgramFrames"]
                 ) / interval
         write(out / "rtc-rates.json", received_rates)
         markers = staging.api("/native-audio-markers")
@@ -325,6 +333,11 @@ def run(args):
         receiver.wait(15)
     verifier = Path(__file__).with_name("verify-windows-output-playback.py")
     subprocess.run([sys.executable, verifier, out], check=True)
+    for direction, endpoints in results.items():
+        if endpoints["host"]["freshProgramFps"] < 27 or endpoints["guest"]["videoFramesPerSecond"] < 27:
+            raise RuntimeError(f"{direction} did not deliver 27 fresh program frames per second: {endpoints}")
+    if received_rates["localReceive"]["freshProgramFps"] < 27:
+        raise RuntimeError(f"Windows program source fell behind under load: {received_rates}")
     if any(rate["videoFps"] < 27 or rate["audioBlocksPerSecond"] < 90 for rate in received_rates.values()):
         raise RuntimeError(f"Incoming Studio media fell behind during the output run: {received_rates}")
     if not remote_mix_ok:
