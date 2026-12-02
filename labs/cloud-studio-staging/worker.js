@@ -81,7 +81,7 @@ export default {
         return new Response("Unsupported",{status:405});
       }
       if(path==="/native-diagnostics"){
-        const info=await box.exec("(cd /tmp/native-studio-e2ed61b; PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_NO_AUTO_CAPTURE=1 timeout 10 ./producer-native-room --serve-studio >/tmp/native-diag.log 2>&1; echo exit=$?; tail -c 800 /tmp/native-diag.log); ps -C producer-native-room -o pid,comm,rss; free -m; cat /sys/fs/cgroup/memory.events; tail -c 1000 /tmp/native-runtime.log; ls /tmp/native-profile/studio.lock");
+        const info=await box.exec("ps -eo pid,ppid,comm,nlwp,%cpu,rss --sort=-%cpu | head -18; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.max; ls /dev/dri 2>/dev/null || true; tail -c 800 /tmp/native-runtime.log");
         return Response.json({output:info.stdout});
       }
       if (path === "/native-command" && request.method==="POST") {
