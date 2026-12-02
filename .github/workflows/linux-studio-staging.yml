@@ -24,6 +24,7 @@ jobs:
       - name: Bundle Studio RTC peer
         run: |
           install -Dm644 crates/production-runtime/desktop/native/producer-rtc/windows_peer.py crates/production-runtime/desktop/target/debug/rtc/producer-rtc.py
+          install -m644 crates/production-runtime/desktop/native/producer-rtc/studio_{dtls,rtc_io,rtc_video}.py crates/production-runtime/desktop/target/debug/rtc/
       - name: Render Studio with Rune
         run: |
           mkdir -p evidence

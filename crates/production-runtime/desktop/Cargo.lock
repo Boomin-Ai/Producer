@@ -3015,6 +3015,7 @@ dependencies = [
  "gltf",
  "image",
  "libc",
+ "memmap2",
  "minisign-verify",
  "naga 30.0.0",
  "objc2-core-foundation",
