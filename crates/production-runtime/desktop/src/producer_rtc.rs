@@ -55,17 +55,36 @@ pub fn capacity(root:&Path)->Value {
 #[cfg(windows)]
 pub fn capacity(_: &Path)->Value {json!({"testedGuests":null,"productionQualified":false})}
 
-fn staging_relay() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("PRODUCER_STAGING_ICE_FILE").is_some_and(|p| Path::new(&p).is_file())
+#[cfg(windows)]
+const QA_SIGNALING_ORIGIN: &str = "https://producer-linux-guest-staging.kleveland-bishop.workers.dev";
+
+#[cfg(windows)]
+fn isolated_rehearsal(root: &Path, profile: &Path, ice: &Path, rehearsal: bool, origin: &str) -> bool {
+    rehearsal && origin == QA_SIGNALING_ORIGIN && root.is_absolute() && root == profile
+        && ice == root.join("ice.json") && ice.is_file()
+        && root.join(".producer-rtc-qualification").is_file()
 }
 
-pub fn description(code:&str, kind:&str) -> Result<Value> {
+fn staging_relay(_root: &Path, _rehearsal: bool, _origin: &str) -> bool {
+    let Some(ice) = std::env::var_os("PRODUCER_STAGING_ICE_FILE") else { return false };
+    let ice = Path::new(&ice);
+    if cfg!(debug_assertions) { return ice.is_file() }
+    #[cfg(windows)]
+    if std::env::var("PRODUCER_STAGING_REHEARSAL").as_deref() == Ok("1") {
+        if let Some(profile) = std::env::var_os("PRODUCER_NATIVE_ROOM_HOME") {
+            return isolated_rehearsal(_root, Path::new(&profile), ice, _rehearsal, _origin);
+        }
+    }
+    false
+}
+
+fn description(code:&str, kind:&str, allow_relay:bool) -> Result<Value> {
     if code.len()>96000 { bail!("Call code is too large"); }
     let d:Value=serde_json::from_str(code).context("Copy a Producer RTC call code first")?;
     let sdp=d["sdp"].as_str().unwrap_or_default();
     if d["protocol"]!="producer-rtc/1" || d["type"]!=kind || !sdp.starts_with("v=0") ||
         !sdp.contains("a=fingerprint:sha-256 ") || !sdp.contains("a=candidate:") ||
-        (!staging_relay() && sdp.lines().any(|l|l.contains(" typ relay"))) {
+        (!allow_relay && sdp.lines().any(|l|l.contains(" typ relay"))) {
         bail!("Expected a direct Producer RTC {kind} code");
     }
     Ok(d)
@@ -101,6 +120,12 @@ impl Peer {
                 crate::room_share::direct_session_host(root)?
             });
         }
+        let origin = if let Some(link) = &join {
+            url::Url::parse(&link.page)?.origin().ascii_serialization()
+        } else {
+            host.as_ref().map(|(origin, _, _)| origin.clone()).unwrap_or_default()
+        };
+        let allow_relay = staging_relay(root, rehearsal, &origin);
         let helper=std::env::current_exe()?.parent().context("Find Producer directory")?.join(HELPER);
         #[cfg(target_os="macos")]
         let (mut child,media,stage_writer,stage_fd)={
@@ -139,7 +164,7 @@ impl Peer {
             command.env("PRODUCER_STAGE_MAP",stage_file.path());
             if join.is_none() && !rehearsal { command.arg("--program-audio"); }
             command.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-            if !staging_relay(){command.env_remove("PRODUCER_STAGING_ICE_FILE");}
+            if !allow_relay{command.env_remove("PRODUCER_STAGING_ICE_FILE");}
             if join.is_some(){command.arg("--stage-monitor");}
             if start_muted{command.arg("--start-muted");}
             if rehearsal{command.arg("--rehearsal");}
@@ -153,7 +178,7 @@ impl Peer {
         let input=child.stdin.take().unwrap();
         let output = if portrait { "portrait" } else { "landscape" };
         let observed=Arc::new(Mutex::new(Observed {
-            status:json!({"sessionId":session_id,"role":if join.is_none(){"host"}else{"guest"},"phase":"gathering","routePolicy":if staging_relay(){"stagingRelay"}else{"directOnly"},"hostedRelayEnabled":staging_relay(),"outputOrientation":output,"discovery":if lan{"local interfaces"}else{"STUN + local interfaces"}}),
+            status:json!({"sessionId":session_id,"role":if join.is_none(){"host"}else{"guest"},"phase":"gathering","routePolicy":if allow_relay{"stagingRelay"}else{"directOnly"},"hostedRelayEnabled":allow_relay,"outputOrientation":output,"discovery":if lan{"local interfaces"}else{"STUN + local interfaces"}}),
             code:None,ever_connected:false,link:None,reply:None
         }));
         let thread_state=observed.clone();
@@ -282,7 +307,7 @@ impl Peer {
                 let active=|| !cancel.load(Ordering::Acquire) && Instant::now()<limit;
                 if let Some(link)=&join {
                     let offer=signal::request("GET",&format!("{}/offer",link.page),&link.guest,None)?;
-                    Self::write(&sink,&json!({"description":description(&offer.to_string(),"offer")?}))?;
+                    Self::write(&sink,&json!({"description":description(&offer.to_string(),"offer",allow_relay)?}))?;
                 } else {Self::write(&sink,&json!({"offer":true}))?;}
                 let mut code=loop{
                     if !active(){bail!("Studio link expired");}
@@ -307,7 +332,7 @@ impl Peer {
                     while active(){
                         let r=signal::request("GET",&format!("{}/answer",link.page),owner,None)?;
                         if !r["answer"].is_null(){
-                            let reply=description(&r["answer"].to_string(),"answer")?;
+                            let reply=description(&r["answer"].to_string(),"answer",allow_relay)?;
                             let mut s=shared.lock().unwrap();
                             s.status["displayName"]=json!(crate::stage_history::name(reply["guest"]["name"].as_str()));
                             let id=reply["guest"]["id"].as_str().filter(|v|v.len()==32 && v.bytes().all(|c|c.is_ascii_hexdigit())).unwrap_or(&session_id);
@@ -392,9 +417,29 @@ mod tests {
     #[test]
     fn code_rejects_wrong_role_and_relay() {
         let mut d=json!({"protocol":"producer-rtc/1","type":"offer","sdp":"v=0\r\na=fingerprint:sha-256 FF\r\na=candidate:1 1 udp 1 127.0.0.1 1 typ host\r\n"});
-        assert!(description(&d.to_string(),"offer").is_ok());
-        assert!(description(&d.to_string(),"answer").is_err());
+        assert!(description(&d.to_string(),"offer",false).is_ok());
+        assert!(description(&d.to_string(),"answer",false).is_err());
         d["sdp"]=json!(d["sdp"].as_str().unwrap().replace("typ host","typ relay"));
-        assert!(description(&d.to_string(),"offer").is_err());
+        assert!(description(&d.to_string(),"offer",false).is_err());
+        assert!(description(&d.to_string(),"offer",true).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn release_relay_requires_an_isolated_staging_rehearsal() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let ice = root.join("ice.json");
+        std::fs::write(&ice, "{}").unwrap();
+        let allowed = |profile: &Path, ice: &Path, rehearsal, origin| {
+            isolated_rehearsal(root, profile, ice, rehearsal, origin)
+        };
+        assert!(!allowed(root, &ice, true, QA_SIGNALING_ORIGIN));
+        std::fs::write(root.join(".producer-rtc-qualification"), "").unwrap();
+        assert!(allowed(root, &ice, true, QA_SIGNALING_ORIGIN));
+        assert!(!allowed(root, &ice, false, QA_SIGNALING_ORIGIN));
+        assert!(!allowed(root, &ice, true, "https://producer.dev"));
+        assert!(!allowed(&root.join("other"), &ice, true, QA_SIGNALING_ORIGIN));
+        assert!(!allowed(root, &root.join("other-ice.json"), true, QA_SIGNALING_ORIGIN));
     }
 }
