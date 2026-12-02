@@ -219,6 +219,11 @@ def run(args):
     (root / ".producer-rtc-qualification").touch()
     staging = Staging()
     with ExitStack() as stack:
+        if nvidia := shutil.which("nvidia-smi"):
+            driver_log = stack.enter_context((out / "nvenc-sessions.txt").open("wb"))
+            sessions = subprocess.Popen([nvidia, "encodersessions", "-l", "2"],
+                                        stdout=driver_log, stderr=subprocess.DEVNULL)
+            stack.callback(stop, sessions)
         done = threading.Event()
         sampler = threading.Thread(target=record_utilization, args=(out, done), daemon=True)
         sampler.start()
