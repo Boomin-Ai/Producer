@@ -324,6 +324,8 @@ def run(args):
         remote_mix_ok = (abs(time.time() - markers["updatedUnix"]) <= 8
                          and markers["markerHz"] == [541, 913, 1301]
                          and markers["djAndSoundboardSeconds"] >= 40
+                         and markers["absoluteOverlapSeconds"] >= 54
+                         and markers["longestInteriorSilenceSeconds"] <= .51
                          and markers["matchedSeconds"][0] <= .5)
         local("clipsSave")
         wait_for(lambda: list((root / "clips").glob("*.mp4")), "saved clip")
