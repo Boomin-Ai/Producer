@@ -1,4 +1,5 @@
 """Exercise the provisioned Linux peer startup and the return-audio meter."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -42,6 +43,26 @@ class LinuxPeer(unittest.TestCase):
                 meter.push(frame)
             self.assertEqual(meter.hits[0],0)
             self.assertGreater(meter.overlap * studio_markers.BLOCK / 48000,3.8)
+
+    def test_reports_interior_silence_and_ignores_silent_lead_and_tail(self):
+        meter = studio_markers.Meter()
+        size = studio_markers.BLOCK
+        clock = np.arange(size) / studio_markers.RATE
+        marker = np.rint(3000 * (np.sin(2*np.pi*913*clock) + np.sin(2*np.pi*1301*clock))).astype("int16")
+        quiet = np.zeros(size, dtype="int16")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"markers.json"
+            studio_markers.PATH = str(path)
+            for block in [quiet]*3+[marker]*3+[quiet]*4+[marker]*2+[quiet]*5:
+                frame = av.AudioFrame.from_ndarray(block.reshape(1,-1),format="s16",layout="mono")
+                frame.sample_rate = studio_markers.RATE
+                meter.push(frame)
+            meter.save()
+            result = json.loads(path.read_text())
+        seconds = size / studio_markers.RATE
+        self.assertAlmostEqual(result["absoluteOverlapSeconds"], 5*seconds, places=2)
+        self.assertAlmostEqual(result["silentSeconds"], 12*seconds, places=2)
+        self.assertAlmostEqual(result["longestInteriorSilenceSeconds"], 4*seconds, places=2)
 
 
 if __name__ == "__main__":
