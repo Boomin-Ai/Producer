@@ -4,7 +4,7 @@ param(
     # Optional Microsoft.Windows.SDK.CPP + .x64 NuGet extraction root.
     [string]$SdkNugetRoot = '',
     [string[]]$AppArgs = @(),
-    [ValidateSet('debug', 'release')][string]$Profile = 'debug'
+    [ValidateSet('debug', 'release')][string]$CargoProfile = 'debug'
 )
 $ErrorActionPreference = 'Stop'
 $savedEnvironment = @{}
@@ -44,14 +44,14 @@ if ($SdkNugetRoot) {
 Push-Location $desktopDir
 try {
     $command = switch ($Action) { 'Test' { 'test' } 'Check' { 'check' } default { 'build' } }
-    $profileArgs = if ($Profile -eq 'release') { @('--release') } else { @() }
+    [string[]]$profileArgs = if ($CargoProfile -eq 'release') { @('--release') } else { @() }
     & cargo +1.99.1 $command @profileArgs --locked -j 4
     if ($LASTEXITCODE -ne 0) { throw "Producer desktop $command failed ($LASTEXITCODE)." }
     if ($Action -in 'Run','Build') {
-        & (Join-Path $PSScriptRoot 'build-windows-browser.ps1') -OutputDir (Join-Path $env:CARGO_TARGET_DIR $Profile) -SdkDir $env:PRODUCER_WEBVIEW2_SDK
+        & (Join-Path $PSScriptRoot 'build-windows-browser.ps1') -OutputDir (Join-Path $env:CARGO_TARGET_DIR $CargoProfile) -SdkDir $env:PRODUCER_WEBVIEW2_SDK
     }
     if ($Action -eq 'Run') {
-        & (Join-Path $env:CARGO_TARGET_DIR "$Profile/producer-native-room.exe") @AppArgs
+        & (Join-Path $env:CARGO_TARGET_DIR "$CargoProfile/producer-native-room.exe") @AppArgs
         if ($LASTEXITCODE -ne 0) { throw "Producer desktop exited with $LASTEXITCODE." }
     }
 } finally {

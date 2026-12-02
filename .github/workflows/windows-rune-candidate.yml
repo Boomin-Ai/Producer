@@ -39,7 +39,7 @@ jobs:
           node scripts/test-windows-rtc-audio.cjs "$env:RUNNER_TEMP/producer-media/rtc/producer-rtc.exe" "$env:RUNNER_TEMP/guest-test/audio.json"
       - name: Build native production Studio
         shell: pwsh
-        run: ./scripts/dev-native-windows.ps1 -Action Build -Profile release
+        run: ./scripts/dev-native-windows.ps1 -Action Build -CargoProfile release
       - name: Build Windows installer
         shell: pwsh
         run: |
