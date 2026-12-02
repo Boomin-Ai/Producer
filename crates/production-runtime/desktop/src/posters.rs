@@ -665,6 +665,17 @@ mod thumbnail_tests {
     use sha2::{Digest, Sha256};
 
     #[test]
+    fn output_graph_rasterizes_into_a_reduced_size_thumbnail() {
+        let room = tempfile::tempdir().unwrap();
+        crate::starter_sets::install(room.path()).unwrap();
+        let project = serde_json::from_slice(&std::fs::read(room.path().join("room.json")).unwrap()).unwrap();
+        let poster = layout_thumbnail(room.path(), project, "atmosphere", "landscape", 288).unwrap();
+        assert_eq!(poster.dimensions(), (288, 162));
+        let first = poster.get_pixel(0, 0);
+        assert!(poster.pixels().any(|pixel| pixel != first));
+    }
+
+    #[test]
     fn authored_image_fill_is_rasterized_into_a_small_layout_poster() {
         let room = tempfile::tempdir().unwrap();
         let assets = room.path().join("assets");

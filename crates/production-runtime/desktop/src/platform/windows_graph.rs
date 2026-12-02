@@ -618,7 +618,8 @@ impl Scratch {
                     self.outputs[index as usize].as_ref().unwrap()
                 };
                 ensure!(
-                    target.matches(graph_pass.width, graph_pass.height),
+                    // Layout thumbnails rasterize the final pass into a smaller viewport.
+                    final_output || target.matches(graph_pass.width, graph_pass.height),
                     "Graph target size changed"
                 );
                 match &graph_pass.kind {
