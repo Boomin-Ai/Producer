@@ -27,11 +27,11 @@ def check(binary, output):
                             "--frames", str(frames), "--script", script,
                             "--tree", tree, "--snap", output / f"{name}.png"],
                            check=True, timeout=90, env=env)
-            return {node["key"]: node for node in json.loads(tree.read_text())["elements"]
+            return {node["key"]: node for node in json.loads(tree.read_text(encoding="utf-8"))["elements"]
                     if node.get("key")}
 
         def prepare(set_id, edge="right", show=None):
-            project = json.loads(project_file.read_text())
+            project = json.loads(project_file.read_text(encoding="utf-8"))
             pair = {"landscape": "landscape", "vertical": "vertical"}
             project.update(scene=set_id, mountedSet=set_id, mountedLayout=pair)
             project["roomScenes"][project["activeScene"]].update(mountedSet=set_id, mountedLayout=pair, mountedShow=show)
@@ -55,7 +55,7 @@ def check(binary, output):
         controller(render("classic-set"))
         prepare("classic", show="classic")
         controller(render("prepared-classic-host", ["layout-host-landscape"]), "classic")
-        project = json.loads(project_file.read_text())
+        project = json.loads(project_file.read_text(encoding="utf-8"))
         assert project["mountedLayout"] == {"landscape": "host-landscape", "vertical": "host-vertical"}
         assert project["roomScenes"][project["activeScene"]]["mountedShow"] == "classic"
         prepare("classic")
@@ -72,9 +72,9 @@ def check(binary, output):
         controller(render("classic-bottom"))
         prepare("useful-information")
         controller(render("useful-set"))
-        before = json.loads(project_file.read_text())["production"]["sets"]
+        before = json.loads(project_file.read_text(encoding="utf-8"))["production"]["sets"]
         render("cloned-starter", library + ["clone-podcast-set"])
-        after = json.loads(project_file.read_text())["production"]["sets"]
+        after = json.loads(project_file.read_text(encoding="utf-8"))["production"]["sets"]
         added = set(after) - set(before)
         assert len(added) == 1, added
         clone = added.pop()
@@ -82,11 +82,11 @@ def check(binary, output):
         prepare(clone)
         controller(render("clone-reopened"))
         marker = "Independent episode"
-        render("edited-clone", ["edit-set", "editor-text-0", {"type": "key", "name": "a", "cmd": True},
+        render("edited-clone", ["edit-set", "inspect-content", "editor-text-0", {"type": "key", "name": "a", "cmd": True},
                                 {"type": "type", "text": marker, "every": 0.01},
                                 {"type": "click", "key": "save-set", "t": 7.8},
                                 {"type": "click", "key": "close-editor", "t": 10.6}])
-        saved = json.loads(project_file.read_text())["production"]["sets"]
+        saved = json.loads(project_file.read_text(encoding="utf-8"))["production"]["sets"]
         for orientation in ("landscape", "vertical"):
             assert marker in json.dumps(saved[clone]["layouts"][orientation]), orientation
         assert saved["useful-information"] == before["useful-information"]
