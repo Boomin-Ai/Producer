@@ -13,13 +13,13 @@ import host from "./host.py";
 import guestSource from "./guest.mjs";
 import runnerSource from "./run.mjs";
 async function installLinuxPeerTransport(box) {
-  // The staged b0b72f5 peer delegates DTLS framing to aiortc 1.14.
+  // The staged e2ed61b peer delegates DTLS framing to aiortc 1.14.
   const path = "/tmp/native-rtc";
   const dir = await box.exec("mkdir -p /tmp/native-rtc");
   if (!dir.success) throw new Error("Could not prepare Linux Studio transport");
   await box.writeFile(path + "/studio_rtc_io.py", rtcIO);
   await box.writeFile(path + "/studio_rtc_video.py", rtcVideo);
-  const native = "/tmp/native-studio-b0b72f5/rtc/producer-rtc.py";
+  const native = "/tmp/native-studio-e2ed61b/rtc/producer-rtc.py";
   const present = await box.exec("test -f " + native);
   if (present.success) await box.writeFile(native, nativePeer);
   await box.writeFile(path + "/studio_dtls.py", dtlsFix);
@@ -81,7 +81,7 @@ export default {
         return new Response("Unsupported",{status:405});
       }
       if(path==="/native-diagnostics"){
-        const info=await box.exec("(cd /tmp/native-studio-b0b72f5; PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_NO_AUTO_CAPTURE=1 timeout 10 ./producer-native-room --serve-studio >/tmp/native-diag.log 2>&1; echo exit=$?; tail -c 800 /tmp/native-diag.log); ps -C producer-native-room -o pid,comm,rss; free -m; cat /sys/fs/cgroup/memory.events; tail -c 1000 /tmp/native-runtime.log; ls /tmp/native-profile/studio.lock");
+        const info=await box.exec("(cd /tmp/native-studio-e2ed61b; PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_NO_AUTO_CAPTURE=1 timeout 10 ./producer-native-room --serve-studio >/tmp/native-diag.log 2>&1; echo exit=$?; tail -c 800 /tmp/native-diag.log); ps -C producer-native-room -o pid,comm,rss; free -m; cat /sys/fs/cgroup/memory.events; tail -c 1000 /tmp/native-runtime.log; ls /tmp/native-profile/studio.lock");
         return Response.json({output:info.stdout});
       }
       if (path === "/native-command" && request.method==="POST") {
@@ -89,7 +89,7 @@ export default {
         if(!["state","rtcStart","rtcLink","rtcMedia","rtcStage","rtcAdmit","rtcEnd","quit"].includes(cmd.op))return new Response("Unsupported",{status:400});
         const encoded=Buffer.from(JSON.stringify(cmd)).toString("base64");
         const compact=Buffer.from(compactResult).toString("base64");
-        const res=await box.exec(`cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request "$(echo ${encoded}|base64 -d)" | python3 -c "$(echo ${compact}|base64 -d)" ${cmd.op}`);
+        const res=await box.exec(`cd /tmp/native-studio-e2ed61b && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request "$(echo ${encoded}|base64 -d)" | python3 -c "$(echo ${compact}|base64 -d)" ${cmd.op}`);
         if(!res.success)return Response.json({error:res.stderr.slice(-400)},{status:503});
         const result=JSON.parse(res.stdout);
         return Response.json(result);
@@ -105,14 +105,14 @@ export default {
       if (path === "/native-restart" && request.method === "POST") {
         await installLinuxPeerTransport(box);
         await box.exec(`python3 -c 'import json,pathlib; p=pathlib.Path("/tmp/native-profile/room.json"); d=json.loads(p.read_text()); d.get("inputs",{}).pop("camera",None);d.get("inputs",{}).pop("microphone",None);p.write_text(json.dumps(d))' `);
-        const current=await box.exec("pgrep -x producer-native >/dev/null; cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null");
+        const current=await box.exec("pgrep -x producer-native >/dev/null; cd /tmp/native-studio-e2ed61b && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null");
         if(current.success)return Response.json({ready:true});
-        await box.startProcess("cd /tmp/native-studio-b0b72f5 && mkdir -p /tmp/native-font/Fonts && ln -sf /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/native-font/Fonts/segoeui.ttf && ln -sf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /tmp/native-font/Fonts/segoeuib.ttf && export WINDIR=/tmp/native-font XDG_RUNTIME_DIR=/tmp/native-runtime PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 PRODUCER_STAGING_ICE_FILE=/tmp/native-profile/ice.json PYTHONPATH=/tmp/native-rtc && mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR && ./producer-native-room --serve-studio >/tmp/native-runtime.log 2>&1",{processId:"native-retry-"+Date.now()});
-        const status=await box.exec("(cd /tmp/native-studio-b0b72f5; for i in $(seq 1 12); do PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null 2>&1 && exit 0; sleep 1; done; tail -c 1400 /tmp/native-runtime.log; exit 1)");
+        await box.startProcess("cd /tmp/native-studio-e2ed61b && mkdir -p /tmp/native-font/Fonts && ln -sf /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/native-font/Fonts/segoeui.ttf && ln -sf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /tmp/native-font/Fonts/segoeuib.ttf && export WINDIR=/tmp/native-font XDG_RUNTIME_DIR=/tmp/native-runtime PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 PRODUCER_STAGING_ICE_FILE=/tmp/native-profile/ice.json PYTHONPATH=/tmp/native-rtc && mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR && ./producer-native-room --serve-studio >/tmp/native-runtime.log 2>&1",{processId:"native-retry-"+Date.now()});
+        const status=await box.exec("(cd /tmp/native-studio-e2ed61b; for i in $(seq 1 12); do PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null 2>&1 && exit 0; sleep 1; done; tail -c 1400 /tmp/native-runtime.log; exit 1)");
         return Response.json({ready:status.success,diagnostic:status.stdout},{status:status.success?200:503});
       }
       if (path === "/native-status" && request.method === "GET") {
-        const result=await box.exec("cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null");
+        const result=await box.exec("cd /tmp/native-studio-e2ed61b && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile ./producer-native-room --request '{\"op\":\"state\"}' >/dev/null");
         if(!result.success)return Response.json({error:result.stderr.slice(-600)},{status:503});
         return Response.json({ready:true});
       }
@@ -122,13 +122,16 @@ export default {
         await box.writeFile("/tmp/native-artifact-url",url.href);
         const run=await box.exec(`(set -eu
           umask 077
-          mkdir -p /tmp/native-studio-b0b72f5/rtc /tmp/native-profile
+          mkdir -p /tmp/native-studio-e2ed61b/rtc /tmp/native-profile
           curl -fsS "$(cat /tmp/native-artifact-url)" -o /tmp/native-artifact.zip
           rm -f /tmp/native-artifact-url
-          python3 -c 'import zipfile,pathlib; z=zipfile.ZipFile("/tmp/native-artifact.zip"); [(pathlib.Path("/tmp/native-studio-b0b72f5")/dest).write_bytes(z.read(next(p for p in z.namelist() if p.endswith("/"+name)))) for name,dest in [("producer-native-room","producer-native-room"),("producer-rtc.py","rtc/producer-rtc.py")]]'
-          cd /tmp/native-studio-b0b72f5
-          echo '6e05aff5cb720f218a1f5198d6e6a62d5acc1eec4388be496c59d1614aefd77a  producer-native-room' | sha256sum -c -
-          echo 'f7afc9a25e875854c73d9a118f11996e2af10e1f29f06ec39a6e0837b777e10b  rtc/producer-rtc.py' | sha256sum -c -
+          python3 -c 'import zipfile,pathlib; z=zipfile.ZipFile("/tmp/native-artifact.zip"); [(pathlib.Path("/tmp/native-studio-e2ed61b")/dest).write_bytes(z.read(next(p for p in z.namelist() if p.endswith("/"+dest)))) for dest in ["producer-native-room", "rtc/producer-rtc.py", "rtc/studio_dtls.py", "rtc/studio_rtc_io.py", "rtc/studio_rtc_video.py"]]'
+          cd /tmp/native-studio-e2ed61b
+          echo '0321a2cd6f22c306aac6e4cb0eebfeac90911cc19fb8310fb7c5b9a08a2ecd50  producer-native-room' | sha256sum -c -
+          echo '602e41607021b31f95638511b88503d27392ffb7d02c6797157398b4ea4435b9  rtc/producer-rtc.py' | sha256sum -c -
+          echo '2c50c18f3796e2be2e7b3fd3ebeedf89671eb5f66a36de12a92e4f41bd1d8242  rtc/studio_dtls.py' | sha256sum -c -
+          echo 'b48f39d41424efe1b539b06d2472224a482ce76390f6e6b3f9096b54579d909a  rtc/studio_rtc_io.py' | sha256sum -c -
+          echo '549452ecd26fdb78e15c2f4617d18e39f362ef9b4b8f9f1951a2da131c6e1587  rtc/studio_rtc_video.py' | sha256sum -c -
           chmod 700 producer-native-room
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -qq -y xvfb xauth libasound2 libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers libegl1 ffmpeg >/tmp/native-deps.log
@@ -138,8 +141,8 @@ export default {
         `,{timeout:180000});
         if(!run.success)return Response.json({error:run.stderr.slice(-1400)},{status:500});
         await installLinuxPeerTransport(box);
-        await box.startProcess("cd /tmp/native-studio-b0b72f5 && PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 PRODUCER_STAGING_ICE_FILE=/tmp/native-profile/ice.json PYTHONPATH=/tmp/native-rtc ./producer-native-room --serve-studio >/tmp/native-runtime.log 2>&1",{processId:"native-studio-b0b72f5"});
-        return Response.json({build:"b0b72f5",rendered:true});
+        await box.startProcess("cd /tmp/native-studio-e2ed61b && mkdir -p /tmp/native-font/Fonts && ln -sf /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/native-font/Fonts/segoeui.ttf && ln -sf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /tmp/native-font/Fonts/segoeuib.ttf && export WINDIR=/tmp/native-font XDG_RUNTIME_DIR=/tmp/native-runtime PRODUCER_NATIVE_ROOM_HOME=/tmp/native-profile PRODUCER_DEV_OPEN_LOCAL_ROOM=1 PRODUCER_NO_AUTO_CAPTURE=1 PRODUCER_STAGING_ICE_FILE=/tmp/native-profile/ice.json PYTHONPATH=/tmp/native-rtc && mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR && ./producer-native-room --serve-studio >/tmp/native-runtime.log 2>&1",{processId:"native-studio-e2ed61b"});
+        return Response.json({build:"e2ed61b",rendered:true});
       }
       if (request.method === "POST" && path === "/stop") {
         await box.destroy();

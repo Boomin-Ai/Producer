@@ -23,6 +23,10 @@ class Meter:
         self.frames = self.overlap = self.windows = 0
         self.hits = np.zeros(3, dtype=int)
         self.peak = np.full(3, -160.)
+        self.unconfirmed_silence = 0
+        self.silent = self.pending_silence = self.interior_silence = 0
+        self.absolute_hits = np.zeros(3, dtype=int)
+        self.absolute_overlap = 0
         self.published = 0.
 
     def push(self, frame):
@@ -37,11 +41,26 @@ class Meter:
         self.frames += 1
         self.tail = np.concatenate((self.tail, mono))
         while self.tail.size >= BLOCK:
-            bins = np.abs(np.fft.rfft(self.tail[:BLOCK]*WINDOW)) * (2 / WINDOW.sum())
+            samples = self.tail[:BLOCK]
+            silent = np.mean(samples**2) < 10**(-55 / 10)
+            bins = np.abs(np.fft.rfft(samples*WINDOW)) * (2 / WINDOW.sum())
             self.tail = self.tail[BLOCK:]
             db = 20*np.log10(np.maximum(1.e-8, np.maximum.reduce([bins[BINS+i] for i in (-1,0,1)])))
             noise = 20*np.log10(np.maximum(1.e-8, np.maximum(bins[BINS-5],bins[BINS+5])))
             found = (db > -48) & (db - noise > 12)
+            absolute = db > -48
+            self.silent += int(silent)
+            self.absolute_hits += absolute
+            if self.absolute_overlap and silent:
+                self.pending_silence += 1
+                self.unconfirmed_silence = max(self.unconfirmed_silence, self.pending_silence)
+            elif absolute[1] and absolute[2]:
+                self.interior_silence = max(self.interior_silence, self.unconfirmed_silence)
+                self.unconfirmed_silence = 0
+                self.pending_silence = 0
+            elif not silent:
+                self.pending_silence = 0
+            self.absolute_overlap += int(absolute[1] and absolute[2])
             self.hits += found
             self.overlap += int(found[1] and found[2])
             self.windows += 1
@@ -56,6 +75,10 @@ class Meter:
             json.dump(dict(updatedUnix=time.time(), peerPid=os.getpid(), frames=self.frames,
                            windows=self.windows, videoFrames=self.videoFrames, videoProcessing=self.videoProcessing, videoWait=self.videoWait, rtp=self.network, peakDb=self.peak.round(1).tolist(),
                            markerHz=[541,913,1301], matchedSeconds=(self.hits*(BLOCK/RATE)).round(2).tolist(),
+                           silentSeconds=round(self.silent*BLOCK/RATE, 2),
+                           longestInteriorSilenceSeconds=round(self.interior_silence*BLOCK/RATE, 2),
+                           absoluteMarkerSeconds=(self.absolute_hits*BLOCK/RATE).round(2).tolist(),
+                           absoluteOverlapSeconds=round(self.absolute_overlap*BLOCK/RATE, 2),
                            djAndSoundboardSeconds=round(self.overlap*BLOCK/RATE, 2)), out)
         os.replace(PATH+".pending", PATH)
 
