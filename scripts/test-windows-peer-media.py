@@ -17,8 +17,13 @@ from studio_rtc_video import ProgramH264
 
 class PeerMedia(unittest.TestCase):
     def test_software_fallback_gives_the_packetizer_decodable_h264(self):
-        encoder = ProgramH264()
-        encoder.backend = "libx264"
+        class CpuOnly(ProgramH264):
+            def _open(self, frame):
+                if self.backend == "h264_nvenc":
+                    raise av.codec.codec.UnknownCodecError(self.backend)
+                return super()._open(frame)
+
+        encoder = CpuOnly()
         frame = av.VideoFrame.from_ndarray(np.zeros((180,320,3), dtype=np.uint8), format="rgb24")
         frame.pts, frame.time_base = 0, Fraction(1,90000)
         nals = list(encoder._encode_frame(frame, True))
