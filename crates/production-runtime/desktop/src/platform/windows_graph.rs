@@ -717,14 +717,14 @@ impl Scratch {
             encoder.resolve_query_set(queries, 0..2, &resolve, 0);
             encoder.copy_buffer_to_buffer(&resolve, 0, readback, image_bytes, 16);
         }
-        let submission = gpu.queue.submit([encoder.finish()]);
         let (tx, rx) = mpsc::sync_channel(1);
         let read_bytes = image_bytes + if timestamps.is_some() { 16 } else { 0 };
-        readback
-            .slice(..read_bytes)
-            .map_async(MapMode::Read, move |result| {
-                let _ = tx.send(result);
-            });
+        // Register the map with the submission itself. A map requested after
+        // queue.submit can require a later poll on software Vulkan.
+        encoder.map_buffer_on_submit(readback, MapMode::Read, ..read_bytes, move |result| {
+            let _ = tx.send(result);
+        });
+        let submission = gpu.queue.submit([encoder.finish()]);
         if let Err(error) = gpu.device.poll(PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(Duration::from_millis(350)),
@@ -732,8 +732,13 @@ impl Scratch {
             self.readback = None;
             return Err(anyhow!("Windows Set readback: {error}"));
         }
-        rx.try_recv()
-            .context("Windows Set readback did not finish")??;
+        // Another renderer thread may be delivering the callback outside the
+        // device lock. Do not leave a mapped buffer in the reusable readback.
+        if let Err(error) = rx.recv_timeout(Duration::from_millis(350))
+            .context("Set readback callback timed out").and_then(|result| result.map_err(Into::into)) {
+            self.readback = None;
+            return Err(error);
+        }
         let view = readback.slice(..read_bytes).get_mapped_range()?;
         let mut pixels = Vec::with_capacity((row as usize) * (height as usize));
         for line in view[..image_bytes as usize].chunks_exact(pitch as usize) {
