@@ -173,7 +173,7 @@ def pair(host, guest, local):
                     raise RuntimeError(f"{name} stopped receiving media")
             samples[name] = sample
         if "videoFramesPerSecond" not in samples["host"]:
-            time.sleep(5)
+            time.sleep(12)
     return samples
 
 
