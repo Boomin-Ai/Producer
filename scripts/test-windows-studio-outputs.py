@@ -246,7 +246,7 @@ def run(args):
         for name, hz in (("music", 913), ("effect", 1301)):
             wav = out / (name + ".wav")
             subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
-                            f"sine=frequency={hz}:duration=100:sample_rate=48000", wav], check=True)
+                            f"sine=frequency={hz}:duration=85:sample_rate=48000", wav], check=True)
             ids.append(desk("import", kind=name, path=str(wav))["item"]["id"])
         receiver_log = stack.enter_context((out / "receiver.log").open("wb"))
         receiver = subprocess.Popen(["ffmpeg", "-loglevel", "warning", "-listen", "1", "-i", url,
