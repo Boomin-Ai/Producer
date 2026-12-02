@@ -221,7 +221,7 @@ async def main():
                 return
             if pc.connectionState != 'connected':
                 continue
-            stats = dict(sentFreshProgramFrames=media.fresh_program_frames, sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
+            stats = dict(sampleMonotonicSeconds=time.monotonic(), sentFreshProgramFrames=media.fresh_program_frames, sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
             ice = pc.getTransceivers()[0].sender.transport.transport
             # aiortc's public stats omit the nominated ICE candidate pair.
             for pair in ice._connection._nominated.values():
