@@ -1,0 +1,69 @@
+name: Qualify Apple Silicon 0.5.55 media
+on:
+  push:
+    branches: [verify/silicon-055-media]
+permissions:
+  contents: read
+jobs:
+  local-media:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 30
+    env:
+      PRODUCER_REQUIRE_ENGINE: '1'
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CARGO_INCREMENTAL: '0'
+      SOURCE: bfd6260bd8e95233643697928484f301204afc87
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/production-runtime/desktop
+      - name: Verify the candidate source and pinned engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          git diff --exit-code "$SOURCE" -- crates engine shared/updater
+          bash scripts/prepare-macos-engine.sh --arm64
+          engine=$(bash scripts/prepare-macos-engine.sh --arm64 --print-path)
+          bash scripts/check-macos-engine.sh "$engine" arm64
+      - name: Compile isolated media fixtures against the candidate
+        run: |
+          set -euo pipefail
+          desktop=crates/production-runtime/desktop
+          cp scripts/qualification/silicon-055-media.rs "$desktop/src/release_media_055.rs"
+          printf '\n#[cfg(test)]\nmod release_media_055;\n' >> "$desktop/src/main.rs"
+          cargo test --locked --manifest-path "$desktop/Cargo.toml" --no-run --message-format=json > "$RUNNER_TEMP/harness.jsonl"
+          binary=$(jq -rs '[.[] | select(.profile.test == true and .target.name == "producer-native-room" and .executable != null)] | last.executable' "$RUNNER_TEMP/harness.jsonl")
+          mkdir "$RUNNER_TEMP/test-bin"
+          cp "$binary" "$RUNNER_TEMP/test-bin/studio-tests"
+          npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP" @ffmpeg-installer/darwin-arm64@4.1.5
+          tar -xOzf "$RUNNER_TEMP/ffmpeg-installer-darwin-arm64-4.1.5.tgz" package/ffmpeg > "$RUNNER_TEMP/test-bin/ffmpeg"
+          (cd "$RUNNER_TEMP/test-bin" && echo 'a2ad6f0fc42a3c8f5183ef1d53e906d6bb35478d14a6b67175c30ce6c17e9214  ffmpeg' | shasum -a 256 -c -)
+          chmod +x "$RUNNER_TEMP/test-bin/ffmpeg"
+      - name: Save and decode native recordings and rolling clips, and stream to loopback
+        run: |
+          set -euo pipefail
+          export LIVE_TEST_FFMPEG="$RUNNER_TEMP/test-bin/ffmpeg"
+          binary="$RUNNER_TEMP/test-bin/studio-tests"
+          run() {
+            export PRODUCER_NATIVE_ROOM_HOME="$RUNNER_TEMP/$1"
+            mkdir "$PRODUCER_NATIVE_ROOM_HOME"
+            touch "$PRODUCER_NATIVE_ROOM_HOME/isolated-broadcast-test"
+            "$binary" --ignored --exact "$2" --nocapture --test-threads=1 |
+              tee "$PRODUCER_NATIVE_ROOM_HOME/result.txt"
+            grep -q 'test result: ok. 1 passed' "$PRODUCER_NATIVE_ROOM_HOME/result.txt"
+          }
+          run capture release_media_055::release_media_qualification_records_and_exports
+          export CLIP_TAKE_FIXTURE="$(cat "$RUNNER_TEMP/capture/fixture-path")"
+          run live broadcast::program_acceptance::fresh_program_through_room_live_controls
+          run export clips::tests::rolling_capture_exports_both_and_reopens_library
+          run disconnect broadcast::tests::paired_rtmp_outputs_survive_one_disconnect
