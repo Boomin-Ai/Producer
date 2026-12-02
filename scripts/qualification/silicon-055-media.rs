@@ -61,9 +61,9 @@ fn release_media_qualification_records_and_exports() {
     success(RoomCommand::ClipsEnable { enabled: false });
 
     let take = handle.snapshot().record_path.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(23);
+    let deadline = Instant::now() + Duration::from_secs(40);
     loop {
-        if [0, 1].into_iter().all(|track| take.join(format!("track-{track:02}-00000003.json")).is_file()) {
+        if [0, 1].into_iter().all(|track| take.join(format!("track-{track:02}-00000007.json")).is_file()) {
             break;
         }
         assert!(Instant::now() < deadline, "Recording fragments missing from {}", take.display());
