@@ -1,0 +1,42 @@
+{
+  "name": "producer-linux-guest-staging",
+  "main": "worker.js",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "Sandbox",
+      "image": "docker.io/cloudflare/sandbox:0.12.14-python",
+      "instance_type": "standard-4",
+      "max_instances": 1,
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {"name":"ROOMS","class_name":"SignalRoom"},
+      {
+        "name": "Sandbox",
+        "class_name": "Sandbox",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Sandbox"],
+    },
+    {"tag":"v2","new_sqlite_classes":["SignalRoom"]},
+  ],
+  "rules": [
+    {
+      "globs": ["**/*.py", "**/guest.mjs", "**/run.mjs"],
+      "type": "Text",
+      "fallthrough": true,
+    },
+  ],
+  "vars": {
+    "PRODUCER_CORE_SHA256": "0416101000d79af8bc75be133504ee3305fba2eb12cc150b8ffe9f0b208405ca",
+  },
+}
