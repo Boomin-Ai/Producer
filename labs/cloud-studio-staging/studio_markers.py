@@ -1,9 +1,11 @@
 """Measure the three synthetic qualification tones in decoded remote Opus audio."""
+import asyncio
 import json
 import os
 import time
 
 import numpy as np
+from aiortc import RTCPeerConnection
 from aiortc.rtcrtpreceiver import RemoteStreamTrack
 
 RATE, BLOCK = 48000, 8192
@@ -15,6 +17,9 @@ PATH = "/tmp/native-received-marker-levels.json"
 class Meter:
     def __init__(self):
         self.tail = np.empty(0, dtype=np.float32)
+        self.videoFrames = 0
+        self.videoProcessing = self.videoWait = self.lastVideo = 0.
+        self.network = {}
         self.frames = self.overlap = self.windows = 0
         self.hits = np.zeros(3, dtype=int)
         self.peak = np.full(3, -160.)
@@ -49,7 +54,7 @@ class Meter:
     def save(self):
         with open(PATH+".pending", "w") as out:
             json.dump(dict(updatedUnix=time.time(), peerPid=os.getpid(), frames=self.frames,
-                           windows=self.windows, peakDb=self.peak.round(1).tolist(),
+                           windows=self.windows, videoFrames=self.videoFrames, videoProcessing=self.videoProcessing, videoWait=self.videoWait, rtp=self.network, peakDb=self.peak.round(1).tolist(),
                            markerHz=[541,913,1301], matchedSeconds=(self.hits*(BLOCK/RATE)).round(2).tolist(),
                            djAndSoundboardSeconds=round(self.overlap*BLOCK/RATE, 2)), out)
         os.replace(PATH+".pending", PATH)
@@ -60,9 +65,28 @@ def install():
         return
     meter = Meter()
     meter.save()
+    init = RTCPeerConnection.__init__
+    def peer_init(peer,*args,**kwargs):
+        init(peer,*args,**kwargs)
+        async def stats():
+            while peer.connectionState != "closed":
+                for value in (await peer.getStats()).values():
+                    if value.type == "inbound-rtp" and value.kind == "video":
+                        meter.network = dict(packetsReceived=value.packetsReceived, packetsLost=value.packetsLost, jitterTicks=value.jitter)
+                await asyncio.sleep(1)
+        asyncio.get_event_loop().create_task(stats())
+    RTCPeerConnection.__init__ = peer_init
     receive = RemoteStreamTrack.recv
     async def measured(track):
+        start = time.monotonic()
         frame = await receive(track)
+        if track.kind == "video":
+            stop = time.monotonic()
+            meter.videoFrames += 1
+            if meter.lastVideo:
+                meter.videoProcessing += start - meter.lastVideo
+                meter.videoWait += stop - start
+            meter.lastVideo = stop
         if track.kind == "audio":
             meter.push(frame)
         return frame
