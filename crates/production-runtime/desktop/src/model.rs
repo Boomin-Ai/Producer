@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
+pub(crate) const GUEST_SOURCES: [&str; 2] = ["rtc-guest", "rtc-guest-2"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CanvasSettings {
@@ -406,6 +408,64 @@ fn layout(size: OutputSize, orientation: Orientation) -> Layout {
         root,
     }
 }
+
+pub(crate) fn discussion_layout(width: u32, height: u32, orientation: Orientation) -> Layout {
+    fn inset(id: &str, child: Node, padding: f64) -> Node {
+        let mut row = node(id, Content::Group);
+        row.flow = Flow::Row { gap: 0., sizes: vec![weight(padding), weight(1. - 2. * padding), weight(padding)] };
+        row.children = vec![node("left", Content::Group), child, node("right", Content::Group)];
+        row
+    }
+    let vertical = orientation == Orientation::Vertical;
+    let (w, h) = (f64::from(width), f64::from(height));
+    let padding = if vertical { 0.065 } else { 0.047 };
+    let header = if vertical { 0.145 } else { 0.205 };
+    let footer = 0.075;
+    let mut root = node("root", Content::Group);
+    root.frame = Some(Rect { x: 0., y: 0., width: w, height: h });
+    root.flow = Flow::Column { gap: 0., sizes: vec![weight(header), weight(1. - header - footer), weight(footer)] };
+    root.style = Some(SurfaceStyle {
+        fill: Some(Paint::Linear {
+            from: Ink { color: "#101726".into(), opacity: 1. },
+            to: Ink { color: "#25193D".into(), opacity: 1. },
+            angle: 132.,
+        }),
+        ..SurfaceStyle::default()
+    });
+    let mut title = node("classic-title", Content::Text { value: "Classic".into(), font: "0".repeat(64) });
+    title.style = Some(SurfaceStyle {
+        text: Some(TextStyle {
+            field: None, font_size: w * if vertical { 0.092 } else { 0.061 }, weight: 900,
+            ink: Ink { color: "#FFFFFF".into(), opacity: 1. }, align: TextAlign::Left,
+        }),
+        ..SurfaceStyle::default()
+    });
+    let mut stage = node("discussion-stage", Content::Group);
+    let sizes = vec![weight(1.15), weight(1.), weight(1.)];
+    let gap = w * 0.017;
+    stage.flow = if vertical { Flow::Column { gap, sizes } } else { Flow::Row { gap, sizes } };
+    for (id, source, ink) in [
+        ("host", "camera", "#AC84E9"),
+        ("guest-1", GUEST_SOURCES[0], "#62CFCA"),
+        ("guest-2", GUEST_SOURCES[1], "#80A4F0"),
+    ] {
+        let mut seat = node(id, Content::Source { source: source.into(), fit: Fit::Cover });
+        seat.style = Some(SurfaceStyle {
+            fill: Some(Paint::Solid { ink: Ink { color: "#10131D".into(), opacity: 1. } }),
+            radius: w * 0.015,
+            border: Some(SurfaceBorder { width: 2., ink: Ink { color: ink.into(), opacity: 0.8 } }),
+            ..SurfaceStyle::default()
+        });
+        stage.children.push(seat);
+    }
+    root.children = vec![
+        inset("discussion-header", title, padding),
+        inset("discussion-body", stage, padding),
+        node("discussion-footer", Content::Group),
+    ];
+    Layout { orientation, width, height, root }
+}
+
 impl RoomProject {
     pub fn demo() -> Self {
         let mut d = Document::empty("native-room-lab", "Native Studio");
@@ -1346,9 +1406,13 @@ impl RoomProject {
         self.mounted_layout = layout;
         Ok(())
     }
-    /// Snapshot the live Set independently of editorial cuts and transport.
     pub fn rtc_video_slot(&self) -> Option<usize> {
-        (4..8).find(|slot| !self.inputs.values().any(|binding| binding.kind == "camera" && binding.slot as usize == *slot))
+        self.guest_video_slots()[0]
+    }
+    pub fn guest_video_slots(&self) -> [Option<usize>; 2] {
+        let mut free = (4..8).filter(|slot| !self.inputs.values()
+            .any(|binding| binding.kind == "camera" && binding.slot as usize == *slot));
+        [free.next(), free.next()]
     }
     pub fn set_layout_choices(&self, id: &str) -> Vec<SetLayoutChoice> {
         let Some(set) = self.production.sets.get(id) else { return Vec::new() };

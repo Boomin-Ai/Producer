@@ -4,7 +4,7 @@ set -euo pipefail
 : "${RUNNER_TEMP:?}"
 stage="$RUNNER_TEMP/native-stage"
 app="$stage/Producer Chromium Dev.app"
-case "${1:?expected sdk or package}" in
+case "${1:?expected sdk, helpers or package}" in
 sdk)
   spec="$RUNNER_TEMP/native-camera-source/CMakePresets.json"
   read -r version revision digest < <(python3 - "$spec" <<'PY'
@@ -35,9 +35,11 @@ PY
     echo "PRODUCER_CEF_FRAMEWORKS=$frameworks"
   } >> "${GITHUB_ENV:?}"
   ;;
-package)
+helpers)
+  host_app="${2:-$stage/Producer.app}"
+  test -d "$host_app/Contents/Frameworks"
   desktop=crates/production-runtime/desktop
-  helper="$stage/Producer.app/Contents/Frameworks/Producer Browser Helper.app"
+  helper="$host_app/Contents/Frameworks/Producer Browser Helper.app"
   mkdir -p "$helper/Contents/MacOS"
   cp "$desktop/macos/ChromiumHelper-Info.plist" "$helper/Contents/Info.plist"
   plutil -lint "$helper/Contents/Info.plist"
@@ -61,6 +63,9 @@ package)
     identifier=$(printf '%s' "$role" | tr '[:upper:]' '[:lower:]')
     plutil -replace CFBundleIdentifier -string "dev.producer.chromium.helper.$identifier" "$info"
   done
+  ;;
+package)
+  bash "$0" helpers "$stage/Producer.app"
   mv "$stage/Producer.app" "$app"
   plist="$app/Contents/Info.plist"
   plutil -replace CFBundleIdentifier -string ai.boomin.producer.chromium-dev "$plist"

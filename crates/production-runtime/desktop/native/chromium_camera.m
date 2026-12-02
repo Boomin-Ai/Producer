@@ -1,6 +1,13 @@
 #import "chromium_camera.h"
 #import <AVFoundation/AVFoundation.h>
 
+NSNotificationName const NRBrowserCameraChanged = @"NRBrowserCameraChanged";
+
+NSString *nr_chromium_selected_camera_name(void) {
+    NSString *identifier = nr_chromium_selected_camera();
+    return identifier.length ? [AVCaptureDevice deviceWithUniqueID:identifier].localizedName : nil;
+}
+
 @implementation NRCameraPicker
 + (instancetype)button {
     NRCameraPicker *picker = [[self alloc] initWithFrame:NSZeroRect pullsDown:YES];
@@ -35,7 +42,10 @@
 }
 - (void)selectCamera:(NSMenuItem *)item {
     NSError *error = nil;
-    if (!nr_chromium_set_camera(item.representedObject, &error) && self.window)
+    if (nr_chromium_set_camera(item.representedObject, &error)) {
+        [NSNotificationCenter.defaultCenter postNotificationName:NRBrowserCameraChanged object:nil];
+    } else if (self.window) {
         [[NSAlert alertWithError:error] beginSheetModalForWindow:self.window completionHandler:nil];
+    }
 }
 @end

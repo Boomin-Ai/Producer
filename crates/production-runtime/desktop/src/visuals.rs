@@ -236,7 +236,7 @@ pub struct Visuals {
     outputs: [Vec<Element>; 2],
     viewport: [CanvasTransform; 2],
     terminal: [Option<Draw>; 2],
-    guest_slots: [bool; 2],
+    guest_slots: [[bool; 2]; 2],
     pub places_guest: bool,
     speaker_split: bool,
     pub text: TextCache,
@@ -307,7 +307,10 @@ fn live_slot(project: &RoomProject, source: &str) -> Result<Option<u32>> {
         "screen" => Some(1),
         "movie" => Some(2),
         "take" => Some(3),
-        "rtc-guest" => project.rtc_video_slot().map(|slot| slot as u32),
+        id if crate::model::GUEST_SOURCES.contains(&id) => crate::model::GUEST_SOURCES.iter()
+            .position(|&source| source == id)
+            .and_then(|index| project.guest_video_slots()[index])
+            .map(|slot| slot as u32),
         _ if matches!(project.production.sources.get(source), Some(Source::Live { role: Role::HostCamera })) =>
             project.inputs.get(source).map(|binding| binding.slot),
         _ => bail!("Unavailable visual source: {source}"),
@@ -318,7 +321,10 @@ impl Visuals {
         let end = self.schedule.partition_point(|(at, _)| *at <= time);
         self.schedule[..end].last().and_then(|(_, pair)| pair.as_ref()).unwrap_or(self)
     }
-    pub fn has_guest_slot(&self, output: usize) -> bool { self.guest_slots[output] }
+    pub fn has_guest_slot(&self, output: usize) -> bool { self.guest_slots[output][0] }
+    pub fn browser_guest_slots(&self) -> [bool; 2] {
+        std::array::from_fn(|index| self.guest_slots.iter().any(|output| output[index]))
+    }
     pub fn has_speaker_split(&self) -> bool { self.speaker_split }
     fn prepare(root: &std::path::Path, project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool, profile_labels: bool) -> Result<Self> {
         let weather_desk = project.production.sets.get(&project.scene)
@@ -328,7 +334,7 @@ impl Visuals {
         let mut pass_labels = Vec::new();
         let mut terminal = [None; 2];
         let mut viewport = [CanvasTransform::IDENTITY; 2];
-        let mut guest_slots = [false; 2];
+        let mut guest_slots = [[false; 2]; 2];
         let mut speaker_split = false;
         let mut outputs: [Vec<Element>; 2] = std::array::from_fn(|_| Vec::new());
         let mut strings = Vec::<CString>::new();
@@ -503,7 +509,9 @@ impl Visuals {
                     }
                     content = Some(d);
                 } else if let Some(source) = &n.source {
-                    guest_slots[out] |= source == "rtc-guest";
+                    if let Some(index) = crate::model::GUEST_SOURCES.iter().position(|&id| id == source) {
+                        guest_slots[out][index] = true;
+                    }
                     if let Some(slot) = live_slot(project, source)? {
                         let mut d = base;
                         d.kind = 1;
@@ -625,7 +633,9 @@ impl Visuals {
                                 }
                             }
                             GraphInput::Source { id } => {
-                                guest_slots[out] |= id == "rtc-guest";
+                                if let Some(index) = crate::model::GUEST_SOURCES.iter().position(|&source| source == id) {
+                                    guest_slots[out][index] = true;
+                                }
                                 live_slot(project, id)?.map_or(-1, |slot| slot as i32)
                             }
                             GraphInput::Image { asset } => {

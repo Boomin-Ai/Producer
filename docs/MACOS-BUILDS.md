@@ -12,7 +12,7 @@ make check
 make dev
 ```
 
-Setup downloads the engine selected by `engine/obs.lock` and verifies its checksum, architecture, browser helpers, camera components and muxer. The development commands test and run the Rust desktop target. Use the candidate procedure below to exercise the bundled app with its shipping helpers. Keep development and production profiles separate when testing capture ownership.
+Setup downloads the engine selected by `engine/obs.lock` and verifies its checksum, architecture, browser helpers, camera components and muxer. The development commands test and run the Rust desktop target. Use the bundled candidate below to exercise the Chromium Studio Browser with its shipping helpers. Keep development and production profiles separate when testing capture ownership.
 
 ## Publication and concurrent work
 
@@ -38,13 +38,24 @@ The native candidate builds a fresh `Producer.app` using the desktop target's
 macOS Info.plist and the root application artwork. It fetches the matching
 arm64 engine artifact for `engine/obs.lock`, builds the camera plugin and
 both system extensions from that lock's OBS revision, and stages the CEF
-helpers and recording muxer from the engine. RTC is built against the pinned
+framework and recording muxer from the engine. The Studio Browser helpers
+build against the matching pinned CEF SDK. RTC is built against the pinned
 WebRTC SDK. The FFmpeg and GitHub CLI downloads are checksum-verified.
 
 On a clean Mac runner with Rust, Xcode CLI tools, GitHub CLI, npm, simde,
 minisign, and access to the engine artifact, set `RUNNER_TEMP` to a scratch
-directory and `VERSION` to the native crate version. Run
-`bash scripts/native-silicon-candidate.sh build`, then `test`, then `compile`.
+directory and `VERSION` to the native crate version. Prepare and compile the
+bundle with these commands.
+
+```sh
+bash scripts/native-silicon-candidate.sh build
+GITHUB_ENV="$RUNNER_TEMP/chromium.env" bash scripts/chromium-dev.sh sdk
+export PRODUCER_CEF_ROOT="$RUNNER_TEMP/chromium-sdk"
+bash scripts/chromium-dev.sh helpers
+bash scripts/native-silicon-candidate.sh test
+bash scripts/native-silicon-candidate.sh compile
+```
+
 The staged bundle is under `$RUNNER_TEMP/native-stage/Producer.app`. The candidate workflow builds and verifies the bundle on an Apple Silicon runner.
 
 The `sign` step signs the nested components and both camera providers, signs

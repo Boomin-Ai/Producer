@@ -4,32 +4,11 @@
 #import "chromium_camera.h"
 #import <math.h>
 
-@protocol NRPageInfo
-@property(nonatomic, readonly) NSURL *URL;
-@property(nonatomic, readonly) NSString *title;
-@property(nonatomic, readonly) BOOL canGoBack;
-@property(nonatomic) CGFloat pageZoom;
-@end
-
-@interface WKWebView (NRPageInfo) <NRPageInfo>
-@end
-@interface NRChromiumTab (NRPageInfo) <NRPageInfo>
-@end
-
-static NSButton *button(NSString *symbol, NSString *label, id target, SEL action) {
-    NSButton *button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label]
-        target:target action:action];
-    button.bezelStyle = NSBezelStyleTexturedRounded;
-    button.toolTip = label;
-    [button setAccessibilityLabel:label];
-    return button;
-}
-
-@interface NRBrowserPermissionButton : NSButton
+@interface NRBrowserButton : NSButton
 - (void)cancelPointerPress;
 @end
 
-@implementation NRBrowserPermissionButton {
+@implementation NRBrowserButton {
     BOOL _pointerDown;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
@@ -48,7 +27,7 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
     [self cancelPointerPress];
     if ((event.modifierFlags & NSEventModifierFlagCommand) || ![self containsPointer:event]) return;
     // Keep the press in AppKit's normal dispatch loop while CEF pumps events.
-    // A release over the same visible control commits the site's choice.
+    // A release over the same visible control commits the button's action.
     _pointerDown = YES;
     [self highlight:YES];
 }
@@ -63,8 +42,17 @@ static NSButton *button(NSString *symbol, NSString *label, id target, SEL action
 }
 @end
 
-static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *identifier, id target, SEL action) {
-    NRBrowserPermissionButton *control = [[NRBrowserPermissionButton alloc] initWithFrame:NSZeroRect];
+static NRBrowserButton *button(NSString *symbol, NSString *label, id target, SEL action) {
+    NRBrowserButton *control = [NRBrowserButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label]
+        target:target action:action];
+    control.bezelStyle = NSBezelStyleTexturedRounded;
+    control.toolTip = label;
+    [control setAccessibilityLabel:label];
+    return control;
+}
+
+static NRBrowserButton *permissionButton(NSString *title, NSString *identifier, id target, SEL action) {
+    NRBrowserButton *control = [[NRBrowserButton alloc] initWithFrame:NSZeroRect];
     control.title = title;
     control.identifier = identifier;
     control.target = target;
@@ -100,42 +88,51 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
 - (BOOL)accessibilityPerformDecrement { if (self.adjustWidth) self.adjustWidth(-32); return YES; }
 @end
 
+@interface NRBrowserPanel : NSView
+@property(nonatomic,getter=isPresented) BOOL presented;
+@end
+
+@implementation NRBrowserPanel
+- (NSView *)hitTest:(NSPoint)point { return _presented ? [super hitTest:point] : nil; }
+- (BOOL)isAccessibilityElement { return _presented && [super isAccessibilityElement]; }
+- (NSArray *)accessibilityChildren { return _presented ? [super accessibilityChildren] : @[]; }
+@end
+
 @implementation NRStudioBrowser {
-    NSView *_panel, *_pages;
+    NRBrowserPanel *_panel;
+    NSView *_pages;
     __weak NSWindow *_window;
     __weak NSResponder *_studioResponder;
-    NSStackView *_bar, *_permissionRow;
+    NSStackView *_bar, *_permissionRow, *_tabs;
+    NSScrollView *_tabScroll;
+    NSMutableArray<NRBrowserButton *> *_tabButtons;
     NSTextField *_permissionLabel;
-    NRBrowserPermissionButton *_permissionDeny, *_permissionAllow;
-    NSPopUpButton *_tabs;
-    NSTextField *_address, *_notice;
-    NSButton *_back, *_shortcut, *_zoomOut, *_zoomIn, *_zoomReset, *_maximize;
+    NRBrowserButton *_permissionDeny, *_permissionAllow;
+    NSTextField *_address, *_notice, *_cameraNotice;
+    NSButton *_back, *_zoomOut, *_zoomIn, *_zoomReset, *_maximize, *_close;
     NRBrowserResizeHandle *_resizeHandle;
     NSArray<NSLayoutConstraint *> *_normalBounds, *_expandedBounds;
     NSLayoutConstraint *_preferredWidth, *_defaultWidthLimit;
     __weak NSView *_canvas;
-    BOOL _maximized;
-    NSURL *_shortcutURL;
-    NSMutableArray<NSView<NRPageInfo> *> *_views;
+    BOOL _maximized, _customWidth;
+    NSMutableArray<NRChromiumTab *> *_views;
     NSStackView *_chromiumStart;
-    BOOL _chromiumDev;
     id _diagnosticsShortcut;
     __weak NRChromiumTab *_diagnosticsTab;
-    NSMapTable<WKWebView *, WKWebView *> *_openers;
-    NSView<NRPageInfo> *_active;
+    NSMapTable<NRChromiumTab *, NRChromiumTab *> *_openers;
+    NRChromiumTab *_active;
 }
 - (instancetype)initWithWindow:(NSWindow *)window {
     if (!(self = [super init])) return nil;
     NSView *canvas = window.contentView;
-    _chromiumDev = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"ai.boomin.producer.chromium-dev"];
     // NSWindow routes content events through its contentView. A visible peer
     // on the private title/frame view can sit above Rune without receiving them.
-    NSView *host = _chromiumDev ? canvas : canvas.superview;
+    NSView *host = canvas;
     if (!host) return nil;
     _window = window;
     _views = [NSMutableArray array];
     _openers = [NSMapTable weakToWeakObjectsMapTable];
-    _panel = [NSView new];
+    _panel = [NRBrowserPanel new];
     _panel.wantsLayer = YES;
     _panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _panel.layer.backgroundColor = [NSColor colorWithWhite:.09 alpha:1].CGColor;
@@ -147,14 +144,9 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     [_panel setAccessibilityElement:YES];
     [_panel setAccessibilityRole:NSAccessibilityGroupRole];
     [_panel setAccessibilityLabel:@"Studio browser panel"];
-    if (_chromiumDev) {
-        [host addSubview:_panel positioned:NSWindowAbove relativeTo:nil];
-        // Rune presents into a Metal layer. Keep this normal AppKit child above
-        // that drawable both when rendering and when NSWindow performs hit tests.
-        _panel.layer.zPosition = 1;
-    } else {
-        [host addSubview:_panel positioned:NSWindowAbove relativeTo:canvas];
-    }
+    [host addSubview:_panel positioned:NSWindowAbove relativeTo:nil];
+    // Place the browser above Rune's Metal drawable and in the hit-test tree.
+    _panel.layer.zPosition = 1;
     _panel.translatesAutoresizingMaskIntoConstraints = NO;
     _canvas = canvas;
     _preferredWidth = [_panel.widthAnchor constraintEqualToAnchor:canvas.widthAnchor multiplier:.58];
@@ -180,9 +172,18 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     [NSLayoutConstraint activateConstraints:_normalBounds];
     _preferredWidth.active = YES;
 
-    _tabs = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    _tabs.target = self; _tabs.action = @selector(switchTab:);
-    [_tabs setAccessibilityLabel:@"Browser tabs"];
+    _tabs = [NSStackView stackViewWithViews:@[]];
+    _tabs.spacing = 4;
+    _tabButtons = [NSMutableArray array];
+    _tabScroll = [NSScrollView new];
+    _tabScroll.drawsBackground = NO;
+    _tabScroll.hasHorizontalScroller = YES;
+    _tabScroll.autohidesScrollers = YES;
+    _tabScroll.scrollerStyle = NSScrollerStyleOverlay;
+    _tabScroll.documentView = _tabs;
+    [_tabScroll setAccessibilityLabel:@"Browser tabs"];
+    [_tabScroll.heightAnchor constraintEqualToConstant:28].active = YES;
+    [_tabScroll.widthAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
     _back = button(@"chevron.left", @"Back", self, @selector(goBack:));
     _address = [NSTextField new];
     _address.placeholderString = @"Enter a website";
@@ -190,29 +191,23 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     _address.target = self; _address.action = @selector(navigate:);
     _address.cell.usesSingleLineMode = YES;
     _maximize = button(@"arrow.up.left.and.arrow.down.right", @"Maximize browser", self, @selector(toggleMaximize:));
-    _bar = [NSStackView stackViewWithViews:@[_tabs,
-        button(@"plus", _chromiumDev ? @"New Chromium tab" : @"New tab", self, @selector(newTab:)),
-        button(@"xmark", @"Close tab", self, @selector(closeActive:)),
+    _close = button(@"xmark", @"Close tab", self, @selector(closeActive:));
+    _bar = [NSStackView stackViewWithViews:@[_tabScroll,
+        button(@"plus", @"New tab", self, @selector(newTab:)), [NRCameraPicker button], _close,
         _maximize, button(@"sidebar.right", @"Collapse browser", self, @selector(hide:))]];
-    if (_chromiumDev) {
-        NSButton *webkit = [NSButton buttonWithTitle:@"WebKit" target:self action:@selector(newWebKitTab:)];
-        webkit.toolTip = @"Open a WebKit tab";
-        [_bar insertArrangedSubview:webkit atIndex:2];
-        [_bar insertArrangedSubview:[NRCameraPicker button] atIndex:3];
-    }
     _zoomOut = button(@"minus.magnifyingglass", @"Zoom out", self, @selector(changeZoom:));
     _zoomIn = button(@"plus.magnifyingglass", @"Zoom in", self, @selector(changeZoom:));
-    _zoomReset = [NSButton buttonWithTitle:@"100%" target:self action:@selector(changeZoom:)];
+    _zoomReset = [NRBrowserButton buttonWithTitle:@"100%" target:self action:@selector(changeZoom:)];
     _zoomReset.bezelStyle = NSBezelStyleTexturedRounded;
     _zoomReset.toolTip = @"Reset page zoom";
     [_zoomReset setAccessibilityLabel:_zoomReset.toolTip];
     NSStackView *navigation = [NSStackView stackViewWithViews:@[_back,
         button(@"arrow.clockwise", @"Reload page", self, @selector(reload:)), _address, _zoomOut, _zoomReset, _zoomIn]];
     _pages = [NSView new];
-    if (_chromiumDev) {
+    {
         _chromiumStart = [NSStackView stackViewWithViews:@[
-            [NSButton buttonWithTitle:@"Open Monkey" target:self action:@selector(openChromiumMonkey:)],
-            [NSButton buttonWithTitle:@"Open Discord" target:self action:@selector(openChromiumDiscord:)]
+            [NRBrowserButton buttonWithTitle:@"Open Monkey" target:self action:@selector(openChromiumMonkey:)],
+            [NRBrowserButton buttonWithTitle:@"Open Discord" target:self action:@selector(openChromiumDiscord:)]
         ]];
         _chromiumStart.hidden = YES;
         [_pages addSubview:_chromiumStart];
@@ -224,8 +219,11 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     }
     _notice = [NSTextField wrappingLabelWithString:@""];
     _notice.hidden = YES;
-    NSStackView *stack = [NSStackView stackViewWithViews:@[_bar, navigation, _notice, _pages]];
-    if (_chromiumDev) {
+    _cameraNotice = [NSTextField wrappingLabelWithString:@""];
+    _cameraNotice.textColor = NSColor.systemYellowColor;
+    _cameraNotice.hidden = YES;
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_bar, navigation, _notice, _cameraNotice, _pages]];
+    {
         _permissionLabel = [NSTextField wrappingLabelWithString:@""];
         [_permissionLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
             forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -254,6 +252,7 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
         [stack.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor],
         [_bar.widthAnchor constraintEqualToAnchor:stack.widthAnchor constant:-16],
         [navigation.widthAnchor constraintEqualToAnchor:_bar.widthAnchor],
+        [_cameraNotice.widthAnchor constraintEqualToAnchor:_bar.widthAnchor],
         [_pages.widthAnchor constraintEqualToAnchor:_bar.widthAnchor]
     ]];
     _resizeHandle = [NRBrowserResizeHandle new];
@@ -261,7 +260,7 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     [_resizeHandle setAccessibilityRole:NSAccessibilitySplitterRole];
     [_resizeHandle setAccessibilityLabel:@"Browser panel width"];
     __weak NRStudioBrowser *weakBrowser = self;
-    if (_chromiumDev) {
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"ai.boomin.producer.chromium-dev"]) {
         _diagnosticsShortcut = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
             NRStudioBrowser *browser = weakBrowser;
             NSEventModifierFlags modifiers = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
@@ -283,13 +282,13 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
         [_resizeHandle.topAnchor constraintEqualToAnchor:_panel.topAnchor],
         [_resizeHandle.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor]
     ]];
-    [_tabs setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_tabScroll setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     [_address setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [_tabs setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_tabScroll setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [_address setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(hostClosed:)
         name:NSWindowWillCloseNotification object:window];
-    if (_chromiumDev) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cancelPermissionPress:)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cancelPermissionPress:)
         name:NSWindowDidResignKeyNotification object:window];
     return self;
 }
@@ -298,12 +297,17 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     _defaultWidthLimit.active = NO;
     _defaultWidthLimit = nil;
     CGFloat maximum = MAX(0, NSWidth(_canvas.bounds) - 12);
-    CGFloat width = MIN(maximum, MAX(MIN(365, maximum), NSWidth(_panel.frame) + delta));
-    _preferredWidth.active = NO;
-    _preferredWidth = [_panel.widthAnchor constraintEqualToConstant:width];
-    _preferredWidth.priority = NSLayoutPriorityDefaultHigh;
-    _preferredWidth.active = YES;
-    [_canvas layoutSubtreeIfNeeded];
+    CGFloat current = _customWidth ? _preferredWidth.constant : NSWidth(_panel.frame);
+    CGFloat width = MIN(maximum, MAX(MIN(365, maximum), current + delta));
+    if (!_customWidth) {
+        _preferredWidth.active = NO;
+        _preferredWidth = [_panel.widthAnchor constraintEqualToConstant:current];
+        _preferredWidth.priority = NSLayoutPriorityDefaultHigh;
+        _preferredWidth.active = YES;
+        _customWidth = YES;
+    }
+    // Updating an existing constraint lets AppKit coalesce drag events.
+    _preferredWidth.constant = width;
 }
 - (void)toggleMaximize:(id)sender {
     _maximized = !_maximized;
@@ -343,63 +347,48 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     _zoomOut.enabled = _active != nil && percent > 50;
     _zoomIn.enabled = _active != nil && percent < 200;
 }
-- (BOOL)visible { return !_panel.hidden && _panel.superview != nil; }
-- (void)setShortcutTitle:(NSString *)title url:(NSURL *)url {
-    _shortcutURL = url;
-    _shortcut = [NSButton buttonWithTitle:title target:self action:@selector(openShortcut:)];
-    _shortcut.bezelStyle = NSBezelStyleRounded;
-    [_pages addSubview:_shortcut];
-    _shortcut.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [_shortcut.centerXAnchor constraintEqualToAnchor:_pages.centerXAnchor],
-        [_shortcut.centerYAnchor constraintEqualToAnchor:_pages.centerYAnchor]
-    ]];
-}
-- (void)openShortcut:(id)sender {
-    WKWebView *blank = (WKWebView *)_active;
-    if (_openIntegration && _openIntegration(_shortcutURL) && blank != _active && !blank.URL)
-        [self closeTab:blank];
-}
-- (void)showTabOrPopup:(WKWebView *)web {
-    // Reopening People during an unfinished sign-in returns to the provider tab.
-    for (NSView *view in _views.reverseObjectEnumerator) {
-        if (![view isKindOfClass:WKWebView.class]) continue;
-        WKWebView *candidate = (WKWebView *)view;
-        for (WKWebView *p = candidate; p; p = [_openers objectForKey:p]) {
-            if (p == web) { [self showTab:candidate]; return; }
+- (BOOL)visible { return _panel.isPresented && _panel.superview != nil; }
+- (void)showTabOrPopup:(NRChromiumTab *)tab {
+    for (NRChromiumTab *candidate in _views.reverseObjectEnumerator) {
+        for (NRChromiumTab *page = candidate; page; page = [_openers objectForKey:page]) {
+            if (page == tab) { [self showTab:candidate]; return; }
         }
     }
 }
 - (void)hostClosed:(NSNotification *)note { [self invalidate]; }
 - (void)reveal {
     if (!_active) { [self newTab:nil]; return; }
-    if (_panel.hidden) _studioResponder = _window.firstResponder;
-    _panel.hidden = NO;
+    if (!self.visible) _studioResponder = _window.firstResponder;
+    _panel.presented = YES;
+    [self refresh];
     [_panel.superview layoutSubtreeIfNeeded];
     if (!_active.URL || [_active.URL.absoluteString isEqual:@"about:blank"]) [_window makeFirstResponder:_address];
     else [self focusPage];
 }
-- (void)focusPage {
-    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active focusContents];
-    else [_window makeFirstResponder:_active];
-}
+- (void)focusPage { [_active focusContents]; }
 - (void)collapse {
     if (!self.visible) return;
     [self cancelPermissionPress:nil];
     [_window makeFirstResponder:_studioResponder ?: _window.contentView];
-    _panel.hidden = YES;
+    _panel.presented = NO;
+    [self refresh];
 }
 - (void)hide:(id)sender { [self collapse]; }
 - (void)openChromiumMonkey:(id)sender {
-    [(NRChromiumTab *)_active loadURL:[NSURL URLWithString:@"https://www.monkey.app/home"]];
+    NSURL *url = [NSURL URLWithString:@"https://www.monkey.app/home"];
+    NRChromiumTab *previous = _active;
+    if (_openIntegration && _openIntegration(url)) {
+        if (previous != _active && [previous.URL.absoluteString isEqualToString:@"about:blank"]) [self closeTab:previous];
+        return;
+    }
+    [_active loadURL:url];
     [self focusPage];
 }
 - (void)openChromiumDiscord:(id)sender {
-    [(NRChromiumTab *)_active loadURL:[NSURL URLWithString:@"https://discord.com/app"]];
+    [_active loadURL:[NSURL URLWithString:@"https://discord.com/app"]];
     [self focusPage];
 }
 - (void)openWebRTCDiagnostics:(id)sender {
-    if (!_chromiumDev) return;
     if (_diagnosticsTab && [_views containsObject:_diagnosticsTab]) {
         [self selectPage:_diagnosticsTab];
         return;
@@ -408,25 +397,25 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     NRChromiumTab *tab = [NRChromiumTab webRTCDiagnosticsTabWithError:&error];
     if (tab) {
         _diagnosticsTab = tab;
-        [self attachChromiumTab:tab];
+        [self addTab:tab];
     } else {
-        [self reveal];
         _notice.stringValue = error.localizedDescription ?: @"Chromium diagnostics could not open.";
         _notice.hidden = NO;
     }
 }
 - (void)newTab:(id)sender {
-    if (!_chromiumDev) { [self newWebKitTab:sender]; return; }
     NSError *error = nil;
     NRChromiumTab *tab = [NRChromiumTab tabWithError:&error];
     if (!tab) {
-        if (!_active) [self newWebKitTab:nil];
+        if (!self.visible) _studioResponder = _window.firstResponder;
+        _panel.presented = YES;
+        [self refresh];
         _notice.stringValue = error.localizedDescription ?: @"Chromium could not start.";
         _notice.hidden = NO;
         return;
     }
     BOOL firstPage = _views.count == 0;
-    [self attachChromiumTab:tab];
+    [self addTab:tab];
     if (firstPage) {
         NSString *probe = NSProcessInfo.processInfo.environment[@"PRODUCER_CHROMIUM_TEST_URL"];
         NSURL *url = probe ? [NSURL URLWithString:probe] : nil;
@@ -434,105 +423,139 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
             [tab loadURL:url];
     }
 }
-- (void)attachChromiumTab:(NRChromiumTab *)tab {
+- (void)addTab:(NRChromiumTab *)tab {
     __weak NRStudioBrowser *browser = self;
     __weak NRChromiumTab *page = tab;
     tab.stateChanged = ^{ [browser refresh]; };
-    tab.openPopup = ^(NRChromiumTab *popup) { [browser attachChromiumTab:popup]; };
-    tab.pageClosed = ^{ [browser closePage:page]; };
-    [self attachPage:tab];
+    tab.openPopup = ^(NRChromiumTab *popup) {
+        NRStudioBrowser *panel = browser;
+        NRChromiumTab *opener = page;
+        if (panel && opener) [panel->_openers setObject:opener forKey:popup];
+        [panel addTab:popup];
+    };
+    tab.pageClosed = ^{ [browser closeTab:page]; };
+    tab.frame = _pages.bounds;
+    tab.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    tab.wantsLayer = YES;
+    tab.hidden = YES;
+    [_pages addSubview:tab positioned:NSWindowBelow relativeTo:_chromiumStart];
+    [_views addObject:tab];
+    [self selectPage:tab];
 }
-- (void)newWebKitTab:(id)sender {
-    WKWebView *web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:[WKWebViewConfiguration new]];
-    web.navigationDelegate = self;
-    [self addTab:web];
-}
-- (void)addTab:(WKWebView *)web {
-    web.UIDelegate = self;
-    for (NSString *key in @[@"URL", @"title", @"canGoBack"]) [web addObserver:self forKeyPath:key options:0 context:NULL];
-    [self attachPage:web];
-}
-- (void)attachPage:(NSView<NRPageInfo> *)web {
-    web.frame = _pages.bounds;
-    web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [_pages addSubview:web positioned:NSWindowBelow relativeTo:((NSView *)_chromiumStart ?: _shortcut)];
-    [_views addObject:web];
-    [self selectPage:web];
-}
-- (void)showTab:(WKWebView *)web { [self selectPage:web]; }
-- (void)selectPage:(NSView<NRPageInfo> *)web {
-    if (![_views containsObject:web]) return;
+- (void)showTab:(NRChromiumTab *)tab { [self selectPage:tab]; }
+- (void)selectPage:(NRChromiumTab *)tab {
+    if (![_views containsObject:tab]) return;
     if (_address.currentEditor) [_window endEditingFor:_address];
-    if (_active != web) [self cancelPermissionPress:nil];
-    _active = web;
-    for (NSView *view in _views) view.hidden = view != web;
+    if (_active != tab) [self cancelPermissionPress:nil];
+    _active = tab;
     _notice.hidden = YES;
-    [self refresh];
     [self reveal];
+    NSUInteger index = [_views indexOfObject:tab];
+    if (index < _tabButtons.count) [_tabButtons[index] scrollRectToVisible:_tabButtons[index].bounds];
 }
-- (void)allowBrowserMedia:(id)sender {
-    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active answerMediaPermission:YES];
-}
-- (void)denyBrowserMedia:(id)sender {
-    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active answerMediaPermission:NO];
-}
+- (void)allowBrowserMedia:(id)sender { [_active answerMediaPermission:YES]; }
+- (void)denyBrowserMedia:(id)sender { [_active answerMediaPermission:NO]; }
 - (void)cancelPermissionPress:(NSNotification *)notification {
     [_permissionDeny cancelPointerPress];
     [_permissionAllow cancelPointerPress];
 }
-- (void)refresh {
-    if (_permissionRow) {
-        NSString *message = [_active isKindOfClass:NRChromiumTab.class] ?
-            [(NRChromiumTab *)_active mediaPermissionMessage] : nil;
-        // Chromium also reports title, loading and history changes. Keep
-        // those updates from invalidating the native permission row's layout.
-        NSString *label = message ?: @"";
-        if (![_permissionLabel.stringValue isEqualToString:label]) {
-            [self cancelPermissionPress:nil];
-            _permissionLabel.stringValue = label;
+static NSString *tabTitle(NRChromiumTab *tab) {
+    NSString *host = tab.URL.host.lowercaseString;
+    if (tab.diagnosticsOnly) return tab.title.length ? tab.title : @"WebRTC";
+    if ([host isEqualToString:@"discord.com"]) {
+        NSArray<NSString *> *parts = [tab.title componentsSeparatedByString:@" | "];
+        return parts.count > 1 ? [@"Discord · " stringByAppendingString:parts[1]] : @"Discord";
+    }
+    if ([host isEqualToString:@"www.monkey.app"] || [host isEqualToString:@"monkey.app"]) return @"Monkey";
+    if (!tab.URL || [tab.URL.absoluteString isEqualToString:@"about:blank"]) return @"New tab";
+    return tab.title.length ? tab.title : (host ?: @"New tab");
+}
+- (void)refreshTabs {
+    while (_tabButtons.count > _views.count) {
+        [_tabButtons.lastObject removeFromSuperview];
+        [_tabButtons removeLastObject];
+    }
+    while (_tabButtons.count < _views.count) {
+        NRBrowserButton *tab = [NRBrowserButton buttonWithTitle:@"" target:self action:@selector(switchTab:)];
+        tab.bordered = NO;
+        tab.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        tab.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+        tab.wantsLayer = YES;
+        tab.layer.cornerRadius = 5;
+        [tab.widthAnchor constraintGreaterThanOrEqualToConstant:72].active = YES;
+        [tab.widthAnchor constraintLessThanOrEqualToConstant:144].active = YES;
+        [tab.heightAnchor constraintEqualToConstant:24].active = YES;
+        [_tabs addArrangedSubview:tab];
+        [_tabButtons addObject:tab];
+    }
+    for (NSUInteger index = 0; index < _views.count; ++index) {
+        NRChromiumTab *page = _views[index];
+        NRBrowserButton *tab = _tabButtons[index];
+        NSString *label = tabTitle(page);
+        if (![tab.title isEqual:label]) {
+            tab.title = label;
+            tab.toolTip = page.title.length ? page.title : label;
+            [tab setAccessibilityLabel:label];
         }
-        BOOL hidden = !message.length;
-        if (_permissionRow.hidden != hidden) _permissionRow.hidden = hidden;
+        BOOL active = page == _active;
+        tab.tag = index;
+        tab.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:active ? .13 : 0.].CGColor;
+        [tab setAccessibilityValue:@(active)];
     }
-    [_tabs removeAllItems];
-    for (NSView<NRPageInfo> *web in _views) {
-        NSString *name = web.title.length ? web.title : (web.URL.host ?: @"New tab");
-        if (_chromiumDev) name = [NSString stringWithFormat:@"%@ · %@", [web isKindOfClass:NRChromiumTab.class] ? @"Chromium" : @"WebKit", name];
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
-        [_tabs.menu addItem:item];
+    _tabs.frame = NSMakeRect(0, 0, MAX(1, _tabs.fittingSize.width), 26);
+}
+- (void)refresh {
+    NSString *message = _active.mediaPermissionMessage;
+    // Loading, titles and history updates should not interrupt a permission click.
+    NSString *label = message ?: @"";
+    if (![_permissionLabel.stringValue isEqualToString:label]) {
+        [self cancelPermissionPress:nil];
+        _permissionLabel.stringValue = label;
     }
-    if (_chromiumDev) {
-        [_tabs.menu addItem:NSMenuItem.separatorItem];
-        NSMenuItem *diagnostics = [_tabs.menu addItemWithTitle:@"WebRTC Diagnostics" action:@selector(openWebRTCDiagnostics:) keyEquivalent:@"i"];
-        diagnostics.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-        diagnostics.target = self;
+    BOOL hidden = !message.length;
+    if (_permissionRow.hidden != hidden) _permissionRow.hidden = hidden;
+    NSString *cameraNotice = _active.cameraWarning ?: @"";
+    if (![_cameraNotice.stringValue isEqualToString:cameraNotice]) {
+        _cameraNotice.stringValue = cameraNotice;
+        _cameraNotice.hidden = !cameraNotice.length;
     }
+    [self refreshTabs];
+
     _address.editable = !(_active && _active == _diagnosticsTab);
-    if (_active) [_tabs selectItemAtIndex:[_views indexOfObject:_active]];
-    if (!_address.currentEditor || !_address.currentEditor.string.length) _address.stringValue = _active.URL.absoluteString ?: @"";
+    if (!_address.currentEditor || !_address.currentEditor.string.length) {
+        NSString *value = _active.URL.absoluteString ?: @"";
+        _address.stringValue = [value isEqualToString:@"about:blank"] ? @"" : value;
+    }
     _back.enabled = _active.canGoBack;
+    _close.enabled = _active != nil;
+    NSString *closeLabel = _active.hasStagedGuests ? @"Hide browser while guests are on stage" : @"Close tab";
+    if (![_close.toolTip isEqualToString:closeLabel]) {
+        _close.toolTip = closeLabel;
+        [_close setAccessibilityLabel:closeLabel];
+    }
     [self displayZoom:_active ? lround(_active.pageZoom * 100) : 100];
-    WKWebView *webkit = [_active isKindOfClass:WKWebView.class] ? (WKWebView *)_active : nil;
-    _shortcut.hidden = !webkit || webkit.URL || webkit.loading ||
-        webkit.navigationDelegate != self || [_openers objectForKey:webkit];
-    BOOL chromiumBlank = _active != _diagnosticsTab && [_active isKindOfClass:NRChromiumTab.class] &&
-        (!_active.URL || [_active.URL.absoluteString isEqual:@"about:blank"]);
-    _chromiumStart.hidden = !chromiumBlank;
-    // A blank tab belongs to the browser's start page. A new auth popup belongs to its opener.
-    if (_shortcut && _active) _active.hidden = !_shortcut.hidden || chromiumBlank;
+    BOOL blank = _active && _active != _diagnosticsTab && ![_openers objectForKey:_active] &&
+        (!_active.URL || [_active.URL.absoluteString isEqualToString:@"about:blank"]);
+    _chromiumStart.hidden = !blank;
+    BOOL presented = _panel.isPresented;
+    BOOL keepingMedia = NO;
+    for (NRChromiumTab *tab in _views) {
+        BOOL staged = tab.hasStagedGuests;
+        keepingMedia |= staged;
+        [tab present:(presented && tab == _active && !blank) keepMedia:staged];
+    }
+    float opacity = presented ? 1.f : 0.f;
+    if (_panel.layer.opacity != opacity) _panel.layer.opacity = opacity;
+    BOOL panelHidden = !presented && !keepingMedia;
+    if (_panel.hidden != panelHidden) _panel.hidden = panelHidden;
 }
-- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    if ([_views containsObject:object]) [self refresh];
+- (void)switchTab:(NSButton *)sender {
+    if ((NSUInteger)sender.tag < _views.count) [self selectPage:_views[sender.tag]];
 }
-- (void)switchTab:(id)sender { if (_tabs.indexOfSelectedItem >= 0 && (NSUInteger)_tabs.indexOfSelectedItem < _views.count) [self selectPage:_views[_tabs.indexOfSelectedItem]]; }
-- (void)goBack:(id)sender {
-    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active goBack];
-    else [(WKWebView *)_active goBack];
-}
+- (void)goBack:(id)sender { [_active goBack]; }
 - (void)reload:(id)sender {
     if (!_active.URL) { [_window makeFirstResponder:_address]; return; }
-    if ([_active isKindOfClass:NRChromiumTab.class]) [(NRChromiumTab *)_active reload];
-    else [(WKWebView *)_active reload];
+    [_active reload];
 }
 - (void)navigate:(id)sender {
     NSString *value = [_address.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -544,77 +567,37 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
     }
     [self focusPage];
     _notice.hidden = YES;
-    if ([_active isKindOfClass:NRChromiumTab.class]) {
-        [(NRChromiumTab *)_active loadURL:url];
-        return;
-    }
-    WKWebView *previous = (WKWebView *)_active;
+    NRChromiumTab *previous = _active;
     if (_openIntegration && _openIntegration(url)) {
-        if (_active != previous && !previous.URL && ![_openers objectForKey:previous]) [self closeTab:previous];
-        return;
-    }
-    // Give a manually entered site its own tab when leaving an integration or sign-in.
-    if (previous.navigationDelegate != self || [_openers objectForKey:previous]) [self newWebKitTab:nil];
-    [(WKWebView *)_active loadRequest:[NSURLRequest requestWithURL:url]];
-    [_window makeFirstResponder:_active];
-}
-- (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
-    forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
-    if (action.targetFrame || ![_views containsObject:web]) return nil;
-    WKWebView *popup = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
-    popup.navigationDelegate = self;
-    [_openers setObject:web forKey:popup];
-    [self addTab:popup];
-    return popup;
-}
-- (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
-    NSURL *url = action.request.URL;
-    BOOL allowed = [url.scheme.lowercaseString isEqual:@"https"] || [url.absoluteString isEqual:@"about:blank"];
-    decision(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
-}
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)nav withError:(NSError *)error {
-    if (web == _active && error.code != NSURLErrorCancelled) {
-        _notice.stringValue = error.localizedDescription; _notice.hidden = NO;
+        if (previous != _active && [previous.URL.absoluteString isEqualToString:@"about:blank"]) [self closeTab:previous];
+    } else {
+        [_active loadURL:url];
     }
 }
-- (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)nav {
-    if (web == _active) { _notice.hidden = YES; web.hidden = NO; _shortcut.hidden = YES; }
+- (void)closeActive:(id)sender {
+    if (_active.hasStagedGuests) [self collapse];
+    else [self closeTab:_active];
 }
-- (void)webViewDidClose:(WKWebView *)web { [self closeTab:web]; }
-- (void)closeActive:(id)sender { [self closePage:_active]; }
-- (void)closeTab:(WKWebView *)web { [self closePage:web]; }
-- (void)closePage:(NSView<NRPageInfo> *)page {
-    if (!page || ![_views containsObject:page]) return;
-    if ([page isKindOfClass:NRChromiumTab.class]) {
-        NRChromiumTab *tab = (NRChromiumTab *)page;
-        tab.stateChanged = nil;
-        tab.openPopup = nil;
-        tab.pageClosed = nil;
-        [tab close];
-        [self removePage:page preferred:nil];
-        return;
+- (void)closeTab:(NRChromiumTab *)tab {
+    if (!tab || ![_views containsObject:tab]) return;
+    for (NRChromiumTab *child in _views.copy) {
+        if ([_openers objectForKey:child] == tab) [self closeTab:child];
     }
-    WKWebView *web = (WKWebView *)page;
-    for (NSView *child in _views.copy) {
-        if ([child isKindOfClass:WKWebView.class] && [_openers objectForKey:(WKWebView *)child] == web) [self closeTab:(WKWebView *)child];
-    }
-    WKWebView *parent = [_openers objectForKey:web];
-    [_openers removeObjectForKey:web];
-    for (NSString *key in @[@"URL", @"title", @"canGoBack"]) [web removeObserver:self forKeyPath:key];
-    if (_tabClosed) _tabClosed(web);
-    web.UIDelegate = nil; web.navigationDelegate = nil;
-    [web stopLoading];
-    [self removePage:web preferred:parent];
-}
-- (void)removePage:(NSView<NRPageInfo> *)web preferred:(NSView<NRPageInfo> *)parent {
+    NRChromiumTab *opener = [_openers objectForKey:tab];
+    [_openers removeObjectForKey:tab];
+    tab.stateChanged = nil;
+    tab.openPopup = nil;
+    tab.pageClosed = nil;
+    [tab close];
+    if (_tabClosed) _tabClosed(tab);
     BOOL visible = self.visible;
-    [_views removeObject:web];
-    [web removeFromSuperview];
-    if (_active == web) {
+    [_views removeObject:tab];
+    [tab removeFromSuperview];
+    if (_active == tab) {
         _active = nil;
-        NSView<NRPageInfo> *next = parent ?: _views.lastObject;
-        if (next) { [self selectPage:next]; if (!visible) [self collapse]; }
-        else [self collapse];
+        NRChromiumTab *next = opener ?: _views.lastObject;
+        if (next) [self selectPage:next];
+        if (!next || !visible) [self collapse];
     }
     [self refresh];
 }
@@ -625,7 +608,7 @@ static NRBrowserPermissionButton *permissionButton(NSString *title, NSString *id
         _diagnosticsShortcut = nil;
     }
     [self collapse];
-    for (NSView<NRPageInfo> *page in _views.copy) [self closePage:page];
+    for (NRChromiumTab *page in _views.copy) [self closeTab:page];
     [_panel removeFromSuperview];
 }
 @end

@@ -816,7 +816,9 @@ impl Workspace {
                 p.visible = true;
                 let d = next.docks.get_mut(&edge).unwrap();
                 d.active = Some(panel);
-                d.collapsed = false;
+                if edge.side() {
+                    d.collapsed = false;
+                }
                 d.hidden = false;
             }
             WorkspaceCommand::Move { panel, edge } => {
@@ -828,7 +830,9 @@ impl Workspace {
                 p.visible = true;
                 let d = next.docks.get_mut(&edge).unwrap();
                 d.active = Some(panel);
-                d.collapsed = false;
+                if edge.side() {
+                    d.collapsed = false;
+                }
                 d.hidden = false;
             }
             WorkspaceCommand::Activate { panel } => {
@@ -1468,6 +1472,29 @@ mod tests {
                 assert_eq!(w.docks[&edge].collapsed, collapsed);
                 assert_eq!(w.docks[&edge].size, size);
             }
+        }
+    }
+    #[test]
+    fn adding_panels_and_hiding_a_horizontal_dock_preserve_its_compact_mode() {
+        for (edge, index) in [(Edge::Top, 2), (Edge::Bottom, 3)] {
+            let mut w = Workspace::default();
+            w.apply(WorkspaceCommand::Move { panel: PanelId::Sources, edge }).unwrap();
+            w.apply(WorkspaceCommand::Collapse { edge, collapsed: true }).unwrap();
+            let size = w.docks[&edge].size;
+            w.apply(WorkspaceCommand::Move { panel: PanelId::Clips, edge }).unwrap();
+            w.apply(WorkspaceCommand::Place {
+                panel: PanelId::People,
+                edge,
+                before: Some(PanelId::Sources),
+            }).unwrap();
+            assert!(w.docks[&edge].collapsed);
+            assert_eq!(w.docks[&edge].size, size);
+            assert_eq!(w.extents(1440., 900.)[index], 40.);
+            w.apply(WorkspaceCommand::HideDock { edge, hidden: true }).unwrap();
+            assert_eq!(w.extents(1440., 900.)[index], 0.);
+            w.apply(WorkspaceCommand::HideDock { edge, hidden: false }).unwrap();
+            assert!(w.docks[&edge].collapsed);
+            assert_eq!(w.extents(1440., 900.)[index], 40.);
         }
     }
     #[test]

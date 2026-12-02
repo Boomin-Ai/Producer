@@ -277,13 +277,31 @@ static NRRoom *createClipWriter(void *context) {
     atomic_init(&writer->_programMask,0);
     return writer;
 }
+void nr_clip_stop(void *handle) {
+    NRRoom *writer=((__bridge NRRoom*)handle)->_clipWriter;
+    atomic_store(&writer->_recordEnabled,false);
+    dispatch_async(writer->_writerQueue, ^{@autoreleasepool {
+        // Replay exports only completed fragments. Discard the uncommitted
+        // tail so a new session can start as soon as this queue drains.
+        atomic_store(&writer->_recordEnabled,false);
+        atomic_store(&writer->_recordSession,0);
+        writer->_recording=NO;
+        endRecordingActivity(writer);
+        for (uint32_t i=0;i<writer->_trackCount;i++) {
+            if (writer->_writers[i].status==AVAssetWriterStatusWriting) [writer->_writers[i] cancelWriting];
+            writer->_adaptors[i]=nil;
+            writer->_video[i]=nil;
+            writer->_sound[i]=nil;
+            writer->_delegates[i]=nil;
+            writer->_writers[i]=nil;
+        }
+        writer->_trackCount=0;
+    }});
+}
 int nr_clip_start(void *handle,uint64_t session,double origin,const NRRecordTrack *tracks,size_t count,NRSegmentCallback callback) {
     NRRoom *r=(__bridge NRRoom*)handle;
+    nr_clip_stop(handle);
     return nr_record_start((__bridge void*)r->_clipWriter,session,origin,tracks,count,callback);
-}
-void nr_clip_stop(void *handle) {
-    NRRoom *r=(__bridge NRRoom*)handle;
-    nr_record_stop((__bridge void*)r->_clipWriter);
 }
 
 int nr_live_start(void *handle,uint64_t session,double origin,const NRRecordTrack *tracks,size_t count,NRSegmentCallback callback) {

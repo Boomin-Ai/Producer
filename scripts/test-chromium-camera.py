@@ -1,9 +1,12 @@
 """Assert which simulated camera actually delivers video through Chromium."""
+import json
 from pathlib import Path
 import runpy
 import sys
 
-PAGE = b"""<!doctype html><title>Choose camera</title><script>
+MONKEY = Path(__file__).resolve().parents[1] / "crates/production-runtime/desktop/native/monkey.js"
+
+PAGE = """<!doctype html><title>Choose camera</title><script>
 let started = false;
 const bounded = (promise, step) => Promise.race([promise, new Promise((_,reject) =>
     setTimeout(() => reject(Error(step + ' timed out; ' + document.visibilityState)), 12000))]);
@@ -29,16 +32,29 @@ async function probe() {
     const explicit = await capture({deviceId:{exact:other.deviceId}});
     result.explicit = explicit.label;
     result.distinct = explicit.id !== first.id;
+    (new Function(MONKEY_SOURCE))();
+    window.producerMonkeyPoll('fake_device_1');
+    const monkey = await capture({facingMode:'user',deviceId:{exact:other.deviceId}});
+    result.monkey = monkey.label;
+    window.producerMonkeyPoll('');
+    result.monkeyDefault = (await capture({deviceId:{exact:other.deviceId}})).label;
   } catch (error) { result.error = String(error); }
   await fetch('/result', {method:'POST', body:JSON.stringify(result)});
 }
 probe();
 </script>"""
+MONKEY_TEST_SOURCE = MONKEY.read_text().replace(
+    "location.protocol !== 'https:' ||\n      !['www.monkey.app', 'monkey.app'].includes(location.hostname)",
+    "location.hostname !== '127.0.0.1'",
+)
+PAGE = PAGE.replace("MONKEY_SOURCE", json.dumps(MONKEY_TEST_SOURCE)).encode()
 
 
 def valid(result):
     return (result.get('preferred') == 'fake_device_1'
             and result.get('explicit') == 'fake_device_0'
+            and result.get('monkey') == 'fake_device_1'
+            and result.get('monkeyDefault') == 'fake_device_0'
             and result.get('distinct') is True)
 
 

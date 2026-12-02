@@ -11,6 +11,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+// The encoder emits two-second fragments. Allow several intervals for startup
+// or transient backpressure before replacing a stalled capture.
+const FRAGMENT_TIMEOUT: Duration = Duration::from_secs(8);
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Output {
@@ -35,7 +39,7 @@ impl Output {
         }
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub seconds: u32,
@@ -93,6 +97,7 @@ struct Fragment {
 struct Track {
     init: Option<Arc<[u8]>>,
     fragments: VecDeque<Fragment>,
+    last_progress: Option<Instant>,
 }
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,11 +118,44 @@ struct State {
     queue_load_error: Option<String>,
     session: u64,
     started: Option<Instant>,
+    retrying: bool,
     tracks: Vec<Track>,
     bytes: usize,
     evicted_save_bytes: usize,
 }
 impl State {
+    fn start_buffer(&mut self) {
+        self.session += 1;
+        self.tracks = (0..self.status.settings.output.tracks().len())
+            .map(|_| Track::default())
+            .collect();
+        self.bytes = 0;
+        self.evicted_save_bytes = 0;
+        self.started = Some(Instant::now());
+        self.status.enabled = true;
+        self.status.ready = false;
+        self.status.error = None;
+    }
+
+    fn stop_buffer(&mut self, error: Option<String>) {
+        self.status.enabled = false;
+        self.status.ready = false;
+        self.started = None;
+        self.tracks.clear();
+        self.bytes = 0;
+        if error.is_some() {
+            self.status.error = error;
+        }
+    }
+
+    fn stalled(&self) -> bool {
+        self.started.is_some_and(|started| {
+            self.tracks.iter().any(|track| {
+                track.last_progress.unwrap_or(started).elapsed() >= FRAGMENT_TIMEOUT
+            })
+        })
+    }
+
     fn write_local_queue(&mut self, queue: Vec<Saved>) -> Result<()> {
         if let Some(error) = &self.queue_load_error {
             anyhow::bail!("{error}");
@@ -156,6 +194,11 @@ impl State {
         }
     }
 }
+pub enum CaptureRecovery {
+    Restart(u64, Settings),
+    Stop,
+}
+
 #[derive(Clone, Default)]
 pub struct Clips(Arc<Mutex<State>>);
 impl Clips {
@@ -210,14 +253,12 @@ impl Clips {
     pub fn configure(&self, settings: Settings) -> Result<()> {
         settings.validate()?;
         let mut s = self.0.lock().unwrap();
-        let previous = &s.status.settings;
-        let same_capture = previous.seconds == settings.seconds
-            && previous.memory_mb == settings.memory_mb
-            && previous.output == settings.output
-            && previous.folder == settings.folder;
+        if s.status.settings == settings {
+            return Ok(());
+        }
         ensure!(
-            same_capture || (!s.status.enabled && !s.status.saving),
-            "Stop rolling capture before changing capture settings"
+            !s.status.enabled && !s.status.saving,
+            "Stop rolling capture and finish saving before changing Clips settings"
         );
         store(&s.root, "clip-settings.json", &settings)?;
         s.status.settings = settings;
@@ -261,28 +302,27 @@ impl Clips {
             folder.is_dir(),
             "Clip folder unavailable. Connect the drive or choose another folder."
         );
-        s.session += 1;
-        s.tracks = (0..settings.output.tracks().len())
-            .map(|_| Track::default())
-            .collect();
-        s.bytes = 0;
-        s.evicted_save_bytes = 0;
-        s.started = Some(Instant::now());
-        s.status.enabled = true;
-        s.status.ready = false;
-        s.status.error = None;
+        s.retrying = false;
+        s.start_buffer();
         Ok((s.session, settings))
     }
     pub fn end(&self, error: Option<String>) {
+        self.0.lock().unwrap().stop_buffer(error);
+    }
+    pub fn recover_stalled_capture(&self) -> Option<CaptureRecovery> {
         let mut s = self.0.lock().unwrap();
-        s.status.enabled = false;
-        s.status.ready = false;
-        s.started = None;
-        s.tracks.clear();
-        s.bytes = 0;
-        if error.is_some() {
-            s.status.error = error;
+        if !s.status.enabled || s.status.saving || !s.stalled() {
+            return None;
         }
+        if s.retrying {
+            s.stop_buffer(Some(
+                "Rolling capture stopped after losing audio or video. Turn Clips on to retry.".into(),
+            ));
+            return Some(CaptureRecovery::Stop);
+        }
+        s.retrying = true;
+        s.start_buffer();
+        Some(CaptureRecovery::Restart(s.session, s.status.settings.clone()))
     }
     pub fn enabled(&self) -> bool {
         self.0.lock().unwrap().status.enabled
@@ -298,9 +338,9 @@ impl Clips {
     fn status_from(s: &State) -> Status {
         let mut status = s.status.clone();
         status.elapsed = s.started.map(|v| v.elapsed().as_secs()).unwrap_or_default();
-        if status.enabled && status.elapsed >= 10 && !status.ready && status.error.is_none() {
-            status.error =
-                Some("Capture is waiting for complete audio and video fragments.".into());
+        if s.stalled() {
+            status.ready = false;
+            status.error = Some("Rolling capture is waiting for fresh audio and video.".into());
         }
         status
     }
@@ -319,11 +359,7 @@ impl Clips {
             return true;
         }
         if kind == 3 {
-            s.status.error = Some(String::from_utf8_lossy(data).into_owned());
-            s.status.enabled = false;
-            s.status.ready = false;
-            s.tracks.clear();
-            s.bytes = 0;
+            s.stop_buffer(Some(String::from_utf8_lossy(data).into_owned()));
             return true;
         }
         let track = track as usize;
@@ -344,10 +380,14 @@ impl Clips {
                 }
                 let start = video.start as f64 / f64::from(video.rate);
                 let end = start + video.duration as f64 / f64::from(video.duration_rate);
-                s.bytes += bytes.len();
-                s.tracks[track]
-                    .fragments
-                    .push_back(Fragment { start, end, bytes });
+                let buffer = &mut s.tracks[track];
+                if buffer.fragments.back().is_some_and(|last| end <= last.end) {
+                    return true;
+                }
+                buffer.last_progress = Some(Instant::now());
+                let size = bytes.len();
+                buffer.fragments.push_back(Fragment { start, end, bytes });
+                s.bytes += size;
                 let cutoff = end - f64::from(s.status.settings.seconds);
                 while s.tracks[track]
                     .fragments
@@ -377,14 +417,17 @@ impl Clips {
             .tracks
             .iter()
             .all(|t| t.init.is_some() && !t.fragments.is_empty());
+        if s.retrying && s.status.ready && !s.stalled() {
+            s.retrying = false;
+        }
         true
     }
     pub fn save(&self) -> Result<()> {
         let (folder, output, tracks, seconds, queue_for_publish) = {
             let mut s = self.0.lock().unwrap();
             ensure!(
-                s.status.enabled && s.status.ready && !s.status.saving,
-                "Wait for rolling capture before saving"
+                s.status.enabled && s.status.ready && !s.status.saving && !s.stalled(),
+                "Wait for fresh rolling capture before saving"
             );
             let end = s
                 .tracks
@@ -592,6 +635,38 @@ fn export(
 mod tests {
     use super::*;
     use crate::recording::NativeSpan;
+
+    #[test]
+    fn a_stale_orientation_blocks_export_and_restarts_without_reusing_fragments() {
+        let room = tempfile::tempdir().unwrap();
+        let clips = Clips::default();
+        clips.load(room.path());
+        clips.configure(Settings { output: Output::Both, ..Default::default() }).unwrap();
+        let (session, _) = clips.begin().unwrap();
+        let spans = [NativeSpan { start: 0, rate: 1, duration: 2, duration_rate: 1, media: 0 }];
+        for track in 0..2 {
+            assert!(clips.event(session, track, 0, b"init", &[]));
+            assert!(clips.event(session, track, 1, b"fragment", &spans));
+        }
+        assert!(clips.status().ready);
+        clips.0.lock().unwrap().tracks[1].last_progress = Some(Instant::now() - FRAGMENT_TIMEOUT);
+        assert!(clips.event(session, 1, 1, b"duplicate", &spans));
+        assert!(!clips.status().ready);
+        assert!(clips.save().is_err());
+
+        let Some(CaptureRecovery::Restart(restarted, settings)) = clips.recover_stalled_capture() else {
+            panic!("Expected a new rolling capture session");
+        };
+        assert_ne!(restarted, session);
+        assert_eq!(settings.output, Output::Both);
+        assert!(clips.event(session, 1, 1, b"late fragment", &spans));
+        assert!(clips.0.lock().unwrap().tracks.iter().all(|track| track.fragments.is_empty()));
+        clips.0.lock().unwrap().started = Some(Instant::now() - FRAGMENT_TIMEOUT);
+        assert!(matches!(clips.recover_stalled_capture(), Some(CaptureRecovery::Stop)));
+        assert!(!clips.status().enabled);
+        assert!(clips.status().error.is_some());
+    }
+
     #[test]
     fn local_publish_queue_keeps_only_opted_in_successful_exports_across_restarts() {
         let studio = tempfile::tempdir().unwrap();
@@ -626,8 +701,12 @@ mod tests {
         clips.begin().unwrap();
         let mut settings = clips.status().settings;
         settings.queue_for_publish = true;
-        clips.configure(settings).unwrap();
+        assert!(clips.configure(settings.clone()).is_err());
+        assert!(!clips.status().settings.queue_for_publish);
         assert!(clips.enabled());
+        clips.end(None);
+        clips.configure(settings).unwrap();
+        clips.begin().unwrap();
         clip.id = 2;
         clips.0.lock().unwrap().finish_save(clip.clone(), true);
         clips.rename(2, "Final cut".into()).unwrap();
@@ -714,7 +793,7 @@ mod tests {
         assert!(clips.save().is_err());
         let mut during_export = clips.status().settings;
         during_export.queue_for_publish = false;
-        clips.configure(during_export).unwrap();
+        assert!(clips.configure(during_export.clone()).is_err());
         for _ in 0..160 {
             if !clips.status().saving {
                 break;
@@ -754,12 +833,14 @@ mod tests {
             .iter()
             .all(|entry| entry.error.is_none()));
         clips.end(None);
+        clips.configure(during_export).unwrap();
         let restarted = Clips::default();
         restarted.load(dir.path());
         assert!(!restarted.enabled());
         assert_eq!(restarted.status().recent[1].name, "Saved segment");
         assert!(!restarted.status().settings.queue_for_publish);
-        assert_eq!(restarted.local_queue().len(), 1);
-        assert_eq!(restarted.local_queue()[0].id, clip.id);
+        let queued = restarted.local_queue();
+        assert_eq!(queued.len(), 2);
+        assert!(queued.iter().any(|item| item.id == clip.id));
     }
 }

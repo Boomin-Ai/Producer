@@ -4,6 +4,8 @@
 + (instancetype)button;
 @end
 
-// The CEF profile is the source of truth for both the picker and capture.
+FOUNDATION_EXPORT NSNotificationName const NRBrowserCameraChanged;
+// The CEF profile stores the picker preference for Chromium.
 NSString *nr_chromium_selected_camera(void);
 BOOL nr_chromium_set_camera(NSString *deviceID, NSError **error);
+NSString *nr_chromium_selected_camera_name(void);

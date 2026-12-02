@@ -1,10 +1,89 @@
 // Runs only in the studio browser’s Monkey tab. Observe the media exposed by
 // the browser so that only audio associated with the visible contestant is used.
 (() => {
-  if (window.top !== window || location.protocol !== 'https:' ||
+  if (window.producerMonkeyPoll || window.top !== window || location.protocol !== 'https:' ||
       !['www.monkey.app', 'monkey.app'].includes(location.hostname)) return;
-  const bridge = window.webkit.messageHandlers.monkeyStudio;
-  const send = (type, id, data) => bridge.postMessage({ type, id, data });
+  const events = [];
+  let picture;
+  const send = (type, id, data) => {
+    const message = { type, id, data };
+    if (type === 'video') {
+      picture = message;
+    } else {
+      if (events.length >= 16) events.shift();
+      events.push(message);
+    }
+  };
+  // Monkey requests a front-facing camera. An explicit camera picked in the
+  // studio takes precedence, including when Monkey supplies its own device ID.
+  let preferredCamera, setCameraReady, lastCameraWarning;
+  const cameraReady = new Promise(resolve => { setCameraReady = resolve; });
+  const devices = navigator.mediaDevices;
+  const cameraLabel = label => label?.replace(/\s*\([\da-f]{4}:[\da-f]{4}\)$/i, '').trim().toLowerCase();
+  const retryCamera = error => ['OverconstrainedError', 'NotFoundError', 'NotReadableError',
+    'AbortError'].includes(error?.name);
+  if (devices?.getUserMedia) {
+    const capture = devices.getUserMedia.bind(devices);
+    const enumerate = devices.enumerateDevices.bind(devices);
+    const neutral = constraints => {
+      const { deviceId, facingMode, ...retained } = constraints;
+      return retained;
+    };
+    const exactCamera = async name => {
+      const matching = (await enumerate()).filter(device => device.kind === 'videoinput' &&
+        device.deviceId && cameraLabel(device.label) === name);
+      // Use Chromium's native ranking when physical cameras share a label.
+      return matching.length === 1 ? matching[0].deviceId : null;
+    };
+    devices.getUserMedia = async function (constraints) {
+      if (!constraints?.video) return capture(constraints);
+      if (preferredCamera === undefined) {
+        await Promise.race([cameraReady, new Promise(resolve => setTimeout(resolve, 500))]);
+      }
+      const picked = preferredCamera;
+      if (!picked) return capture(constraints);
+      const wanted = cameraLabel(picked);
+      const video = neutral(constraints.video === true ? {} : constraints.video);
+      if (Array.isArray(video.advanced)) video.advanced = video.advanced.map(neutral);
+      const selected = await exactCamera(wanted).catch(() => null);
+      let stream;
+      if (selected) {
+        try { stream = await capture({ ...constraints, video: { ...video, deviceId: { exact: selected } } }); }
+        catch (error) { if (!retryCamera(error)) throw error; }
+      }
+      stream ||= await capture({ ...constraints, video });
+      let track = stream.getVideoTracks()[0];
+      // Device labels can stay hidden until a permitted stream is open.
+      if (!selected && track && cameraLabel(track.label) !== wanted) {
+        const revealed = await exactCamera(wanted).catch(() => null);
+        if (revealed) {
+          try {
+            const replacement = await capture({ video: { ...video, deviceId: { exact: revealed } } });
+            const newTrack = replacement.getVideoTracks()[0];
+            if (newTrack) {
+              stream.removeTrack(track);
+              stream.addTrack(newTrack);
+              track.stop();
+              track = newTrack;
+            }
+          } catch (error) {
+            if (!retryCamera(error)) {
+              stream.getTracks().forEach(active => active.stop());
+              throw error;
+            }
+          }
+        }
+      }
+      if (picked === preferredCamera && track?.label) {
+        const warning = cameraLabel(track.label) === wanted ? '' : track.label;
+        if (lastCameraWarning !== warning) {
+          lastCameraWarning = warning;
+          send('camera', 0, warning);
+        }
+      }
+      return stream;
+    };
+  }
   const peers = new Set();
   if (window.RTCPeerConnection) {
     window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
@@ -150,12 +229,7 @@
     paint.fillText('monkey.app', inset, height - inset);
     paint.restore();
   }
-  let lastTick = -Infinity;
   function tick() {
-    // WebKit can run its page timer and the collapsed-tab clock on the same turn.
-    const now = performance.now();
-    if (now - lastTick < 50) return;
-    lastTick = now;
     const r = quitting ? null : refresh();
     if (quitting && remote()) return;
     updateLobby(r);
@@ -184,8 +258,18 @@
       send('match', epoch, '');
     }
   }, true);
-  const timer = setInterval(tick, 1000 / 15);
-  Object.defineProperty(window, 'producerMonkeyTick', { value: tick });
+  Object.defineProperty(window, 'producerMonkeyPoll', { value(cameraName) {
+    if (typeof cameraName === 'string' && cameraName !== preferredCamera) {
+      preferredCamera = cameraName;
+      lastCameraWarning = undefined;
+      setCameraReady();
+    }
+    try { tick(); } catch {}
+    const result = events.splice(0);
+    if (picture) result.push(picture);
+    picture = undefined;
+    return result;
+  }});
   Object.defineProperty(window, 'producerMonkeyControl', { value(action, id) {
     if (action === 'quit') {
       if (quitting) return true;
@@ -235,7 +319,7 @@
     return true;
   }});
   addEventListener('pagehide', () => {
-    clearInterval(timer); clearTimeout(skipTimer); clearTimeout(quitTimer); disarm(); send('match', 0, '');
+    clearTimeout(skipTimer); clearTimeout(quitTimer); disarm(); send('match', 0, '');
     context?.close(); peers.clear();
   }, {once:true});
 })();

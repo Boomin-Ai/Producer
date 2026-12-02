@@ -266,6 +266,8 @@ pub struct Snapshot {
     pub guest_audio_received: bool,
     pub guest_video_received: bool,
     pub monkey_staged: bool,
+    #[serde(skip)]
+    pub(crate) discord_guest_video_ready: [bool; 2],
     pub take: crate::recording::Progress,
     pub take_playback: serde_json::Value,
     pub project: RoomProject,
@@ -304,6 +306,8 @@ pub struct Snapshot {
     pub output_frames: [u64; 2],
     pub video_draw_slot_masks: [u32; 2],
     pub microphone_peak: f32,
+    #[serde(skip)]
+    pub(crate) microphone_ready: bool,
     pub mixer_peaks: std::collections::BTreeMap<String, f32>,
     pub audio_frames: u64,
     pub audio_dropped: u64,
@@ -313,6 +317,16 @@ pub struct Snapshot {
 }
 impl Snapshot {
     pub fn movie_loaded(&self) -> bool { self.movie_playback.loaded }
+
+    pub(crate) fn stage_guest_video_ready(&self, source: &str) -> bool {
+        let Some(index) = crate::model::GUEST_SOURCES.iter().position(|&id| id == source) else {
+            return false;
+        };
+        self.project.guest_video_slots()[index].is_some()
+            && (self.discord_guest_video_ready[index]
+                || (index == 0 && (self.monkey_staged
+                    || (self.producer_rtc["phase"] == "connected" && self.guest_video_received))))
+    }
 }
 pub struct Handle {
     pub monkey: Arc<crate::monkey::Session>,
@@ -730,6 +744,7 @@ struct RenderStats {
     video_draw_slot_masks: [u32; 2],
     frame_age_ms: [f64; 3],
     microphone_peak: f32,
+    microphone_ready: bool,
     mixer_peaks: std::collections::BTreeMap<String, f32>,
     audio_frames: u64,
     audio_dropped: u64,
@@ -768,6 +783,7 @@ impl RenderStats {
         s.output_frames = self.output_frames;
         s.frame_age_ms = self.frame_age_ms;
         s.microphone_peak = self.microphone_peak;
+        s.microphone_ready = self.microphone_ready;
         s.mixer_peaks.clone_from(&self.mixer_peaks);
         s.audio_frames = self.audio_frames;
         s.audio_dropped = self.audio_dropped;
@@ -1048,6 +1064,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         guest_audio_received: false,
         guest_video_received: false,
         monkey_staged: false,
+        discord_guest_video_ready: [false; 2],
         camera_inventory_revision: platform::camera_inventory_revision(),
         captured_camera_id: None,
         cameras: platform::cameras(),
@@ -1088,6 +1105,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         output_frames: [0; 2],
         video_draw_slot_masks: [0; 2],
         microphone_peak: 0.,
+        microphone_ready: false,
         mixer_peaks: Default::default(),
         audio_frames: 0,
         audio_dropped: 0,
@@ -1849,21 +1867,23 @@ fn editor_slot_bounds(project: &RoomProject, plan: &Plan, id: &str) -> SetSlotBo
 pub(crate) fn set_edit_project(project: &RoomProject, id: &str, draft: &producer_production_contract::Set) -> Result<RoomProject> {
     let mut next = project.clone();
     use producer_production_contract::{Content, Node, Role, Source};
-    fn references_guest(node: &Node) -> bool {
-        matches!(&node.content, Content::Source { source, .. } if source == "rtc-guest")
-            || node.children.iter().any(references_guest)
+    fn references_guest(node: &Node, guest: &str) -> bool {
+        matches!(&node.content, Content::Source { source, .. } if source == guest)
+            || node.children.iter().any(|child| references_guest(child, guest))
     }
     let mut operations = Vec::new();
-    let guest_graph = draft.graphs.values().flat_map(|g| &g.passes).any(|pass| {
-        pass.inputs().iter().any(|i| matches!(i,producer_production_contract::GraphInput::Source{id} if id=="rtc-guest"))
-    });
-    if guest_graph || draft.layouts.values().any(|layout| references_guest(&layout.root)) {
-        match next.production.sources.get("rtc-guest") {
-            None => operations.push(commands::Operation::AddSource {
-                id: "rtc-guest".into(), value: Source::Live { role: Role::Guest },
-            }),
-            Some(Source::Live { role: Role::Guest }) => {}
-            Some(_) => bail!("The rtc-guest source name is already in use"),
+    for guest in model::GUEST_SOURCES {
+        let guest_graph = draft.graphs.values().flat_map(|g| &g.passes).any(|pass| {
+            pass.inputs().iter().any(|i| matches!(i,producer_production_contract::GraphInput::Source{id} if id == guest))
+        });
+        if guest_graph || draft.layouts.values().any(|layout| references_guest(&layout.root, guest)) {
+            match next.production.sources.get(guest) {
+                None => operations.push(commands::Operation::AddSource {
+                    id: guest.into(), value: Source::Live { role: Role::Guest },
+                }),
+                Some(Source::Live { role: Role::Guest }) => {}
+                Some(_) => bail!("The {guest} source name is already in use"),
+            }
         }
     }
     if operations.is_empty() && next.production.sets.get(id) == Some(draft) { return Ok(next); }
@@ -2066,19 +2086,35 @@ fn control(
     let mut camera_revision = None;
     let mut camera_layout = None;
     let mut requested_cameras = std::collections::BTreeMap::new();
-    let mut broadcast_poll=Instant::now();
+    let mut media_poll = Instant::now();
     while !handle.closed.load(Ordering::Acquire) {
         let inventory_revision = platform::camera_inventory_revision();
         if state.camera_inventory_revision != inventory_revision {
             state.camera_inventory_revision = inventory_revision;
             state.cameras = platform::cameras();
         }
-        if broadcast_poll.elapsed()>=Duration::from_millis(250){broadcast_poll=Instant::now();let media=handle.media.lock().unwrap().clone();if let Some(m)=media{
-                let on_air=state.program_segment.as_ref().filter(|_|state.program_kind=="show").map(|(id,_)|id.as_str());
-                if let Some(reason)=m.broadcast.brand_stop_reason(on_air) {
-                    m.broadcast.end(Some(reason.into()));
-                } else {m.broadcast.poll();}
-            }}
+        if media_poll.elapsed() >= Duration::from_millis(250) {
+            media_poll = Instant::now();
+            let media = handle.media.lock().unwrap().clone();
+            if let Some(media) = media {
+                let on_air = state.program_segment.as_ref().filter(|_| state.program_kind == "show")
+                    .map(|(id, _)| id.as_str());
+                if let Some(reason) = media.broadcast.brand_stop_reason(on_air) {
+                    media.broadcast.end(Some(reason.into()));
+                } else {
+                    media.broadcast.poll();
+                }
+                if let Some(recovery) = media.clips.recover_stalled_capture() {
+                    let operation = match recovery {
+                        crate::clips::CaptureRecovery::Restart(session, settings) => RenderOp::StartClips(session, settings),
+                        crate::clips::CaptureRecovery::Stop => RenderOp::StopClips,
+                    };
+                    if let Err(error) = render.request(operation) {
+                        media.clips.end(Some(error.to_string()));
+                    }
+                }
+            }
+        }
         if watch_weather && field_check.elapsed()>=Duration::from_millis(300) {
             field_check=Instant::now();
             let result=(|| -> Result<()> {
@@ -2281,6 +2317,7 @@ fn control(
                             let (phase, _, _) = handle.monkey.status();
                             anyhow::ensure!(!matches!(phase, crate::monkey::Phase::Taking | crate::monkey::Phase::OnAir),
                                 "Take the Monkey contestant off air first");
+                            anyhow::ensure!(!crate::discord::on_stage(), "Take the Discord guests off stage first");
                             let start_muted=link.is_none() && (state.project.lanes.iter().find(|l|l.source=="microphone").is_none_or(|l| l.muted) || (!*rehearsal && state.audio_frames==0));
                             let view = state.project.canvas.view;
                             let portrait = match view {
@@ -2293,6 +2330,7 @@ fn control(
                             // The browser may have been taken while the native peer was opening.
                             let (_, match_id, _) = handle.monkey.status();
                             handle.monkey.control(crate::monkey::Action::Off, match_id);
+                            crate::discord::clear_stage();
                             observed_guest=Some(guest);peer=Some(session);
                         }
                         RoomCommand::RtcLink=>return Ok(serde_json::json!({"ok":true,"link":peer.as_ref().context("No direct call")?.link()?})),
@@ -3023,6 +3061,9 @@ fn control(
         if observed["sessionId"]==state.producer_rtc["sessionId"] && state.producer_rtc["role"]=="host" {state.producer_rtc["stageTimeMs"]=history.elapsed_ms().into();}
         if peer.is_some() {if let Some(guest)=&observed_guest {state.producer_rtc["programAudio"]=guest.program_audio_vitals();}}
         state.monkey_staged = handle.monkey.frame().is_some();
+        if crate::BUNDLED_CHROMIUM {
+            state.discord_guest_video_ready = crate::discord::video_ready();
+        }
         (state.guest_audio_received, state.guest_video_received) = observed_guest.as_ref().map(|g| g.recent_media()).unwrap_or_default();
         state.assistant_context["monitor"] = serde_json::json!({"previewing":state.previewing,"programKind":state.program_kind,"programRevision":state.program_revision,"commands":["monitor","sendToOutput","setMount","runSegment","showPlayback","showLayout"],"policy":"Timeline play/seek/edit target preview. Show playback controls the current program segment. Recording reads program."});
         *handle.snapshot.lock().unwrap() = state.clone();
@@ -3154,6 +3195,7 @@ fn render_loop(
     let mut movie_peaks = [0.0_f32; 2];
     let mut input_peaks = std::collections::BTreeMap::<String, f32>::new();
     let mut raw_mic = [0f32; BLOCK_SAMPLES];
+    let mut browser_guest_pcm = [0f32; BLOCK_SAMPLES];
     let mut last_media_time = [-1.; 2];
     let mut media_generation = [0; 2];
     let mut audio_generation = [0; 2];
@@ -3469,6 +3511,14 @@ fn render_loop(
             director_revision = current_director;
         }
         let measure_speakers = !preview && visuals.at(position).has_speaker_split();
+        let mut discord_slots = [None; 2];
+        if crate::BUNDLED_CHROMIUM && !preview && guest.is_none() && crate::discord::on_stage() {
+            let visible = visuals.at(position).browser_guest_slots();
+            discord_slots = project.guest_video_slots();
+            for (slot, visible) in discord_slots.iter_mut().zip(visible) {
+                if !visible { *slot = None; }
+            }
+        }
         if wanted - audio_cursor > 4800 {
             clock_skipped += (wanted - audio_cursor) as u64;
             audio_cursor = wanted / 480 * 480;
@@ -3572,6 +3622,14 @@ fn render_loop(
                 }
             }
             let mic_peak = native.shared.mic_peak.load(Ordering::Relaxed) as f32 / 1000. * gain;
+            let audio_at = origin + audio_cursor as f64 / 48000.;
+            browser_guest_pcm.fill(0.);
+            let monkey_on_air = guest.is_none() && handle.monkey.mix(&mut browser_guest_pcm);
+            let discord_on_air = discord_slots.iter().any(Option::is_some);
+            if discord_on_air {
+                crate::discord::mix(&mut browser_guest_pcm, discord_slots.map(|slot| slot.is_some()), audio_at);
+            }
+            let browser_audio = (monkey_on_air || discord_on_air).then_some(&browser_guest_pcm);
             handle.studio_audio.mix(&mut pcm, mic_peak);
             let guest_host = direct.then(|| microphones.iter().position(|id| id == "rtc-guest")).flatten();
             let guest_level = guest.as_ref().map(|input| {
@@ -3585,12 +3643,16 @@ fn render_loop(
                     level
                 } else { input.mix(&mut pcm, measure_speakers) }
             });
-            if !preview && guest.is_none() { handle.monkey.mix(&mut pcm); }
+            if let Some(samples) = browser_audio {
+                for (program, guest) in pcm.iter_mut().zip(samples) {
+                    *program = (*program + guest).clamp(-1., 1.);
+                }
+            }
             if direct { director.observe(voices); }
             if measure_speakers {
                 speaker_focus.observe(host_level, guest_level);
             }
-            native.audio(&pcm, &raw_mic, origin + audio_cursor as f64 / 48000.);
+            native.audio(&pcm, &raw_mic, audio_at);
             audio_cursor += BLOCK_FRAMES as i64;
         }
         if Instant::now() >= next_render {
@@ -3678,6 +3740,16 @@ fn render_loop(
                 if let Some((slot, frame)) = project.rtc_video_slot().zip(handle.monkey.frame()) {
                     frames[slot] = Some(frame);
                     active[slot] = true;
+                }
+            }
+            if discord_slots.iter().any(Option::is_some) {
+                for (slot, frame) in discord_slots.into_iter().zip(crate::discord::frames(host)) {
+                    if let Some(slot) = slot {
+                        if frame.is_some() {
+                            frames[slot] = frame;
+                            active[slot] = true;
+                        }
+                    }
                 }
             }
             if editor && (visuals.at(position).has_guest_slot(0) || visuals.at(position).has_guest_slot(1)) {
@@ -3889,6 +3961,7 @@ fn render_loop(
             state.audio_diagnostics.mix_missing_frames = mic_mix_missing;
             state.audio_diagnostics.clock_skipped_frames = clock_skipped;
             state.microphone_peak = native.shared.mic_peak.load(Ordering::Relaxed) as f32 / 1000.;
+            state.microphone_ready = native.shared.mic_ready();
             if let Some(movie) = &movie {
                 let f = movie.latest();
                 state.movie_playback.requested = source_times[2].unwrap_or(-1.);

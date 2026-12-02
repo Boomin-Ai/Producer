@@ -253,15 +253,6 @@ pub(super) fn open_studio(s: &mut Studio) {
     s.studio_settings = Some(StudioSheet::Preferences);
 }
 
-pub(super) fn open_output(s: &mut Studio) {
-    s.settings.section = Section::Output;
-    if s.page == Page::Studio {
-        s.studio_settings = Some(StudioSheet::Preferences);
-    } else {
-        s.page = Page::Settings;
-    }
-}
-
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[derive(Default)]
 struct CameraAvailability {

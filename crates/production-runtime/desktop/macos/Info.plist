@@ -19,6 +19,7 @@
   </dict></array>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Producer uses Bluetooth to find nearby devices when a website offers passkey sign-in.</string>
   <key>NSCameraUsageDescription</key><string>Producer uses your camera as a video source when you go live or record.</string>
   <key>NSMicrophoneUsageDescription</key><string>Producer uses your microphone as an audio source when you go live or record.</string>
   <key>NSSystemExtensionUsageDescription</key><string>Producer uses a camera extension so other apps can use your production as a webcam.</string>

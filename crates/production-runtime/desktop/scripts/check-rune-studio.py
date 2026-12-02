@@ -46,7 +46,7 @@ def check(binary, root):
         assert result[f"studio-{name}-material"]["rect"] == [0, y, 1150, height]
         assert result[f"studio-{name}-material"]["rect"] == result[f"studio-{name}"]["rect"]
 
-    for key in ("studios", "edit", "studio-link", "channels", "canvas-mode", "virtual-camera", "record", "broadcast"):
+    for key in ("studios", "edit", "channels", "canvas-mode", "record", "broadcast"):
         x, y, width, height = result[key]["rect"]
         assert 72 <= x and 0 <= y and y + height <= 44
     browsing = render(binary, seed, "1150x720", ["studios"])
@@ -128,8 +128,12 @@ def check(binary, root):
         size = f"{width}x820"
         prefs = render(binary, shell, size, ["settings"], False)
         assert {"back", "prefs-App", "prefs-Integrations", "prefs-Output", "shortcuts"} <= prefs.keys()
-        destination = render(binary, shell, size, ["settings", "prefs-Integrations", "add-channel"], False)
-        assert {"preset-YouTube", "destination-key", "save-channel"} <= destination.keys()
+        preset = "YouTube" if width == 680 else "Twitch"
+        destination = render(
+            binary, shell, size, ["settings", "prefs-Integrations", "add-channel", f"preset-{preset}"], False
+        )
+        assert {"destination-platform", "destination-key", "save-channel"} <= destination.keys()
+        assert "destination-server" not in destination
         profile_sheet = render(binary, shell, size, ["profile"], False)
         assert {"new", "profile-sheet", "close-profile", "email"} <= profile_sheet.keys()
     profile = root / "sequence"
@@ -193,7 +197,12 @@ def check(binary, root):
                     closed = render(binary, dock, "1150x720", ["device-camera", {"type": "key", "name": "Escape"}])
                     assert "source-popout" not in closed
     channels = render(binary, profile, "1150x720", ["channels", "add-channel"])
-    assert {"destination-server", "destination-key", "save-channel"} <= channels.keys()
+    platforms = ("Twitch", "Kick", "YouTube", "TikTok LIVE", "Instagram Live", "Facebook Live", "Rumble", "Custom RTMP")
+    assert {f"preset-{platform}" for platform in platforms} <= channels.keys()
+    assert "destination-key" not in channels
+    for platform in ("Kick", "TikTok LIVE", "Instagram Live", "Facebook Live", "Rumble", "Custom RTMP"):
+        destination = render(binary, profile, "1150x720", ["channels", "add-channel", f"preset-{platform}"])
+        assert {"destination-server", "destination-key", "save-channel"} <= destination.keys()
     for edge in ("top", "bottom"):
         profile = root / f"assistant-{edge}"
         panel_fixture(profile, project, "assistant", edge)

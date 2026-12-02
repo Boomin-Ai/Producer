@@ -18,6 +18,8 @@ static BOOL fail(NSError **error, NSString *description) {
 #include <stdatomic.h>
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_client_capi.h"
+#include "include/capi/cef_devtools_message_observer_capi.h"
+#include "include/capi/cef_registration_capi.h"
 #include "include/cef_application_mac.h"
 #include "include/cef_version.h"
 
@@ -30,6 +32,7 @@ static __typeof__(&cef_request_context_get_global_context) globalContext;
 static __typeof__(&cef_value_create) createValue;
 static NSTimer *pumpTimer;
 static NSHashTable<NRChromiumTab *> *liveTabs;
+static BOOL guestMonitorEnabled = YES;
 
 static NSString *text(const cef_string_t *s) {
     return s && s->str ? [NSString stringWithCharacters:(const unichar *)s->str length:s->length] : @"";
@@ -56,7 +59,10 @@ static cef_string_t cefText(NSString *value) {
 @end
 static BOOL startEngine(NSError **error);
 void nr_chromium_prepare_application(void) {
-    if (![NSBundle.mainBundle.bundleIdentifier isEqual:@"ai.boomin.producer.chromium-dev"]) return;
+    if (![NSBundle.mainBundle.bundlePath.pathExtension isEqualToString:@"app"]) return;
+    NSString *helper = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:
+        @"Producer Browser Helper.app/Contents/MacOS/Producer Browser Helper"];
+    if (![NSFileManager.defaultManager isExecutableFileAtPath:helper]) return;
     [NRChromiumApplication sharedApplication];
     // CEF installs CFRunLoop entry and exit observers. Initialize on the main
     // thread before Rune starts its first AppKit run loop so they see it enter.
@@ -109,17 +115,19 @@ static BOOL startEngine(NSError **error) {
     settings.cache_path = cefText([root stringByAppendingPathComponent:@"Default"]);
     // Only the studio controls Chromium switches. Never inherit third-party flags
     // or interpret a Producer file/room argument as a Chromium command.
+    #define NR_BROWSER_MEDIA_SWITCHES "--disable-background-timer-throttling", "--disable-renderer-backgrounding"
 #if defined(NR_CEF_SITE_PERMISSION_FIXTURE)
     // Synthetic test executables are re-signed after replacing the main
     // binary. Keep them out of the production identity's macOS login keychain.
     static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
-        "--use-mock-keychain", NULL};
+        "--use-mock-keychain", NR_BROWSER_MEDIA_SWITCHES, NULL};
 #elif defined(NR_CEF_CAMERA_FIXTURE)
     static char *argv[] = {NULL, "--use-fake-device-for-media-stream=device-count=2",
-        "--use-fake-ui-for-media-stream", "--use-mock-keychain", NULL};
+        "--use-fake-ui-for-media-stream", "--use-mock-keychain", NR_BROWSER_MEDIA_SWITCHES, NULL};
 #else
-    static char *argv[2];
+    static char *argv[] = {NULL, NR_BROWSER_MEDIA_SWITCHES, NULL};
 #endif
+    #undef NR_BROWSER_MEDIA_SWITCHES
     argv[0] = (*_NSGetArgv())[0];
     cef_main_args_t args = {.argc=sizeof(argv)/sizeof(argv[0]) - 1, .argv=argv};
     int ok = initializeCEF(&args, &settings, NULL, NULL);
@@ -133,8 +141,9 @@ static BOOL startEngine(NSError **error) {
         return fail(error, startupFailure);
     }
     liveTabs = [NSHashTable weakObjectsHashTable];
-    pumpTimer = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) { pumpCEF(); }];
+    pumpTimer = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(__unused NSTimer *timer) { pumpCEF(); }];
     [NSRunLoop.mainRunLoop addTimer:pumpTimer forMode:NSRunLoopCommonModes];
+    [NSRunLoop.mainRunLoop addTimer:pumpTimer forMode:NSEventTrackingRunLoopMode];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
         object:NSApp queue:nil usingBlock:^(NSNotification *note) {
         [pumpTimer invalidate];
@@ -167,9 +176,24 @@ static BOOL startEngine(NSError **error) {
 @property(nonatomic) BOOL closed;
 @property(nonatomic) BOOL creationStarted;
 @property(nonatomic) BOOL pendingFocus;
+@property(nonatomic) BOOL guestOnStage;
+@property(nonatomic) BOOL stageAudioMuted;
+- (void)refreshGuestMonitor;
 @property(nonatomic) cef_browser_t *browser;
 @property(nonatomic) NSURL *pendingURL;
 @property(nonatomic) NRBrowserMediaConsent *consent;
+@property(nonatomic) cef_registration_t *scriptObserver;
+@property(nonatomic,strong) NSMutableDictionary<NSNumber *, void (^)(id)> *scriptReplies;
+@property(nonatomic,copy) NSString *installedDocumentScript;
+@property(nonatomic) CGFloat requestedZoom;
+#ifdef NR_CEF_DISCORD_BRIDGE
+@property(nonatomic) int discordTabID;
+@property(nonatomic) int discordRequest;
+@property(nonatomic) NSTimeInterval discordSentAt;
+@property(nonatomic) BOOL discordBootstrapped;
+@property(nonatomic) BOOL discordStaged;
+@property(nonatomic, strong) NSTimer *discordTimer;
+#endif
 
 @end
 
@@ -183,6 +207,7 @@ typedef struct {
         cef_load_handler_t load;
         cef_permission_handler_t permission;
         cef_request_handler_t request;
+        cef_dev_tools_message_observer_t scriptObserver;
     } api;
     atomic_int refs;
     void *tab;
@@ -216,11 +241,92 @@ static Handler *handlerFor(NRChromiumTab *tab, size_t size) {
 static void drop(void *ptr);
 static NSString *secureOrigin(NSURL *url);
 static void changed(NRChromiumTab *tab) { if (!tab.closed && tab.stateChanged) tab.stateChanged(); }
+#ifdef NR_CEF_DISCORD_BRIDGE
+static BOOL handleDiscordResult(NRChromiumTab *tab, int id, int success, const void *result, size_t length);
+#endif
+
+// CEF delivers these messages within the embedded browser process. Producer
+// does not open an external debugging endpoint.
+static int browserMethod(NRChromiumTab *tab, NSString *method, NSDictionary *parameters) {
+    static int nextID = 0;
+    int messageID = ++nextID;
+    NSData *wire = [NSJSONSerialization dataWithJSONObject:@{@"id":@(messageID), @"method":method,
+        @"params":parameters} options:0 error:nil];
+    if (!wire || !tab.browser) return 0;
+    cef_browser_host_t *host = tab.browser->get_host(tab.browser);
+    BOOL accepted = host->send_dev_tools_message(host, wire.bytes, wire.length);
+    drop(host);
+    return accepted ? messageID : 0;
+}
+
+static void finishScriptReplies(NRChromiumTab *tab) {
+    NSArray *replies = tab.scriptReplies.allValues;
+    [tab.scriptReplies removeAllObjects];
+    for (void (^reply)(id) in replies) reply(nil);
+}
+
+static void scriptResult(cef_dev_tools_message_observer_t *observer, cef_browser_t *browser,
+                         int messageID, int success, const void *bytes, size_t length) {
+    NRChromiumTab *tab = owner(observer);
+    drop(browser);
+#ifdef NR_CEF_DISCORD_BRIDGE
+    if (handleDiscordResult(tab, messageID, success, bytes, length)) return;
+#endif
+    void (^reply)(id) = tab.scriptReplies[@(messageID)];
+    if (!reply) return;
+    [tab.scriptReplies removeObjectForKey:@(messageID)];
+    id value = nil;
+    if (success && bytes && length && length <= 1500000 && !tab.closed) {
+        NSData *json = [NSData dataWithBytes:bytes length:length];
+        NSDictionary *response = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+        NSDictionary *result = response[@"result"];
+        value = result[@"value"];
+        if (response[@"exceptionDetails"] || value == NSNull.null) value = nil;
+    }
+    reply(value);
+}
+
+static void scriptDetached(cef_dev_tools_message_observer_t *observer, cef_browser_t *browser) {
+    NRChromiumTab *tab = owner(observer);
+    drop(browser);
+    finishScriptReplies(tab);
+#ifdef NR_CEF_DISCORD_BRIDGE
+    tab.discordRequest = 0;
+    tab.discordBootstrapped = NO;
+#endif
+}
+
+static BOOL observeScripts(NRChromiumTab *tab) {
+    if (tab.scriptObserver) return YES;
+    if (!tab.browser || tab.closed) return NO;
+    cef_browser_host_t *host = tab.browser->get_host(tab.browser);
+    cef_dev_tools_message_observer_t *observer = &handlerFor(tab, sizeof(*observer))->api.scriptObserver;
+    observer->on_dev_tools_method_result = scriptResult;
+    observer->on_dev_tools_agent_detached = scriptDetached;
+    tab.scriptObserver = host->add_dev_tools_message_observer(host, observer);
+    drop(host);
+    return tab.scriptObserver != NULL;
+}
+
+static void installPageScript(NRChromiumTab *tab) {
+    NSString *script = tab.documentScript;
+    if (script.length && ![script isEqualToString:tab.installedDocumentScript] && observeScripts(tab) &&
+        browserMethod(tab, @"Page.addScriptToEvaluateOnNewDocument", @{@"source":script})) {
+        tab.installedDocumentScript = script;
+    }
+}
+
+#ifdef NR_CEF_DISCORD_BRIDGE
+#include "chromium_discord.inc"
+#endif
 static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser,
                            cef_frame_t *frame, const cef_string_t *url) {
     if (!frame->is_main(frame)) { drop(frame); drop(browser); return; }
     NRChromiumTab *tab = owner(self);
     tab.URL = [NSURL URLWithString:text(url)];
+#ifdef NR_CEF_DISCORD_BRIDGE
+    syncDiscordChannel(tab);
+#endif
     if (tab.consent && ![tab.consent.origin isEqual:secureOrigin(tab.URL)]) {
         NRBrowserMediaConsent *old = tab.consent;
         tab.consent = nil;
@@ -228,7 +334,7 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser,
     }
     drop(frame); drop(browser);
     changed(tab);
-    if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
+    if (tab.pendingFocus && tab.isPresented) [tab focusContents];
 }
 static void titleChanged(cef_display_handler_t *self, cef_browser_t *browser, const cef_string_t *title) {
     NRChromiumTab *tab = owner(self);
@@ -245,6 +351,8 @@ static cef_display_handler_t *displayFor(cef_client_t *client) {
 static void loading(cef_load_handler_t *self, cef_browser_t *browser, int busy, int back, int forward) {
     NRChromiumTab *tab = owner(self);
     tab.canGoBack = back;
+    if (busy) tab.cameraWarning = nil;
+    if (!busy && tab.requestedZoom) tab.pageZoom = tab.requestedZoom;
     drop(browser);
     changed(tab);
 }
@@ -325,7 +433,12 @@ static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef
     BOOL block = NO;
     if (frame->is_main(frame)) {
         cef_string_userfree_t raw = request->get_url(request);
-        block = !allowedTabURL(owner(self), [NSURL URLWithString:text(raw)]);
+        NRChromiumTab *tab = owner(self);
+        NSURL *url = [NSURL URLWithString:text(raw)];
+        block = !allowedTabURL(tab, url);
+#ifdef NR_CEF_DISCORD_BRIDGE
+        if (!block && discordOrigin(url)) prepareDiscord(tab);
+#endif
         if (raw) freeString(raw);
     }
     drop(request); drop(frame); drop(browser);
@@ -355,7 +468,8 @@ static int requestMedia(cef_permission_handler_t *self, cef_browser_t *browser, 
     NSString *origin = secureOrigin([NSURL URLWithString:text(requesting)]);
     drop(frame); drop(browser);
     BOOL eligible = origin && [origin isEqual:secureOrigin(tab.URL)] && tab.window.visible &&
-        !tab.closed && !tab.isHiddenOrHasHiddenAncestor && mask && !(mask & ~(cameraMask | microphoneMask));
+        !tab.closed && tab.isPresented && !tab.isHiddenOrHasHiddenAncestor &&
+        mask && !(mask & ~(cameraMask | microphoneMask));
 #ifdef NR_CEF_SITE_PERMISSION_FIXTURE
     eligible = eligible && [tab.URL.host isEqual:@"127.0.0.1"];
 #endif
@@ -414,12 +528,13 @@ static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) 
     NRChromiumTab *tab = owner(self);
     tab.browser = browser; // Own the callback's CEF reference until on_before_close.
     if (tab.closed) { closeBrowser(browser); return; }
+    installPageScript(tab);
     cef_browser_host_t *host = browser->get_host(browser);
     NSView *child = (__bridge NSView *)host->get_window_handle(host);
     child.frame = tab.bounds;
     child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     drop(host);
-    if (tab.pendingFocus && !tab.isHiddenOrHasHiddenAncestor) [tab focusContents];
+    if (tab.pendingFocus && tab.isPresented) [tab focusContents];
     if (tab.pendingURL) {
         NSURL *url = tab.pendingURL;
         tab.pendingURL = nil;
@@ -440,6 +555,12 @@ static int doClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
 }
 static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
     NRChromiumTab *tab = owner(self);
+#ifdef NR_CEF_DISCORD_BRIDGE
+    stopDiscordChannel(tab);
+#endif
+    finishScriptReplies(tab);
+    drop(tab.scriptObserver);
+    tab.scriptObserver = NULL;
     drop(tab.browser);
     tab.browser = NULL;
     drop(browser);
@@ -464,8 +585,64 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     return client;
 }
 @implementation NRChromiumTab
+- (void)present:(BOOL)presented keepMedia:(BOOL)keepMedia {
+    BOOL lostPresentation = _presented && !presented;
+    _presented = presented;
+    // A staged call needs a visible Chromium document even when the studio
+    // conceals its tab. Change compositing without hiding its native view.
+    float opacity = presented ? 1.f : 0.f;
+    if (self.layer.opacity != opacity) self.layer.opacity = opacity;
+    BOOL hidden = !presented && !keepMedia;
+    if (self.hidden != hidden) self.hidden = hidden;
+    if (lostPresentation) {
+        _pendingFocus = NO;
+        [self.consent cancelPending];
+    }
+}
+- (NSView *)hitTest:(NSPoint)point { return _presented ? [super hitTest:point] : nil; }
+- (NSArray *)accessibilityChildren { return _presented ? [super accessibilityChildren] : @[]; }
 - (NSString *)mediaPermissionMessage { return self.consent.message; }
+- (void)setCameraWarning:(NSString *)warning {
+    if (_cameraWarning == warning || [_cameraWarning isEqualToString:warning]) return;
+    _cameraWarning = [warning copy];
+    changed(self);
+}
 - (void)answerMediaPermission:(BOOL)allow { [self.consent answer:allow]; }
+- (BOOL)hasStagedGuests {
+#ifdef NR_CEF_DISCORD_BRIDGE
+    if (self.discordTabID && nr_discord_tab_on_stage(self.discordTabID)) return YES;
+#endif
+    return _guestOnStage;
+}
+- (void)setGuestOnStage:(BOOL)onStage {
+    if (_guestOnStage == onStage) return;
+    _guestOnStage = onStage;
+    [self refreshGuestMonitor];
+    changed(self);
+}
+- (void)refreshGuestMonitor {
+    BOOL muted = _guestOnStage && !guestMonitorEnabled;
+    if (_stageAudioMuted == muted || !_browser) return;
+    // Keep call playback in Chromium so its microphone echo canceller sees
+    // the same speaker signal. Producer still mixes the guest tracks itself.
+    cef_browser_host_t *host = _browser->get_host(_browser);
+    host->set_audio_muted(host, muted);
+    drop(host);
+    _stageAudioMuted = muted;
+}
+- (void)setDocumentScript:(NSString *)documentScript {
+    _documentScript = [documentScript copy];
+    installPageScript(self);
+}
+- (void)evaluateJavaScript:(NSString *)script completion:(void (^)(id))completion {
+    if (!observeScripts(self)) { if (completion) completion(nil); return; }
+    int request = browserMethod(self, @"Runtime.evaluate",
+        @{@"expression":script, @"returnByValue":@YES, @"silent":@YES});
+    if (!completion) return;
+    if (!request) { completion(nil); return; }
+    self.scriptReplies = self.scriptReplies ?: [NSMutableDictionary dictionary];
+    self.scriptReplies[@(request)] = [completion copy];
+}
 - (void)viewDidHide {
     [super viewDidHide];
     [self.consent cancelPending];
@@ -507,6 +684,9 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
 - (void)loadURL:(NSURL *)url {
     if (_closed || !allowedTabURL(self, url)) return;
     if (!_browser) { _pendingURL = url; return; }
+#ifdef NR_CEF_DISCORD_BRIDGE
+    if (discordOrigin(url)) prepareDiscord(self);
+#endif
     cef_frame_t *frame = _browser->get_main_frame(_browser);
     if (!frame) return;
     cef_string_t address = cefText(url.absoluteString);
@@ -515,33 +695,56 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     drop(frame);
 }
 - (void)focusContents {
-    if (_closed) return;
+    if (_closed || !_presented) return;
     _pendingFocus = YES;
     if (!_browser || !self.window || self.isHiddenOrHasHiddenAncestor) return;
     _pendingFocus = NO;
+#ifdef NR_CEF_DISCORD_BRIDGE
+    if (discordChannel(self.URL) && self.discordTabID) nr_discord_select_tab(self.discordTabID);
+#endif
     // The focusable renderer is a descendant of CEF's container NSView.
     cef_browser_host_t *host = _browser->get_host(_browser);
     host->set_focus(host, 1);
     drop(host);
 }
 - (CGFloat)pageZoom {
-    if (!_browser || _closed) return 1;
-    cef_browser_host_t *host = _browser->get_host(_browser);
-    double factor = pow(1.2, host->get_zoom_level(host));
-    drop(host);
-    return factor;
+    return self.requestedZoom ?: 1.;
 }
 - (void)setPageZoom:(CGFloat)factor {
-    if (!_browser || _closed || factor <= 0) return;
+    if (!isfinite(factor) || factor < .5 || factor > 2.) return;
+    self.requestedZoom = factor;
+    if (!_browser || _closed) return;
+    double level = log(factor) / log(1.2);
     cef_browser_host_t *host = _browser->get_host(_browser);
-    host->set_zoom_level(host, log(factor) / log(1.2));
+    host->set_zoom_level(host, level);
+    BOOL fallback = fabs(host->get_zoom_level(host) - level) > .03 && factor != 1.;
     drop(host);
+    // Some CEF child views have no ZoomController. Reflow that document using
+    // CSS zoom and restore the page's own inline value when reset.
+    NSString *script = [NSString stringWithFormat:@"(() => {"
+        "const root = document.documentElement; if (!root) return;"
+        "const saved = window.__producerZoom;"
+        "if (%@) {"
+        "window.__producerZoom = saved || [root.style.getPropertyValue('zoom'), root.style.getPropertyPriority('zoom')];"
+        "root.style.setProperty('zoom', '%ld%%', 'important');"
+        "} else if (saved) { root.style.setProperty('zoom', ...saved); delete window.__producerZoom; }"
+        "})()", fallback ? @"true" : @"false", lround(factor * 100.)];
+    cef_frame_t *frame = _browser->get_main_frame(_browser);
+    if (frame) {
+        cef_string_t code = cefText(script);
+        frame->execute_java_script(frame, &code, NULL, 1);
+        free(code.str);
+        drop(frame);
+    }
 }
 - (void)goBack { if (_browser && !_closed) _browser->go_back(_browser); }
 - (void)reload { if (_browser && !_closed) _browser->reload(_browser); }
 - (void)close {
     if (_closed) return;
     _closed = YES;
+#ifdef NR_CEF_DISCORD_BRIDGE
+    stopDiscordChannel(self);
+#endif
     [_consent cancelPending];
     _consent = nil;
     _pendingURL = nil;
@@ -551,10 +754,19 @@ static cef_client_t *clientFor(NRChromiumTab *tab) {
     if (_browser) closeBrowser(_browser);
 }
 @end
+bool nr_chromium_guest_monitor_enabled(void) { return guestMonitorEnabled; }
+void nr_chromium_set_guest_monitor(bool enabled) {
+    if (guestMonitorEnabled == enabled) return;
+    guestMonitorEnabled = enabled;
+    for (NRChromiumTab *tab in liveTabs.allObjects) [tab refreshGuestMonitor];
+}
+
 #else
 NSString *nr_chromium_selected_camera(void) { return nil; }
 BOOL nr_chromium_set_camera(NSString *deviceID, NSError **error) { return fail(error, @"Chromium is unavailable in this build."); }
 void nr_chromium_prepare_application(void) {}
+bool nr_chromium_guest_monitor_enabled(void) { return false; }
+void nr_chromium_set_guest_monitor(bool enabled) { (void)enabled; }
 @implementation NRChromiumTab
 + (instancetype)tabWithError:(NSError **)error {
     fail(error, @"This build does not include the Chromium tab host.");
@@ -563,6 +775,11 @@ void nr_chromium_prepare_application(void) {}
 + (instancetype)webRTCDiagnosticsTabWithError:(NSError **)error { return [self tabWithError:error]; }
 - (void)loadURL:(NSURL *)url {}
 - (void)answerMediaPermission:(BOOL)allow {}
+- (void)setGuestOnStage:(BOOL)onStage {}
+- (BOOL)hasStagedGuests { return NO; }
+- (BOOL)isPresented { return NO; }
+- (void)present:(BOOL)presented keepMedia:(BOOL)keepMedia {}
+- (void)evaluateJavaScript:(NSString *)script completion:(void (^)(id))completion { if (completion) completion(nil); }
 - (void)focusContents {}
 - (CGFloat)pageZoom { return 1; }
 - (void)setPageZoom:(CGFloat)factor {}

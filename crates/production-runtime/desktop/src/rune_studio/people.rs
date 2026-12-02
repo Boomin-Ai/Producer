@@ -1,5 +1,7 @@
 use super::*;
 
+const COMPACT_TRIGGER: &str = "compact-people-manage";
+
 #[derive(Default, Clone, Copy, PartialEq)]
 pub(super) enum Route {
     #[default]
@@ -11,6 +13,7 @@ pub(super) enum Route {
 #[derive(Default)]
 pub(super) struct People {
     pub(super) monkey_status: (crate::monkey::Phase, u32, bool),
+    pub(super) discord_roster: crate::discord::Roster,
     route: Route,
     hosting: Option<(String, bool)>,
     checking: Option<mpsc::Receiver<(String, bool)>>,
@@ -20,7 +23,8 @@ pub(super) struct People {
     waiting_for_link: Option<Instant>,
     portrait: bool,
     details: bool,
-    remove: bool,
+    remove_session: Option<String>,
+    compact_open: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -225,6 +229,242 @@ fn guest_command(s: &Studio, key: &str, label: &str, selected: bool, command: Ro
     .disabled(s.people.busy())
 }
 
+#[derive(Clone)]
+enum GuestControl {
+    Rtc { session: String },
+    Monkey { id: u32 },
+    Discord { scope: String, id: u32 },
+}
+
+pub(super) struct StageGuest {
+    pub(super) name: String,
+    control: GuestControl,
+    muted: bool,
+}
+
+pub(super) fn rtc_guest_name(rtc: &serde_json::Value) -> &str {
+    rtc["verifiedBoominBrand"].as_str().filter(|name| !name.is_empty())
+        .or_else(|| rtc["displayName"].as_str().filter(|name| !name.is_empty()))
+        .unwrap_or("Guest")
+}
+
+fn stage_guests_from(
+    rtc: &serde_json::Value,
+    monkey: Option<(u32, bool)>,
+    discord: &crate::discord::Roster,
+) -> [Option<StageGuest>; 2] {
+    if phase(rtc) == "connected" && rtc["role"] == "host" && rtc["onStage"] == true {
+        return [Some(StageGuest {
+            name: rtc_guest_name(rtc).into(),
+            control: GuestControl::Rtc { session: rtc["sessionId"].as_str().unwrap_or("").into() },
+            muted: rtc["guestMuted"] == true,
+        }), None];
+    }
+    if let Some((id, muted)) = monkey {
+        return [Some(StageGuest {
+            name: "Monkey contestant".into(),
+            control: GuestControl::Monkey { id },
+            muted,
+        }), None];
+    }
+    std::array::from_fn(|slot| {
+        let id = discord.staged[slot]?;
+        let camera = discord.cameras.iter().find(|camera| camera.id == id)?;
+        Some(StageGuest {
+            name: camera.name.clone(),
+            control: GuestControl::Discord { scope: discord.scope.clone(), id },
+            muted: discord.program_muted[slot],
+        })
+    })
+}
+
+pub(super) fn stage_guests(s: &Studio) -> [Option<StageGuest>; 2] {
+    use crate::monkey::Phase;
+    let live = s.live.as_ref().unwrap();
+    let (phase, id, _) = s.people.monkey_status;
+    let monkey = matches!(phase, Phase::Taking | Phase::OnAir)
+        .then(|| (id, live.handle.monkey.program_muted(id)));
+    stage_guests_from(&live.snapshot.producer_rtc, monkey, &s.people.discord_roster)
+}
+
+fn mute_tool(guest: &StageGuest, key: &str, busy: bool) -> El {
+    let control = guest.control.clone();
+    let muted = guest.muted;
+    let action = if muted { "Unmute" } else { "Mute" };
+    let label = format!("{action} {} on Program", guest.name);
+    panels::tool(
+        key,
+        if muted { "mic-off" } else { "mic" },
+        &label,
+        muted,
+        move |s| match &control {
+            GuestControl::Rtc { session } => send_guest_command(s, RoomCommand::RtcGuestMute {
+                session_id: session.clone(),
+                muted: !muted,
+            }),
+            GuestControl::Monkey { id } => {
+                if let Some(live) = &s.live {
+                    live.handle.monkey.set_program_muted(*id, !muted);
+                }
+            }
+            GuestControl::Discord { scope, id } => {
+                crate::discord::set_program_muted(scope, *id, !muted);
+            }
+        },
+    )
+    .checked(muted)
+    .disabled(matches!(&guest.control, GuestControl::Rtc { session } if busy || session.is_empty()))
+    .size(24., 24.)
+}
+
+fn rtc_session_matches(s: &Studio, session: &str) -> bool {
+    !session.is_empty() && s.live.as_ref().is_some_and(|live|
+        live.handle.snapshot().producer_rtc["sessionId"].as_str() == Some(session)
+    )
+}
+
+fn toggle_rtc_removal(s: &mut Studio, session: &str) {
+    s.people.remove_session = (s.people.remove_session.as_deref() != Some(session))
+        .then(|| session.to_owned());
+    s.people.details = false;
+}
+
+fn confirm_rtc_removal(s: &mut Studio, session: &str) {
+    if s.people.remove_session.take().as_deref() == Some(session) && rtc_session_matches(s, session) {
+        send_guest_command(s, RoomCommand::RtcEnd);
+    }
+}
+
+fn compact_stage_guest(s: &Studio, slot: usize, guest: &StageGuest) -> El {
+    use crate::monkey::Action;
+    let key = format!("compact-guest-{slot}");
+    let take = guest.control.clone();
+    let mut chip = row().key(&key).role("group").label(format!("{} on stage", guest.name))
+        .items_center().gap(3.).px(5.).h(30.).radius(6.).fill(color(theme::ROW))
+        .child(col().gap(1.).max_w(112.).min_w(0.)
+            .child(title(&guest.name, 11., 600., TEXT).help_when_truncated(&guest.name))
+            .child(title("On stage", 9., 550., MINT)))
+        .child(mute_tool(guest, &format!("{key}-mute"), s.people.busy()))
+        .child(panels::tool(
+            &format!("{key}-take-off"),
+            "chevron-down",
+            &format!("Take {} off stage", guest.name),
+            false,
+            move |s| match &take {
+                GuestControl::Rtc { session } => {
+                    if rtc_session_matches(s, session) {
+                        s.people.remove_session = None;
+                        send_guest_command(s, RoomCommand::RtcStage { enabled: false });
+                    }
+                }
+                GuestControl::Monkey { id } => {
+                    if let Some(live) = &s.live {
+                        live.handle.monkey.control(Action::Off, *id);
+                    }
+                }
+                GuestControl::Discord { scope, id } => {
+                    crate::discord::stage(scope, *id, false, [false; 2]);
+                }
+            },
+        ).size(24., 24.).disabled(matches!(&guest.control,
+            GuestControl::Rtc { session } if s.people.busy() || session.is_empty())));
+    if let GuestControl::Rtc { session } = &guest.control {
+        let removing = s.people.remove_session.as_deref() == Some(session.as_str());
+        let session = session.clone();
+        let toggle_session = session.clone();
+        chip = chip.child(panels::tool(
+            "compact-guest-remove",
+            "remove-guest",
+            &format!("Remove {} from the studio", guest.name),
+            removing,
+            move |s| toggle_rtc_removal(s, &toggle_session),
+        ).size(24., 24.).disabled(s.people.busy() || session.is_empty()));
+        if removing {
+            chip = chip.child(button("compact-guest-confirm-remove", "Remove guest", false, move |s| {
+                confirm_rtc_removal(s, &session);
+            }).h(24.).disabled(s.people.busy()));
+        }
+    }
+    chip
+}
+
+pub(super) fn compact(s: &Studio) -> El {
+    let live = s.live.as_ref().unwrap();
+    let rtc = &live.snapshot.producer_rtc;
+    let guests = stage_guests(s);
+    let mut rail = row().items_center().gap(4.).min_w(0.);
+    for (slot, guest) in guests.iter().enumerate() {
+        if let Some(guest) = guest {
+            rail = rail.child(compact_stage_guest(s, slot, guest));
+        }
+    }
+    let mut summary = None;
+    if guests.iter().all(Option::is_none) {
+        let backstage = match (phase(rtc), s.people.discord_roster.cameras.as_slice()) {
+            ("connected", _) if rtc["role"] == "host" => Some(rtc_guest_name(rtc).into()),
+            (_, [one]) => Some(one.name.clone()),
+            (_, many) if !many.is_empty() => Some(format!("{} guests backstage", many.len())),
+            _ => None,
+        };
+        let waiting = live.handle.waiting_guests.try_lock().map_or(0, |guests| guests.len());
+        summary = backstage.or_else(|| (waiting > 0).then(|| format!("{waiting} waiting")));
+        if phase(rtc) == "idle" && waiting == 0 {
+            let label = if s.people.copying_invitation() { "Preparing link…" } else { "Invite guest" };
+            rail = rail.child(button("compact-guest-link", label, false, |s| {
+                guest_link(s, COMPACT_TRIGGER);
+            }).disabled(s.people.busy()));
+        }
+    }
+    let toggle = |s: &mut Studio| s.people.compact_open = !s.people.compact_open;
+    let manage = if let Some(summary) = summary {
+        button(COMPACT_TRIGGER, &summary, s.people.compact_open, toggle)
+            .label(format!("Open People, {summary}"))
+            .max_w(120.)
+            .h(26.)
+    } else {
+        panels::tool(COMPACT_TRIGGER, "profile", "Open People", s.people.compact_open, toggle)
+            .size(26., 26.)
+    };
+    row().key("compact-people").role("group").label("People").h(34.).items_center().gap(3.).min_w(0.)
+        .child(manage.help("Open People"))
+        .child(audience_controls(s, rail, "compact-audience-link", COMPACT_TRIGGER).grow(1.).scroll_x())
+        .child(trigger(s))
+}
+
+pub(super) fn dismiss_compact_popout(s: &mut Studio) {
+    s.people.compact_open = false;
+}
+
+pub(super) fn compact_popout(s: &Studio, workspace: &crate::workspace::Workspace, w: f32, h: f32) -> Option<El> {
+    let people = &workspace.panels[&PanelId::People];
+    let dock = &workspace.docks[&people.edge];
+    if !s.people.compact_open || s.editing_docks || !people.visible || people.edge.side()
+        || !dock.collapsed || dock.hidden
+    {
+        return None;
+    }
+    Some(
+        theme::overlay_surface(col())
+            .key("people-popout")
+            .role("dialog")
+            .label("People")
+            .anchored_fit(COMPACT_TRIGGER, panels::dock_popover_side(people.edge), rune::Align::Start, 5.)
+            .focus_return(COMPACT_TRIGGER)
+            .modal(true, dismiss_compact_popout)
+            .w((w - 16.).clamp(1., 320.))
+            .max_h((h - 80.).clamp(48., 480.))
+            .padding(9.)
+            .gap(6.)
+            .radius(8.)
+            .child(row().items_center().gap(6.)
+                .child(title("People", 14., 650., TEXT).grow(1.))
+                .child(button("close-people-popout", "×", false, dismiss_compact_popout)
+                    .label("Close People")
+                    .size(24., 24.)))
+            .child(panel(s, col().min_w(0.), true).min_h(0.).scroll(Default::default())),
+    )
+}
+
 pub(super) fn trigger(s: &Studio) -> El {
     panels::tool(
         "people-session",
@@ -240,23 +480,23 @@ pub(super) fn trigger(s: &Studio) -> El {
     )
     .size(26., 26.)
 }
-pub(super) fn guest_link(s: &mut Studio) {
-    panels::copy_link(s, crate::room_share::LinkKind::Guest, Some(PanelId::People), "guest-link");
+fn guest_link(s: &mut Studio, anchor: &str) {
+    panels::copy_link(s, crate::room_share::LinkKind::Guest, Some(PanelId::People), anchor);
 }
 
 pub(super) fn audience_live(s: &Studio) -> bool {
     s.live.as_ref().is_some_and(|live| live.broadcast_view.1)
 }
 
-fn audience_controls(s: &Studio, mut controls: El) -> El {
+fn audience_controls(s: &Studio, mut controls: El, key: &'static str, anchor: &'static str) -> El {
     if audience_live(s)
         || s.live
             .as_ref()
             .is_some_and(|live| live.handle.root.join("boomin/audience-open").is_file())
     {
         controls = controls.child(
-            button("audience-link", "Copy audience link", false, |s| {
-                panels::copy_link(s, crate::room_share::LinkKind::Audience, Some(PanelId::People), "audience-link");
+            button(key, "Copy audience link", false, move |s| {
+                panels::copy_link(s, crate::room_share::LinkKind::Audience, Some(PanelId::People), anchor);
             })
             .disabled(!audience_live(s)),
         );
@@ -264,26 +504,18 @@ fn audience_controls(s: &Studio, mut controls: El) -> El {
     controls
 }
 
-fn empty_guest(s: &Studio) -> El {
-    let busy = s.people.copying_invitation();
-    col().key("people-empty-guest").min_w(0.).padding(9.).gap(8.)
-        .radius(8.).fill(color(SURFACE))
-        .child(row().gap(7.).items_center()
-            .child(rune::icon(glyphs::glyph("profile"), 17.).color(color(MUTED)))
-            .child(text("No guests yet").font(TextStyle::new(12., 600.)).color(color(TEXT)).wrap().min_w(0.).grow(1.)))
-        .child(button("guest-link", if busy { "Preparing link…" } else { "Invite a guest" },
-            true, guest_link).disabled(s.people.busy()).w_full())
+fn open_monkey(s: &mut Studio) {
+    if let Some(live) = &s.live {
+        live.handle.monkey.open();
+    }
 }
 
-fn monkey_card(s: &Studio) -> El {
+fn monkey_card(
+    live: &Live,
+    (phase, id, audio): (crate::monkey::Phase, u32, bool),
+    staged: Option<&StageGuest>,
+) -> El {
     use crate::monkey::{Action, Phase};
-    let live = s.live.as_ref().unwrap();
-    let (phase, id, audio) = live.handle.monkey.status();
-    let open = |s: &mut Studio| { if let Some(l) = &s.live { l.handle.monkey.open(); } };
-    if phase == Phase::Closed {
-        let label = if live.handle.monkey.remembered() { "Open Monkey" } else { "Connect Monkey" };
-        return button("monkey-open", label, false, open);
-    }
     let snap = &live.snapshot;
     let project = &snap.project;
     let contestant_slot = matches!(snap.program_kind.as_str(), "set" | "show")
@@ -292,7 +524,7 @@ fn monkey_card(s: &Studio) -> El {
             .is_some_and(|(set, pair)| crate::set_slots::for_pair(project, set, pair)
                 .iter().any(|slot| slot.source == "rtc-guest"));
     let available = contestant_slot && matches!(live.snapshot.producer_rtc["phase"].as_str(), None | Some("idle" | "failed" | "ended" | "closed"))
-        && live.snapshot.project.rtc_video_slot().is_some();
+        && live.snapshot.project.rtc_video_slot().is_some() && !crate::discord::on_stage();
     let info = match phase {
         Phase::LobbyLoading => "Open Monkey to continue",
         Phase::Ready => "Ready to match",
@@ -314,20 +546,23 @@ fn monkey_card(s: &Studio) -> El {
     };
     let action = move |s: &mut Studio, op| {
         if let Some(l) = &s.live {
-            if op == Action::Take && l.handle.rtc_feed.lock().unwrap().is_some() { return; }
+            if op == Action::Take && (l.handle.rtc_feed.lock().unwrap().is_some() || crate::discord::on_stage()) { return; }
             l.handle.monkey.control(op, id);
         }
     };
     let mut card = col().key("monkey-card").padding(8.).gap(6.).radius(8.).fill(color(SURFACE))
         .child(row().items_center().gap(4.).child(title("Monkey", 12., 650., TEXT).grow(1.))
-            .child(button("monkey-window", "Open", false, open))
-            .child(button("monkey-disconnect", "Close", false, |s| {
+            .child(panels::tool("monkey-window", "browser", "Open Monkey tab", false, open_monkey).size(26., 26.))
+            .child(panels::tool("monkey-disconnect", "door", "Disconnect Monkey", false, |s| {
                 if let Some(l) = &s.live { l.handle.monkey.close(); }
-            })))
+            }).size(26., 26.)))
         .child(title(info, 11., 500., if phase == Phase::OnAir { MINT } else { MUTED }));
     let mut controls = row().gap(4.).flex_wrap();
     if id != 0 {
         let on = matches!(phase, Phase::OnAir | Phase::Taking);
+        if let Some(guest) = staged.filter(|guest| matches!(&guest.control, GuestControl::Monkey { id: guest_id } if *guest_id == id)) {
+            controls = controls.child(mute_tool(guest, "monkey-program-mute", false));
+        }
         controls = controls
             .child(button("monkey-stage", if on { "Take off air" } else { "Take contestant" }, !on,
                 move |s| action(s, if on { Action::Off } else { Action::Take })).disabled(matches!(phase, Phase::Skipping | Phase::CameraOff) || (!on && !available)))
@@ -343,12 +578,140 @@ fn monkey_card(s: &Studio) -> El {
     card
 }
 
-pub(super) fn panel(s: &Studio, mut body: El) -> El {
+fn discord_slots(snap: &Snapshot) -> [bool; 2] {
+    let project = &snap.project;
+    if !matches!(snap.program_kind.as_str(), "set" | "show") {
+        return [false; 2];
+    }
+    let Some((set, pair)) = project.mounted_set.as_ref().and_then(|id| project.production.sets.get(id))
+        .zip(snap.program_layout.as_ref().or(project.mounted_layout.as_ref()))
+    else { return [false; 2] };
+    let slots = crate::set_slots::for_pair(project, set, pair);
+    let free = project.guest_video_slots();
+    std::array::from_fn(|index| free[index].is_some()
+        && slots.iter().any(|slot| slot.source == crate::model::GUEST_SOURCES[index]))
+}
+
+fn discord_stage_available(live: &Live) -> bool {
+    let (monkey, _, _) = live.handle.monkey.status();
+    !matches!(monkey, crate::monkey::Phase::OnAir | crate::monkey::Phase::Taking)
+        && live.handle.rtc_feed.lock().unwrap().is_none()
+}
+
+fn discord_card(s: &Studio, live: &Live, staged: &[Option<StageGuest>; 2]) -> El {
+    let roster = &s.people.discord_roster;
+    let slots = discord_slots(&live.snapshot);
+    let mut header = row().gap(6.).items_center().child(title("Discord", 12., 650., TEXT).grow(1.));
+    let project = &live.snapshot.project;
+    let discussion = crate::studio_presets::discussion_pair();
+    if roster.cameras.len() > 1 && !slots[1] && project.mounted_set.as_deref() == Some("classic")
+        && project.production.sets.get("classic").is_some_and(|set| discussion.exists_in(set))
+    {
+        header = header.child(button("discord-discussion", "Discussion", false, move |s| {
+            let Some(live) = &s.live else { return };
+            let command = if live.snapshot.program_kind == "show" {
+                let Some((show, segment)) = live.snapshot.project.playing_segment.clone() else { return };
+                RoomCommand::ShowLayout { show, segment, layout: Some(discussion.clone()) }
+            } else {
+                RoomCommand::MountedLayout { id: "classic".into(), layout: discussion.clone() }
+            };
+            s.send(command);
+        }).h(24.).help("Use the Discussion shot for two guests"));
+    }
+    let mut card = col().key("discord-cameras").gap(3.).padding(7.).radius(8.).fill(color(SURFACE))
+        .child(header);
+    if roster.cameras.is_empty() {
+        return card.child(title("Join a voice channel with an active camera", 11., 500., MUTED).wrap());
+    }
+    let free = discord_stage_available(live)
+        && slots.into_iter().zip(roster.staged).any(|(slot, id)| slot && id.is_none());
+    for camera in &roster.cameras {
+        let id = camera.id;
+        let seat = roster.staged.iter().position(|staged| *staged == Some(id));
+        let on = seat.is_some();
+        let scope = roster.scope.clone();
+        let (status, tint) = match seat {
+            Some(index) if !slots[index] => ("Needs guest slot", 0xe9b666),
+            Some(_) => ("On stage", MINT),
+            None => ("Backstage", MUTED),
+        };
+        let audio = if let Some(guest) = seat.and_then(|slot| staged[slot].as_ref())
+            .filter(|guest| matches!(&guest.control, GuestControl::Discord { id: guest_id, .. } if *guest_id == id))
+        {
+            mute_tool(guest, &format!("discord-mute-{id}"), false)
+        } else {
+            let label = if camera.audio { "Discord audio available" } else { "No Discord audio available" };
+            panels::glyph(if camera.audio { "volume" } else { "volume-off" }, 13., MUTED)
+                .label(label).help(label)
+        };
+        let action = if on { "Take off" } else { "Bring on" };
+        let label = format!("{} {} {} stage", if on { "Take" } else { "Bring" }, camera.name,
+            if on { "off" } else { "on" });
+        card = card.child(row().key(format!("discord-camera-{id}")).gap(6.).items_center()
+            .padding(4.).radius(5.).fill(if on { color(theme::ROW) } else { Color::TRANSPARENT })
+            .child(col().min_w(0.).grow(1.).gap(2.)
+                .child(title(&camera.name, 12., 600., TEXT).help_when_truncated(&camera.name))
+                .child(title(status, 10., 550., tint)))
+            .child(audio)
+            .child(button(format!("discord-stage-{id}"), action, false,
+                move |s| {
+                    let Some(live) = s.live.as_ref() else { return };
+                    if on || discord_stage_available(live) {
+                        crate::discord::stage(&scope, id, !on, discord_slots(&live.snapshot));
+                    }
+                }).label(&label).help(label).w(66.).h(26.).disabled(!on && !free)));
+    }
+    card
+}
+
+pub(super) fn panel(s: &Studio, mut body: El, in_popout: bool) -> El {
     let live = s.live.as_ref().unwrap();
     let rtc = &live.snapshot.producer_rtc;
     let phase = phase(rtc);
     let awaiting = live.handle.waiting_guests.lock().unwrap().clone();
-    body = audience_controls(s, body.gap(8.)).child(monkey_card(s));
+    let monkey = live.handle.monkey.status();
+    let staged = stage_guests(s);
+    let invite_anchor = if in_popout { COMPACT_TRIGGER } else { "guest-link" };
+    let mut actions = row().key("people-actions").items_center().flex_wrap().gap(5.);
+    if phase == "idle" && awaiting.is_empty() {
+        let label = if s.people.copying_invitation() { "Preparing link…" } else { "Invite guest" };
+        actions = actions.child(button("guest-link", label, true, move |s| {
+            guest_link(s, invite_anchor);
+        }).disabled(s.people.busy()));
+    } else if !matches!(phase, "idle" | "connected" | "failed" | "ended" | "closed")
+        && rtc["admitReady"] != true && rtc["linkReady"] == true
+    {
+        actions = actions.child(button("guest-link", "Copy guest link", false, move |s| {
+            guest_link(s, invite_anchor);
+        }).disabled(s.people.busy()));
+    }
+    if monkey.0 == crate::monkey::Phase::Closed {
+        let label = if live.handle.monkey.remembered() { "Open Monkey" } else { "Connect Monkey" };
+        actions = actions.child(button("monkey-open", "Monkey", false, open_monkey).label(label).help(label));
+    }
+    let monkey_on_air = matches!(monkey.0,
+        crate::monkey::Phase::Taking | crate::monkey::Phase::OnAir);
+    let discord = &s.people.discord_roster;
+    if monkey_on_air || discord.staged.iter().any(Option::is_some) {
+        let enabled = unsafe { crate::monkey::nr_chromium_guest_monitor_enabled() };
+        actions = actions.child(panels::tool("guest-monitor",
+            if enabled { "volume" } else { "volume-off" },
+            if enabled { "Mute guest monitor" } else { "Unmute guest monitor" }, enabled, move |_| {
+                unsafe { crate::monkey::nr_chromium_set_guest_monitor(!enabled); }
+            }).size(28., 28.));
+    }
+    let audience_anchor = if in_popout { COMPACT_TRIGGER } else { "audience-link" };
+    body = body.gap(7.).child(audience_controls(s, actions, "audience-link", audience_anchor));
+    if discord.open {
+        body = body.child(discord_card(s, live, &staged));
+    }
+    if monkey.0 != crate::monkey::Phase::Closed {
+        body = body.child(monkey_card(live, monkey, staged[0].as_ref()));
+    } else if !discord.open && phase == "idle" && awaiting.is_empty()
+        && live.broadcast_view.0.audience_hands.is_empty()
+    {
+        body = body.child(title("No guests yet", 11., 500., MUTED));
+    }
     if let Some(error) = &live.broadcast_view.0.guest_error {
         body = body.child(title(error, 12., 500., 0xe9b666));
     }
@@ -382,17 +745,6 @@ pub(super) fn panel(s: &Studio, mut body: El) -> El {
                 ),
         );
     }
-    if phase == "idle" && awaiting.is_empty() {
-        body = body.child(empty_guest(s));
-    } else if !matches!(phase, "idle" | "connected" | "failed" | "ended" | "closed")
-        && rtc["admitReady"] != true
-        && rtc["linkReady"] == true
-    {
-        body = body.child(
-            button("guest-link", "Copy guest link", false, guest_link).disabled(s.people.busy()),
-        );
-    }
-
     if guest_waiting_for_admission(rtc) {
         if let Some(name) = rtc["displayName"].as_str() {
             body = body.child(title(name, 12., 600., TEXT));
@@ -507,7 +859,7 @@ pub(super) fn poll_direct_invitation(s: &mut Studio) -> bool {
     let rtc = &live.snapshot.producer_rtc;
     if rtc["linkReady"] == true {
         s.people.waiting_for_link = None;
-        guest_link(s);
+        guest_link(s, "guest-link");
         return true;
     }
     let error = if matches!(rtc["phase"].as_str(), Some("failed" | "ended")) {
@@ -720,88 +1072,69 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
     menu.scroll(Default::default())
 }
 
-fn guest_card(s: &Studio, mut b: El) -> El {
+fn guest_card(s: &Studio, b: El) -> El {
     let live = s.live.as_ref().unwrap();
     let rtc = &live.snapshot.producer_rtc;
     let staged = rtc["onStage"] == true;
     let muted = rtc["guestMuted"] == true;
     let id = rtc["sessionId"].as_str().unwrap_or("").to_owned();
-    let name = rtc["verifiedBoominBrand"]
-        .as_str()
-        .or(rtc["displayName"].as_str())
-        .unwrap_or("Guest");
-    b = b.child(title(
-        if staged { "On stage" } else { "Backstage" },
-        12.,
-        600.,
-        MUTED,
-    ));
+    let mute_session = id.clone();
+    let remove_session = id.clone();
+    let removing = s.people.remove_session.as_deref() == Some(id.as_str());
+    let name = rtc_guest_name(rtc);
     let tile = el()
         .key("people-guest-card")
-        .size(144., 81.)
+        .size(46., 30.)
+        .radius(4.)
         .center()
         .fill(color(BG));
-    b = b
-        .child(if live.snapshot.guest_video_received {
-            tile.native_surface(&live.guest_thumbnail, SurfaceFit::Fit)
-        } else {
-            tile.child(title("Waiting for camera", 10., 500., MUTED))
-        })
-        .child(title(name, 13., 600., TEXT));
-    b = b.child(
-        row()
-            .flex_wrap()
-            .gap(4.)
-            .child(guest_command(
-                s,
-                "card-mute",
-                if muted { "Unmute" } else { "Mute" },
-                muted,
-                RoomCommand::RtcGuestMute {
-                    session_id: id,
-                    muted: !muted,
-                },
-            ))
-            .child(guest_command(
-                s,
-                "rtc-stage",
-                if staged {
-                    "Take off stage"
-                } else {
-                    "Bring on stage"
-                },
-                staged,
-                RoomCommand::RtcStage { enabled: !staged },
-            ))
+    let tile = if live.snapshot.guest_video_received {
+        tile.native_surface(&live.guest_thumbnail, SurfaceFit::Fit)
+    } else {
+        tile.child(panels::glyph("camera", 15., MUTED)).help("Waiting for camera")
+    };
+    let stage_label = if staged { "Take off stage" } else { "Bring on stage" };
+    let mut card = col().key("people-direct-guest").padding(7.).gap(4.).radius(8.).fill(color(SURFACE))
+        .child(row().items_center().gap(6.)
+            .child(tile)
+            .child(col().min_w(0.).grow(1.).gap(2.)
+                .child(title(name, 12., 600., TEXT).help_when_truncated(name))
+                .child(title(if staged { "On stage" } else { "Backstage" }, 10., 550.,
+                    if staged { MINT } else { MUTED })))
+            .child(guest_command(s, "rtc-stage", if staged { "Take off" } else { "Bring on" }, false,
+                RoomCommand::RtcStage { enabled: !staged }).label(stage_label).help(stage_label).w(66.).h(26.)))
+        .child(row().items_center().gap(4.)
+            .child(panels::tool("card-mute", if muted { "mic-off" } else { "mic" },
+                if muted { "Unmute guest" } else { "Mute guest" }, muted, move |s| {
+                    send_guest_command(s, RoomCommand::RtcGuestMute { session_id: mute_session.clone(), muted: !muted });
+                }).size(26., 26.).disabled(s.people.busy()))
             .child(button("card-details", "Details", s.people.details, |s| {
                 s.people.details = !s.people.details;
-                s.people.remove = false;
-            }))
-            .child(button("card-remove", "Remove…", s.people.remove, |s| {
-                s.people.remove = !s.people.remove;
-                s.people.details = false;
-            })),
-    );
+                s.people.remove_session = None;
+            }).h(26.))
+            .child(panels::tool("card-remove", "remove-guest", "Remove guest", removing, move |s| {
+                toggle_rtc_removal(s, &remove_session);
+            }).size(26., 26.).disabled(s.people.busy() || id.is_empty())));
     if s.people.details {
         let sec = rtc["stageTimeMs"].as_u64().unwrap_or(0) / 1000;
-        b = b.child(title(
+        card = card.child(title(
             format!("Time on stage  {}:{:02}", sec / 60, sec % 60),
             11.,
             500.,
             TEXT,
         ));
         if let Some(route) = rtc["mediaRoute"].as_str() {
-            b = b.child(title(format!("Media · {route}"), 11., 500., MUTED));
+            card = card.child(title(format!("Media · {route}"), 11., 500., MUTED));
         }
         if let Some(rtt) = rtc["stats"]["currentRoundTripTime"].as_f64() {
-            b = b.child(title(
+            card = card.child(title(
                 format!("Round trip  {:.0} ms", rtt * 1000.),
                 11.,
                 500.,
                 MUTED,
             ));
         }
-        b = b.child(title(
+        card = card.child(title(
             format!(
                 "Audio {} · Video {}",
                 if live.snapshot.guest_audio_received {
@@ -820,22 +1153,73 @@ fn guest_card(s: &Studio, mut b: El) -> El {
             MUTED,
         ));
     }
-    if s.people.remove {
-        b = b.child(guest_command(
-            s,
+    if removing {
+        card = card.child(button(
             "confirm-remove-guest",
             "Remove from studio",
             false,
-            RoomCommand::RtcEnd,
-        ));
+            move |s| confirm_rtc_removal(s, &id),
+        ).disabled(s.people.busy()));
     }
-    b
+    b.child(card)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn staged_discord_guests_follow_slots_and_have_independent_mute_states() {
+        let roster = crate::discord::Roster {
+            open: true,
+            scope: "fixture".into(),
+            cameras: vec![
+                crate::discord::Camera { id: 11, name: "Laptop guest".into(), audio: true },
+                crate::discord::Camera { id: 22, name: "Phone guest".into(), audio: true },
+            ],
+            staged: [Some(22), Some(11)],
+            program_muted: [true, false],
+        };
+        let idle = json!({"phase": "idle"});
+        let guests = stage_guests_from(&idle, None, &roster);
+        assert_eq!(guests[0].as_ref().map(|guest| (guest.name.as_str(), guest.muted)), Some(("Phone guest", true)));
+        assert_eq!(guests[1].as_ref().map(|guest| (guest.name.as_str(), guest.muted)), Some(("Laptop guest", false)));
+        let monkey = stage_guests_from(&idle, Some((4, false)), &crate::discord::Roster::default());
+        assert_eq!(monkey[0].as_ref().map(|guest| guest.name.as_str()), Some("Monkey contestant"));
+        assert!(monkey[1].is_none());
+        let rtc = json!({"phase":"connected", "role":"host", "onStage":true, "displayName":"Direct guest"});
+        let direct = stage_guests_from(&rtc, None, &crate::discord::Roster::default());
+        assert_eq!(direct[0].as_ref().map(|guest| guest.name.as_str()), Some("Direct guest"));
+        assert!(direct[1].is_none());
+    }
+
+    #[test]
+    fn discussion_shot_checks_each_discord_picture_without_an_rtc_session() {
+        use crate::model::GUEST_SOURCES;
+        use panels::{slot_ready, LayoutStatus};
+        use producer_production_contract::{Role, Source};
+
+        let room = tempfile::tempdir().unwrap();
+        let (handle, _, _) = engine::initial_room(room.path()).unwrap();
+        let mut snap = handle.snapshot();
+        let set = crate::studio_presets::classic().unwrap().set;
+        let pair = crate::studio_presets::discussion_pair();
+        for source in GUEST_SOURCES {
+            snap.project.production.sources.insert(source.into(), Source::Live { role: Role::Guest });
+        }
+        snap.source_frames[0] = 1;
+        snap.frame_age_ms[0] = 0.;
+        snap.producer_rtc = json!({"phase":"idle"});
+        snap.discord_guest_video_ready = [false, true];
+        assert!(!slot_ready(&snap, GUEST_SOURCES[0]));
+        assert!(slot_ready(&snap, GUEST_SOURCES[1]));
+        assert_eq!(LayoutStatus::for_pair(&snap, &set, &pair), LayoutStatus::NeedsSource);
+        snap.discord_guest_video_ready[0] = true;
+        assert_eq!(LayoutStatus::for_pair(&snap, &set, &pair), LayoutStatus::Ready);
+        snap.discord_guest_video_ready = [false; 2];
+        assert_eq!(LayoutStatus::for_pair(&snap, &set, &pair), LayoutStatus::NeedsSource);
+    }
 
     #[test]
     fn expired_guest_link_replaces_old_clipboard_confirmation() {

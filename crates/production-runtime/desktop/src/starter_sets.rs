@@ -35,6 +35,8 @@ const MFM_RECEIPT: &str = "starter-sets-v5.installed";
 const RUNDOWN_RECEIPT: &str = "starter-sets-v8.installed";
 const LIBRARY_RECEIPT: &str = "starter-sets-v12.installed";
 const RECEIPT: &str = "starter-sets-v13.installed";
+const DISCUSSION_PREVIEW_RECEIPT: &str = "classic-discussion.installed";
+const DISCUSSION_RECEIPT: &str = "classic-discussion-v2.installed";
 const RETIRED: [&str; 4] = ["studio", "waves", "podcast", "podcast-studio"];
 const CLASSIC_SKYLINE_HASH: &str = "ab06936944a63d57755ab8f1cc3ee96abaa2ee7a7902efc4d64ae8bc329f4c46";
 const CLASSIC_SKYLINE: &[u8] = include_bytes!("../starter-sets/classic-skyline.png");
@@ -365,7 +367,9 @@ fn repair_missing_show_inputs(room: &mut RoomProject) -> Result<()> {
 }
 
 pub(crate) fn install(root: &Path) -> Result<()> {
-    if root.join(RECEIPT).is_file() && root.join(LIBRARY_RECEIPT).is_file() {
+    let install_discussion = !root.join(DISCUSSION_RECEIPT).is_file();
+    let upgrade_discussion_preview = install_discussion && root.join(DISCUSSION_PREVIEW_RECEIPT).is_file();
+    if root.join(RECEIPT).is_file() && root.join(LIBRARY_RECEIPT).is_file() && !install_discussion {
         return Ok(());
     }
     let catalog = (!root.join(LEGACY_RECEIPT).is_file())
@@ -387,8 +391,10 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         room.production.shows.insert(id, episode.show);
     }
     if root.join(LIBRARY_RECEIPT).is_file() {
+        if install_discussion { crate::studio_presets::install_discussion(&mut room, upgrade_discussion_preview); }
         room.compile()?;
         crate::engine::persist(root, &room)?;
+        write_missing(&root.join(DISCUSSION_RECEIPT), b"1\n")?;
         return write_missing(&root.join(RECEIPT), b"13\n");
     }
     let install_classic = !root.join(CLASSIC_RECEIPT).is_file();
@@ -445,6 +451,7 @@ pub(crate) fn install(root: &Path) -> Result<()> {
     }
     repair_missing_show_inputs(&mut room)?;
     remove_library_sets(&mut room);
+    if install_discussion { crate::studio_presets::install_discussion(&mut room, upgrade_discussion_preview); }
     upgrade_set_graphs(&mut room)?;
     room.compile()?;
     ensure!(format!("{:x}", Sha256::digest(CLASSIC_SKYLINE)) == CLASSIC_SKYLINE_HASH, "Invalid Classic skyline");
@@ -475,6 +482,7 @@ pub(crate) fn install(root: &Path) -> Result<()> {
     write_missing(&root.join(MFM_RECEIPT), b"5\n")?;
     write_missing(&root.join(RUNDOWN_RECEIPT), b"8\n")?;
     write_missing(&root.join(LIBRARY_RECEIPT), b"12\n")?;
+    write_missing(&root.join(DISCUSSION_RECEIPT), b"1\n")?;
     write_missing(&root.join(RECEIPT), b"13\n")
 }
 #[cfg(test)]

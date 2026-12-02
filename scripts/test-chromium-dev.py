@@ -12,8 +12,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-PAGE = b"""<!doctype html><meta charset="utf-8"><title>Producer Chromium WebRTC check</title>
+SCRIPTS = Path(__file__).resolve().parent
+DISCORD_ADAPTER = SCRIPTS.parent / 'crates/production-runtime/desktop/native/discord.js'
+PAGE = """<!doctype html><meta charset="utf-8"><title>Producer Chromium WebRTC check</title>
+<body>
 <script>
+GUEST_NAME_CHECK
 (async () => {
   let peer;
   let report;
@@ -25,14 +29,18 @@ PAGE = b"""<!doctype html><meta charset="utf-8"><title>Producer Chromium WebRTC 
     report = {agent: navigator.userAgent, secure: isSecureContext,
       media: typeof navigator.mediaDevices?.getUserMedia,
       audio: /^m=audio /m.test(sdp), video: /^m=video /m.test(sdp)};
+    await checkDiscordGuestNames(DISCORD_SOURCE);
+    report.discordGuestNames = true;
   } catch (error) {
-    report = {error: String(error)};
+    report = {...report, error: String(error)};
   } finally {
     peer?.close();
   }
   await fetch('/result', {method: 'POST', body: JSON.stringify(report)});
 })();
 </script>"""
+PAGE = PAGE.replace('GUEST_NAME_CHECK', (SCRIPTS / 'check-discord-guest-names.js').read_text())
+PAGE = PAGE.replace('DISCORD_SOURCE', json.dumps(DISCORD_ADAPTER.read_text())).encode()
 
 
 def print_crash_stack(pid, start_time):
@@ -93,7 +101,8 @@ def debug_crash(executable, env):
 def rtc_ok(result):
     return (re.search(r'\bChrome/[1-9][0-9]*\.', result.get('agent', ''))
             and result.get('secure') is True and result.get('media') == 'function'
-            and result.get('audio') is True and result.get('video') is True)
+            and result.get('audio') is True and result.get('video') is True
+            and result.get('discordGuestNames') is True)
 
 
 def main(executable, page=PAGE, validate=rtc_ok):

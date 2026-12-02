@@ -192,24 +192,10 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
             copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");
         }).disabled(s.people.busy()))
-        .child(tool(
-            "studio-link",
-            "link",
-            if snap.program_kind == "show" { "Copy show link" } else { "Copy studio link" },
-            false,
-            |s| copy_link(s, crate::room_share::LinkKind::Room, None, "studio-link"),
-        ))
         .child(super::channels::indicators(s, w))
         .child(tool("channels", "channels", "Open channels", false, |s| {
             super::channels::Channels::open(s, true)
         }))
-        .child(tool(
-            "virtual-camera",
-            "camera",
-            "Virtual camera settings",
-            false,
-            super::settings::open_output,
-        ))
         .child(el().w(1.).h(18.).fill(color(0x263443)))
         .child(record_button("record", snap.recording, narrow_toolbar))
         .child(broadcast_button(streaming));
@@ -451,6 +437,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         for edge in Edge::ALL {
             let dock = &ws.docks[&edge];
             if !ws.at(edge).is_empty() && (dock.hidden || (edge.side() && dock.collapsed)) {
+                let restore = if edge.side() && dock.collapsed {
+                    WorkspaceCommand::Collapse { edge, collapsed: false }
+                } else {
+                    WorkspaceCommand::HideDock { edge, hidden: false }
+                };
                 let [x, y, width, height] = crate::workspace::Workspace::restore_bounds(
                     edge,
                     w,
@@ -475,14 +466,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                             )
                             .fill(color(0x64818f)),
                         )
-                        .on_press(move |s: &mut Studio| {
-                            s.send(RoomCommand::Workspace {
-                                command: WorkspaceCommand::Collapse {
-                                    edge,
-                                    collapsed: false,
-                                },
-                            })
-                        }),
+                        .on_press(move |s: &mut Studio| s.commit_resize(restore.clone())),
                 );
             }
         }
@@ -549,7 +533,16 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         return completed.child(composer);
     }
     if let Some((source, owner, anchor)) = &s.source {
-        return completed.child(source_popout(s, source, ws.panels[owner].edge, anchor, w, h));
+        let edge = ws.panels[owner].edge;
+        let anchor = if *owner == PanelId::Controls
+            && ws.docks[&edge].collapsed
+            && s.compact_control.as_ref().is_some_and(|(_, section)| *section == DockControl::Sources)
+        {
+            DockControl::Sources.key()
+        } else {
+            anchor.as_str()
+        };
+        return completed.child(source_popout(s, source, edge, anchor, w, h));
     }
     if let Some(popover) = compact_set_popover(s, &ws, w, h) { return completed.child(popover); }
     if let Some(editor) = super::quick_controls::rail_editor(s, w, h) {
@@ -557,6 +550,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     }
     if let Some(sheet) = super::channels::sheet(s, w) {
         completed.child(sheet)
+    } else if let Some(panel) = super::people::compact_popout(s, &ws, w, h) {
+        completed.child(panel)
     } else if let Some(panel) = super::chat::popout(s, &ws) {
         completed.child(panel)
     } else {
@@ -645,6 +640,113 @@ mod workbench_toolbar_tests {
     }
 
     #[test]
+    fn clicking_each_dock_grip_hides_only_its_dock() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        let workspace_state = &mut snapshot.project.workspace;
+        for panel in workspace_state.panels.values_mut() {
+            panel.visible = false;
+        }
+        for (edge, panel) in std::iter::zip(Edge::ALL, [
+            PanelId::Sources, PanelId::Controls, PanelId::Mixer, PanelId::Clips,
+        ]) {
+            workspace_state.apply(WorkspaceCommand::Move { panel, edge }).unwrap();
+            if !edge.side() {
+                workspace_state.apply(WorkspaceCommand::Collapse { edge, collapsed: true }).unwrap();
+            }
+        }
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+        rt.frame(0.);
+        rt.settle_all();
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+        };
+        for edge in Edge::ALL {
+            let grip = format!("resize-{}", edge.key());
+            let restore = format!("reopen-dock-{}", edge.key());
+            click(&mut rt, &grip);
+            assert!(rt.find(&grip).is_none());
+            assert!(rt.find(&restore).is_some());
+            assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+                command: WorkspaceCommand::HideDock { edge: closed, hidden: true }
+            } if closed == edge));
+            assert!(commands.try_recv().is_err());
+
+            click(&mut rt, &restore);
+            assert!(rt.find(&grip).is_some());
+            assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+                command: WorkspaceCommand::HideDock { edge: reopened, hidden: false }
+            } if reopened == edge));
+        }
+    }
+
+    #[test]
+    fn compact_people_popout_keeps_dock_and_program_geometry() {
+        for edge in [Edge::Top, Edge::Bottom] {
+            let root = tempfile::tempdir().unwrap();
+            let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+            let mut snapshot = handle.snapshot();
+            let ws = &mut snapshot.project.workspace;
+            for panel in ws.panels.values_mut() {
+                panel.visible = false;
+            }
+            ws.apply(WorkspaceCommand::Move { panel: PanelId::People, edge }).unwrap();
+            ws.apply(WorkspaceCommand::Collapse { edge, collapsed: true }).unwrap();
+            let mut state = Studio::new(root.path().into());
+            state.people.discord_roster.open = true;
+            state.people.discord_roster.cameras.push(crate::discord::Camera {
+                id: 17,
+                name: "Discord guest".into(),
+                audio: true,
+            });
+            state.live = Some(Live {
+                handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+                broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+                guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+                previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+            });
+            let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 960., 640.), (960., 640.), rune::Env::default());
+            rt.frame(0.);
+            rt.settle_all();
+            let monitor = rt.presented("monitor-0").unwrap().0;
+            let dock_key = format!("dock-{}-guests", edge.key());
+            let dock = rt.presented(&dock_key).unwrap().0;
+            let (x, y) = rt.find("compact-people-manage").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            let (_, popout_y) = rt.find("people-popout").unwrap();
+            assert_eq!(popout_y > y, edge == Edge::Top);
+            assert!(rt.find("discord-stage-17").is_some());
+            assert_eq!(rt.presented("monitor-0").unwrap().0, monitor);
+            assert_eq!(rt.presented(&dock_key).unwrap().0, dock);
+
+            rt.state.people.discord_roster.staged[0] = Some(17);
+            rt.invalidate();
+            rt.frame(0.05);
+            assert!(rt.find("people-popout").is_some());
+            assert!(rt.find("discord-mute-17").is_some());
+
+            rt.key(rune::KeyEvent::from(rune::Key::Escape));
+            rt.frame(0.05);
+            assert!(rt.find("people-popout").is_none());
+            assert_eq!(rt.presented(&dock_key).unwrap().0, dock);
+            assert!(commands.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn horizontal_dock_grips_expand_continuously_across_redraws() {
         for (edge, direction) in [(Edge::Top, 1.), (Edge::Bottom, -1.)] {
             let root = tempfile::tempdir().unwrap();
@@ -730,14 +832,13 @@ pub(super) fn slot_ready(snap: &crate::engine::Snapshot, id: &str) -> bool {
     use producer_production_contract::{Role, Source};
     let p = &snap.project;
     match p.production.sources.get(id) {
-        Some(Source::Live { role: Role::Guest }) => p.rtc_video_slot().is_some()
-            && (snap.monkey_staged || (snap.producer_rtc["phase"] == "connected" && snap.guest_video_received)),
+        Some(Source::Live { role: Role::Guest }) => snap.stage_guest_video_ready(id),
         Some(Source::Graphics { .. }) => true,
         _ if !p.lanes.iter().any(|lane| lane.source == id) => false,
         Some(Source::Live { role: Role::Screen }) => snap.source_frames[1] > 0 && snap.frame_age_ms[1] >= 0.,
         Some(Source::Live { role: Role::HostCamera }) if id == "camera" =>
             snap.source_frames[0] > 0 && (0. ..1000.).contains(&snap.frame_age_ms[0]),
-        Some(Source::Live { role: Role::Microphone }) if id == "microphone" => snap.audio_frames > 0,
+        Some(Source::Live { role: Role::Microphone }) if id == "microphone" => snap.microphone_ready,
         Some(Source::Live { .. }) => snap.input_status.get(id).is_some_and(|status| status.frames > 0 && (0. ..1000.).contains(&status.age_ms)),
         Some(Source::Player { .. }) => id == "movie" && snap.movie_loaded(),
         None => false,
@@ -765,7 +866,7 @@ pub(super) fn open_source(s: &mut Studio, source: &str, owner: PanelId, anchor: 
     load_camera_info(s, source);
 }
 
-fn selected_device_id<'a>(snap: &'a Snapshot, source: &str, kind: &str) -> Option<&'a str> {
+pub(super) fn selected_device_id<'a>(snap: &'a Snapshot, source: &str, kind: &str) -> Option<&'a str> {
     if let Some(binding) = snap.project.inputs.get(source) {
         if binding.kind != kind { return None; }
         if !binding.device.is_empty() { return Some(&binding.device); }
@@ -832,6 +933,12 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
     };
     let width = 300_f32.min(w - 16.);
     let max_h = (h - 96.).clamp(96., 420.);
+    let mut content = source_settings(s, source, false);
+    if source == "microphone" {
+        if let Some(controls) = super::mixer::shortcut_mic_controls(snap) {
+            content = content.child(controls);
+        }
+    }
     theme::overlay_surface(col())
         .key("source-popout")
         .role("dialog")
@@ -855,7 +962,7 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
                         .size(24., 24.),
                 ),
         )
-        .child(source_settings(s, source, false))
+        .child(content)
         .scroll(Default::default())
 }
 
@@ -906,7 +1013,9 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
                 let disabled = used || locked || current && !reconnect;
                 let restoring = !has_source && source == kind;
                 let (source, kind, id) = (source.to_string(), kind.to_owned(), id.to_owned());
-                let label = if reconnect && source == "camera" && snap.primary_camera_stopped {
+                let stopped = (source == "camera" && snap.primary_camera_stopped)
+                    || (source == "microphone" && snap.audio_frames == 0);
+                let label = if reconnect && stopped {
                     "Turn on"
                 } else if reconnect {
                     "Reconnect"
@@ -951,7 +1060,7 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
                 );
             }
         }
-        if inline && devices.as_array().is_none_or(Vec::is_empty) {
+        if (inline || kind == "microphone") && devices.as_array().is_none_or(Vec::is_empty) {
             pick = pick.child(title(if kind == "camera" { "No camera found" } else { "No microphone found" }, 11., 500., MUTED));
         } else if !available && kind == "camera" && source != kind {
             pick = pick.child(title("Connect another camera to use this input.", 11., 500., MUTED));
@@ -1367,14 +1476,7 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
     match id {
         PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
         PanelId::Mixer => return super::mixer::channels(s, true),
-        PanelId::People => {
-            r = r.child(button("guest-link","Invite a guest",false,super::people::guest_link))
-                .child(super::people::trigger(s));
-            if super::people::audience_live(s) {
-                r = r.child(button("audience-link","Audience link",false,
-                    |s| copy_link(s,crate::room_share::LinkKind::Audience,Some(PanelId::People),"audience-link")));
-            }
-        }
+        PanelId::People => return super::people::compact(s),
         PanelId::Controls => return compact_set_strip(s, snap),
         PanelId::Assistant => return super::chat::compact(s),
         PanelId::QuickControls => return super::quick_controls::rail(s, l),
@@ -1522,71 +1624,75 @@ fn dock(
     }
     list.min_h(0.).min_w(0.)
 }
+fn open_clip_path(path: &std::path::Path, reveal: bool) -> anyhow::Result<String> {
+    let mut command = std::process::Command::new("/usr/bin/open");
+    if reveal { command.arg("-R"); }
+    anyhow::ensure!(command.arg(path).status()?.success(), "Could not open {}", path.display());
+    Ok(String::new())
+}
+
 fn clip_file_tool(id: &str, icon: &str, label: &str, path: PathBuf, reveal: bool) -> El {
     tool(id, icon, label, false, move |s| {
         let path = path.clone();
-        s.room_task(move |_| {
-            let mut command = std::process::Command::new("/usr/bin/open");
-            if reveal { command.arg("-R"); }
-            anyhow::ensure!(command.arg(path).status()?.success(), "Could not open saved clip");
-            Ok(String::new())
-        });
+        s.room_task(move |_| open_clip_path(&path, reveal));
     }).size(26., 26.)
 }
 
-pub(super) fn clip_switch(key: &'static str, enabled: bool) -> El {
+fn clip_toggle(key: impl Into<String>, label: &'static str, enabled: bool, command: RoomCommand) -> El {
     let track = row().size(32., 18.).px(2.).radius(9.).items_center()
         .fill(color(if enabled { MINT } else { MUTED }));
     let track = if enabled { track.justify_end() } else { track };
-    row().key(key).role("switch").label("Clips").checked(enabled).focusable(true)
-        .h(28.).items_center().gap(4.)
+    row().key(key.into()).role("switch").label(label).checked(enabled).focusable(true)
+        .h(24.).items_center().radius(4.).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(track.child(el().size(14., 14.).radius(7.).fill(color(BG))))
-        .on_press(move |s: &mut Studio| s.send(RoomCommand::ClipsEnable { enabled: !enabled }))
+        .on_press(move |s: &mut Studio| s.send(command.clone()))
+}
+
+pub(super) fn clip_switch(key: &'static str, enabled: bool) -> El {
+    clip_toggle(key, "Clips", enabled, RoomCommand::ClipsEnable { enabled: !enabled })
 }
 
 pub(super) fn clip_settings(s: &Studio, state: &crate::clips::Status, prefix: &str) -> El {
     let cfg = &state.settings;
     let locked = state.enabled || state.saving;
-    let mut next = cfg.clone();
-    next.queue_for_publish = !cfg.queue_for_publish;
-    let queue = command(
-        format!("{prefix}clips-local-queue"),
-        if cfg.queue_for_publish { "Local publish queue · On" } else { "Local publish queue · Off" },
-        cfg.queue_for_publish,
-        RoomCommand::ClipsConfigure { settings: next },
-    );
-    let mut lengths = row().gap(3.).flex_wrap();
+    let mut lengths = super::controls::segmented_group("Clip duration").w_full();
     for n in [15, 30, 60, 120] {
-        let mut next = cfg.clone();
-        next.seconds = n;
-        lengths = lengths.child(command(
+        let settings = crate::clips::Settings { seconds: n, ..cfg.clone() };
+        lengths = lengths.child(super::controls::segment(
             format!("{prefix}clips-{n}"),
-            format!("{n}s"),
+            &format!("{n}s"),
             cfg.seconds == n,
-            RoomCommand::ClipsConfigure { settings: next },
-        ).disabled(locked));
+            move |s| s.send(RoomCommand::ClipsConfigure { settings: settings.clone() }),
+        ).w(0.).h(24.).px(2.).disabled(locked));
     }
-    let mut formats = row().gap(3.).flex_wrap();
+    let mut formats = super::controls::segmented_group("Clip output").w_full().flex_wrap();
     for output in [crate::clips::Output::Landscape, crate::clips::Output::Vertical, crate::clips::Output::Both] {
-        let mut next = cfg.clone();
-        next.output = output;
-        formats = formats.child(command(
+        let settings = crate::clips::Settings { output, ..cfg.clone() };
+        formats = formats.child(super::controls::segment(
             format!("{prefix}clips-{}", output.label()),
             output.label(),
             cfg.output == output,
-            RoomCommand::ClipsConfigure { settings: next },
-        ).disabled(locked));
+            move |s| s.send(RoomCommand::ClipsConfigure { settings: settings.clone() }),
+        ).h(24.).px(4.).disabled(locked));
     }
     let root = s.live.as_ref().unwrap().handle.root.clone();
     let folder = cfg.directory(&root);
-    let folder_button = button(format!("{prefix}clips-folder"), "Change folder", false, |_| {})
+    let default_folder = cfg.folder.is_none();
+    let path = folder.display().to_string();
+    let initial_directory = folder.clone();
+    let change = button(format!("{prefix}clips-folder"), "Change", false, |_| {})
         .label("Change clips folder")
-        .help(folder.display().to_string())
-        .self_start()
+        .h(22.)
+        .help("Change clips folder")
         .disabled(locked)
         .on_press_tx(move |_: &mut Studio, tx| {
             let root = root.clone();
-            tx.open_folder(Default::default(), move |s: &mut Studio, result, _| {
+            let options = rune::FileDialogOptions {
+                title: "Choose clips folder".into(),
+                directory: Some(initial_directory.clone()),
+                ..Default::default()
+            };
+            tx.open_folder(options, move |s: &mut Studio, result, _| {
                 let Some(live) = s.live.as_ref().filter(|live| live.handle.root == root) else { return; };
                 match result {
                     Ok(Some(folder)) => {
@@ -1603,15 +1709,35 @@ pub(super) fn clip_settings(s: &Studio, state: &crate::clips::Status, prefix: &s
                 }
             });
         });
-    let mut content = col().gap(5.).min_w(0.)
-        .child(title("Duration", 11., 550., MUTED)).child(lengths)
-        .child(title("Output", 11., 550., MUTED)).child(formats)
-        .child(folder_button)
-        .child(queue);
+    let reveal = tool(&format!("{prefix}clips-show-folder"), "folder", "Open clips folder in Finder", false, move |s| {
+        let folder = folder.clone();
+        s.room_task(move |_| {
+            if default_folder { std::fs::create_dir_all(&folder)?; }
+            open_clip_path(&folder, false)
+        });
+    }).size(22., 22.);
+    let queue = crate::clips::Settings { queue_for_publish: !cfg.queue_for_publish, ..cfg.clone() };
+    let mut content = col().gap(4.).min_w(0.).padding(5.).radius(6.).fill(color(PANEL));
     if locked {
-        content = content.child(title("Turn Clips off to change duration, output, or folder.", 11., 450., MUTED).wrap());
+        let reason = if state.enabled { "Stop rolling to edit settings." } else { "Finish saving to edit settings." };
+        content = content.child(title(reason, 10., 500., MUTED).wrap());
     }
     content
+        .child(title("Duration", 11., 550., MUTED))
+        .child(lengths.opacity(if locked { 0.65 } else { 1. }))
+        .child(title("Output", 11., 550., MUTED))
+        .child(formats.opacity(if locked { 0.65 } else { 1. }))
+        .child(row().gap(4.).items_center()
+            .child(title("Clips folder", 11., 550., MUTED).grow(1.))
+            .child(reveal)
+            .child(change.opacity(if locked { 0.65 } else { 1. })))
+        .child(title(&path, 11., 500., TEXT).help(path.clone()))
+        .child(row().items_center().gap(4.)
+            .child(title("Local publish queue", 11., 550., MUTED).grow(1.))
+            .child(clip_toggle(
+                format!("{prefix}clips-local-queue"), "Local publish queue", cfg.queue_for_publish,
+                RoomCommand::ClipsConfigure { settings: queue },
+            ).disabled(locked).opacity(if locked { 0.65 } else { 1. })))
 }
 
 pub(super) fn clip_actions(s: &Studio) -> Option<El> {
@@ -2577,7 +2703,7 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
         PanelId::Network => super::network::panel(s, b),
         PanelId::Publish => super::publish::panel(s, b, false, p.workspace.panels[&id].header == crate::workspace::HeaderMode::Hidden),
         PanelId::Dj | PanelId::Sound => audio(s, id, b, edge, width),
-        PanelId::People => super::people::panel(s, b),
+        PanelId::People => super::people::panel(s, b, false),
         PanelId::Assistant => b,
     }
 }
@@ -3046,20 +3172,25 @@ fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
         el().h(7.).w(length)
     };
     rail.key(format!("resize-{}", edge.key()))
-        .role("separator")
-        .label(format!("Resize {} dock", edge.key()))
+        .role("button")
+        .label(format!("Hide {} dock", edge.key()))
+        .help("Click to hide. Drag to resize.")
+        .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .center().hit()
         .cursor(if side { rune::Cursor::ResizeEw } else { rune::Cursor::ResizeNs })
         .hover_fill(color(theme::GRIP_HOVER))
-        .hover_group().child(line.radius(1.).fill(color(theme::GRIP)).group_opacity(0., 1.))
+        .hover_group().child(line.radius(1.).fill(color(theme::GRIP)).group_opacity(0.45, 1.))
+        .on_press(move |s: &mut Studio| {
+            s.commit_resize(WorkspaceCommand::HideDock { edge, hidden: true });
+        })
         .on_drag(move |s: &mut Studio, d, _| {
-            if matches!(d.phase, rune::Phase::Down) {
-                // Rune rebinds this handler as the dock redraws. Capture its starting
-                // mode with its extent so crossing the snap point cannot reverse it.
-                d.data = if collapsed { -size } else { size };
-            }
             if d.cancelled() {
                 s.resize = None;
+                return;
+            }
+            if matches!(d.phase, rune::Phase::Down) {
+                // Capture the starting mode and extent across live redraws.
+                d.data = if collapsed { -size } else { size };
                 return;
             }
             let delta = match edge {
@@ -3068,6 +3199,9 @@ fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
                 Edge::Top => d.dy,
                 Edge::Bottom => -d.dy,
             };
+            if s.resize.is_none() && delta.abs() <= 4. {
+                return;
+            }
             let c = crate::workspace::Workspace::dock_drag(edge, d.data.abs(), d.data.is_sign_negative(), delta);
             if matches!(d.phase, rune::Phase::Up) {
                 s.commit_resize(c);
@@ -3169,6 +3303,7 @@ fn toggle_docks(s: &mut Studio) {
     s.resize = None;
     s.activity = false;
     s.source = None;
+    super::people::dismiss_compact_popout(s);
 }
 fn panel_placement(ws: &crate::workspace::Workspace, panel: PanelId, x: f32, y: f32, w: f32, h: f32) -> Option<WorkspaceCommand> {
     let bounds = ws.layout_extents(w, h - 74., true);
@@ -3363,7 +3498,7 @@ fn dock_picker(
             let shown = ws.visible(id) && !dock.hidden && !(edge.side() && dock.collapsed);
             menu = menu.child(button(format!("toggle-{}", id.key()), id.label(), shown, move |s| {
                 let command = if shown { WorkspaceCommand::Visibility { panel: id, visible: false } }
-                    else { WorkspaceCommand::Activate { panel: id } };
+                    else { WorkspaceCommand::Move { panel: id, edge } };
                 s.send(RoomCommand::Workspace { command });
                 if id == PanelId::Assistant && !shown { toggle_docks(s); }
             }));

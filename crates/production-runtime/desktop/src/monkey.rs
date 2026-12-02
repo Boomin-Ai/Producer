@@ -1,4 +1,4 @@
-// The studio browser owns a reference while WebKit can call back. Each studio owns a
+// The studio browser owns a reference while Chromium can call back. Each studio owns a
 // separate session, including its on-air permission and its short audio queue.
 use crate::platform::{self, Frame};
 use std::{
@@ -47,9 +47,13 @@ struct Media {
     changed: Option<Instant>,
     audio: VecDeque<i16>,
     heard: Option<Instant>,
+    program_muted: bool,
 }
 impl Media {
     fn reset(&mut self, phase: Phase, id: u32) {
+        if self.id != id {
+            self.program_muted = false;
+        }
         self.phase = phase;
         self.id = id;
         self.changed = Some(Instant::now());
@@ -68,6 +72,13 @@ impl Media {
             && self.fresh()
             && matches!(self.phase, Phase::Taking | Phase::OnAir)
     }
+
+    fn set_program_muted(&mut self, id: u32, muted: bool) {
+        if self.receiving(id) && self.program_muted != muted {
+            self.program_muted = muted;
+            self.audio.clear();
+        }
+    }
 }
 #[derive(Default)]
 pub struct Session(Mutex<Media>);
@@ -76,6 +87,8 @@ extern "C" {
     fn nr_monkey_open(context: *const c_void, script: *const c_char, monkey: bool);
     fn nr_browser_end(context: *const c_void);
     pub fn nr_browser_collapse();
+    pub fn nr_chromium_guest_monitor_enabled() -> bool;
+    pub fn nr_chromium_set_guest_monitor(enabled: bool);
     fn nr_browser_visible(context: *const c_void) -> bool;
     fn nr_monkey_action(context: *const c_void, action: i32, id: u32);
     fn nr_monkey_remembered() -> bool;
@@ -181,16 +194,23 @@ impl Session {
             .filter(|f| platform::host_time() - f.at < 1.)
             .cloned()
     }
-    pub fn mix(&self, stereo: &mut [f32]) {
-        let Ok(mut m) = self.0.try_lock() else { return };
-        if m.phase != Phase::OnAir
+    pub fn program_muted(&self, id: u32) -> bool {
+        let media = self.0.lock().unwrap();
+        media.receiving(id) && media.program_muted
+    }
+    pub fn set_program_muted(&self, id: u32, muted: bool) {
+        self.0.lock().unwrap().set_program_muted(id, muted);
+    }
+    pub fn mix(&self, stereo: &mut [f32]) -> bool {
+        let Ok(mut m) = self.0.try_lock() else { return false };
+        if m.program_muted || m.phase != Phase::OnAir
             || !m.fresh()
             || m.frame
                 .as_ref()
                 .is_none_or(|f| platform::host_time() - f.at >= 1.)
         {
             m.audio.clear();
-            return;
+            return false;
         }
         for frame in stereo.chunks_exact_mut(2) {
             let Some(sample) = m.audio.pop_front() else {
@@ -201,6 +221,7 @@ impl Session {
                 *channel = (*channel + sample).clamp(-1., 1.);
             }
         }
+        true
     }
 }
 #[no_mangle]
@@ -222,7 +243,7 @@ unsafe extern "C" fn nr_monkey_state(ctx: &Session, event: i32, id: u32) {
     if m.phase == Phase::Closed {
         return;
     }
-    // Ignore the departing match until WebKit confirms the lobby or starts navigating.
+    // Ignore the departing match until the page confirms the lobby or starts navigating.
     if m.phase == Phase::Leaving && !matches!((event, id), (1, 0) | (4 | 7 | 9, _)) {
         return;
     }
@@ -250,6 +271,11 @@ unsafe extern "C" fn nr_monkey_state(ctx: &Session, event: i32, id: u32) {
         _ => {}
     }
 }
+#[no_mangle]
+extern "C" fn nr_monkey_on_stage(ctx: &Session) -> bool {
+    ctx.0.lock().is_ok_and(|m| m.receiving(m.id))
+}
+
 #[no_mangle]
 unsafe extern "C" fn nr_monkey_wants_media(ctx: &Session, id: u32) -> bool {
     ctx.0.lock().unwrap().receiving(id)
@@ -287,6 +313,10 @@ unsafe extern "C" fn nr_monkey_audio(ctx: &Session, id: u32, bytes: *const u8, c
     if m.phase != Phase::OnAir || !m.receiving(id) {
         return;
     }
+    m.heard = Some(Instant::now());
+    if m.program_muted {
+        return;
+    }
     let samples = std::slice::from_raw_parts(bytes, count)
         .chunks_exact(2)
         .map(|b| i16::from_le_bytes([b[0], b[1]]));
@@ -294,12 +324,25 @@ unsafe extern "C" fn nr_monkey_audio(ctx: &Session, id: u32, bytes: *const u8, c
         m.audio.clear();
     }
     m.audio.extend(samples);
-    m.heard = Some(Instant::now());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn program_mute_is_scoped_to_the_current_match() {
+        let mut media = Media::default();
+        media.reset(Phase::Taking, 17);
+        media.audio.push_back(8);
+        media.set_program_muted(19, true);
+        assert!(!media.program_muted);
+        assert_eq!(media.audio.len(), 1);
+        media.set_program_muted(17, true);
+        assert!(media.program_muted);
+        assert!(media.audio.is_empty());
+        media.reset(Phase::Preview, 19);
+        assert!(!media.program_muted);
+    }
     #[test]
     fn switching_matches_revokes_picture_and_audio_before_next_take() {
         let session = Session::default();

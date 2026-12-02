@@ -1,7 +1,7 @@
-use crate::model::{CanvasView, RoomProject};
+use crate::model::{discussion_layout, CanvasView, RoomProject, SetLayoutPair, GUEST_SOURCES};
 use crate::workspace::{Edge, PanelId, Workspace};
 use anyhow::{Context, Result};
-use producer_production_contract::{Role, Set, Show, Source};
+use producer_production_contract::{Flow, Orientation, Role, Set, Show, Source};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -23,7 +23,44 @@ pub(crate) struct AuthoredStudio {
 pub(crate) const RELEASE_EPISODE: &[u8] = include_bytes!("../../../../site/updates/shows/0.5.52.json");
 
 pub(crate) fn classic() -> Result<AuthoredStudio> {
-    Ok(serde_json::from_slice(include_bytes!("../starter-sets/classic.json"))?)
+    let mut classic: AuthoredStudio = serde_json::from_slice(include_bytes!("../starter-sets/classic.json"))?;
+    add_discussion(&mut classic.set, false);
+    Ok(classic)
+}
+
+pub(crate) fn discussion_pair() -> SetLayoutPair {
+    SetLayoutPair { landscape: "discussion-landscape".into(), vertical: "discussion-vertical".into() }
+}
+
+fn add_discussion(set: &mut Set, upgrade_preview: bool) {
+    let pair = discussion_pair();
+    if !upgrade_preview && pair.exists_in(set) {
+        return;
+    }
+    for (id, original, orientation, fallback) in [
+        (pair.landscape, "landscape", Orientation::Landscape, (1280, 720)),
+        (pair.vertical, "vertical", Orientation::Vertical, (720, 1280)),
+    ] {
+        let (width, height) = set.layouts.get(original).map_or(fallback, |layout| (layout.width, layout.height));
+        if upgrade_preview && set.layouts.get(&id).is_some_and(|layout| {
+            matches!(layout.root.flow, Flow::Overlay)
+                && layout.root.children.iter().map(|child| child.id.as_str()).eq(["classic-title", "discussion-stage"])
+        }) {
+            set.layouts.insert(id, discussion_layout(width, height, orientation));
+            continue;
+        }
+        set.layouts.entry(id).or_insert_with(|| discussion_layout(width, height, orientation));
+    }
+    *set = set.clone().with_output_graphs();
+}
+
+pub(crate) fn install_discussion(project: &mut RoomProject, upgrade_preview: bool) {
+    if let Some(set) = project.production.sets.get_mut("classic") {
+        add_discussion(set, upgrade_preview);
+        for source in GUEST_SOURCES {
+            project.production.sources.entry(source.into()).or_insert(Source::Live { role: Role::Guest });
+        }
+    }
 }
 
 impl Starter {
@@ -143,6 +180,9 @@ impl Starter {
             project.production.sources.entry("rtc-guest".into()).or_insert(Source::Live { role: Role::Guest });
         }
         project.production.sets.insert(id.clone(), studio.set);
+        if self == Self::Classic {
+            install_discussion(project, false);
+        }
         if self.is_show() {
             project.production.shows.insert(id.clone(), studio.show);
         }

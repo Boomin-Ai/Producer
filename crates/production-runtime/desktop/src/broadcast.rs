@@ -23,12 +23,29 @@ const SERVICE: &str = if crate::CHROMIUM_DEV_BUILD {
 } else {
     "dev.producer.native.live-destinations"
 };
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DestinationPlatform {
+    Twitch,
+    Kick,
+    YouTube,
+    TikTok,
+    Instagram,
+    Facebook,
+    Rumble,
+    #[default]
+    CustomRtmp,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Destination {
     pub id: String,
     pub label: String,
     pub server: String,
     pub vertical: bool,
+    #[serde(default)]
+    pub platform: DestinationPlatform,
     #[serde(skip)]
     pub enabled: bool,
     credential: String,
@@ -55,6 +72,7 @@ pub fn save(
     server: &str,
     key: Option<&str>,
     vertical: bool,
+    platform: DestinationPlatform,
 ) -> Result<()> {
     let label = label.trim();
     let server = server.trim().trim_end_matches('/');
@@ -115,6 +133,7 @@ pub fn save(
         label: label.into(),
         server: server.into(),
         vertical,
+        platform,
         enabled: false,
         credential: credential.clone(),
     };
@@ -580,6 +599,7 @@ mod tests {
                 label: format!("Local {track}"),
                 server: server.clone(),
                 vertical: track == 1,
+                platform: DestinationPlatform::CustomRtmp,
                 enabled: true,
             };
             let receiver = Command::new(&tool)
@@ -744,6 +764,7 @@ mod program_acceptance {
                 &server,
                 Some("local-proof"),
                 vertical,
+                DestinationPlatform::CustomRtmp,
             )
             .unwrap();
             fixture.rows = list(&root).unwrap();

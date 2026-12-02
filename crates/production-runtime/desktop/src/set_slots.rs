@@ -14,6 +14,14 @@ pub struct Slot {
 }
 
 pub fn for_pair(room: &RoomProject, set: &Set, pair: &SetLayoutPair) -> Vec<Slot> {
+    for_layouts(room, set, pair.ids())
+}
+
+pub(crate) fn for_layout(room: &RoomProject, set: &Set, id: &str) -> Vec<Slot> {
+    for_layouts(room, set, [id])
+}
+
+fn for_layouts<'a>(room: &RoomProject, set: &Set, ids: impl IntoIterator<Item = &'a str>) -> Vec<Slot> {
     let mut entries = Vec::new();
     let mut graphs = BTreeSet::new();
     fn visit(
@@ -64,7 +72,7 @@ pub fn for_pair(room: &RoomProject, set: &Set, pair: &SetLayoutPair) -> Vec<Slot
             );
         }
     }
-    for id in pair.ids() {
+    for id in ids {
         if let Some(layout) = set.layouts.get(id) {
             visit(
                 room,

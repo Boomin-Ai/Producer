@@ -651,6 +651,11 @@ impl Studio {
         let status = self.live.as_ref().map(|l| l.handle.monkey.status()).unwrap_or_default();
         accounts |= self.people.monkey_status != status;
         self.people.monkey_status = status;
+        if crate::BUNDLED_CHROMIUM {
+            let roster = crate::discord::roster();
+            accounts |= self.people.discord_roster != roster;
+            self.people.discord_roster = roster;
+        }
         accounts |= voice::poll(self);
         accounts |= people::poll_direct_invitation(self);
         if self.settings.account.is_some() {

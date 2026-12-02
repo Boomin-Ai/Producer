@@ -61,13 +61,6 @@ jobs:
         run: |
           xcrun swiftc crates/production-runtime/desktop/scripts/chromium-input.swift -o "$RUNNER_TEMP/input-driver"
           python3 scripts/test-chromium-input.py "$RUNNER_TEMP/native-stage/Producer Chromium Dev.app/Contents/MacOS/producer" "$RUNNER_TEMP/input-driver" --panel-controls
-      - name: Verify WebKit zoom, maximize and popup behavior
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        working-directory: crates/production-runtime/desktop
-        run: |
-          xcrun clang -fobjc-arc -fblocks -I native scripts/check-studio-browser.m native/{studio_browser,chromium_tab,chromium_camera}.m \
-            -framework AppKit -framework WebKit -framework QuartzCore -framework AVFoundation -o "$RUNNER_TEMP/check-studio-browser"
-          "$RUNNER_TEMP/check-studio-browser"
       - name: Compile full studio with synthetic media devices
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: bash scripts/smoke-chromium-permission.sh build

@@ -84,8 +84,10 @@ if command == "diagnostics" {
         var visited = 0
         while let element = pending.popLast(), visited < 3000 {
             visited += 1
-            if (attribute(element, kAXRoleAttribute) as? String) == kAXPopUpButtonRole &&
-                (attribute(element, kAXValueAttribute) as? String) == "Chromium · WebRTC Internals" {
+            if (attribute(element, kAXRoleAttribute) as? String) == kAXButtonRole &&
+                [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: {
+                    (attribute(element, $0) as? String) == "WebRTC Internals"
+                }) {
                 print("The dev shortcut opened the real Chromium WebRTC Internals page.")
                 exit(0)
             }

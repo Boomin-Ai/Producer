@@ -1,9 +1,9 @@
 use super::*;
-use crate::model::SetLayoutPair;
+use crate::model::{RoomProject, SetLayoutPair};
 use anyhow::{ensure, Context, Result};
-use producer_production_contract::{Content, Node, Paint};
+use producer_production_contract::{Content, Layout, Node, Role, Set, Source};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LINE: u32 = 0x263747;
 
@@ -28,7 +28,7 @@ pub(super) struct Library {
     local: BTreeMap<&'static str, rune::Image>,
     loading: Option<mpsc::Receiver<Result<Update>>>,
     notice: String,
-    starter_matches: std::cell::RefCell<Option<(crate::model::ProductionDocument, BTreeMap<String, bool>)>>,
+    starter_matches: std::cell::RefCell<Option<(crate::model::ProductionDocument, BTreeMap<&'static str, bool>)>>,
     posters: std::cell::RefCell<super::layout_posters::LayoutPosters>,
 }
 
@@ -118,16 +118,16 @@ impl Library {
         self.images = Some(images);
     }
 
-    fn bundled_layout(&self, project: &crate::model::RoomProject, id: &str, layout: &str) -> Option<&rune::Image> {
-        let image = self.local.get(format!("{id}/{layout}").as_str())?;
+    fn bundled_layout(&self, project: &RoomProject, id: &str, layout: &str) -> Option<&rune::Image> {
+        let (key, image) = self.local.get_key_value(format!("{id}/{layout}").as_str())?;
         let mut cache = self.starter_matches.borrow_mut();
         if cache.as_ref().is_none_or(|(doc, _)| !std::ptr::eq(&**doc, &*project.production)) {
             *cache = Some((project.production.clone(), BTreeMap::new()));
         }
         let (_, matches) = cache.as_mut()?;
-        let original = matches.entry(id.to_owned()).or_insert_with(|| {
+        let original = matches.entry(*key).or_insert_with(|| {
             let Some(stock) = crate::studio_presets::stock_sets().get(id) else { return false };
-            project.production.sets.get(id) == Some(stock)
+            project.production.sets.get(id).is_some_and(|set| stock_layout_matches(stock, set, layout))
         });
         original.then_some(image)
     }
@@ -144,13 +144,17 @@ impl Library {
         let layout = set.layouts.get(landscape)?;
         if draft.is_none() {
             if let Some(image) = self.bundled_layout(project, id, landscape) {
-                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fit));
+                return Some(if image.size().is_some() {
+                    el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fit)
+                } else {
+                    layout_fallback(project, set, landscape, layout, width, height)
+                });
             }
         }
         if !id.is_empty() {
             let max_dimension = if width.max(height) > 288. { 576 } else { 288 };
             if let Some(pixels) = self.posters.borrow_mut().request(studio, project, id, set, landscape, draft, max_dimension) {
-                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fill));
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(&pixels, SurfaceFit::Fit));
             }
         }
 
@@ -162,11 +166,10 @@ impl Library {
                 _ => format!("{id}-{shot}"),
             };
             if let Some(image) = self.local.get(key.as_str()).filter(|image| image.size().is_some()) {
-                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fill));
+                return Some(el().size(width, height).clip_rounded(4.).pixels_fit(image.pixels(), SurfaceFit::Fit));
             }
         }
-        Some(layout_thumbnail(&layout.root, width, height, width / layout.width.max(1) as f32,
-            height / layout.height.max(1) as f32).clip_rounded(4.))
+        Some(layout_fallback(project, set, landscape, layout, width, height))
     }
 
     pub fn poll(&mut self) -> bool {
@@ -324,48 +327,81 @@ fn collection(s: &mut Studio, choice: Collection) {
     }
 }
 
-// Source-only shots keep their source icon when disconnected. Artwork, text and
-// component-backed layouts use the same compositor as the studio.
-
-
-fn ink(node: &Node) -> Option<Color> {
-    let fill = node.style.as_ref()?.fill.as_ref()?;
-    let ink = match fill {
-        Paint::Solid { ink } | Paint::Contours { ink, .. } => ink,
-        Paint::Linear { from, .. } | Paint::Veil { from, .. } => from,
-        _ => return None,
-    };
-    rune::color::hex(&ink.color).map(|color| color.alpha(ink.opacity as f32))
+fn stock_layout_matches(stock: &Set, current: &Set, id: &str) -> bool {
+    // Check the selected layout and the Set properties that affect its pixels.
+    stock.layouts.get(id).is_some_and(|original| current.layouts.get(id) == Some(original))
+        && stock.output_graphs.get(id) == current.output_graphs.get(id)
+        && stock.graphs == current.graphs
+        && stock.canvas_fit == current.canvas_fit
+        && stock.theme == current.theme
+        && stock.participant_inputs == current.participant_inputs
 }
 
-fn layout_thumbnail(root: &Node, width: f32, height: f32, sx: f32, sy: f32) -> El {
-    let mut tile = el()
-        .clip_rounded(3.).size(width, height)
-        .fill(ink(root).unwrap_or(color(0x12232e)));
-    for node in &root.children {
-        if let Some(frame) = node.frame {
-            let w = frame.width as f32 * sx;
-            let h = frame.height as f32 * sy;
-            let slot = el().absolute(frame.x as f32 * sx, frame.y as f32 * sy).size(w, h);
-            let preview = match node.content {
-                Content::Source { .. } => {
-                    let radius = (w.min(h) * 0.08).min(4.);
-                    let slot = slot.clip_rounded(radius).radius(radius).fill(color(0x294854));
-                    if w >= 20. && h >= 14. {
-                        slot.center().child(rune::icon(glyphs::glyph("camera"), (h * 0.48).min(w * 0.45).min(18.)).color(color(0x88b6c4)))
-                    } else { slot }
-                }
-                Content::Text { .. } => {
-                    // A line of ink still reads as type at thumbnail scale.
-                    slot.center().child(el().size(w * 0.78, (h * 0.29).clamp(1., 5.)).radius(1.)
-                        .fill(color(0x94aab2)))
-                }
-                _ => match ink(node) { Some(fill) => slot.fill(fill), None => continue },
-            };
-            tile = tile.child(preview);
-        }
+fn layout_summary(project: &RoomProject, set: &Set, id: &str, root: &Node) -> String {
+    fn has_text(node: &Node) -> bool {
+        matches!(&node.content, Content::Text { value, .. } if !value.trim().is_empty())
+            || node.children.iter().any(has_text)
     }
-    tile
+    let mut counts = [0; 5];
+    let sources: BTreeSet<_> = crate::set_slots::for_layout(project, set, id)
+        .into_iter()
+        .map(|slot| slot.source)
+        .collect();
+    for source in sources {
+        let kind = match project.production.sources.get(&source) {
+            Some(Source::Live { role: Role::HostCamera }) => 0,
+            Some(Source::Live { role: Role::Guest }) => 1,
+            Some(Source::Live { role: Role::Screen }) => 2,
+            Some(Source::Player { .. }) => 3,
+            Some(Source::Graphics { .. }) => 4,
+            _ => continue,
+        };
+        counts[kind] += 1;
+    }
+    let kinds = [
+        ("Host", "cameras"),
+        ("Guest", "guests"),
+        ("Screen", "screens"),
+        ("Media", "media sources"),
+        ("Graphics", "graphics sources"),
+    ];
+    let labels: Vec<_> = counts.iter().zip(kinds)
+        .filter_map(|(&count, (name, plural))| match count {
+            0 => None,
+            1 => Some(name.to_owned()),
+            _ => Some(format!("{count} {plural}")),
+        })
+        .collect();
+    match labels.len() {
+        0 if has_text(root) => "Title card".into(),
+        0 => "Composition".into(),
+        1 | 2 => labels.join(" + "),
+        _ => format!("{} sources", counts.iter().sum::<usize>()),
+    }
+}
+
+fn layout_fallback(project: &RoomProject, set: &Set, id: &str, layout: &Layout, width: f32, height: f32) -> El {
+    let labeled = width >= 72. && height >= 36.;
+    let span = (height * if labeled { 0.34 } else { 0.57 }).min(width * 0.5).min(24.);
+    let scale = span / layout.width.max(layout.height).max(1) as f32;
+    let canvas = el()
+        .size(layout.width as f32 * scale, layout.height as f32 * scale)
+        .radius(2.)
+        .border(1., color(theme::GRIP))
+        .fill(color(SURFACE));
+    let mut preview = col().items_center().gap(5.).child(canvas);
+    if labeled {
+        preview = preview.child(
+            title(layout_summary(project, set, id, &layout.root), 10., 550., MUTED)
+                .max_w(width - 10.),
+        );
+    }
+    el()
+        .size(width, height)
+        .clip_rounded(4.)
+        .fill(color(theme::ROW))
+        .center()
+        .child(preview)
 }
 
 fn artwork(width: f32, image: Option<&rune::Image>, fallback: El) -> El {
@@ -696,12 +732,47 @@ mod starter_preview_tests {
             let id = &project.scene;
             for (layout_id, layout) in &project.production.sets[id].layouts {
                 let key = format!("{id}/{layout_id}");
-                let bytes = posters.get(key.as_str()).unwrap_or_else(|| panic!("Missing {key}"));
+                let Some(bytes) = posters.get(key.as_str()) else {
+                    assert!(
+                        matches!(key.as_str(), "classic/discussion-landscape" | "classic/discussion-vertical"),
+                        "Missing {key}"
+                    );
+                    assert_eq!(
+                        layout_summary(&project, &project.production.sets[id], layout_id, &layout.root),
+                        "Host + 2 guests"
+                    );
+                    continue;
+                };
                 let (w, h) = image::load_from_memory(bytes).unwrap().dimensions();
                 assert!((w as f64 / h as f64 - layout.width as f64 / layout.height as f64).abs() < 0.01, "{key}");
                 assert!(used.insert(*bytes), "Reused image for {key}");
             }
         }
         assert_eq!(used.len(), posters.len());
+    }
+
+    #[test]
+    fn a_shot_edit_keeps_the_other_starter_posters() {
+        let stock = &crate::studio_presets::stock_sets()["classic"];
+        let mut edited = stock.clone();
+        edited.layouts.get_mut("host-landscape").unwrap().root.children.clear();
+        assert!(stock_layout_matches(stock, &edited, "landscape"));
+        assert!(!stock_layout_matches(stock, &edited, "host-landscape"));
+    }
+
+    #[test]
+    fn classic_fallbacks_summarize_actual_sources_in_the_requested_layout() {
+        let mut project = RoomProject::demo();
+        Starter::Classic.apply(&mut project).unwrap();
+        let set = &project.production.sets["classic"];
+        for (id, label) in [
+            ("landscape", "Host + Guest"),
+            ("host-landscape", "Host"),
+            ("opening-landscape", "Title card"),
+            ("screen-share-vertical", "Host + Screen"),
+            ("discussion-landscape", "Host + 2 guests"),
+        ] {
+            assert_eq!(layout_summary(&project, set, id, &set.layouts[id].root), label);
+        }
     }
 }

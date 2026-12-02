@@ -1,5 +1,53 @@
 use super::*;
-use crate::broadcast::{self, Destination};
+use crate::broadcast::{self, Destination, DestinationPlatform};
+
+impl DestinationPlatform {
+    const ALL: [Self; 8] = [
+        Self::Twitch,
+        Self::Kick,
+        Self::YouTube,
+        Self::TikTok,
+        Self::Instagram,
+        Self::Facebook,
+        Self::Rumble,
+        Self::CustomRtmp,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Twitch => "Twitch",
+            Self::Kick => "Kick",
+            Self::YouTube => "YouTube",
+            Self::TikTok => "TikTok LIVE",
+            Self::Instagram => "Instagram Live",
+            Self::Facebook => "Facebook Live",
+            Self::Rumble => "Rumble",
+            Self::CustomRtmp => "Custom RTMP",
+        }
+    }
+
+    fn preset_server(self) -> Option<&'static str> {
+        match self {
+            Self::Twitch => Some("rtmps://ingest.global-contribute.live-video.net:443/app"),
+            Self::YouTube => Some("rtmps://a.rtmps.youtube.com:443/live2"),
+            _ => None,
+        }
+    }
+
+    fn setup(self) -> &'static str {
+        match self {
+            Self::Twitch => "Copy your stream key from Twitch Creator Dashboard.",
+            Self::Kick => "Copy the stream URL and key from Channel → Stream URL and Key in your Kick dashboard.",
+            Self::YouTube => "Copy your stream key from YouTube Live Control Room.",
+            Self::TikTok => "Copy the current server URL and key from TikTok LIVE Center when your account offers streaming software setup.",
+            Self::Instagram => "Copy the current stream URL and key from Create → Live video on Instagram.",
+            Self::Facebook => "Select Streaming software in Facebook Live Producer and copy the server URL and key.",
+            Self::Rumble => "Open Get the Streamer Configuration on Rumble and copy the stream URL and key.",
+            Self::CustomRtmp => "Enter the RTMP or RTMPS server URL and stream key separately.",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Channels {
     open: bool,
@@ -8,6 +56,8 @@ pub(super) struct Channels {
     editing: bool,
     delete: bool,
     id: Option<String>,
+    platform: Option<DestinationPlatform>,
+    picking_platform: bool,
     name: TextEdit,
     server: TextEdit,
     secret: TextEdit,
@@ -53,6 +103,8 @@ impl Channels {
     }
     fn edit(&mut self, id: Option<String>) {
         let row = self.rows.iter().find(|r| Some(&r.id) == id.as_ref());
+        self.platform = row.map(|r| r.platform);
+        self.picking_platform = false;
         self.name = TextEdit::new(row.map_or("", |r| &r.label));
         self.server = TextEdit::new(row.map_or("", |r| &r.server));
         self.secret = TextEdit::new("");
@@ -60,6 +112,16 @@ impl Channels {
         self.id = id;
         self.editing = true;
         self.delete = false;
+    }
+    fn choose_platform(&mut self, platform: DestinationPlatform) {
+        if self.platform != Some(platform) {
+            self.platform = Some(platform);
+            self.name = TextEdit::new(platform.label());
+            self.server = TextEdit::new(platform.preset_server().unwrap_or(""));
+            self.secret = TextEdit::new("");
+            self.portrait = matches!(platform, DestinationPlatform::TikTok | DestinationPlatform::Instagram);
+        }
+        self.picking_platform = false;
     }
     fn task(
         s: &mut Studio,
@@ -178,6 +240,117 @@ fn status(s: &Studio) -> broadcast::Status {
 pub(super) fn preferences(s: &Studio) -> El {
     controls(s, col().gap(8.), true, status(s))
 }
+
+fn destination_editor(me: &Channels, mut box_: El) -> El {
+    let cancel = button("discard-channel", "Cancel", false, |s| {
+        s.channels.editing = false;
+        s.channels.secret = TextEdit::new("");
+    });
+    if let Some(platform) = me.platform {
+        let platform_picker = if me.id.is_none() {
+            button("destination-platform", platform.label(), me.picking_platform, |s| {
+                s.channels.picking_platform = !s.channels.picking_platform;
+            })
+            .label(format!("Change platform, {}", platform.label()))
+        } else {
+            title(platform.label(), 12., 550., TEXT)
+        };
+        box_ = box_.child(
+            row().items_center().gap(8.)
+                .child(title("Platform", 12., 500., MUTED))
+                .child(platform_picker),
+        );
+    }
+    let Some(platform) = me.platform.filter(|_| !me.picking_platform) else {
+        let mut choices = row().w_full().flex_wrap().gap(5.);
+        for platform in DestinationPlatform::ALL {
+            choices = choices.child(button(
+                format!("preset-{}", platform.label()),
+                platform.label(),
+                me.platform == Some(platform),
+                move |s| s.channels.choose_platform(platform),
+            ));
+        }
+        return box_
+            .child(title("Choose a streaming platform", 12., 550., TEXT))
+            .child(choices)
+            .child(cancel.self_start())
+            .scroll(Default::default());
+    };
+
+    box_ = box_
+        .child(title(platform.setup(), 11., 450., MUTED).wrap())
+        .child(title("Destination name", 12., 500., MUTED))
+        .child(field("destination-name", &me.name, |s| &mut s.channels.name).label("Destination name"));
+    if platform.preset_server().is_none() {
+        let label = if platform == DestinationPlatform::CustomRtmp {
+            "RTMP server URL"
+        } else {
+            "Stream URL"
+        };
+        box_ = box_
+            .child(title(label, 12., 500., MUTED))
+            .child(field("destination-server", &me.server, |s| &mut s.channels.server).label(label));
+    }
+    let key_label = if me.id.is_some() {
+        "New stream key (optional)"
+    } else {
+        "Stream key"
+    };
+    box_ = box_
+        .child(title(key_label, 12., 500., MUTED))
+        .child(field("destination-key", &me.secret, |s| &mut s.channels.secret).label(key_label).secure())
+        .child(
+            row().gap(4.)
+                .child(button("channel-landscape", "Landscape", !me.portrait, |s| {
+                    s.channels.portrait = false;
+                }))
+                .child(button("channel-portrait", "Portrait", me.portrait, |s| {
+                    s.channels.portrait = true;
+                })),
+        );
+    let can_save = !me.name.text.trim().is_empty()
+        && !me.server.text.trim().is_empty()
+        && (me.id.is_some() || !me.secret.text.trim().is_empty());
+    let mut bar = row().gap(5.)
+        .child(button("save-channel", "Save destination", true, move |s| {
+            let destination = &s.channels;
+            let id = destination.id.clone();
+            let name = destination.name.text.clone();
+            let server = destination.server.text.clone();
+            let key = destination.secret.text.trim().to_owned();
+            let portrait = destination.portrait;
+            Channels::task(s, move |base, _| {
+                broadcast::save(
+                    base,
+                    id.as_deref(),
+                    &name,
+                    &server,
+                    (!key.is_empty()).then_some(key.as_str()),
+                    portrait,
+                    platform,
+                )
+            });
+        }).disabled(!can_save))
+        .child(cancel);
+    if let Some(id) = me.id.clone() {
+        bar = bar.child(button(
+            "remove-channel",
+            if me.delete { "Confirm removal" } else { "Remove" },
+            false,
+            move |s| {
+                if s.channels.delete {
+                    let id = id.clone();
+                    Channels::task(s, move |base, _| broadcast::remove(base, &id));
+                } else {
+                    s.channels.delete = true;
+                }
+            },
+        ));
+    }
+    box_.child(bar).scroll(Default::default())
+}
+
 fn controls(s: &Studio, mut box_: El, preferences: bool, status: broadcast::Status) -> El {
     let me = &s.channels;
     let managing = preferences || me.managing;
@@ -185,110 +358,7 @@ fn controls(s: &Studio, mut box_: El, preferences: bool, status: broadcast::Stat
         return box_.child(title("Please wait…", 12., 500., MUTED));
     }
     if me.editing && !status.active {
-        if preferences && me.id.is_none() {
-            let mut presets = row().w_full().flex_wrap().gap(5.);
-            for (label, url) in [
-                ("YouTube", "rtmps://a.rtmps.youtube.com:443/live2"),
-                ("Twitch", "rtmp://live.twitch.tv/app"),
-                ("Kick", ""),
-                ("Facebook Live", ""),
-                ("Instagram Live", ""),
-                ("TikTok LIVE", ""),
-                ("Rumble", ""),
-                ("Custom RTMP", ""),
-            ] {
-                presets = presets.child(button(
-                    format!("preset-{label}"),
-                    label,
-                    me.name.text == label,
-                    move |s| {
-                        s.channels.name = TextEdit::new(label);
-                        s.channels.server = TextEdit::new(url);
-                        s.channels.portrait = matches!(label, "TikTok LIVE" | "Instagram Live");
-                    },
-                ));
-            }
-            box_ = box_.child(presets);
-        }
-        box_ = box_
-            .child(title("Destination name", 12., 500., MUTED))
-            .child(field("destination-name", &me.name, |s| {
-                &mut s.channels.name
-            }))
-            .child(title("Server URL", 12., 500., MUTED))
-            .child(field("destination-server", &me.server, |s| {
-                &mut s.channels.server
-            }))
-            .child(title(
-                if me.id.is_some() {
-                    "New stream key (optional)"
-                } else {
-                    "Stream key"
-                },
-                12.,
-                500.,
-                MUTED,
-            ))
-            .child(field("destination-key", &me.secret, |s| &mut s.channels.secret).secure())
-            .child(
-                row()
-                    .gap(4.)
-                    .child(button(
-                        "channel-landscape",
-                        "Landscape",
-                        !me.portrait,
-                        |s| s.channels.portrait = false,
-                    ))
-                    .child(button("channel-portrait", "Portrait", me.portrait, |s| {
-                        s.channels.portrait = true
-                    })),
-            );
-        let mut bar = row()
-            .gap(5.)
-            .child(button("save-channel", "Save destination", true, |s| {
-                let v = &s.channels;
-                let (id, name, server, key, vertical) = (
-                    v.id.clone(),
-                    v.name.text.clone(),
-                    v.server.text.clone(),
-                    v.secret.text.clone(),
-                    v.portrait,
-                );
-                Channels::task(s, move |base, _| {
-                    broadcast::save(
-                        base,
-                        id.as_deref(),
-                        &name,
-                        &server,
-                        if key.is_empty() { None } else { Some(&key) },
-                        vertical,
-                    )
-                });
-            }))
-            .child(button("discard-channel", "Cancel", false, |s| {
-                s.channels.editing = false;
-                s.channels.secret = TextEdit::new("");
-            }));
-        if let Some(id) = me.id.clone() {
-            bar = bar.child(button(
-                "remove-channel",
-                if me.delete {
-                    "Confirm removal"
-                } else {
-                    "Remove"
-                },
-                false,
-                move |s| {
-                    if s.channels.delete {
-                        let id = id.clone();
-                        Channels::task(s, move |base, _| broadcast::remove(base, &id));
-                    } else {
-                        s.channels.delete = true;
-                    }
-                },
-            ));
-        }
-        return box_.child(bar).scroll(Default::default());
+        return destination_editor(me, box_);
     }
     if status.active {
         if status.show_open {

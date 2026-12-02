@@ -5,8 +5,6 @@ fn main() {
         println!("cargo:rerun-if-changed=native/monkey.m");
         println!("cargo:rerun-if-changed=native/studio_browser.m");
         println!("cargo:rerun-if-changed=native/studio_browser.h");
-        println!("cargo:rerun-if-changed=native/monkey_session.m");
-        println!("cargo:rerun-if-changed=native/monkey_session.h");
         println!("cargo:rerun-if-changed=native/assistant_voice.m");
         println!("cargo:rerun-if-changed=native/studio_audio.c");
         println!("cargo:rerun-if-changed=native/room.h");
@@ -31,12 +29,15 @@ fn main() {
         println!("cargo:rerun-if-env-changed=PRODUCER_CEF_ROOT");
         println!("cargo:rerun-if-changed=native/chromium_tab.m");
         println!("cargo:rerun-if-changed=native/chromium_tab.h");
+        println!("cargo:rerun-if-changed=native/chromium_discord.inc");
+        println!("cargo:rerun-if-env-changed=PRODUCER_CHROMIUM_DEV");
         println!("cargo:rerun-if-changed=native/chromium_media_consent.inc");
         println!("cargo:rerun-if-changed=native/chromium_camera.h");
         println!("cargo:rerun-if-changed=native/chromium_camera.m");
         let mut platform = cc::Build::new();
         if let Some(sdk) = std::env::var_os("PRODUCER_CEF_ROOT") {
-            platform.include(sdk).define("PRODUCER_CEF", None);
+            platform.include(sdk).define("PRODUCER_CEF", None).define("NR_CEF_DISCORD_BRIDGE", None);
+            println!("cargo:rustc-env=PRODUCER_BUNDLED_CHROMIUM=1");
         }
         println!("cargo:rerun-if-env-changed=PRODUCER_CEF_SITE_PERMISSION_FIXTURE");
         if std::env::var_os("PRODUCER_CEF_SITE_PERMISSION_FIXTURE").is_some() {
@@ -46,7 +47,6 @@ fn main() {
             .file("native/macos.m")
             .file("native/monkey.m")
             .file("native/studio_browser.m")
-            .file("native/monkey_session.m")
             .file("native/assistant_voice.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
@@ -57,7 +57,6 @@ fn main() {
             "Foundation",
             "UniformTypeIdentifiers",
             "AppKit",
-            "WebKit",
             "Security",
             "ImageIO",
             "AVFoundation",

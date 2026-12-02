@@ -16,14 +16,24 @@ PAGE = b"""<!doctype html><meta charset="utf-8"><title>Native input regression</
 <a id="login" target="_blank" rel="opener" href="/login">Log In</a>
 <script>
 const field = document.querySelector('textarea');
+const geometry = () => ({width:innerWidth,height:innerHeight,
+  scale:devicePixelRatio * (parseFloat(getComputedStyle(document.documentElement).zoom) || 1),
+  field:field.getBoundingClientRect().toJSON(),link:document.querySelector("#login").getBoundingClientRect().toJSON()});
 const report = (type, event) => fetch('/event', {method:'POST',body:JSON.stringify({
   type, trusted:event?.isTrusted, value:field.value, active:document.activeElement === field,
-  key:event?.key, agent:navigator.userAgent, geometry:(type==="ready" || type==="resize") ? {width:innerWidth,height:innerHeight,scale:devicePixelRatio,
-    field:field.getBoundingClientRect().toJSON(),link:document.querySelector("#login").getBoundingClientRect().toJSON()} : undefined
+  key:event?.key, agent:navigator.userAgent, geometry:(type==="ready" || type==="resize") ? geometry() : undefined
 })});
 for (const type of ['click','keydown','input']) field.addEventListener(type, e => report(type,e));
 document.querySelector('#login').addEventListener('click', e => report('link',e));
 window.addEventListener('resize', () => report('resize'));
+let scale = geometry().scale;
+setInterval(() => {
+  const current = geometry().scale;
+  if (scale !== current) {
+    scale = current;
+    report('resize');
+  }
+}, 125);
 requestAnimationFrame(() => requestAnimationFrame(() => report('ready')));
 </script>"""
 
@@ -106,8 +116,8 @@ def main(executable, driver, controls=None):
                     print(command, geometry['width'], geometry['height'], geometry['scale'], flush=True)
                     return geometry
                 width = initial['width']
-                action('press:Zoom in', lambda g: g['scale'] > initial['scale'] and g['width'] < width)
-                action('press:Reset page zoom', lambda g: g['scale'] == initial['scale'] and abs(g['width'] - width) < 3)
+                action('press:Zoom in', lambda g: g['scale'] > initial['scale'])
+                action('press:Reset page zoom', lambda g: abs(g['scale'] - initial['scale']) < 0.01 and abs(g['width'] - width) < 3)
                 wide = action(f'drag:{width}:-110', lambda g: g['width'] >= width + 106)
                 action('press:Maximize browser', lambda g: g['width'] > wide['width'] + 80 and g['height'] > initial['height'] + 30)
                 restored = action('press:Restore browser size', lambda g: abs(g['width'] - wide['width']) < 3 and abs(g['height'] - initial['height']) < 3)

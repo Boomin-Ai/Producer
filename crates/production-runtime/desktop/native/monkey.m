@@ -1,52 +1,43 @@
 #import <AppKit/AppKit.h>
-#import "monkey_session.h"
+#import "chromium_tab.h"
+#import "chromium_camera.h"
 #import "studio_browser.h"
-#import <WebKit/WebKit.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 
 extern void nr_monkey_release(const void *);
 extern void nr_monkey_state(const void *, int, uint32_t);
+extern bool nr_monkey_on_stage(const void *);
 extern bool nr_monkey_wants_media(const void *, uint32_t);
 extern void nr_monkey_video(const void *, uint32_t, CVPixelBufferRef, size_t, size_t);
 extern void nr_monkey_audio(const void *, uint32_t, const uint8_t *, size_t);
 
-static bool trusted(NSString *scheme, NSString *host) {
-    return [scheme isEqualToString:@"https"] &&
-        ([host isEqualToString:@"www.monkey.app"] || [host isEqualToString:@"monkey.app"]);
+static BOOL trusted(NSURL *url) {
+    return [url.scheme isEqualToString:@"https"] && (!url.port || url.port.intValue == 443)
+        && !url.user && !url.password
+        && ([url.host isEqualToString:@"www.monkey.app"] || [url.host isEqualToString:@"monkey.app"]);
 }
 
-@interface NRMonkey : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
+@interface NRMonkey : NSObject
 @property(nonatomic) const void *owner;
 @property(nonatomic,strong) NRStudioBrowser *browser;
 @property(nonatomic,copy) NSString *script;
-@property(nonatomic) BOOL failed;
-@property(nonatomic,strong) WKWebView *web;
-- (void)showMonkey:(NSURL *)url;
+@property(nonatomic,strong) NRChromiumTab *tab;
 @property(nonatomic) BOOL decoding;
-@property(nonatomic,strong) NSTimer *backgroundTimer;
-@property(nonatomic) BOOL tickPending;
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic) BOOL pending;
+@property(nonatomic) BOOL connected;
+@property(nonatomic) BOOL installed;
+@property(nonatomic,copy) NSString *cameraName;
+@property(nonatomic,copy) NSString *cameraArgument;
+- (void)showMonkey:(NSURL *)url;
+- (void)poll;
+- (void)cameraChanged:(NSNotification *)notification;
 @end
 static NRMonkey *current;
-static NRMonkeySession *sessionVault;
 
 bool nr_monkey_remembered(void) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:@"MonkeyBackstageRemembered"];
-}
-
-static void openHome(NRMonkey *s, NSURL *url) {
-    WKWebView *web = s.web;
-    if (!sessionVault) {
-        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
-        if (bundleID.length) sessionVault = [[NRMonkeySession alloc]
-            initWithStore:s.web.configuration.websiteDataStore.httpCookieStore
-            service:[bundleID stringByAppendingString:@".monkey-session"]];
-    }
-    void (^load)(void) = ^{
-        if (current == s && s.web == web && !web.isLoading)
-            [web loadRequest:[NSURLRequest requestWithURL:url]];
-    };
-    if (sessionVault) [sessionVault prepare:load]; else load();
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"ChromiumMonkeyOpened"];
 }
 
 // Validate the compressed dimensions before allocating a compositor surface.
@@ -80,17 +71,34 @@ static CVPixelBufferRef decode(NSData *data, size_t *width, size_t *height) {
     return pixel;
 }
 
+CVPixelBufferRef nr_browser_decode_frame(const uint8_t *bytes, size_t count, size_t *width, size_t *height) {
+    return decode([NSData dataWithBytes:bytes length:count], width, height);
+}
+
 @implementation NRMonkey
-- (void)dealloc { if (_owner) nr_monkey_release(_owner); }
-- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
-    if (self != current || message.webView != _web || !message.frameInfo.mainFrame ||
-        !trusted(origin.protocol, origin.host) || (origin.port && origin.port != 443) || !trusted(_web.URL.scheme,_web.URL.host) ||
-        ![message.body isKindOfClass:NSDictionary.class]) return;
-    NSDictionary *packet = message.body;
-    if (![packet[@"id"] isKindOfClass:NSNumber.class] || ![packet[@"type"] isKindOfClass:NSString.class]) return;
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (_owner) nr_monkey_release(_owner);
+}
+- (void)cameraChanged:(NSNotification *)notification {
+    self.cameraName = nr_chromium_selected_camera_name();
+    NSData *json = [NSJSONSerialization dataWithJSONObject:@[self.cameraName ?: @""] options:0 error:nil];
+    self.cameraArgument = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+    self.tab.cameraWarning = nil;
+}
+- (void)receive:(NSDictionary *)packet {
+    if (![packet isKindOfClass:NSDictionary.class] || ![packet[@"id"] isKindOfClass:NSNumber.class] ||
+        ![packet[@"type"] isKindOfClass:NSString.class]) return;
     uint32_t epoch = [packet[@"id"] unsignedIntValue];
     NSString *type = packet[@"type"];
+    if ([type isEqualToString:@"camera"]) {
+        NSString *active = packet[@"data"];
+        if ([active isKindOfClass:NSString.class] && active.length <= 160)
+            self.tab.cameraWarning = active.length && self.cameraName.length
+                ? [NSString stringWithFormat:@"%@ could not start. Monkey is using %@.", self.cameraName, active]
+                : nil;
+        return;
+    }
     if ([type isEqualToString:@"ready"]) { nr_monkey_state(_owner,7,0); return; }
     if ([type isEqualToString:@"searching"]) { nr_monkey_state(_owner,8,0); return; }
     if ([type isEqualToString:@"pending"]) { nr_monkey_state(_owner,1,0); return; }
@@ -115,52 +123,68 @@ static CVPixelBufferRef decode(NSData *data, size_t *width, size_t *height) {
         });
     }
 }
-- (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)nav {
-    if (web == _web) nr_monkey_state(_owner,1,0);
-}
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)nav withError:(NSError *)error {
-    if (web == _web && error.code != NSURLErrorCancelled) { _failed = YES; nr_monkey_state(_owner,4,0); }
-}
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
-    if (web == _web) { _failed = YES; nr_monkey_state(_owner,4,0); }
-}
-- (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
-    NSString *scheme = action.request.URL.scheme.lowercaseString;
-    decision(([scheme isEqualToString:@"https"] || [action.request.URL.absoluteString isEqualToString:@"about:blank"])
-        ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
-}
-- (void)showMonkey:(NSURL *)url {
-    if (_web) {
-        [_browser showTabOrPopup:_web];
-        if (_failed) { _failed = NO; openHome(self, url); }
+- (void)poll {
+    NRChromiumTab *tab = self.tab;
+    if (self != current || !tab) return;
+    if (!trusted(tab.URL)) {
+        // Auth popups have their own tab. Restore browser playback when the
+        // Monkey tab itself leaves the call.
+        if (self.connected) [tab setGuestOnStage:NO];
+        if (self.connected) {
+            self.connected = NO;
+            self.installed = NO;
+            nr_monkey_state(self.owner,1,0);
+        }
         return;
     }
-    nr_monkey_state(_owner,10,0);
-    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    if (@available(macOS 14.0, *)) config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
-    config.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
-    config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
-    [config.userContentController addScriptMessageHandler:self name:@"monkeyStudio"];
-    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:_script
-        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
-    _web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
-    _web.navigationDelegate = self;
-    _failed = NO;
-    [_browser addTab:_web];
-    // A hidden WKWebView coalesces JavaScript timers to about one tick per second.
-    // Keep the contestant feed on the studio clock while its tab is out of sight.
+    [tab setGuestOnStage:nr_monkey_on_stage(self.owner)];
+    if (self.pending) return;
+    self.connected = YES;
+    self.pending = YES;
+    NSString *script = self.installed ? @"" : self.script;
+    NSString *expression = [NSString stringWithFormat:
+        @"(() => { if (location.protocol !== 'https:' || !['monkey.app','www.monkey.app'].includes(location.hostname)"
+         " || (location.port && location.port !== '443')) return null; %@\n"
+         "return window.producerMonkeyPoll?.(...%@) ?? null; })()", script ?: @"", self.cameraArgument ?: @"[]"];
     __weak NRMonkey *weak = self;
-    _backgroundTimer = [NSTimer timerWithTimeInterval:1.0/15.0 repeats:YES block:^(NSTimer *timer) {
-        NRMonkey *s = weak;
-        WKWebView *web = s.web;
-        if (!web.hiddenOrHasHiddenAncestor || s.tickPending || !trusted(web.URL.scheme, web.URL.host)) return;
-        s.tickPending = YES;
-        [web evaluateJavaScript:@"window.producerMonkeyTick?.()" completionHandler:^(id result, NSError *error) {
-            if (s.web == web) s.tickPending = NO;
-        }];
+    [tab evaluateJavaScript:expression completion:^(id value) {
+        NRMonkey *session = weak;
+        if (session != current || session.tab != tab) return;
+        session.pending = NO;
+        session.installed = [value isKindOfClass:NSArray.class] && [value count] <= 17 && trusted(tab.URL);
+        if (!session.installed) return;
+        for (NSDictionary *packet in value) [session receive:packet];
     }];
-    [NSRunLoop.mainRunLoop addTimer:_backgroundTimer forMode:NSRunLoopCommonModes];
-    openHome(self, url);
+}
+- (void)showMonkey:(NSURL *)url {
+    if (self.tab) {
+        [self.browser showTabOrPopup:self.tab];
+        if (!trusted(self.tab.URL)) [self.tab loadURL:url];
+        return;
+    }
+    nr_monkey_state(self.owner,10,0);
+    NSError *error = nil;
+    NRChromiumTab *tab = [NRChromiumTab tabWithError:&error];
+    if (!tab) {
+        nr_monkey_state(self.owner,4,0);
+        [self.browser reveal];
+        return;
+    }
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"ChromiumMonkeyOpened"];
+    self.pending = NO;
+    self.connected = NO;
+    self.installed = NO;
+    self.tab = tab;
+    [self cameraChanged:nil];
+    tab.documentScript = self.script;
+    [self.browser addTab:tab];
+    [tab loadURL:url];
+    __weak NRMonkey *weak = self;
+    self.timer = [NSTimer timerWithTimeInterval:1./15. repeats:YES block:^(__unused NSTimer *timer) {
+        [weak poll];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
+    [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSEventTrackingRunLoopMode];
 }
 @end
 
@@ -184,26 +208,26 @@ void nr_monkey_open(const void *owner, const char *source, bool monkey) {
                 return;
             }
             NRMonkey *s = [NRMonkey new]; current = s; s.owner = owner;
+            [NSNotificationCenter.defaultCenter addObserver:s selector:@selector(cameraChanged:)
+                name:NRBrowserCameraChanged object:nil];
             s.script = [NSString stringWithUTF8String:source];
             s.browser = [[NRStudioBrowser alloc] initWithWindow:window];
-            [s.browser setShortcutTitle:@"Open Monkey" url:[NSURL URLWithString:@"https://www.monkey.app/home"]];
             __weak NRMonkey *weak = s;
-            s.browser.tabClosed = ^(WKWebView *web) {
+            s.browser.tabClosed = ^(NRChromiumTab *tab) {
                 NRMonkey *session = weak;
-                if (web != session.web) return;
-                [web.configuration.userContentController removeScriptMessageHandlerForName:@"monkeyStudio"];
-                [session.backgroundTimer invalidate];
-                session.backgroundTimer = nil;
-                session.tickPending = NO;
-                session.web = nil;
+                if (!session || tab != session.tab) return;
+                [session.timer invalidate];
+                session.timer = nil;
+                session.pending = NO;
+                session.tab = nil;
                 nr_monkey_state(session.owner,0,0);
             };
             s.browser.openIntegration = ^BOOL(NSURL *url) {
-                if (!trusted(url.scheme, url.host) || (url.port && url.port.intValue != 443)) return NO;
                 NRMonkey *session = weak;
-                if (session.web && ![url.path isEqual:@"/home"] && url.path.length > 1) {
-                    [session.browser showTab:session.web];
-                    [session.web loadRequest:[NSURLRequest requestWithURL:url]];
+                if (!session || !trusted(url)) return NO;
+                if (session.tab && ![url.path isEqual:@"/home"] && url.path.length > 1) {
+                    [session.browser showTab:session.tab];
+                    [session.tab loadURL:url];
                 } else [session showMonkey:url];
                 return YES;
             };
@@ -219,21 +243,25 @@ void nr_monkey_action(const void *owner, int action, uint32_t epoch) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NRMonkey *s = current;
         if (!s || s.owner != owner) return;
-        if (!trusted(s.web.URL.scheme,s.web.URL.host)) {
+        NRChromiumTab *tab = s.tab;
+        if (!trusted(tab.URL)) {
             nr_monkey_state(owner,1,0);
             return;
         }
         NSString *command = action == 1 ? @"take" : action == 2 ? @"off" : action == 3 ? @"next" : action == 4 ? @"start" : @"quit";
-        [s.web callAsyncJavaScript:@"return window.producerMonkeyControl?.(command, epoch) === true"
-            arguments:@{@"command":command, @"epoch":@(epoch)} inFrame:nil inContentWorld:WKContentWorld.pageWorld
-            completionHandler:^(id result, NSError *error) {
-                if (current == s && (error || ![result isEqual:@YES]))
-                    nr_monkey_state(owner, action >= 4 ? 9 : action == 3 ? 3 : 5, epoch);
-            }];
+        NSString *script = [NSString stringWithFormat:
+            @"location.protocol === 'https:' && ['monkey.app','www.monkey.app'].includes(location.hostname)"
+             " && (!location.port || location.port === '443') && window.producerMonkeyControl?.('%@', %u) === true",
+            command, epoch];
+        [tab evaluateJavaScript:script completion:^(id result) {
+            if (current == s && s.tab == tab && ![result isEqual:@YES])
+                nr_monkey_state(owner, action >= 4 ? 9 : action == 3 ? 3 : 5, epoch);
+        }];
+
     });
 }
 void nr_monkey_close(const void *owner) {
-    dispatch_async(dispatch_get_main_queue(), ^{ if (current.owner == owner) [current.browser closeTab:current.web]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ if (current.owner == owner) [current.browser closeTab:current.tab]; });
 }
 
 void nr_browser_end(const void *owner) {

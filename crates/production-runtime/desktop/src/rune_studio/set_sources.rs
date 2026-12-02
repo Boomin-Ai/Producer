@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    model::{RoomProject, SetLayoutPair},
+    model::{RoomProject, SetLayoutPair, GUEST_SOURCES},
     set_slots::Slot,
 };
 use producer_production_contract::{Role, Source};
@@ -19,15 +19,13 @@ pub(super) struct Picker {
     anchor: String,
 }
 
-fn name(snap: &Snapshot, source: &str) -> String {
-    if source == "rtc-guest" {
-        if snap.monkey_staged { return "Monkey contestant".into(); }
-        if snap.producer_rtc["phase"] == "connected" {
-            return snap.producer_rtc["verifiedBoominBrand"]
-                .as_str()
-                .or_else(|| snap.producer_rtc["displayName"].as_str())
-                .unwrap_or("Stage guest")
-                .into();
+fn name(snap: &Snapshot, guests: &[Option<people::StageGuest>; 2], source: &str) -> String {
+    if let Some(slot) = GUEST_SOURCES.iter().position(|&id| id == source) {
+        if let Some(guest) = &guests[slot] {
+            return guest.name.clone();
+        }
+        if slot == 0 && snap.producer_rtc["phase"] == "connected" && snap.producer_rtc["role"] == "host" {
+            return people::rtc_guest_name(&snap.producer_rtc).into();
         }
         return "Waiting for guest".into();
     }
@@ -117,6 +115,7 @@ impl Picker {
 
 pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) -> El {
     let snap = &s.live.as_ref().unwrap().snapshot;
+    let guests = people::stage_guests(s);
     let mut bindings: Vec<_> = slots.iter().cloned().map(Binding::Picture).collect();
     if set == "my-first-million" {
         bindings.extend([Binding::Microphone(0), Binding::Microphone(1)]);
@@ -167,7 +166,7 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             .child(title(label, 11., 580., TEXT).grow(1.).min_w(0.))
             .child(
                 title(
-                    name(snap, source),
+                    name(snap, &guests, source),
                     10.,
                     500.,
                     if ready { MINT } else { MUTED },
@@ -196,14 +195,14 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             let retry = button(format!("reconnect-{}", pick.anchor), verb, false, move |s| {
                 panels::reconnect_camera(s, &source_id);
             }).label(format!("{verb} {} camera", pick.title()))
-                .help(format!("{verb} {}", name(snap, source))).h(22.)
+                .help(format!("{verb} {}", name(snap, &guests, source))).h(22.)
                 .disabled(locked);
             list = list.child(row().w_full().gap(4.).items_center().child(line.grow(1.)).child(retry));
         } else {
             list = list.child(line);
         }
         if expanded {
-            list = list.child(choices(s, &pick));
+            list = list.child(choices(s, &pick, &guests));
         }
     }
     list
@@ -239,7 +238,42 @@ fn choice(
         .on_press(press)
 }
 
-fn choices(s: &Studio, pick: &Picker) -> El {
+fn program_microphone(snap: &Snapshot) -> El {
+    const SOURCE: &str = "microphone";
+    const PICKER: &str = "set-host-program-mic";
+    let lane = snap.project.lanes.iter().find(|lane| lane.source == SOURCE);
+    let device = lane.and_then(|_| {
+        let id = panels::selected_device_id(snap, SOURCE, SOURCE)?;
+        let device = snap.microphones.as_array()?.iter()
+            .find(|device| device["id"].as_str() == Some(id))?;
+        device["name"].as_str()
+    });
+    let (status, tint) = match lane {
+        None => ("Off", MUTED),
+        Some(lane) if lane.muted => ("Muted", MUTED),
+        Some(lane) if lane.gain <= 0. => ("Gain at zero", MUTED),
+        Some(_) if panels::slot_ready(snap, SOURCE) => ("On Program", MINT),
+        Some(_) => ("Not capturing", MUTED),
+    };
+    let caption = device.unwrap_or("Choose microphone");
+    col()
+        .gap(4.)
+        .child(
+            row().items_center().gap(6.)
+                .child(title("Program microphone", 10., 550., MUTED).grow(1.))
+                .child(title(status, 10., 550., tint)),
+        )
+        .child(
+            choice(PICKER, "mic", caption.into(), false, |s| {
+                panels::open_source(s, SOURCE, PanelId::Controls, PICKER.into());
+            })
+            .label(format!("Program microphone, {caption}, {status}"))
+            .help("Choose a microphone or adjust mute and gain")
+            .self_start(),
+        )
+}
+
+fn choices(s: &Studio, pick: &Picker, guests: &[Option<people::StageGuest>; 2]) -> El {
     let snap = &s.live.as_ref().unwrap().snapshot;
     let p = &snap.project;
     let current = pick.source(p);
@@ -250,7 +284,7 @@ fn choices(s: &Studio, pick: &Picker) -> El {
         .sources
         .keys()
         .filter(|id| {
-            id.as_str() != "rtc-guest"
+            !GUEST_SOURCES.contains(&id.as_str())
                 && (p.inputs.contains_key(*id)
                     || p.lanes.iter().any(|lane| lane.source == id.as_str()))
                 && if mic {
@@ -293,7 +327,7 @@ fn choices(s: &Studio, pick: &Picker) -> El {
                 inputs = inputs.child(choice(
                     format!("bind-{id}"),
                     icon,
-                    name(snap, &id),
+                    name(snap, guests, &id),
                     current == id,
                     move |s| edit.assign(s, &id),
                 ));
@@ -302,21 +336,33 @@ fn choices(s: &Studio, pick: &Picker) -> El {
                 .child(title("Studio inputs", 10., 550., MUTED))
                 .child(inputs);
         }
-        let edit = pick.clone();
-        let connected = snap.producer_rtc["phase"] == "connected";
-        let guest_label = if connected {
-            name(snap, "rtc-guest")
-        } else {
-            "Stage guest".into()
-        };
-        let mut people = row().min_w(0.).flex_wrap().gap(4.).child(choice(
-            "bind-rtc-guest",
-            "profile",
-            guest_label,
-            current == "rtc-guest",
-            move |s| edit.assign(s, "rtc-guest"),
-        ));
-        if !connected {
+        if matches!(&pick.binding, Binding::Picture(slot) if matches!(slot.name.as_str(), "host" | "host-camera"))
+        {
+            content = content.child(program_microphone(snap));
+        }
+        let rtc_connected = snap.producer_rtc["phase"] == "connected" && snap.producer_rtc["role"] == "host";
+        let mut people = row().min_w(0.).flex_wrap().gap(4.);
+        for (slot, source) in GUEST_SOURCES.into_iter().enumerate() {
+            if slot > 0 && (mic || (guests[slot].is_none() && current != source)) {
+                continue;
+            }
+            let guest_label = if guests[slot].is_some() || (slot == 0 && rtc_connected) {
+                name(snap, guests, source)
+            } else if slot == 0 {
+                "Stage guest".into()
+            } else {
+                format!("Stage guest {}", slot + 1)
+            };
+            let edit = pick.clone();
+            people = people.child(choice(
+                format!("bind-{source}"),
+                "profile",
+                guest_label,
+                current == source,
+                move |s| edit.assign(s, source),
+            ));
+        }
+        if !rtc_connected && guests.iter().all(Option::is_none) {
             let edit = pick.clone();
             people = people.child(
                 choice(
@@ -344,7 +390,7 @@ fn choices(s: &Studio, pick: &Picker) -> El {
         false,
         move |s| panels::open_source(s, "add", PanelId::Controls, anchor.clone()),
     ));
-    if current != "rtc-guest" {
+    if !GUEST_SOURCES.contains(&current) {
         let anchor = pick.anchor.clone();
         let src = current.to_owned();
         actions = actions.child(choice(
