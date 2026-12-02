@@ -386,10 +386,11 @@ impl Handle {
     }
     pub fn request(&self, command: RoomCommand) -> Result<serde_json::Value> {
         let broadcast=matches!(command,RoomCommand::BroadcastStart|RoomCommand::OpenShow(_)|RoomCommand::BroadcastStop);
+        let output_stop = cfg!(windows) && matches!(command, RoomCommand::Record { enabled: false, .. } | RoomCommand::ClipsEnable { enabled: false });
         let private_edit=matches!(command,RoomCommand::ApplyAuthoredDesign{..}|RoomCommand::MountedLayout{..}|RoomCommand::SetMount{..}|RoomCommand::SetEditPreview{..}|RoomCommand::SetEditSave{..}|RoomCommand::SetBindSource{..});
         let rx = self.submit(command)?;
         if broadcast{return rx.recv().map_err(Into::into)}
-        rx.recv_timeout(Duration::from_secs(if private_edit { 45 } else { 8 })).map_err(Into::into)
+        rx.recv_timeout(Duration::from_secs(if private_edit || output_stop { 45 } else { 8 })).map_err(Into::into)
     }
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot.lock().unwrap().clone()
@@ -951,6 +952,8 @@ enum RenderOp {
     Record(u64, producer_native_media::recording::RecordingHeader),
     #[cfg(windows)]
     AttachEncoder(usize, platform::WindowsEncoder),
+    #[cfg(windows)]
+    DetachEncoder(usize, SyncSender<Option<platform::WindowsEncoder>>),
     StopRecord,
     StartBroadcast(u64,Vec<usize>), StopBroadcast,
     StartClips(u64,crate::clips::Settings),
@@ -979,6 +982,20 @@ impl Renderer {
     fn output_request(&self, _media: &Arc<Shared>, op: RenderOp) -> Result<()> {
         #[cfg(windows)]
         let op = {
+            let stopping = match &op {
+                RenderOp::StopRecord => Some(0),
+                RenderOp::StopClips => Some(1),
+                RenderOp::StopBroadcast => Some(2),
+                _ => None,
+            };
+            if let Some(index) = stopping {
+                // Detach at a render boundary. Flush delayed codec packets and
+                // join the helper on this control lane while other outputs run.
+                let (tx, rx) = mpsc::sync_channel(1);
+                self.request(RenderOp::DetachEncoder(index, tx))?;
+                drop(rx.recv().context("Retrieve detached Windows encoder")?);
+                return Ok(());
+            }
             let canvas = self.prepared.lock().unwrap().0.canvas.clone();
             let sizes = [canvas.landscape, canvas.vertical];
             match op {
@@ -1672,7 +1689,7 @@ fn apply(
                 state.recording = true;
                 state.take = media.recorder.snapshot();
             } else if !enabled && (state.recording || media.recorder.snapshot().busy()) {
-                render.request(RenderOp::StopRecord)?;
+                render.output_request(&media, RenderOp::StopRecord)?;
                 state.recording = false;
                 state.take = media.recorder.snapshot();
             }
@@ -2742,7 +2759,7 @@ fn control(
                         }
                         RoomCommand::BroadcastStop => {
                             if media.broadcast.encoding() {
-                                render.request(RenderOp::StopBroadcast)?;
+                                render.output_request(&media, RenderOp::StopBroadcast)?;
                             }
                             media.broadcast.finish();
                         }
@@ -2771,7 +2788,7 @@ fn control(
                             let (session,settings)=clips.begin()?;
                             if let Err(err)=render.output_request(&media, RenderOp::StartClips(session,settings)){clips.end(Some(err.to_string()));return Err(err);}
                         }
-                        RoomCommand::ClipsEnable{enabled:false}=>{render.request(RenderOp::StopClips)?;clips.end(None);}
+                        RoomCommand::ClipsEnable{enabled:false}=>{render.output_request(&media, RenderOp::StopClips)?;clips.end(None);}
                         RoomCommand::ClipsSave=>clips.save()?,
                         RoomCommand::ClipsRename{id,name}=>clips.rename(id.parse()?,name)?,
                         _=>{}
@@ -3449,6 +3466,12 @@ fn render_loop(
                         revision = next_revision;
                         transport.duration = plan.sequences["main"].duration;
                         samples.resize(plan.sequences["main"].tracks.len(), None);
+                    }
+                    #[cfg(windows)]
+                    RenderOp::DetachEncoder(index, tx) => {
+                        let encoder = native.detach_encoder(index);
+                        if index == 0 { recording = false; }
+                        tx.send(encoder).map_err(|_| anyhow!("Windows encoder control lane closed"))?;
                     }
                     #[cfg(windows)]
                     RenderOp::AttachEncoder(index, encoder) => {

@@ -660,7 +660,12 @@ impl NativeRoom {
         Ok(())
     }
 
-    pub fn stop_record(&self){self.shared.recorder.finalizing();self.encoders[0].lock().unwrap().take();}
+    pub(crate) fn detach_encoder(&self, index: usize) -> Option<Encoder> {
+        if index == 0 { self.shared.recorder.finalizing(); }
+        self.encoders[index].lock().unwrap().take()
+    }
+
+    pub fn stop_record(&self){drop(self.detach_encoder(0));}
     pub fn stop_clips(&self){self.encoders[1].lock().unwrap().take();}
     pub fn stop_broadcast(&self){self.encoders[2].lock().unwrap().take();}
     pub fn audio(&self,samples:&[f32],original:&[f32],_:f64){

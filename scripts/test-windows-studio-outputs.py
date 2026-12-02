@@ -251,7 +251,12 @@ def run(args):
         receiver_log = stack.enter_context((out / "receiver.log").open("wb"))
         receiver = subprocess.Popen(["ffmpeg", "-loglevel", "warning", "-listen", "1", "-i", url,
                                      "-c", "copy", out / "received.flv"], stderr=receiver_log)
-        stack.callback(stop, receiver)
+        def finish_receiver():
+            try:
+                receiver.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                stop(receiver)
+        stack.callback(finish_receiver)
         time.sleep(.5)
         settings = local("clipsStatus")["clips"]["settings"]
         local("clipsConfigure", settings=dict(settings, seconds=60, memoryMb=256, output="landscape"))
