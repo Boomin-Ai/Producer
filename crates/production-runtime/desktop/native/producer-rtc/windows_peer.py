@@ -33,7 +33,6 @@ import numpy as np
 import sounddevice as sd
 from aiortc import (RTCPeerConnection, RTCSessionDescription, RTCConfiguration, RTCIceServer,
                     AudioStreamTrack, VideoStreamTrack)
-from av.audio.resampler import AudioResampler
 from PIL import Image
 
 
@@ -55,7 +54,7 @@ class PeerMedia:
         self.mic_blocks = deque(maxlen=12)
         self.speaker_blocks = deque(maxlen=12)
         self.devices = []
-        self.video_frames = self.audio_frames = 0
+        self.video_frames = self.audio_frames = self.outgoing_frames = self.surface_frames = 0
 
     def open_audio(self):
         if self.rehearsal or self.program_audio:
@@ -109,6 +108,7 @@ class Camera(VideoStreamTrack):
 
     async def recv(self):
         pts, base = await self.next_timestamp()
+        self.media.outgoing_frames += 1
         image = self.media.picture if self.media.camera else None
         if image is None:
             size = (360,640) if '--portrait' in sys.argv else (640,360)
@@ -120,38 +120,17 @@ class Camera(VideoStreamTrack):
 
 
 async def receive(track, media):
-    pipe = sys.stderr.buffer
-    resample = AudioResampler(format='s16',layout='mono',rate=48000,frame_size=480)
     while True:
-        frame = await track.recv()
-        if track.kind == 'audio':
-            if media.muted:
-                continue
-            for block in resample.resample(frame):
-                pcm = block.to_ndarray().tobytes()
-                pipe.write(b'A' + pcm)
-                if media.guest:
-                    media.speaker_blocks.append(pcm)
-                media.audio_frames += 1
-        else:
-            w,h=frame.width,frame.height
-            if max(w,h)>1920 or min(w,h)>1080:
-                raise ValueError("Peer frame exceeds the supported Studio canvas")
-            media.received_size=(w,h)
-            out=frame.to_ndarray(format='bgra')
-            pipe.write(b'W'+struct.pack('<HH',w,h)+out.tobytes())
-            # The People panel can inspect this separately from the program slot.
-            thumb=frame.reformat(width=160,height=90,format='nv12')
-            pipe.write(b'T'+struct.pack('<HH',160,90)+thumb.to_ndarray().tobytes())
-            media.video_frames += 1
-        pipe.flush()
+        media.pipe.push(track.kind, await track.recv())
 
 
 async def main():
     from studio_dtls import install as install_dtls_transport
     install_dtls_transport()
     loop=asyncio.get_running_loop()
+    from studio_rtc_io import StudioMediaWriter
     media=PeerMedia()
+    media.pipe=StudioMediaWriter(media)
     stage_map=None
     if path := os.environ.get("PRODUCER_STAGE_MAP"):
         with open(path,"rb") as source:
@@ -164,6 +143,9 @@ async def main():
     pc=RTCPeerConnection(RTCConfiguration(iceServers=servers))
     pc.addTrack(Mic(media))
     pc.addTrack(Camera(media))
+    if not media.guest:
+        from studio_rtc_video import configure
+        configure(pc)
     commands=asyncio.Queue(maxsize=8)
     tasks=set()
     done=asyncio.Event()
@@ -210,9 +192,13 @@ async def main():
     async def report_stats():
         while not done.is_set():
             await asyncio.sleep(1)
+            if media.pipe.error:
+                event(phase='failed', reason='Studio media pipe: ' + media.pipe.error)
+                done.set()
+                return
             if pc.connectionState != 'connected':
                 continue
-            stats = dict(receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
+            stats = dict(sentVideoFrames=media.outgoing_frames, sourceVideoFrames=media.surface_frames, receivedAudioBlocks=media.audio_frames, receivedVideoFrames=media.video_frames,decodedSize=getattr(media,'received_size',None))
             ice = pc.getTransceivers()[0].sender.transport.transport
             # aiortc's public stats omit the nominated ICE candidate pair.
             for pair in ice._connection._nominated.values():
@@ -241,9 +227,11 @@ async def main():
                 surface=av.VideoFrame.from_numpy_buffer(pixels,format="bgra")
                 media.picture=surface.reformat(width=w,height=h,format="yuv420p")
                 del surface,pixels
+                media.surface_frames += 1
                 event(stageFrameCopied=True)
             elif 'frame' in cmd:
                 media.picture=Image.open(io.BytesIO(base64.b64decode(cmd['frame']))).convert('RGB')
+                media.surface_frames += 1
             elif cmd.get('offer'):
                 await description(await pc.createOffer())
             elif 'description' in cmd:
@@ -260,11 +248,12 @@ async def main():
                 media.mic=bool(cmd['microphone']);event(microphoneEnabled=media.mic)
             elif 'guestMuted' in cmd:
                 media.muted=bool(cmd['guestMuted']);event(guestMuted=media.muted)
-                if media.muted: sys.stderr.buffer.write(b'a');sys.stderr.buffer.flush()
+                if media.muted: media.pipe.mute()
     finally:
         stats_task.cancel()
         for task in tasks: task.cancel()
         await pc.close()
+        media.pipe.close()
         media.shutdown()
 
 

@@ -250,7 +250,11 @@ impl Peer {
                 let _file=stage_file;
                 let index=if guest_side {0} else if portrait {4} else {3};
                 let mut previous=None;
+                let interval=Duration::from_nanos(1_000_000_000 / 30);
+                let mut next=Instant::now();
                 while !done.load(Ordering::Acquire) {
+                    let now=Instant::now();
+                    if now<next { std::thread::sleep(next-now); continue; }
                     let frame=program.lock().unwrap().as_ref().and_then(|s|s.frame(index));
                     if let Some(f)=frame.filter(|f|Some(f.at)!=previous) {
                         previous=Some(f.at);
@@ -260,12 +264,14 @@ impl Peer {
                         };
                         if f.bgra.len()<=stage_map.len() && f.bgra.len()==4*f.width*f.height {
                             if available.swap(false,Ordering::AcqRel) {
+                                next=now+interval;
                                 stage_map[..f.bgra.len()].copy_from_slice(&f.bgra);
                                 if Self::write(&input,&json!({"stageFrame":[f.width,f.height,w,h]})).is_err(){break;}
                             } else { previous=None; }
-                            std::thread::sleep(Duration::from_millis(33));
+                            std::thread::sleep(Duration::from_millis(2));
                             continue;
                         }
+                        next=now+interval;
                         let mut rgb=Vec::with_capacity(w*h*3);
                         for y in 0..h {for x in 0..w {
                             let i=4*((y*f.height/h)*f.width+x*f.width/w);
@@ -277,7 +283,7 @@ impl Peer {
                             if Self::write(&input,&json!({"frame":base64::engine::general_purpose::STANDARD.encode(jpg)})).is_err(){break;}
                         }
                     }
-                    std::thread::sleep(Duration::from_millis(33));
+                    std::thread::sleep(Duration::from_millis(2));
                 }
             })?;
         }
