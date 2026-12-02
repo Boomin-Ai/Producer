@@ -112,16 +112,36 @@ fn failed_checkpoint_stops_writer_and_preserves_durable_head() {
 }
 #[test]
 fn missing_drive_never_falls_back_or_advances_ready_ranges() {
-    let t = Temp::new();
+    let volume = Temp::new();
+    fs::create_dir(&volume.0).unwrap();
+    #[cfg(windows)]
+    let mount = {
+        // Windows will not rename a physical directory with an open writer lock.
+        // A removable volume is reached through a mount point. Move that link
+        // while the writer keeps its original file handles in the target.
+        use std::os::windows::process::CommandExt;
+        let link = Temp::new();
+        let status = std::process::Command::new("cmd.exe")
+            .args(["/d", "/v:off", "/c"])
+            .raw_arg(r#"mklink /J "%PRODUCER_TEST_MOUNT%" "%PRODUCER_TEST_VOLUME%""#)
+            .env("PRODUCER_TEST_MOUNT", &link.0)
+            .env("PRODUCER_TEST_VOLUME", &volume.0)
+            .output().unwrap();
+        assert!(status.status.success(), "Could not create test volume mount: {status:?}");
+        link
+    };
+    #[cfg(not(windows))]
+    let mount = volume;
+    let t = Temp(mount.0.join("take"));
     let mut w = create(&t);
     w.append(0, b"safe", span(0)).unwrap();
     let h = w.head().clone();
-    let moved = t.0.with_extension("disconnected");
-    fs::rename(&t.0, &moved).unwrap();
+    let moved = mount.0.with_extension("disconnected");
+    fs::rename(&mount.0, &moved).unwrap();
     assert!(w.append(1, b"blocked", span(0)).is_err());
     assert_eq!(w.head(), &h);
     assert!(!t.0.exists());
-    fs::rename(moved, &t.0).unwrap();
+    fs::rename(moved, &mount.0).unwrap();
 }
 #[test]
 fn corruption_and_truncation_do_not_become_ready_footage() {
