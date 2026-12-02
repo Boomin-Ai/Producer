@@ -39,8 +39,8 @@ fn set_visible(set: &mut Set, cue: &str, show: bool) -> Option<()> {
     Some(())
 }
 
-pub(super) fn section(owner: &str, set: &Set, on_output: bool) -> Option<El> {
-    let mut list = col().gap(4.).child(title("Show cues", 12., 600., TEXT));
+pub(super) fn rows(owner: &str, set: &Set, on_output: bool) -> Option<El> {
+    let mut list = col().gap(4.);
     let mut found = false;
     for control in &set.controls {
         if !matches!(control.scope, ControlScope::EntireSet) { continue; }

@@ -2225,10 +2225,19 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
         if shots_open {
             shots = shots.child(layout_buttons(s, snap, &target, shot_area, LayoutPlacement::Panel));
         }
-        if let Some(cues) = super::show_cues::section(key, set, on) {
-            shots = shots.child(cues);
+        let mut sources = super::set_sources::rows(s,key,pair,&slots);
+        if let Some(cues) = super::show_cues::rows(key, set, on) {
+            let owner = key.clone();
+            let open = !s.folded_global_controls.contains(key);
+            let mut global = col().gap(4.).min_w(0.).child(set_disclosure(
+                "set-global-toggle", "Global", "", open, move |s| {
+                    if open { s.folded_global_controls.insert(owner.clone()); }
+                    else { s.folded_global_controls.remove(&owner); }
+                },
+            ));
+            if open { global = global.child(cues); }
+            sources = col().gap(8.).min_w(0.).child(global).child(sources);
         }
-        let sources = super::set_sources::rows(s,key,pair,&slots);
         let mut b = col().gap(5.);
         let uses = |uniform: &str| {
             on && pair.ids().iter().any(|id|set.output_graphs.get(*id).and_then(|g|set.graphs.get(g)).is_some_and(|g|g.passes.iter().any(|pass|matches!(pass,producer_production_contract::GraphPass::Fragment{shader,..} if shader.contains(uniform)))))
