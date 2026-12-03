@@ -203,18 +203,20 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     // entire room before laying out docks, including resize handles and unoccupied seams.
     let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
     let mut body = col().key("studio-dock-area").absolute(0., 48.)
-        .w_full().h((h - 74.).max(0.)).clip_rounded(0.);
+        .w_full().h((h - 74.).max(0.)).clip_rounded(0.).instant_changes();
     let divider_width = if s.editing_docks { 0. } else { 1. };
+    let dock_inset = |extent| if extent > 0. { extent + divider_width } else { 0. };
+    let middle_height = (h - 74. - dock_inset(top) - dock_inset(bottom)).max(0.);
     let divider = |edge: Edge| {
-        let line = el().fill(color(theme::SEAM));
+        let line = el().key(format!("dock-divider-{}", edge.key())).fill(color(theme::SEAM));
         if edge.side() { line.w(divider_width).h_full() } else { line.h(divider_width).w_full() }
     };
     if top > 0. {
         body = body
-            .child(dock(s, Edge::Top, w, w, &ws, [w, h]).h(top))
+            .child(dock(s, Edge::Top, w, w, &ws, [w, h]).key("studio-dock-top").h(top))
             .child(divider(Edge::Top));
     }
-    let mut middle = row().grow(1.).min_h(0.);
+    let mut middle = row().key("studio-middle").grow(1.).min_h(0.);
     if left > 0. {
         middle = middle
             .child(
@@ -222,19 +224,17 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                     s,
                     Edge::Left,
                     left,
-                    (h - 74. - top - bottom).max(1.),
+                    middle_height.max(1.),
                     &ws,
                     [w, h],
                 )
-                .w(left),
+                .key("studio-dock-left").w(left),
             )
             .child(divider(Edge::Left));
     }
-    let mut views = row().w_full().justify_center().items_start().gap(8.);
     let view = p.canvas.view;
-    let dock_inset = |extent| if extent > 0. { extent + divider_width } else { 0. };
-    let available = (w - dock_inset(left) - dock_inset(right) - 8.).max(32.);
-    let show_monitor_header = available >= 275. && h - top - bottom > 260.;
+    let stage_width = (w - dock_inset(left) - dock_inset(right)).max(0.);
+    let available = (stage_width - 8.).max(32.);
     let aspect = |width: u32, height: u32| width as f32 / height.max(1) as f32;
     let ratios = [
         aspect(p.canvas.landscape.width, p.canvas.landscape.height),
@@ -246,9 +246,12 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         CanvasView::Both => ratios[0] + ratios[1],
     };
     let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
-    let stage_chrome = if show_monitor_header { 54. } else { 0. };
-    let frame_height = ((available - if view == CanvasView::Both { 8. } else { 0. }) / total)
-        .min((h - 82. - dock_inset(top) - dock_inset(bottom) - stage_chrome).max(40.));
+    let gap = if view == CanvasView::Both { 8. } else { 0. };
+    let frame_height = ((available - gap) / total).min((middle_height - 8.).max(40.));
+    let mut monitor_x = dock_inset(left) + (stage_width - frame_height * total - gap) / 2.;
+    let monitor_y = dock_inset(top) + (middle_height - frame_height) / 2.;
+    // Keep the video in dock-area coordinates so the picture can ease as a unit
+    // while the dock controls settle in place. The docks paint above the picture.
     for (i, name) in ["Landscape output", "Portrait output"]
         .into_iter()
         .enumerate()
@@ -260,17 +263,17 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             continue;
         }
         let width = frame_height * ratios[i];
-        let mut group = col().w(width);
-        if show_monitor_header {
-            group = group.child(title(if i == 0 { "Landscape" } else { "Portrait" }, 10., 550., MUTED).h(18.));
+        let mut monitor = el().key(format!("monitor-{i}")).role("img").label(name)
+            .absolute(monitor_x, monitor_y).paint_order(-1)
+            .size(width, frame_height).fill(Color::BLACK)
+            .native_surface(&l.surfaces[i], SurfaceFit::Fit);
+        if s.resize.is_none() && !s.editing_docks {
+            monitor = monitor.animated_changes()
+                .frame_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT))
+                .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
         }
-        views = views.child(group.child(
-            el().key(format!("monitor-{i}"))
-                .role("img")
-                .label(name)
-                .size(width, frame_height).fill(Color::BLACK)
-                .native_surface(&l.surfaces[i], SurfaceFit::Fit),
-        ));
+        body = body.child(monitor);
+        monitor_x += width + gap;
     }
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
@@ -336,13 +339,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     }
     let bar = bar.child(el().w(1.).h(18.).fill(color(theme::TRANSPORT_BORDER)))
         .child(record_button("transport-record", snap.recording, available < 270.));
-    let mut center = col().grow(1.).min_w(0.).min_h(0.).padding(4.).fill(color(BG));
-    if show_monitor_header {
-        center = center.child(row().key("stage-monitor-header").h(36.).min_w(0.).items_center().gap(6.)
-            .child(title(if snap.previewing { "Preview" } else { "Program" }, 13., 600., TEXT)));
-    }
-    center = center.child(col().key("stage-picture-well").w_full().h(0.).grow(1.).min_h(0.)
-        .justify_center().child(views));
+    let center = col().key("studio-center").grow(1.).min_w(0.).min_h(0.);
     let mut transport_overlay = col().absolute(0., 0.).w_full().h_full()
         .items_center().justify_end().padding(4.).gap(4.);
     if snap.previewing {
@@ -365,18 +362,18 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                     s,
                     Edge::Right,
                     right,
-                    (h - 74. - top - bottom).max(1.),
+                    middle_height.max(1.),
                     &ws,
                     [w, h],
                 )
-                .w(right),
+                .key("studio-dock-right").w(right),
             );
     }
     body = body.child(middle);
     if bottom > 0. {
         body = body
             .child(divider(Edge::Bottom))
-            .child(dock(s, Edge::Bottom, w, w, &ws, [w, h]).h(bottom));
+            .child(dock(s, Edge::Bottom, w, w, &ws, [w, h]).key("studio-dock-bottom").h(bottom));
     }
     let mode = if cfg!(debug_assertions) { "Native Dev" } else { "Producer" };
     let fps = l.performance.fps.map_or_else(|| "— fps".into(), |v| format!("{v:.0} fps"));
@@ -410,10 +407,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let mut completed = completed;
     if !s.editing_docks {
         let middle_y = 48. + dock_inset(top);
-        let middle_h = (h - 74. - dock_inset(top) - dock_inset(bottom)).max(0.);
         for (edge, size, x, y, length) in [
-            (Edge::Left, left, left - 3., middle_y, middle_h),
-            (Edge::Right, right, w - right - 4., middle_y, middle_h),
+            (Edge::Left, left, left - 3., middle_y, middle_height),
+            (Edge::Right, right, w - right - 4., middle_y, middle_height),
             (Edge::Top, top, 0., 48. + top - 3., w),
             (Edge::Bottom, bottom, 0., h - 26. - bottom - 4., w),
         ] {
@@ -450,6 +446,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                 );
                 completed = completed.child(
                     el().key(format!("reopen-dock-{}", edge.key()))
+                        .instant_changes().transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
                         .role("button")
                         .label(format!("Open {} dock", edge.key()))
                         .help(format!("Open {} dock", edge.key()))
@@ -673,6 +670,8 @@ mod workbench_toolbar_tests {
             rt.frame(0.05);
         };
         for edge in Edge::ALL {
+            rt.settle_all();
+            let initial_monitor = rt.presented("monitor-0").unwrap().0;
             let grip = format!("resize-{}", edge.key());
             let restore = format!("reopen-dock-{}", edge.key());
             click(&mut rt, &grip);
@@ -682,12 +681,16 @@ mod workbench_toolbar_tests {
                 command: WorkspaceCommand::HideDock { edge: closed, hidden: true }
             } if closed == edge));
             assert!(commands.try_recv().is_err());
+            rt.settle_all();
+            assert_ne!(rt.presented("monitor-0").unwrap().0, initial_monitor);
 
             click(&mut rt, &restore);
             assert!(rt.find(&grip).is_some());
             assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
                 command: WorkspaceCommand::HideDock { edge: reopened, hidden: false }
             } if reopened == edge));
+            rt.settle_all();
+            assert_eq!(rt.presented("monitor-0").unwrap().0, initial_monitor);
         }
     }
 
@@ -3184,6 +3187,7 @@ fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
         el().h(7.).w(length)
     };
     rail.key(format!("resize-{}", edge.key()))
+        .instant_changes().transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
         .role("button")
         .label(format!("Hide {} dock", edge.key()))
         .help("Click to hide. Drag to resize.")
