@@ -975,14 +975,14 @@ mod workbench_tests {
     use producer_production_contract::{Role, Set, Source};
 
     #[test]
-    fn layout_selection_is_private_in_wide_and_narrow_editors() {
-        use super::{view, Editor, Live, NativeSurface, RoomCommand, Studio, StudioPerformance};
+    fn layout_selection_and_browsing_preserve_the_running_show() {
+        use super::{el, view, Editor, Live, NativeSurface, RoomCommand, Studio, StudioPerformance};
         use std::time::{Duration, Instant};
 
         type View = fn(&Studio, &mut rune::Cx<Studio>) -> rune::El;
         let sizes: [(f32, f32, View); 2] = [
-            (1330., 800., |s, _| view(s, 1330., 800.)),
-            (600., 570., |s, _| view(s, 600., 570.)),
+            (1330., 800., |s, _| if s.editor.is_some() { view(s, 1330., 800.) } else { el() }),
+            (600., 570., |s, _| if s.editor.is_some() { view(s, 600., 570.) } else { el() }),
         ];
         for (width, height, view) in sizes {
             let root = tempfile::tempdir().unwrap();
