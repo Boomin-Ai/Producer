@@ -633,13 +633,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
                 image,
                 card_width,
                 id == current,
-                move |s| {
-                    if let Some(live) = &s.live {
-                        s.set_selection = Some(super::editor::ControllerSelection::new(
-                            live.snapshot.project.active_scene.clone(), id.clone(), pair.clone(), None));
-                    }
-                    super::editor::open_selection(s, id.clone(), pair.clone())
-                },
+                move |s| super::editor::open_selection(s, id.clone(), pair.clone()),
             );
             let entry = if template {
                 col().w(card_width).child(entry).child(button("clone-podcast-set", "Clone starter set", false, |s| {

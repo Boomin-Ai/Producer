@@ -459,12 +459,6 @@ pub(super) fn close(s: &mut Studio) {
             layout: None,
         });
     }
-    if let (Some(l), Some(e)) = (&s.live, &s.editor) {
-        let show = controller_show(s, &l.snapshot, &e.id).map(str::to_owned);
-        s.set_selection = Some(ControllerSelection::new(
-            l.snapshot.project.active_scene.clone(), e.id.clone(), e.pair.clone(), show,
-        ));
-    }
     s.editor = None;
 }
 pub(super) fn back_to_editor(s: &mut Studio) {
@@ -995,6 +989,13 @@ mod workbench_tests {
                 serde_json::from_str(include_str!("../../starter-sets/classic.json")).unwrap();
             let set: Set = serde_json::from_value(fixture["set"].clone()).unwrap();
             snapshot.project.production.sets.insert("classic".into(), set.clone());
+            snapshot.project.production.shows.insert(
+                "classic".into(), serde_json::from_value(fixture["show"].clone()).unwrap(),
+            );
+            snapshot.project.mount_set(Some("classic".into()), None).unwrap();
+            snapshot.program_kind = "show".into();
+            snapshot.program_segment = Some(("classic".into(), "interview".into()));
+            snapshot.program_layout = Some(SetLayoutPair::default());
             let mut studio = Studio::new(root.path().into());
             studio.live = Some(Live {
                 handle, snapshot, performance: StudioPerformance::new(0),
@@ -1029,6 +1030,25 @@ mod workbench_tests {
             assert!(matches!(editor.preview(), RoomCommand::SetEditPreview { layout: Some(pair), .. }
                 if pair == editor.pair));
             assert!(commands.try_recv().is_err(), "A private selection sent a command to the room");
+
+            let mut click = |id| {
+                let (x, y) = rt.find(id).unwrap();
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.05);
+            };
+            click("set-picker");
+            click("select-classic");
+            click("close-editor");
+            assert!(rt.state.editor.is_none());
+            let saved = &rt.state.live.as_ref().unwrap().snapshot;
+            let target = super::panels::set_control_target(&rt.state, saved).unwrap();
+            assert_eq!(target.show_id, Some("classic"));
+            assert!(target.running);
+            assert_eq!(target.pair, SetLayoutPair::default());
+            assert!(matches!(commands.try_recv().unwrap().command,
+                RoomCommand::SetEditPreview { id: None, draft: None, layout: None }));
+            assert!(commands.try_recv().is_err(), "The editor changed Program while closing");
         }
     }
 
