@@ -552,7 +552,10 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             Some(("Show on output", RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) }))
         };
         if let Some((label, cmd)) = action {
-            header = header.child(command("show-set", label, true, cmd).disabled(!e.ready || dirty || e.saving));
+            header = header.child(button("show-set", label, true, move |s| {
+                s.set_selection = None;
+                s.send(cmd.clone());
+            }).disabled(!e.ready || dirty || e.saving));
         }
     }
     header = header.child(button("close-editor", "Close", false, close));
