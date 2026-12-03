@@ -663,6 +663,7 @@ mod workbench_toolbar_tests {
         let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
         rt.frame(0.);
         rt.settle_all();
+        rt.frame(0.);
         let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
             let (x, y) = rt.find(key).unwrap();
             rt.pointer_down(x, y);
@@ -670,7 +671,6 @@ mod workbench_toolbar_tests {
             rt.frame(0.05);
         };
         for edge in Edge::ALL {
-            rt.settle_all();
             let initial_monitor = rt.presented("monitor-0").unwrap().0;
             let grip = format!("resize-{}", edge.key());
             let restore = format!("reopen-dock-{}", edge.key());
@@ -682,6 +682,7 @@ mod workbench_toolbar_tests {
             } if closed == edge));
             assert!(commands.try_recv().is_err());
             rt.settle_all();
+            rt.frame(0.);
             assert_ne!(rt.presented("monitor-0").unwrap().0, initial_monitor);
 
             click(&mut rt, &restore);
@@ -690,6 +691,7 @@ mod workbench_toolbar_tests {
                 command: WorkspaceCommand::HideDock { edge: reopened, hidden: false }
             } if reopened == edge));
             rt.settle_all();
+            rt.frame(0.);
             assert_eq!(rt.presented("monitor-0").unwrap().0, initial_monitor);
         }
     }
