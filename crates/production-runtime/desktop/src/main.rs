@@ -7,6 +7,7 @@ mod virtual_camera;
 mod authoring_bench;
 mod posters;
 mod inspect_picture;
+mod aic_layout;
 mod render_graph;
 mod weather;
 mod room_share;

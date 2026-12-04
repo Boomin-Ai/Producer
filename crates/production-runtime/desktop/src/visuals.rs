@@ -220,6 +220,7 @@ struct Element {
     key: String,
     wave_border: bool,
     framing_subject: Option<crate::model::MfmSubject>,
+    aic_host: bool,
     speaker_region: Option<Region>,
     depth: usize,
     tracks: Vec<(usize, Property)>,
@@ -541,6 +542,7 @@ impl Visuals {
                 outputs[out].push(Element {
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
+                    aic_host: project.scene == crate::aic_layout::SET && key.rsplit('/').next() == Some("host"),
                     key: key.to_owned(), wave_border, speaker_region, node: index, depth, tracks,
                     fill,
                     content,
@@ -723,7 +725,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3])
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],100)
     }
     pub fn draw_transition(
         &self,
@@ -742,6 +744,7 @@ impl Visuals {
         graph_progress: Option<f32>,
         speaker_share: f32,
         framing: [u16; 3],
+        aic_zoom: u16,
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -849,16 +852,17 @@ impl Visuals {
                     };
                     fit_source(&mut d, node.fit, frame.width, frame.height, size);
                 }
-                if let Some(subject) = e.framing_subject {
-                    if matches!(d.kind, 1 | 3) {
-                        let percent = framing[subject as usize];
-                        if percent > 100 {
-                            let factor = 100. / f32::from(percent.min(300));
-                            let [x, y, width, height] = d.uv;
-                            d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
-                                width * factor, height * factor];
-                        }
-                    }
+                let percent = if e.aic_host && d.kind == 1 {
+                    aic_zoom
+                } else {
+                    e.framing_subject.filter(|_| matches!(d.kind, 1 | 3))
+                        .map_or(100, |subject| framing[subject as usize])
+                };
+                if percent > 100 {
+                    let factor = 100. / f32::from(percent.min(300));
+                    let [x, y, width, height] = d.uv;
+                    d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
+                        width * factor, height * factor];
                 }
                 let center = pose.point([(d.rect[0]+0.5*d.rect[2])*w,(d.rect[1]+0.5*d.rect[3])*h]);
                 d.rect[2] *= pose.scale;
@@ -1073,7 +1077,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3],
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], 100,
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

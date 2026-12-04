@@ -221,6 +221,8 @@ pub struct RoomProject {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mfm_framing: MfmFraming,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aic_camera_zoom: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub authored_designs: BTreeMap<String, Arc<crate::authored_set::SavedDesign>>,
@@ -293,6 +295,19 @@ impl RoomProject {
             if values == [100; 3] { self.mfm_framing.remove(id); }
             else { self.mfm_framing.insert(id.into(), values); }
             changed = true;
+        }
+        Ok(changed)
+    }
+
+    pub fn set_aic_camera_zoom(&mut self, pair: &SetLayoutPair, percent: u16) -> Result<bool> {
+        let set = self.production.sets.get(crate::aic_layout::SET).context("AIC is unavailable")?;
+        anyhow::ensure!(pair.exists_in(set) && (100..=300).contains(&percent), "Invalid layout or zoom");
+        anyhow::ensure!(pair.ids().iter().any(|id| crate::aic_layout::has_host(set, id)), "No host camera in this layout");
+        let changed = self.aic_camera_zoom.get(&pair.vertical).copied().unwrap_or(100) != percent;
+        if percent == 100 {
+            self.aic_camera_zoom.remove(&pair.vertical);
+        } else {
+            self.aic_camera_zoom.insert(pair.vertical.clone(), percent);
         }
         Ok(changed)
     }
@@ -634,6 +649,7 @@ impl RoomProject {
         Self {
             mfm_direction: HostDirection::default(),
             mfm_framing: Default::default(),
+            aic_camera_zoom: Default::default(),
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -854,7 +870,7 @@ impl RoomProject {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        anyhow::ensure!(self.mfm_framing.values().flatten().all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
+        anyhow::ensure!(self.mfm_framing.values().flatten().chain(self.aic_camera_zoom.values()).all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
         self.validate_room()?;
         validate_document(&self.production)?;
         Ok(())

@@ -1997,10 +1997,8 @@ fn set_disclosure(id: &str, name: &str, detail: &str, open: bool, toggle: impl F
         .child(glyph(if open { "chevron-up" } else { "chevron-down" }, 13., MUTED)).on_press(toggle)
 }
 
-fn mfm_zoom_control(pair: &crate::model::SetLayoutPair, subject: crate::model::MfmSubject, percent: u16) -> El {
-    let label = subject.label();
+fn layout_zoom_control(label: &str, percent: u16, op: impl Fn(u16) -> RoomCommand) -> El {
     let prefix = format!("shot-zoom-{}", label.replace(' ', "-").to_lowercase());
-    let op = |percent| RoomCommand::MfmZoom { layout: pair.clone(), subject, percent };
     let step = |direction: &str, glyph: &str, next| {
         command(format!("{prefix}-{direction}"), glyph, false, op(next)).size(22., 23.).padding(0.)
             .label(format!("Zoom {label} {direction}")).disabled(next == percent)
@@ -2011,6 +2009,28 @@ fn mfm_zoom_control(pair: &crate::model::SetLayoutPair, subject: crate::model::M
         .child(command(format!("{prefix}-reset"), format!("{:.1}×", f32::from(percent)/100.), false, op(100))
             .size(32., 23.).padding(0.).help(format!("Reset {label} zoom")))
         .child(step("in", "+", (percent + 10).min(300)))
+}
+
+fn qa_question_control(s: &Studio, layout: &str, current: [&str; 2]) -> El {
+    let base = col().w_full().gap(5.).child(title("Question", 12., 550., TEXT));
+    let Some(draft) = &s.qa_question else {
+        let lines = current.map(str::to_owned);
+        return base.child(button("qa-edit-question", "Edit question", false, move |s| {
+            s.qa_question = Some(lines.clone().map(TextEdit::new));
+        }));
+    };
+    let layout = layout.to_owned();
+    base
+        .child(field("qa-line-one", &draft[0], |s| &mut s.qa_question.as_mut().unwrap()[0]))
+        .child(field("qa-line-two", &draft[1], |s| &mut s.qa_question.as_mut().unwrap()[1]))
+        .child(row().gap(5.)
+            .child(button("qa-apply-question", "Apply question", false, move |s| {
+                if let Some(draft) = &s.qa_question {
+                    let lines = std::array::from_fn(|i| draft[i].text.clone());
+                    s.send(RoomCommand::AicQuestion { layout: layout.clone(), lines });
+                }
+            }))
+            .child(button("qa-close-question", "Done", false, |s| s.qa_question = None)))
 }
 
 pub(super) struct SetControlTarget<'a> {
@@ -2601,17 +2621,33 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             ));
         }
         let mfm = key == "my-first-million";
-        let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+        let aic = key == crate::aic_layout::SET;
+        let question = aic.then(|| crate::aic_layout::question(set, &pair.vertical)).flatten();
+        let aic_camera = aic && pair.ids().iter().any(|id| crate::aic_layout::has_host(set, id));
+        let layout_controls = aic_camera || question.is_some() || mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
             || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
             || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
             || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
         if layout_controls {
+            if layout_open {
+                if let Some(question) = question {
+                    b = b.child(qa_question_control(s, &pair.vertical, question));
+                }
+                if aic_camera {
+                    let percent = p.aic_camera_zoom.get(&pair.vertical).copied().unwrap_or(100);
+                    b = b.child(layout_zoom_control("Camera zoom", percent, |percent| {
+                        RoomCommand::AicCameraZoom { layout: pair.clone(), percent }
+                    }));
+                }
+            }
             if mfm && layout_open {
                 use crate::model::MfmSubject;
                 let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
                 for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
                     if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
-                        b = b.child(mfm_zoom_control(&pair, subject, framing[subject as usize]));
+                        b = b.child(layout_zoom_control(subject.label(), framing[subject as usize], |percent| {
+                            RoomCommand::MfmZoom { layout: pair.clone(), subject, percent }
+                        }));
                     }
                 }
             }

@@ -72,6 +72,8 @@ pub enum RoomCommand {
     SceneRemove {
         id: String,
     },
+    AicCameraZoom { layout: SetLayoutPair, percent: u16 },
+    AicQuestion { layout: String, lines: [String; 2] },
     MfmZoom { layout: SetLayoutPair, subject: crate::model::MfmSubject, percent: u16 },
     CameraGrade { source: String, grade: crate::model::CameraGrade },
     SourceRemove {
@@ -332,6 +334,7 @@ pub struct Handle {
     pub monkey: Arc<crate::monkey::Session>,
     grades: crate::platform::GradeSlots,
     framing: std::sync::RwLock<Arc<crate::model::MfmFraming>>,
+    aic_camera_zoom: std::sync::RwLock<Arc<std::collections::BTreeMap<String, u16>>>,
     pub studio_audio: crate::studio_audio::Desk,
     pub waiting_guests: Mutex<Vec<crate::room_share::WaitingGuest>>,
     pub root:PathBuf,
@@ -1116,6 +1119,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
     let handle = Arc::new(Handle {
         monkey: Arc::default(),
         framing: std::sync::RwLock::new(Arc::new(snapshot.project.mfm_framing.clone())),
+        aic_camera_zoom: std::sync::RwLock::new(Arc::new(snapshot.project.aic_camera_zoom.clone())),
         grades: Arc::new(std::sync::RwLock::new(snapshot.project.grade_slots())),
         studio_audio: crate::studio_audio::Desk::open(root)?,
         waiting_guests: Mutex::default(),
@@ -1281,6 +1285,9 @@ fn apply(
             if kind == "camera" { state.cameras = devices; } else { state.microphones = devices; }
             changed = true;
         }
+        RoomCommand::AicCameraZoom { layout, percent } => {
+            changed = state.project.set_aic_camera_zoom(&layout, percent)?;
+        }
         RoomCommand::MfmZoom { layout, subject, percent } => {
             changed = state.project.set_mfm_zoom(&layout, subject, percent)?;
         }
@@ -1334,7 +1341,7 @@ fn apply(
         }
         RoomCommand::Monitor { .. }
         | RoomCommand::ApplyAuthoredDesign { .. }
-        | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. }
+        | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. } | RoomCommand::AicQuestion { .. }
         | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. } | RoomCommand::SetBindSource { .. }
         | RoomCommand::OperationOutcome { .. } | RoomCommand::RevokePermission { .. } | RoomCommand::GrantPermission { .. }
         | RoomCommand::SendToOutput { .. }
@@ -2440,7 +2447,7 @@ fn control(
                     | RoomCommand::SceneAdd
                     | RoomCommand::SceneSelect { .. }
                     | RoomCommand::MarqueeReveal { .. }
-                    | RoomCommand::Headline { .. }
+                    | RoomCommand::Headline { .. } | RoomCommand::AicQuestion { .. }
                     | RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }
                     | RoomCommand::RunSegment { .. } | RoomCommand::ShowLayout { .. } | RoomCommand::ShowPlayback { .. } | RoomCommand::SegmentTiming { .. } | RoomCommand::MfmDirection { .. }
             ) {
@@ -2468,6 +2475,29 @@ fn control(
                             next.remove_scene(id)?;
                             persist(&root, &next)?;
                             state.project = next;
+                        }
+                        RoomCommand::AicQuestion { layout, lines } => {
+                            let mut next = state.project.clone();
+                            let id = crate::aic_layout::SET;
+                            let set = next.production.sets.get_mut(id).context("AIC is unavailable")?;
+                            crate::aic_layout::set_question(set, layout, lines)?;
+                            let program = handle.program.lock().unwrap().clone();
+                            let on_program = matches!(state.program_kind.as_str(), "show" | "set")
+                                && program.scene == id
+                                && state.program_layout.clone().unwrap_or_else(|| program.output_layout_pair()).vertical == *layout;
+                            if on_program {
+                                let mut program = (*program).clone();
+                                let set = program.production.sets.get_mut(id).context("AIC is unavailable on Program")?;
+                                crate::aic_layout::set_question(set, layout, lines)?;
+                                let plan = program.compile()?;
+                                let visuals = visual_cache.prepare(&program, &plan)?;
+                                let revision = state.program_revision + 1;
+                                render.request(RenderOp::Layout { project: Arc::new(program), plan, visuals, revision })?;
+                                state.program_revision = revision;
+                            }
+                            persist(&root, &next)?;
+                            state.project = next;
+                            state.revision += 1;
                         }
                         RoomCommand::Headline { id, revision, text, size, wrap } => {
                             if *revision != state.program_revision || state.program_kind != "set"
@@ -2903,7 +2933,7 @@ fn control(
                 RoomCommand::SourceRemove{source} if source=="microphone" => Some(false),
                 _ => None,
             };
-            let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. });
+            let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. } | RoomCommand::AicCameraZoom { .. });
             let grade_only = matches!(&envelope.command, RoomCommand::CameraGrade { .. });
             let gain_only = matches!(&envelope.command, RoomCommand::Gain { .. });
             let workspace_only = envelope.command.changes_workspace_only();
@@ -2959,6 +2989,7 @@ fn control(
                 if changed && framing_only {
                     persist(&root, &state.project)?;
                     *handle.framing.write().unwrap() = Arc::new(state.project.mfm_framing.clone());
+                    *handle.aic_camera_zoom.write().unwrap() = Arc::new(state.project.aic_camera_zoom.clone());
                 } else if changed && grade_only {
                     persist(&root, &state.project)?;
                 } else if changed && gain_only {
@@ -3121,6 +3152,7 @@ fn render_loop(
     preview_output: Option<Arc<Mutex<Option<Arc<Shared>>>>>,
 ) -> Result<()> {
     let mut framing = handle.framing.read().unwrap().clone();
+    let mut aic_zoom = handle.aic_camera_zoom.read().unwrap().clone();
     let preview = preview_output.is_some();
     let editor = preview_output.as_ref().is_some_and(|output| Arc::ptr_eq(output, &handle.set_edit_media));
     let mut program_clock: Option<crate::program_clock::Clock> = None;
@@ -3803,6 +3835,12 @@ fn render_loop(
                     if !Arc::ptr_eq(&framing, &current) { framing = current.clone(); }
                 }
             }
+            let camera_zoom = if project.scene == crate::aic_layout::SET {
+                if let Ok(current) = handle.aic_camera_zoom.try_read() {
+                    if !Arc::ptr_eq(&aic_zoom, &current) { aic_zoom = current.clone(); }
+                }
+                aic_zoom.get(&frame_visuals.pair.vertical).copied().unwrap_or(100)
+            } else { 100 };
             let music=handle.studio_audio.dj_visual.bands();
             let mut dj_title=None;
             let graph_progress = reversible_layout.as_ref().map(|blend| blend.graph_progress(host));
@@ -3827,6 +3865,7 @@ fn render_loop(
                     graph_progress,
                     speaker_share,
                     if mfm { framing.get(layout).copied().unwrap_or([100; 3]) } else { [100; 3] },
+                    camera_zoom,
                 );
                 for draw in draws[i].iter_mut().filter(|d| d.kind == 5) {
                     draw.opacity = headline_opacity * headline_opacity * (3. - 2. * headline_opacity);

@@ -101,6 +101,8 @@ fn field(
             "studio-name" => "Studio name",
             "profile-name" => "Workspace display name",
             "profile-username" => "Public username",
+            "qa-line-one" => "Question, line 1",
+            "qa-line-two" => "Question, line 2",
             _ => key,
         })
         .placeholder(
@@ -351,6 +353,7 @@ struct Studio {
     city_searched: String,
     city_worker: Option<mpsc::Receiver<anyhow::Result<Vec<crate::weather::Place>>>>,
     headline: TextEdit,
+    qa_question: Option<[TextEdit; 2]>,
     expanded_rundown: Option<String>,
     folded_shots: std::collections::BTreeSet<String>,
     folded_global_controls: std::collections::BTreeSet<String>,
@@ -440,6 +443,7 @@ impl Studio {
             city_results: vec![],
             city_worker: None,
             headline: TextEdit::new(""),
+            qa_question: None,
             expanded_rundown: None,
             folded_shots: Default::default(),
             folded_global_controls: Default::default(),

@@ -76,7 +76,7 @@ pub fn text(set: &Set) -> Option<&str> {
         })
 }
 
-fn text_width(text: &str, size: f64) -> Result<f64> {
+pub(crate) fn text_width(text: &str, size: f64) -> Result<f64> {
     unsafe extern "C" {
         fn nr_headline_width(value: *const c_char, size: f64) -> f64;
     }
