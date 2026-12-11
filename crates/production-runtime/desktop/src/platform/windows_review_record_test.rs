@@ -68,7 +68,15 @@ fn selected_review_records_both_program_outputs_with_sound_and_closes() {
         .arg(&file).status().unwrap();
     assert!(status.success());
 
-    let room = NativeRoom::new().unwrap();
+    let mut room = NativeRoom::new().unwrap();
+    let adapter = room.device_registry_id();
+    // In rehearsal mode a D3D12 error fails the frame instead of silently using software.
+    room.set_rehearsal_timing(adapter != 0);
+    if adapter == 0 {
+        println!("Windows recording backend: software compositor (no D3D12 adapter)");
+    } else {
+        println!("Windows recording backend: D3D12 adapter {adapter:#018x}");
+    }
     let (handle, _commands, _plan) = crate::engine::initial_room(root.path()).unwrap();
     let sizes = [(128u32,72u32),(72,128)];
     let header = RecordingHeader {

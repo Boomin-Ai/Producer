@@ -61,7 +61,7 @@ jobs:
         working-directory: crates/production-runtime/desktop
         run: |
           New-Item -ItemType Junction -Path "$PWD/target/debug/deps/rtc" -Target "$env:RUNNER_TEMP/producer-media/rtc"
-          cargo +1.99.1 test --locked -j 4 selected_review_records_both_program_outputs_with_sound_and_closes -- --ignored
+          cargo +1.99.1 test --locked -j 4 selected_review_records_both_program_outputs_with_sound_and_closes -- --ignored --nocapture
       - name: Package the standalone dev bundle
         shell: pwsh
         run: ./scripts/package-native-windows.ps1 -PortableDev -StudioDir "$PWD/crates/production-runtime/desktop/target/debug" -RtcDir "$env:RUNNER_TEMP/producer-media/rtc" -WorkDir "$env:RUNNER_TEMP/review-work" -OutputDir "$env:RUNNER_TEMP/review-bundle"
