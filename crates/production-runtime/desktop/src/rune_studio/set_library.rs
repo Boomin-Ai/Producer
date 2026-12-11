@@ -570,7 +570,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             let label = crate::model::set_label(id);
             if !label.to_lowercase().contains(&filter) { continue; }
             let Some(set) = project.production.sets.get(&show.set) else { continue };
-            let Some(first) = show.segments.first() else { continue };
+            let Some(first) = project.show_entry_segment(id) else { continue };
             let pair = SetLayoutPair { landscape: first.landscape.clone(), vertical: first.vertical.clone() };
             let image = library.shot_image(s.live.as_ref().unwrap(), &show.set, set, None, &pair.landscape, card_width, card_width * 9. / 16.)
                 .unwrap_or_else(|| placeholder(card_width, "panels"));
@@ -642,7 +642,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             } else { entry };
             let mut stack = col().w(card_width).child(entry);
             for (show_id, show) in related {
-                let Some(first) = show.segments.first() else { continue };
+                let Some(first) = project.show_entry_segment(show_id) else { continue };
                 let selection = super::editor::ControllerSelection::new(project.active_scene.clone(), show.set.clone(),
                     SetLayoutPair { landscape: first.landscape.clone(), vertical: first.vertical.clone() }, Some(show_id.clone()));
                 let label = format!("Prepare {} · {} segments", crate::model::set_label(show_id), show.segments.len());
