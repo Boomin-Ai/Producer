@@ -7,6 +7,14 @@ use std::{collections::BTreeSet, sync::{mpsc, Arc}, time::Duration};
 
 #[path = "review_grid_post.rs"]
 mod post_card;
+#[cfg(windows)]
+#[path = "review_grid_media.rs"]
+mod media;
+#[cfg(windows)]
+#[path = "review_grid_player.rs"]
+mod player;
+#[cfg(windows)]
+pub(super) use player::{monitor_tiles, sync_player, ReviewMonitor};
 
 const REVIEW_GRID: &str = "tiktok-review-grid";
 
@@ -48,6 +56,10 @@ struct Profile {
 #[derive(Clone)]
 struct Post {
     id: String,
+    #[cfg(windows)]
+    play_url: Option<String>,
+    #[cfg(windows)]
+    caption: String,
     cover: Option<String>,
     views: Option<u64>,
     likes: Option<u64>,
@@ -117,7 +129,10 @@ fn parse_profile(html: &str, handle: &str) -> Result<Profile> {
         let id = item["id"].as_str()?;
         id.parse::<u64>().ok()?;
         if item["privateItem"] == true || !seen.insert(id.to_string()) { return None; }
-        Some(Post { id: id.into(), cover: item["coverUrl"].as_str().map(str::to_owned), views: count(&item["playCount"]),
+        Some(Post { id: id.into(),
+            #[cfg(windows)] play_url: item["playAddr"].as_str().map(str::to_owned),
+            #[cfg(windows)] caption: clean(&item["desc"], 96),
+            cover: item["coverUrl"].as_str().map(str::to_owned), views: count(&item["playCount"]),
             likes: None, comments: None, shares: None,
             published_at: count(&item["createTime"]).filter(|time| *time > 0),
             media: Arc::default() })
@@ -279,13 +294,15 @@ pub(super) fn controls(s: &Studio, set: &Set, target: Target) -> El {
                 .child(button("review-next", "›", false, move |s| show(s,&next,page+1)).disabled(busy || (page+1)*6 >= profile.posts.len())));
         }
     }
+    #[cfg(windows)]
+    if config.actions.contains(&ReviewAction::PlayPost) {
+        panel = player::controls(s,panel,&target);
+    }
     if config.actions.contains(&ReviewAction::ClearGrid) && target.layouts.iter().filter_map(|id| set.layouts.get(id))
         .any(|layout| layout.root.children.iter().any(crate::review_layers::generated_grid)) {
         panel = panel.child(button("review-clear", "Clear graphic", false, move |s| clear(s,&target)).disabled(busy));
     }
-    if config.actions.contains(&ReviewAction::PlayPost) {
-        panel = panel.child(title("Post playback is unavailable on Windows.", 10., 550., MUTED));
-    }
+
     if !review.status.is_empty() { panel = panel.child(title(review.status.clone(), 10., 550., MINT)); }
     panel
 }

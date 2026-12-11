@@ -299,6 +299,8 @@ struct Studio {
     room_transition: Option<RoomTransition>,
     chat: chat::Chat,
     review_grids: std::collections::BTreeMap<String, review_grid::Review>,
+    #[cfg(windows)]
+    review_monitor: review_grid::ReviewMonitor,
     editor: Option<editor::Editor>,
     set_library: set_library::Library,
     job_rx: mpsc::Receiver<(PathBuf, anyhow::Result<String>)>,
@@ -393,6 +395,8 @@ impl Studio {
             set_library: Default::default(),
             chat: Default::default(),
             review_grids: Default::default(),
+            #[cfg(windows)]
+            review_monitor: Default::default(),
             base,
             page: Page::Studios,
             updates: Default::default(),
@@ -530,6 +534,8 @@ impl Studio {
         match result {
             Ok(l) => {
                 self.review_grids.clear();
+                #[cfg(windows)]
+                { self.review_monitor = Default::default(); }
                 *crate::ACTIVE_ROOT.write().unwrap() = Some(l.handle.root.clone());
                 if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
                     if let Ok(relative) = l.handle.root.strip_prefix(&self.base) {
@@ -590,7 +596,7 @@ impl Studio {
                 channels::Channels::preferences(self);
                 self.show_chat = false;
             }
-            Err(e) => self.error = e.to_string(),
+            Err(e) => self.error = format!("Couldn’t open this studio.\n{e:#}"),
         }
     }
     fn commit_resize(&mut self, command: WorkspaceCommand) {
@@ -661,6 +667,8 @@ impl Studio {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         { accounts |= settings::poll_camera(self); }
         for review in self.review_grids.values_mut() { accounts |= review.poll(); }
+        #[cfg(windows)]
+        { accounts |= review_grid::sync_player(self); }
         accounts |= panels::poll_controller_scrubs(self);
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         let browser_visible = self.live.as_ref().is_some_and(|l| l.handle.monkey.browser_visible());

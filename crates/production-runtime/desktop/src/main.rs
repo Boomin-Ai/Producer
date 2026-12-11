@@ -2,6 +2,8 @@
 
 mod marquee;
 mod review_layers;
+#[cfg(windows)]
+mod review_playback;
 mod credentials;
 mod desktop_os;
 #[cfg(windows)]

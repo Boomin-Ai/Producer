@@ -336,6 +336,8 @@ pub struct Handle {
     grades: crate::platform::GradeSlots,
     framing: std::sync::RwLock<Arc<crate::model::MfmFraming>>,
     camera_framing: std::sync::RwLock<Arc<crate::model::CameraFraming>>,
+    #[cfg(windows)]
+    pub(crate) review: crate::review_playback::Playback,
     pub studio_audio: crate::studio_audio::Desk,
     pub waiting_guests: Mutex<Vec<crate::room_share::WaitingGuest>>,
     pub root:PathBuf,
@@ -1166,6 +1168,8 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         framing: std::sync::RwLock::new(Arc::new(snapshot.project.mfm_framing.clone())),
         camera_framing: std::sync::RwLock::new(Arc::new(snapshot.project.camera_framing.clone())),
         grades: Arc::new(std::sync::RwLock::new(snapshot.project.grade_slots())),
+        #[cfg(windows)]
+        review: Default::default(),
         studio_audio: crate::studio_audio::Desk::open(root)?,
         waiting_guests: Mutex::default(),
         root:root.to_path_buf(),
@@ -2722,18 +2726,7 @@ fn control(
                             // worker still orders disk commits and durable CLI replies.
                             if matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) {
                                 state.error = None;
-                                if matches!(envelope.command, RoomCommand::ControllerScrub { .. }) {
-                    handle.snapshot.lock().unwrap().program_revision = state.program_revision;
-                    if let Some(tx) = envelope.reply {
-                        let reply = match result {
-                            Ok(()) => serde_json::json!({"ok":true}),
-                            Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
-                        };
-                        let _ = tx.try_send(reply);
-                    }
-                    continue;
-                }
-                state.assistant_context = state.project.assistant_context();
+                                state.assistant_context = state.project.assistant_context();
                                 *handle.snapshot.lock().unwrap() = state.clone();
                             }
                             if !confirmed { persist(&root, &state.project)?; }
@@ -2778,6 +2771,17 @@ fn control(
                     }
                     Ok(())
                 })();
+                if matches!(envelope.command, RoomCommand::ControllerScrub { .. }) {
+                    handle.snapshot.lock().unwrap().program_revision = state.program_revision;
+                    if let Some(tx) = envelope.reply {
+                        let reply = match result {
+                            Ok(()) => serde_json::json!({"ok":true}),
+                            Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                        };
+                        let _ = tx.try_send(reply);
+                    }
+                    continue;
+                }
                 state.assistant_context = state.project.assistant_context();
                 update_run_time(&run_clock, &mut state);
                 state.error = result.err().map(|err| err.to_string());
@@ -3225,6 +3229,8 @@ fn render_loop(
     let mut framing = handle.framing.read().unwrap().clone();
     let mut camera_framing = handle.camera_framing.read().unwrap().clone();
     let preview = preview_output.is_some();
+    #[cfg(windows)]
+    let _review_lifetime = (!preview).then(|| handle.review.on_room_close());
     let editor = preview_output.as_ref().is_some_and(|output| Arc::ptr_eq(output, &handle.set_edit_media));
     let mut program_clock: Option<crate::program_clock::Clock> = None;
     let mut guest: Option<crate::p0_call::Guest> = None;
@@ -3568,6 +3574,12 @@ fn render_loop(
         let host = platform::host_time();
         let position = transport.position(now(origin))?;
         state.position = position.as_f64();
+        #[cfg(windows)]
+        if !preview {
+            let layouts = visuals.at(position).pair.ids();
+            let enabled = layouts.iter().any(|id| crate::review_playback::placement(&project, id).is_some());
+            handle.review.scope(&project.scene, layouts, enabled);
+        }
         state.clock_revision = revision;
         state.finished_show_revision = (!preview && project.rendering_show && state.playing
             && position == transport.duration).then_some(revision);
@@ -3752,6 +3764,8 @@ fn render_loop(
             let browser_audio = (monkey_on_air || discord_on_air).then_some(&browser_guest_pcm);
             handle.studio_audio.mix(&mut pcm, mic_peak);
             #[cfg(windows)]
+            if !preview { handle.review.mix(audio_at, &mut pcm); }
+            #[cfg(windows)]
             if let Ok(sender) = handle.rtc_program_audio.try_lock() { crate::producer_rtc::Peer::send_program_audio(&sender, &pcm); }
             let guest_host = direct.then(|| microphones.iter().position(|id| id == "rtc-guest")).flatten();
             let guest_level = guest.as_ref().map(|input| {
@@ -3933,6 +3947,11 @@ fn render_loop(
             if let Ok(current) = handle.camera_framing.try_read() {
                 if !Arc::ptr_eq(&camera_framing, &current) { camera_framing = current.clone(); }
             }
+            #[cfg(windows)]
+            let post = if preview { None } else { handle.review.frame(host) };
+            #[cfg(windows)]
+            let player_bounds = frame_visuals.pair.ids().map(|id|
+                post.as_ref().and_then(|_| crate::review_playback::placement(&project, id)));
             let camera_zoom = camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&frame_visuals.pair.vertical));
             for (i, (layout, size)) in frame_visuals.pair.ids().into_iter().zip([project.canvas.landscape, project.canvas.vertical])
                 .enumerate()
@@ -3994,7 +4013,12 @@ fn render_loop(
                     dj_title=handle.studio_audio.dj_visual.label();
                 }
                 if program_clock.is_some() { continue; }
-                if native.target.render_with_dj(
+                #[cfg(windows)]
+                let rendered = native.target.render_with_review(i, size.width, size.height, &draws[i],
+                    &frames, &frame_visuals.text, dj_title.as_deref(), host, revision,
+                    post.as_deref().zip(player_bounds[i]));
+                #[cfg(not(windows))]
+                let rendered = native.target.render_with_dj(
                     i,
                     size.width,
                     size.height,
@@ -4004,7 +4028,8 @@ fn render_loop(
                     dj_title.as_deref(),
                     host,
                     revision,
-                ) {
+                );
+                if rendered {
                     state.render_frames += 1;
                 } else {
                     state.refused_frames += 1;
@@ -4014,6 +4039,8 @@ fn render_loop(
                 let (sent,refused) = clock.publish(crate::program_clock::Scene {
                     frames, draws: draws.clone(), dj_title, sizes:[project.canvas.landscape,project.canvas.vertical],
                     visuals:frame_visuals.clone(), revision, guest_slot,
+                    #[cfg(windows)]
+                    review: (!preview && post.is_some()).then(|| (handle.review.clone(), player_bounds)),
                 });
                 state.render_frames += sent;
                 state.refused_frames += refused;

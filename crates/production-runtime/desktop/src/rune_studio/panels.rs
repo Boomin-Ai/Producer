@@ -266,13 +266,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         if show_monitor_header {
             group = group.child(title(if i == 0 { "Landscape" } else { "Portrait" }, 10., 550., MUTED).h(18.));
         }
-        views = views.child(group.child(
-            el().key(format!("monitor-{i}"))
-                .role("img")
-                .label(name)
-                .size(width, frame_height).fill(Color::BLACK)
-                .native_surface(&l.surfaces[i], SurfaceFit::Fit),
-        ));
+        let monitor = el().key(format!("monitor-{i}")).role("img").label(name)
+            .size(width, frame_height).fill(Color::BLACK).native_surface(&l.surfaces[i], SurfaceFit::Fit);
+        #[cfg(windows)]
+        let monitor = super::review_grid::monitor_tiles(s, monitor, i == 1, width, frame_height);
+        views = views.child(group.child(monitor));
     }
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);

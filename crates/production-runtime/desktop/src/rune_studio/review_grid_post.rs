@@ -13,7 +13,13 @@ pub(super) struct PostCache {
     cover: OnceCell<Arc<Vec<u8>>>,
 }
 
-async fn fetch_post(client: &reqwest::Client, owner: &str, id: &str) -> Result<Value> {
+#[cfg(windows)]
+impl Post {
+    pub(super) fn media_address(&self) -> Option<&str> {
+        self.play_url.as_deref().or_else(|| self.media.detail.get()?["video"]["playAddr"].as_str())
+    }
+}
+pub(super) async fn fetch_post(client: &reqwest::Client, owner: &str, id: &str) -> Result<Value> {
     ensure!(!id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()), "TikTok post ID is invalid.");
     let page = super::read_page(client, &format!("https://www.tiktok.com/@{owner}/video/{id}")).await?;
     let page = script_data(&page, "__UNIVERSAL_DATA_FOR_REHYDRATION__")?;

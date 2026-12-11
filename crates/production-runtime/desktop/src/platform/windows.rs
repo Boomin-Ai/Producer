@@ -338,6 +338,14 @@ impl RenderTarget {
         at: f64,
         revision: u64,
     ) -> bool {
+        self.render_with_review(output, w, h, draws, frames, text, dj, at, revision, None)
+    }
+
+    pub fn render_with_review(
+        &self, output: usize, w: u32, h: u32, draws: &[Draw], frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache, dj: Option<&TextCache>, at: f64, revision: u64,
+        overlay: Option<(&Frame, [f32;4])>,
+    ) -> bool {
         if output >= 2 || !valid_size(w, h) || draws.len() > 1024 {
             return false;
         }
@@ -352,7 +360,7 @@ impl RenderTarget {
         let title = dj.and_then(|t| t.0.first());
         let grades = *self.2.read().unwrap();
         let profile = self.3.load(Ordering::Relaxed);
-        let buffer = match state.graph.render(
+        let mut buffer = match state.graph.render(
             w,
             h,
             draws,
@@ -381,6 +389,9 @@ impl RenderTarget {
             }
         };
         let (w, h) = (w as usize, h as usize);
+        if let Some((post, rect)) = overlay {
+            crate::review_playback::composite(&mut buffer, w, h, post, rect);
+        }
         let frame = Arc::new(Frame::new(buffer, w, h, at, revision));
         if let Some(private) = self.0.poster_frames.get() {
             private.publish(output, &frame);
@@ -792,3 +803,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "windows_review_record_test.rs"]
+mod review_record_test;
