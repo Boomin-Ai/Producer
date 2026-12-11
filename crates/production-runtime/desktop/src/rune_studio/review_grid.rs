@@ -8,6 +8,9 @@ use std::{collections::BTreeSet, sync::{mpsc, Arc}, time::Duration};
 #[path = "review_grid_post.rs"]
 mod post_card;
 #[cfg(windows)]
+#[path = "review_grid_collector.rs"]
+mod collector;
+#[cfg(windows)]
 #[path = "review_grid_media.rs"]
 mod media;
 #[cfg(windows)]
@@ -40,6 +43,10 @@ pub(super) struct Review {
     update: Option<mpsc::Receiver<Result<usize>>>,
     grid_page: usize,
     status: String,
+    #[cfg(windows)]
+    collector: Option<collector::Collector>,
+    #[cfg(windows)]
+    collection_note: String,
 }
 
 #[derive(Clone, Default)]
@@ -194,6 +201,8 @@ impl Review {
         };
         self.status = format!("Loading @{handle}…");
         self.loaded = None;
+        #[cfg(windows)]
+        { self.collector = None; self.collection_note.clear(); }
         self.grid_page = 0;
         self.fetch = Some(job(move || {
             tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(load(handle))
@@ -207,7 +216,23 @@ impl Review {
                     self.status = format!("{} posts from public embed", profile.posts.len());
                     self.loaded = Some(profile);
                 }
-                Err(error) => self.status = error.to_string(),
+                Err(error) => {
+                    self.status = error.to_string();
+                    #[cfg(windows)]
+                    if let Ok(handle) = handle(&self.handle.text) {
+                        self.loaded = Some(Profile {name:handle.clone(), handle,..Default::default()});
+                    }
+                }
+            }
+            #[cfg(windows)]
+            if let Some(profile) = &self.loaded {
+                match collector::Collector::start(profile) {
+                    Ok(collector) => {
+                        self.collector = Some(collector);
+                        self.collection_note = "Loading more public posts…".into();
+                    }
+                    Err(_) => self.collection_note = "Public profile browser unavailable".into(),
+                }
             }
             return true;
         }
@@ -217,6 +242,16 @@ impl Review {
                 Err(error) => self.status = error.to_string(),
             }
             return true;
+        }
+        #[cfg(windows)]
+        if let (Some(collector),Some(profile)) = (&mut self.collector,&mut self.loaded) {
+            let (changed,end) = collector.poll(profile);
+            if let Some(note) = end {
+                self.collector = None;
+                self.collection_note = note.into();
+                return true;
+            }
+            if changed { return true; }
         }
         false
     }
@@ -280,9 +315,19 @@ pub(super) fn controls(s: &Studio, set: &Set, target: Target) -> El {
         let fetch = edit.clone();
         panel = panel.child(title("TikTok profile", 12., 650., TEXT))
             .child(field("TikTok handle", &review.handle, move |s| &mut s.review_grids.entry(edit.clone()).or_default().handle))
-            .child(button("review-fetch", "Load profile posts", false, move |s| s.review_grids.entry(fetch.clone()).or_default().fetch()).disabled(busy));
+            .child(button("review-fetch", "Load profile posts", false, move |s| {
+                #[cfg(windows)]
+                for (key,review) in &mut s.review_grids {
+                    if key != &fetch && review.collector.take().is_some() { review.collection_note = "Collection stopped".into(); }
+                }
+                s.review_grids.entry(fetch.clone()).or_default().fetch();
+            }).disabled(busy));
     }
     if let Some(profile) = &review.loaded {
+        #[cfg(windows)]
+        if !review.collection_note.is_empty() {
+            panel = panel.child(title(format!("{} posts · {}",profile.posts.len(),review.collection_note),10.,550.,MUTED));
+        }
         panel = panel.child(title(format!("{}  ·  @{}", profile.name, profile.handle), 12., 650., TEXT))
             .child(title(stats(profile), 10., 550., MUTED));
         if config.actions.contains(&ReviewAction::PageGrid) && !profile.posts.is_empty() {

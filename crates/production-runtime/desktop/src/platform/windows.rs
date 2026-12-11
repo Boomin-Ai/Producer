@@ -360,7 +360,7 @@ impl RenderTarget {
         let title = dj.and_then(|t| t.0.first());
         let grades = *self.2.read().unwrap();
         let profile = self.3.load(Ordering::Relaxed);
-        let mut buffer = match state.graph.render(
+        let buffer = match state.graph.render(
             w,
             h,
             draws,
@@ -370,6 +370,7 @@ impl RenderTarget {
             title,
             text.1.as_ref(),
             profile,
+            overlay,
         ) {
             Ok((pixels, timing)) => {
                 if profile {
@@ -385,13 +386,14 @@ impl RenderTarget {
             Err(_) => {
                 // Flat scenes can still open on a system without a D3D12 device.
                 state.graph.clear();
-                software_frame(w as usize, h as usize, draws, frames, &grades, &text.0, title)
+                let mut pixels = software_frame(w as usize, h as usize, draws, frames, &grades, &text.0, title);
+                if let Some((post, rect)) = overlay {
+                    crate::review_playback::composite(&mut pixels, w as usize, h as usize, post, rect);
+                }
+                pixels
             }
         };
         let (w, h) = (w as usize, h as usize);
-        if let Some((post, rect)) = overlay {
-            crate::review_playback::composite(&mut buffer, w, h, post, rect);
-        }
         let frame = Arc::new(Frame::new(buffer, w, h, at, revision));
         if let Some(private) = self.0.poster_frames.get() {
             private.publish(output, &frame);

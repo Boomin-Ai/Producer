@@ -478,5 +478,11 @@ class StudioBrowser : Form {
         if(url!=null)core.Navigate(url);
         return web;
     }
-    [STAThread] static void Main(string[] args){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});SetProcessDpiAwarenessContext(new IntPtr(-4));var parent=StudioWindow();if(parent==IntPtr.Zero)return;Application.EnableVisualStyles();Application.Run(new StudioBrowser(args[0],parent));}
+    [STAThread] static void Main(string[] args){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});SetProcessDpiAwarenessContext(new IntPtr(-4));var parent=StudioWindow();if(parent==IntPtr.Zero)return;Application.EnableVisualStyles();
+        if (args.Length == 3 && args[0] == "--collect-public-profile") {
+            Application.Run(new ReviewCollector(args[1], args[2]));
+        } else if (args.Length == 1) {
+            Application.Run(new StudioBrowser(args[0],parent));
+        }
+    }
 }

@@ -170,6 +170,7 @@ impl Playback {
                     if state.generation != token { return Ok(()); }
                     let post = state.post.as_mut().unwrap();
                     ensure!(!post.frames.is_empty(), "video has no decodable frames");
+                    ensure!(audio.is_none() || !post.audio.is_empty(), "audio track could not be decoded");
                     post.duration = movie.duration;
                     post.epoch = Some(start);
                     post.status.clear();
