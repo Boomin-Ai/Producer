@@ -116,7 +116,20 @@ impl Picker {
 pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) -> El {
     let snap = &s.live.as_ref().unwrap().snapshot;
     let guests = people::stage_guests(s);
-    let mut bindings: Vec<_> = slots.iter().cloned().map(Binding::Picture).collect();
+    let mut pictures = slots.to_vec();
+    if let Some(document) = snap.project.production.sets.get(set) {
+        let mut shown = std::collections::BTreeSet::new();
+        pictures.retain_mut(|slot| {
+            if !slot.component {
+                if let Some((id, role)) = slot.key.strip_prefix("node/").and_then(|path| document.camera_role_for_path(path)) {
+                    slot.name.clone_from(&role.label);
+                    return shown.insert(id);
+                }
+            }
+            true
+        });
+    }
+    let mut bindings: Vec<_> = pictures.into_iter().map(Binding::Picture).collect();
     if set == "my-first-million" {
         bindings.extend([Binding::Microphone(0), Binding::Microphone(1)]);
     }

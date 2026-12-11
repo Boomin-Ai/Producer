@@ -2,7 +2,7 @@
 use crate::{Content, Id, Node, Set};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -11,6 +11,9 @@ pub struct CameraRole {
     pub paths: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adjustable_zoom: bool,
+    /// Linked output-pair zoom in percent, keyed by the vertical layout ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub default_zoom_by_layout: BTreeMap<Id, u16>,
     /// Keep this selected live camera visible while the show sequence is playing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follow_camera: bool,
@@ -23,6 +26,10 @@ fn at_path<'a>(root: &'a Node, path: &str) -> Option<&'a Node> {
 }
 
 impl CameraRole {
+    pub fn default_zoom(&self, vertical: &str) -> u16 {
+        self.default_zoom_by_layout.get(vertical).copied().unwrap_or(100)
+    }
+
     pub fn source_in<'a>(&self, root: &'a Node) -> Option<&'a str> {
         self.paths.iter().find_map(|path| match &at_path(root, path)?.content {
             Content::Source { source, .. } => Some(source.as_str()),
@@ -56,6 +63,12 @@ impl Set {
                 || role.paths.is_empty() || role.paths.len() > 64 {
                 return Err(format!("invalid camera role {id}"));
             }
+            for (id, percent) in &role.default_zoom_by_layout {
+                if !role.adjustable_zoom || !(100..=300).contains(percent)
+                    || !self.layouts.get(id).is_some_and(|layout| layout.orientation == crate::Orientation::Vertical) {
+                    return Err(format!("invalid camera zoom default for {id}"));
+                }
+            }
             for path in &role.paths {
                 if !path.split('/').all(crate::validate::valid_id) || !used.insert(path) {
                     return Err(format!("invalid or repeated camera path {path}"));
@@ -86,10 +99,16 @@ mod tests {
         let set = doc.sets.get_mut("teaching").unwrap();
         let role = CameraRole {
             label: "Presenter".into(), paths: ["root/host".into()].into(),
-            adjustable_zoom: true, follow_camera: true,
+            adjustable_zoom: true, follow_camera: true, default_zoom_by_layout: Default::default(),
         };
         set.camera_roles.insert("presenter".into(), role.clone());
         assert!(set.check_camera_roles().is_ok());
+        let presenter = set.camera_roles.get_mut("presenter").unwrap();
+        presenter.default_zoom_by_layout.insert("tall".into(), 180);
+        assert!(set.check_camera_roles().is_ok());
+        set.camera_roles.get_mut("presenter").unwrap().default_zoom_by_layout.insert("wide".into(), 180);
+        assert!(set.check_camera_roles().is_err());
+        set.camera_roles.get_mut("presenter").unwrap().default_zoom_by_layout.remove("wide");
         set.camera_roles.insert("other".into(), role);
         assert!(set.check_camera_roles().is_err());
         for path in ["root/missing", "root"] {

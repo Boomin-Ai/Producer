@@ -565,6 +565,62 @@ mod workbench_toolbar_tests {
     use super::*;
 
     #[test]
+    fn authored_slider_tracks_pointer_coalesces_previews_and_commits_release() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let snapshot = handle.snapshot();
+        let mut studio = Studio::new(root.path().into());
+        studio.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(studio, |s, _| {
+            let panel = serde_json::from_value(serde_json::json!({
+            "fields":{"level":{"label":"Level","input":{"kind":"slider","min":0,"max":100,"default":20}}},
+            "sections":[{"id":"mix","label":"Mix","controls":["level"]}]
+        })).unwrap();
+            authored_controls(s, "desk", &panel, None)
+        }, (360.,200.), rune::Env::default());
+        rt.frame(0.);
+        let field_key = "controller/desk/fields/level";
+        let (x,y) = rt.find(field_key).unwrap();
+        let thumb = format!("{field_key}/thumb");
+        let (start, _) = rt.find(&thumb).unwrap();
+        rt.pointer_down(x,y);
+        rt.frame(0.02);
+        let preview = commands.try_recv().unwrap();
+        assert!(matches!(preview.command, RoomCommand::ControllerScrub { .. }));
+        rt.pointer_move(x+20.,y);
+        rt.frame(0.02);
+        let (moved, _) = rt.find(&thumb).unwrap();
+        assert!(moved > start);
+        assert!((moved - (x+20.)).abs() < 1.5, "thumb at {moved} for pointer {}", x+20.);
+        assert!(commands.try_recv().is_err(), "an in-flight preview must coalesce later motion");
+        preview.reply.unwrap().send(serde_json::json!({"ok":true})).unwrap();
+        rt.pointer_move(400.,y);
+        rt.frame(0.02);
+        let latest = commands.try_recv().unwrap();
+        assert!(matches!(latest.command, RoomCommand::ControllerScrub { value: producer_production_contract::Value::Number(100.), .. }));
+        rt.pointer_up(400.,y);
+        rt.frame(0.02);
+        latest.reply.unwrap().send(serde_json::json!({"ok":true})).unwrap();
+        rt.update(|s, _| { poll_controller_scrubs(s); });
+
+        assert!(matches!(commands.try_recv().unwrap().command,
+            RoomCommand::ControllerValue {set,field,value: producer_production_contract::Value::Number(100.)} if set=="desk" && field=="level"));
+        let (end, _) = rt.find(&thumb).unwrap();
+        assert!(end > moved && end <= 354., "thumb should remain inside the track at max, got {end}");
+        let (x,y) = rt.find("controller/desk/sections/mix").unwrap();
+        rt.pointer_down(x,y);
+        rt.pointer_up(x,y);
+        rt.frame(0.02);
+        assert!(rt.find(field_key).is_none());
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
     fn camera_hotplug_updates_sources_without_selecting_the_new_default() {
         let root = tempfile::tempdir().unwrap();
         let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
@@ -1984,12 +2040,78 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
     header.child(el().key("set-header-divider").h(1.).w_full().fill(color(theme::SEAM)))
 }
 
+fn authored_controls(s: &Studio, set: &str, controller: &producer_production_contract::SetController, layouts: Option<&crate::model::SetLayoutPair>) -> El {
+    use producer_production_contract::{FieldInput, Value};
+    let values = s.live.as_ref().and_then(|l| l.snapshot.project.controller_values.get(set));
+    let mut panel = col().w_full().gap(4.);
+    let visible = |id: &String| controller.fields.get(id).is_some_and(|field|
+        layouts.is_none_or(|pair| field.bindings.is_empty() || field.bindings.iter().any(|binding|
+            binding.layouts.is_empty() || pair.ids().iter().any(|id| binding.layouts.iter().any(|layout| layout == id)))));
+    for section in &controller.sections {
+        if !section.controls.is_empty() && !section.controls.iter().any(visible) { continue; }
+        let key = format!("controller/{set}/sections/{}", section.id);
+        let open = section.collapsed == s.controller_folds.contains(&key);
+        let toggle = key.clone();
+        panel = panel.child(set_disclosure(&key, &section.label, "", open, move |s| {
+            if !s.controller_folds.remove(&toggle) { s.controller_folds.insert(toggle.clone()); }
+        }));
+        if !open { continue; }
+        for id in section.controls.iter().filter(|id| visible(id)) {
+            let Some(spec) = controller.fields.get(id) else { continue; };
+            let key = format!("controller/{set}/fields/{id}");
+            let current = values.and_then(|v| v.get(id)).filter(|v| spec.input.accepts(v))
+                .cloned().unwrap_or_else(|| spec.input.default_value());
+            let set = set.to_owned();
+            let field = id.clone();
+            match (&spec.input, current) {
+                (FieldInput::Text { .. }, Value::Text(text)) => {
+                    let edit = key.clone();
+                    let initial = TextEdit::new(text);
+                    let draft = s.controller_edits.get(&key).unwrap_or(&initial);
+                    let input = text_input(draft, TextStyle::new(13., 450.)).key(key.clone())
+                        .label(spec.label.clone()).grow(1.).min_w(0.).h(32.).px(8.).radius(5.)
+                        .fill(color(SURFACE)).color(color(TEXT)).focus_ring(2., 1., color(MINT))
+                        .on_edit(move |s: &mut Studio| s.controller_edits.entry(edit.clone()).or_insert_with(|| initial.clone()));
+                    let dirty = s.controller_edits.contains_key(&key);
+                    panel = panel.child(title(&spec.label, 12., 550., TEXT)).child(row().gap(4.)
+                        .child(input).child(button(format!("{key}/apply"), "Apply", false, move |s| {
+                            if let Some(draft) = s.controller_edits.remove(&key) {
+                                s.send(RoomCommand::ControllerValue { set: set.clone(), field: field.clone(), value: Value::Text(draft.text.clone()) });
+                            }
+                        }).disabled(!dirty)));
+                }
+                (FieldInput::Slider { min, max, .. }, Value::Number(value)) => {
+                    let shown = s.controller_scrubs.get(&(set.clone(), field.clone())).map_or(value, |drag| drag.value);
+                    panel = panel.child(title(format!("{}   {shown:.1}", spec.label), 12., 550., TEXT))
+                        .child(controller_slider(&key, &spec.label, set, field, shown, *min, *max));
+                }
+                _ => {}
+            }
+        }
+    }
+    panel
+}
+
 fn set_disclosure(id: &str, name: &str, detail: &str, open: bool, toggle: impl Fn(&mut Studio) + 'static) -> El {
     row().key(id.to_owned()).label(format!("{} {name}", if open { "Collapse" } else { "Expand" }))
         .role("button").focusable(true).items_center().gap(5.).h(27.).px(5.).radius(5.)
         .hover_fill(color(SURFACE)).child(title(name, 12., 640., TEXT))
         .child(title(detail, 10., 500., MUTED).grow(1.))
         .child(glyph(if open { "chevron-up" } else { "chevron-down" }, 13., MUTED)).on_press(toggle)
+}
+
+fn layout_zoom_control(key: &str, label: &str, percent: u16, default: u16, op: impl Fn(u16) -> RoomCommand) -> El {
+    let prefix = format!("shot-zoom-{key}");
+    let step = |direction: &str, glyph: &str, next| {
+        command(format!("{prefix}-{direction}"), glyph, false, op(next)).size(22., 23.).padding(0.)
+            .label(format!("Zoom {label} {direction}")).disabled(next == percent)
+    };
+    row().w_full().items_center().gap(3.)
+        .child(title(label, 11., 550., TEXT).grow(1.))
+        .child(step("out", "−", percent.saturating_sub(10).max(100)))
+        .child(command(format!("{prefix}-reset"), format!("{:.1}×", f32::from(percent)/100.), false, op(default))
+            .size(32., 23.).padding(0.).help(format!("Reset {label} zoom")))
+        .child(step("in", "+", (percent + 10).min(300)))
 }
 
 fn mfm_zoom_control(pair: &crate::model::SetLayoutPair, subject: crate::model::MfmSubject, percent: u16) -> El {
@@ -2583,12 +2705,34 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
                 },
             ));
         }
+        if !set.controller.sections.is_empty() {
+            let controls = authored_controls(s, key, &set.controller, Some(&pair));
+            if section == Some(DockControl::LayoutControls) {
+                b = b.child(controls);
+            } else {
+                shots = shots.child(controls);
+            }
+        }
         let mfm = key == "my-first-million";
-        let layout_controls = mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+        let zoom_roles: Vec<_> = set.camera_roles.iter().filter(|(_, role)| role.adjustable_zoom
+            && pair.ids().iter().filter_map(|id| set.layouts.get(*id)).any(|layout| role.source_in(&layout.root).is_some())).collect();
+        let review = super::review_grid::Target::for_pair(key, set, &pair);
+        let layout_controls = !zoom_roles.is_empty() || review.is_some() || mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
             || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
             || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
             || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
         if layout_controls {
+            if layout_open {
+                if let Some(target) = review { b = b.child(super::review_grid::controls(s, set, target)); }
+                for (id, role) in zoom_roles {
+                    let default = role.default_zoom(&pair.vertical);
+                    let percent = p.camera_framing.get(key).and_then(|layouts| layouts.get(&pair.vertical))
+                        .and_then(|roles| roles.get(id)).copied().unwrap_or(default);
+                    b = b.child(layout_zoom_control(&format!("role-{id}"), &format!("{} zoom", role.label), percent, default, |percent| {
+                        RoomCommand::CameraZoom { set: key.to_owned(), role: id.clone(), layout: pair.clone(), percent }
+                    }));
+                }
+            }
             if mfm && layout_open {
                 use crate::model::MfmSubject;
                 let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
@@ -2608,6 +2752,7 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
         }
         if section == Some(DockControl::LayoutControls) {
+            if !set.controller.sections.is_empty() { return authored_controls(s, key, &set.controller, Some(&pair)); }
             return title("This layout has no adjustable controls.", 12., 500., MUTED);
         }
         if shelf {
@@ -3061,6 +3206,94 @@ fn compact_slider(key: &str, label: &str, value: f32, set: impl Fn(&mut Studio, 
         })
         .on_step(move |s, delta, _| keyboard(s, (value + delta as f32 * 0.02).clamp(0., 1.)))
         .on_set_value(move |s, value, _| accessible(s, value as f32))
+}
+
+pub(super) struct ControllerScrub {
+    origin: f64,
+    value: f64,
+    finished: bool,
+    submitted: Option<(f64, bool)>,
+    reply: Option<mpsc::Receiver<serde_json::Value>>,
+}
+
+pub(super) fn poll_controller_scrubs(s: &mut Studio) -> bool {
+    let Some(live) = &mut s.live else { return false };
+    let mut changed = false;
+    s.controller_scrubs.retain(|(set, field), drag| {
+        if let Some(rx) = &drag.reply {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(reply) if reply["ok"] == true => {}
+                result => {
+                    s.error = result.ok().and_then(|r| r["error"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "Slider update interrupted".into());
+                    changed = true;
+                    return false;
+                }
+            }
+            drag.reply = None;
+        }
+        let desired = (drag.value, drag.finished);
+        if drag.submitted == Some(desired) {
+            if drag.finished {
+                live.snapshot = live.handle.snapshot();
+                changed = true;
+            }
+            return !drag.finished;
+        }
+        let value = producer_production_contract::Value::Number(drag.value);
+        let command = if drag.finished {
+            RoomCommand::ControllerValue { set: set.clone(), field: field.clone(), value }
+        } else {
+            RoomCommand::ControllerScrub { set: set.clone(), field: field.clone(), value }
+        };
+        match live.handle.submit(command) {
+            Ok(rx) => {
+                drag.submitted = Some(desired);
+                drag.reply = Some(rx);
+                true
+            }
+            Err(e) if e.is::<engine::RoomQueueFull>() => true,
+            Err(e) => { s.error = e.to_string(); changed = true; false }
+        }
+    });
+    changed
+}
+
+fn controller_slider(key: &str, label: &str, set: String, field: String, value: f64, min: f64, max: f64) -> El {
+    let position = ((value - min) / (max - min)).clamp(0., 1.) as f32;
+    let update = std::rc::Rc::new(move |s: &mut Studio, next: f64, finished: bool, cancelled: bool| {
+        let drag = s.controller_scrubs.entry((set.clone(), field.clone())).or_insert(ControllerScrub {
+            origin: value, value, finished: false, submitted: None, reply: None,
+        });
+        if drag.finished { drag.origin = drag.value; }
+        drag.value = if cancelled { drag.origin } else { next.clamp(min, max) };
+        drag.finished = finished || cancelled;
+        poll_controller_scrubs(s);
+    });
+    let keyboard = update.clone();
+    let accessible = update.clone();
+    let limit = update.clone();
+    const THUMB: f32 = 14.;
+    let step = (max - min) / 100.;
+    row().key(key.to_owned()).w_full().h(28.).items_center()
+        .role("slider").label(label.to_owned()).focusable(true).focus_ring(2., 1., color(MINT))
+        .radius(5.).cursor(rune::Cursor::ResizeEw).range_value(value, min, max).range_step(step)
+        .child(el().w(0.).grow(position).h(4.).radius(2.).fill(color(MINT)))
+        .child(el().key(format!("{key}/thumb")).size(THUMB, THUMB).radius(THUMB/2.).fill(color(TEXT)))
+        .child(el().w(0.).grow(1.-position).h(4.).radius(2.).fill(color(theme::SLIDER_RAIL_COMPACT)))
+        .on_drag(move |s: &mut Studio, d, _| {
+            if d.w <= THUMB { return; }
+            if matches!(d.phase, rune::Phase::Down) {
+                let offset = d.x - (THUMB/2. + position * (d.w - THUMB));
+                d.data = if offset.abs() <= THUMB/2. { offset } else { 0. };
+            }
+            let frac = ((d.x - d.data - THUMB/2.) / (d.w - THUMB)).clamp(0., 1.);
+            update(s, min + f64::from(frac) * (max - min), matches!(d.phase, rune::Phase::Up), d.cancelled());
+        })
+        .on_step(move |s, delta, _| keyboard(s, value + f64::from(delta)*step, true, false))
+        .on_step_limit(move |s, upper, _| limit(s, if upper { max } else { min }, true, false))
+        .on_set_value(move |s, value, _| accessible(s, value, true, false))
 }
 
 fn slider(label: &str, value: f32, set: impl Fn(&mut Studio, f32) + 'static) -> El {

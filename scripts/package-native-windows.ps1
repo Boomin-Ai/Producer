@@ -3,9 +3,11 @@ param(
     [Parameter(Mandatory)][string]$RtcDir,
     [Parameter(Mandatory)][string]$WorkDir,
     [Parameter(Mandatory)][string]$OutputDir,
-    [Parameter(Mandatory)][string]$Iscc
+    [string]$Iscc,
+    [switch]$PortableDev
 )
 $ErrorActionPreference = 'Stop'
+if (!$PortableDev -and !$Iscc) { throw 'The Windows installer requires -Iscc.' }
 $repo = Split-Path $PSScriptRoot -Parent
 $WorkDir = [IO.Path]::GetFullPath($WorkDir)
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
@@ -41,6 +43,21 @@ $driver = "$old/data/obs-plugins/win-dshow"
 $receiver = New-Item -ItemType Directory "$payload/virtual-camera"
 Copy-Item -LiteralPath "$driver/obs-virtualcam-module64.dll","$driver/obs-virtualcam-module32.dll","$driver/placeholder.png" -Destination $receiver
 Copy-Item -LiteralPath "$old/licenses/COPYING" -Destination "$licenses/OBS.txt"
+
+if ($PortableDev) {
+    @'
+@echo off
+setlocal
+set "PRODUCER_NATIVE_ROOM_HOME=%LOCALAPPDATA%\Producer Portable Shows Dev\Studio"
+set "PRODUCER_DEV_OPEN_LOCAL_ROOM=1"
+"%~dp0producer-native-room.exe" %*
+'@ | Set-Content -LiteralPath "$payload/Start Producer Dev.cmd" -Encoding ascii
+    $archive = Join-Path $OutputDir 'Producer-Portable-Shows-Dev-x64.zip'
+    Compress-Archive -Path "$payload/*" -DestinationPath $archive
+    $hash = (Get-FileHash $archive).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$archive.sha256", "$hash  Producer-Portable-Shows-Dev-x64.zip" + [char]10)
+    return
+}
 
 $bootstrapper = Join-Path $WorkDir MicrosoftEdgeWebview2Setup.exe
 Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper

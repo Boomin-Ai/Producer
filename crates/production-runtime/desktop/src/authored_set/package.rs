@@ -288,7 +288,7 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
     if let Some(design) = design { design.verify(id, set)?; }
     let shows: BTreeMap<_,_> = room.production.shows.iter().filter(|(_, show)| show.set == id)
         .map(|(k,v)| (k.clone(), v.clone())).collect();
-    let portable_set = set.clone();
+    let mut portable_set = set.clone();
     let mut deps = Dependencies::collect(&room.production, &portable_set, &root.join("assets"))?;
     let sequences = show_sequences(&room.production, &shows, &root.join("assets"), &mut deps)?;
     let parent = dst
@@ -301,10 +301,15 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
         &stage.path().join("assets"),
         &deps.files,
     )?;
+    room.export_camera_framing(id, &mut portable_set);
+    let portable_design = design.map(|design| {
+        if portable_set.camera_roles == set.camera_roles { Ok((**design).clone()) }
+        else { design.with_camera_roles(&portable_set) }
+    }).transpose()?;
     let package = Package {
         version: if design.is_some() && shows.is_empty() && set.controller.is_empty() && set.camera_roles.is_empty() && set.tiktok_review.is_none() { 1 } else { 2 },
         id: id.into(),
-        design: design.map(|s| (**s).clone()),
+        design: portable_design,
         shows, sequences,
         set: portable_set,
         dependencies: deps,
@@ -463,9 +468,14 @@ mod tests {
         let layer = json!({"id":"presenter","landscape":[0,0,1,1],"vertical":[0,0,1,1],
             "content":{"kind":"source","source":"camera","fit":"cover"}});
         let names = ["opening", "questions", "guest", "review", "closing"];
-        let looks: Vec<_> = names.iter().map(|name| json!({"id":name, "layers":[layer]})).collect();
+        let caption = json!({"id":"caption","landscape":[0,0,0.5,0.1],"vertical":[0,0,0.5,0.1],
+            "content":{"kind":"text","value":"Initial"}});
+        let looks: Vec<_> = names.iter().map(|name| json!({"id":name, "layers":[layer,caption]})).collect();
         let design = json!({"op":"authorSet", "id":id, "looks":looks,
-            "cameraRoles":{"host":{"label":"Host","paths":["stage/presenter"],"followCamera":true}},
+            "cameraRoles":{"host":{"label":"Host","paths":["stage/presenter"],"followCamera":true,
+                "adjustableZoom":true,"defaultZoomByLayout":{"opening-vertical":180}}},
+            "controller":{"fields":{"headline":{"label":"Headline","input":{"kind":"text","default":"Initial"},
+                "bindings":[{"path":"caption","property":"text"}]}},"sections":[{"id":"copy","label":"Copy","controls":["headline"]}]},
             "tiktokReview":{"version":1,"layouts":{"review-vertical":{"grid":{"x":4,"y":8,"width":32,"height":32}}}}});
         prepare(&studio, design).unwrap().install(&mut studio).unwrap();
         studio.authored_designs.remove(id);
@@ -495,6 +505,28 @@ mod tests {
         assert_eq!(round_trip.version, 2);
         assert_eq!(round_trip.set, studio.production.sets[id]);
         assert_eq!(round_trip.sequences.len(), 1);
+        let mut program = reopened.clone();
+        let camera = program.add_input("camera", "synthetic-device", "Synthetic camera").unwrap();
+        let set = program.production.sets.get_mut("new-desk").unwrap();
+        let role = set.camera_roles["host"].clone();
+        for layout in set.layouts.values_mut() { role.assign(&mut layout.root, &camera); }
+        program.controller_values.entry("new-desk".into()).or_default().insert("headline".into(),
+            producer_production_contract::Value::Text("On air".into()));
+        for segment in &show.segments {
+            program.enter_segment("new-desk-broadcast", &segment.id).unwrap();
+            let pair = program.output_layout_pair();
+            assert_eq!(pair.landscape, segment.landscape);
+            assert_eq!(pair.vertical, segment.vertical);
+            let plan = program.compile().unwrap();
+            for layout in pair.ids() {
+                let prefix = format!("sets/new-desk/layouts/{layout}/stage");
+                assert!(plan.nodes.iter().any(|node| node.path == format!("{prefix}/presenter")
+                    && node.source.as_deref() == Some(camera.as_str())));
+                assert!(plan.nodes.iter().any(|node| node.path == format!("{prefix}/caption")
+                    && node.text.as_deref() == Some("On air")));
+            }
+        }
+
     }
 
     #[test]

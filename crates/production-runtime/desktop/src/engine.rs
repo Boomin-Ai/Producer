@@ -73,6 +73,7 @@ pub enum RoomCommand {
         id: String,
     },
     MfmZoom { layout: SetLayoutPair, subject: crate::model::MfmSubject, percent: u16 },
+    CameraZoom { set: String, layout: SetLayoutPair, role: String, percent: u16 },
     CameraGrade { source: String, grade: crate::model::CameraGrade },
     SourceRemove {
         source: String,
@@ -136,6 +137,8 @@ pub enum RoomCommand {
     },
     State,
     ClearError,
+    ControllerValue { set: String, field: String, value: producer_production_contract::Value },
+    ControllerScrub { set: String, field: String, value: producer_production_contract::Value },
     MarqueeReveal { id: String, revision: u64, text: String },
     Headline {
         id: String,
@@ -332,6 +335,7 @@ pub struct Handle {
     pub monkey: Arc<crate::monkey::Session>,
     grades: crate::platform::GradeSlots,
     framing: std::sync::RwLock<Arc<crate::model::MfmFraming>>,
+    camera_framing: std::sync::RwLock<Arc<crate::model::CameraFraming>>,
     pub studio_audio: crate::studio_audio::Desk,
     pub waiting_guests: Mutex<Vec<crate::room_share::WaitingGuest>>,
     pub root:PathBuf,
@@ -1160,6 +1164,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
     let handle = Arc::new(Handle {
         monkey: Arc::default(),
         framing: std::sync::RwLock::new(Arc::new(snapshot.project.mfm_framing.clone())),
+        camera_framing: std::sync::RwLock::new(Arc::new(snapshot.project.camera_framing.clone())),
         grades: Arc::new(std::sync::RwLock::new(snapshot.project.grade_slots())),
         studio_audio: crate::studio_audio::Desk::open(root)?,
         waiting_guests: Mutex::default(),
@@ -1328,6 +1333,9 @@ fn apply(
             if kind == "camera" { state.cameras = devices; } else { state.microphones = devices; }
             changed = true;
         }
+        RoomCommand::CameraZoom { set, layout, role, percent } => {
+            changed = state.project.set_camera_zoom(&set, &layout, &role, percent)?;
+        }
         RoomCommand::MfmZoom { layout, subject, percent } => {
             changed = state.project.set_mfm_zoom(&layout, subject, percent)?;
         }
@@ -1381,6 +1389,7 @@ fn apply(
         }
         RoomCommand::Monitor { .. }
         | RoomCommand::ApplyAuthoredDesign { .. }
+        | RoomCommand::ControllerValue { .. } | RoomCommand::ControllerScrub { .. }
         | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. }
         | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. } | RoomCommand::SetBindSource { .. }
         | RoomCommand::OperationOutcome { .. } | RoomCommand::RevokePermission { .. } | RoomCommand::GrantPermission { .. }
@@ -2264,7 +2273,11 @@ fn control(
                         anyhow::ensure!(source == "rtc-guest" || crate::set_slots::visual_source(room, source), "Choose a visual source");
                         anyhow::ensure!(crate::set_slots::for_pair(room, set, layout).iter().any(|slot| slot.key == *key && !slot.component), "Source slot is no longer available");
                         let mut draft = set.clone();
-                        crate::set_slots::assign(&mut draft, key, source);
+                        if let Some((_, role)) = key.strip_prefix("node/").and_then(|path| set.camera_role_for_path(path)) {
+                            for layout in draft.layouts.values_mut() { role.assign(&mut layout.root, source); }
+                        } else {
+                            crate::set_slots::assign(&mut draft, key, source);
+                        }
                         assignment = RoomCommand::SetEditSave { id: id.clone(), expected: set.clone(), draft, layout: Some(layout.clone()) };
                         &assignment
                     } else { &envelope.command };
@@ -2490,6 +2503,7 @@ fn control(
                     | RoomCommand::SceneAdd
                     | RoomCommand::SceneSelect { .. }
                     | RoomCommand::MarqueeReveal { .. }
+                    | RoomCommand::ControllerValue { .. } | RoomCommand::ControllerScrub { .. }
                     | RoomCommand::Headline { .. }
                     | RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }
                     | RoomCommand::RunSegment { .. } | RoomCommand::ShowLayout { .. } | RoomCommand::ShowPlayback { .. } | RoomCommand::SegmentTiming { .. } | RoomCommand::MfmDirection { .. }
@@ -2518,6 +2532,32 @@ fn control(
                             next.remove_scene(id)?;
                             persist(&root, &next)?;
                             state.project = next;
+                        }
+                        RoomCommand::ControllerValue { set, field, value } | RoomCommand::ControllerScrub { set, field, value } => {
+                            let spec = state.project.production.sets.get(set).and_then(|s| s.controller.fields.get(field))
+                                .context("Controller field no longer exists")?;
+                            anyhow::ensure!(spec.input.accepts(value), "Invalid value for {field}");
+                            let program = handle.program.lock().unwrap().clone();
+                            let active = program.scene == *set && program.production.sets.get(set)
+                                .and_then(|s| s.controller.fields.get(field)) == Some(spec);
+                            if active && program.controller_values.get(set).and_then(|v| v.get(field)) != Some(value) {
+                                let mut program = (*program).clone();
+                                program.controller_values.entry(set.clone()).or_default().insert(field.clone(), value.clone());
+                                let plan = program.compile()?;
+                                let visuals = visual_cache.prepare(&program, &plan)?;
+                                let revision = state.program_revision + 1;
+                                render.request(RenderOp::Layout { project: Arc::new(program), plan, visuals, revision })?;
+                                state.program_revision = revision;
+                            }
+                            if matches!(envelope.command, RoomCommand::ControllerValue { .. })
+                                && state.project.controller_values.get(set).and_then(|v| v.get(field)) != Some(value)
+                            {
+                                let mut next = state.project.clone();
+                                next.controller_values.entry(set.clone()).or_default().insert(field.clone(), value.clone());
+                                persist(&root, &next)?;
+                                state.project = next;
+                                state.revision += 1;
+                            }
                         }
                         RoomCommand::Headline { id, revision, text, size, wrap } => {
                             if *revision != state.program_revision || state.program_kind != "set"
@@ -2682,7 +2722,18 @@ fn control(
                             // worker still orders disk commits and durable CLI replies.
                             if matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) {
                                 state.error = None;
-                                state.assistant_context = state.project.assistant_context();
+                                if matches!(envelope.command, RoomCommand::ControllerScrub { .. }) {
+                    handle.snapshot.lock().unwrap().program_revision = state.program_revision;
+                    if let Some(tx) = envelope.reply {
+                        let reply = match result {
+                            Ok(()) => serde_json::json!({"ok":true}),
+                            Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                        };
+                        let _ = tx.try_send(reply);
+                    }
+                    continue;
+                }
+                state.assistant_context = state.project.assistant_context();
                                 *handle.snapshot.lock().unwrap() = state.clone();
                             }
                             if !confirmed { persist(&root, &state.project)?; }
@@ -2953,7 +3004,7 @@ fn control(
                 RoomCommand::SourceRemove{source} if source=="microphone" => Some(false),
                 _ => None,
             };
-            let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. });
+            let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. } | RoomCommand::CameraZoom { .. });
             let grade_only = matches!(&envelope.command, RoomCommand::CameraGrade { .. });
             let gain_only = matches!(&envelope.command, RoomCommand::Gain { .. });
             let workspace_only = envelope.command.changes_workspace_only();
@@ -3009,6 +3060,7 @@ fn control(
                 if changed && framing_only {
                     persist(&root, &state.project)?;
                     *handle.framing.write().unwrap() = Arc::new(state.project.mfm_framing.clone());
+                    *handle.camera_framing.write().unwrap() = Arc::new(state.project.camera_framing.clone());
                 } else if changed && grade_only {
                     persist(&root, &state.project)?;
                 } else if changed && gain_only {
@@ -3171,6 +3223,7 @@ fn render_loop(
     preview_output: Option<Arc<Mutex<Option<Arc<Shared>>>>>,
 ) -> Result<()> {
     let mut framing = handle.framing.read().unwrap().clone();
+    let mut camera_framing = handle.camera_framing.read().unwrap().clone();
     let preview = preview_output.is_some();
     let editor = preview_output.as_ref().is_some_and(|output| Arc::ptr_eq(output, &handle.set_edit_media));
     let mut program_clock: Option<crate::program_clock::Clock> = None;
@@ -3877,6 +3930,10 @@ fn render_loop(
             let graph_progress = reversible_layout.as_ref().map(|blend| blend.graph_progress(host));
             let resting_layouts = project.production.sets.get(&project.scene)
                 .map(|set| &set.reversible_layout_transitions);
+            if let Ok(current) = handle.camera_framing.try_read() {
+                if !Arc::ptr_eq(&camera_framing, &current) { camera_framing = current.clone(); }
+            }
+            let camera_zoom = camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&frame_visuals.pair.vertical));
             for (i, (layout, size)) in frame_visuals.pair.ids().into_iter().zip([project.canvas.landscape, project.canvas.vertical])
                 .enumerate()
             {
@@ -3896,6 +3953,7 @@ fn render_loop(
                     graph_progress,
                     speaker_share,
                     if mfm { framing.get(layout).copied().unwrap_or([100; 3]) } else { [100; 3] },
+                    camera_zoom,
                 );
                 for draw in draws[i].iter_mut().filter(|d| d.kind == 5) {
                     draw.opacity = headline_opacity * headline_opacity * (3. - 2. * headline_opacity);

@@ -40,14 +40,24 @@ pub fn load(path:PathBuf,production:bool,root:&Path)->Result<Attachment>{
             let mut out=Cursor::new(Vec::new());DynamicImage::ImageRgba8(decoded.to_rgba8()).write_to(&mut out,ImageFormat::Png)?;
             bytes=out.into_inner();
         }
-        ensure!(bytes.len()<=16*1024*1024,"Decoded texture exceeds 16 MB.");
-        let hash=format!("{:x}",Sha256::digest(&bytes));
-        let dir=root.join("assets");fs::create_dir_all(&dir)?;
-        let path=dir.join(format!("{hash}.png"));
-        let mut temp=tempfile::NamedTempFile::new_in(&dir)?;temp.write_all(&bytes)?;temp.persist(path)?;
-        Some((format!("img-{}",&hash[..24]),Asset{hash,kind:AssetKind::Image,available:None}))
+        Some(store_production_png(&bytes,root)?)
     }else{None};
     Ok(Attachment{name:path.file_name().context("Missing image name")?.to_string_lossy().into_owned(),asset,preview:format!("data:image/jpeg;base64,{}",STANDARD.encode(jpeg))})
+}
+
+// Callers validate the dimensions and encode the PNG before storing it.
+pub(crate) fn store_production_png(bytes: &[u8], root: &Path) -> Result<(String, Asset)> {
+    ensure!(bytes.len()<=16*1024*1024,"Decoded texture exceeds 16 MB.");
+    let hash=format!("{:x}",Sha256::digest(bytes));
+    let dir=root.join("assets");
+    let path=dir.join(format!("{hash}.png"));
+    if !path.is_file() {
+        fs::create_dir_all(&dir)?;
+        let mut temp=tempfile::NamedTempFile::new_in(&dir)?;
+        temp.write_all(bytes)?;
+        temp.persist(path)?;
+    }
+    Ok((format!("img-{}",&hash[..24]),Asset{hash,kind:AssetKind::Image,available:None}))
 }
 
 #[cfg(test)]

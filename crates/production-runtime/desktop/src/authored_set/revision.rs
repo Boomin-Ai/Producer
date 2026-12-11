@@ -11,6 +11,13 @@ use std::sync::Arc;
 
 pub const EDIT_GUIDE: &str = r#"For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
 
+fn authored_set_hash(set: &Set) -> Result<String> {
+    if set.tiktok_review.is_none() { return hash(set); }
+    let mut design = set.clone();
+    crate::review_layers::strip_generated(&mut design);
+    hash(&design)
+}
+
 fn hash<T: Serialize>(value: &T) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
 }
@@ -29,7 +36,7 @@ impl SavedDesign {
         Ok(Self {
             version: 1,
             source_hash: hash(&source)?,
-            set_hash: hash(set)?,
+            set_hash: authored_set_hash(set)?,
             source,
         })
     }
@@ -44,7 +51,7 @@ impl SavedDesign {
             self.source["id"] == id && self.source_hash == hash(&self.source)?,
             "Saved design {id} differs from its recorded revision"
         );
-        ensure!(self.set_hash == hash(set)?,
+        ensure!(self.set_hash == authored_set_hash(set)?,
             "Compiled set {id} changed independently of the saved design. Restore its matching revision or continue editing the compiled set.");
         Ok(())
     }
@@ -52,6 +59,12 @@ impl SavedDesign {
     pub(crate) fn verified_revision(&self, id: &str, set: &Set) -> Result<&str> {
         self.verify(id, set)?;
         Ok(&self.source_hash)
+    }
+
+    pub(crate) fn with_camera_roles(&self, set: &Set) -> Result<Self> {
+        let mut source = self.source.clone();
+        source["cameraRoles"] = json!(set.camera_roles);
+        Self::new(source, set)
     }
 
     pub(crate) fn renamed(&self, id: &str) -> Result<Self> {

@@ -197,6 +197,7 @@ impl Default for HostDirection {
 }
 
 /// Optical framing within an authored slot. Each shot stores its own crop for both outputs.
+pub type CameraFraming = BTreeMap<String, BTreeMap<String, BTreeMap<String, u16>>>;
 pub type MfmFraming = BTreeMap<String, [u16; 3]>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +221,10 @@ pub struct RoomProject {
     pub mfm_direction: HostDirection,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mfm_framing: MfmFraming,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub camera_framing: CameraFraming,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub controller_values: BTreeMap<String, BTreeMap<String, producer_production_contract::Value>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -467,6 +472,40 @@ pub(crate) fn discussion_layout(width: u32, height: u32, orientation: Orientatio
 }
 
 impl RoomProject {
+    pub fn set_camera_zoom(&mut self, set_id: &str, pair: &SetLayoutPair, role_id: &str, percent: u16) -> Result<bool> {
+        let set = self.production.sets.get(set_id).context("Set unavailable")?;
+        let role = set.camera_roles.get(role_id).context("Camera role unavailable")?;
+        anyhow::ensure!(pair.exists_in(set) && (100..=300).contains(&percent), "Invalid layout or zoom");
+        anyhow::ensure!(role.adjustable_zoom && pair.ids().iter().any(|id| role.source_in(&set.layouts[*id].root).is_some()), "No adjustable camera in this layout");
+        let default = role.default_zoom(&pair.vertical);
+        let old = self.camera_framing.get(set_id).and_then(|layouts| layouts.get(&pair.vertical))
+            .and_then(|roles| roles.get(role_id)).copied().unwrap_or(default);
+        if old == percent { return Ok(false); }
+        let layouts = self.camera_framing.entry(set_id.into()).or_default();
+        let roles = layouts.entry(pair.vertical.clone()).or_default();
+        if percent == default {
+            roles.remove(role_id);
+            if roles.is_empty() { layouts.remove(&pair.vertical); }
+            if layouts.is_empty() { self.camera_framing.remove(set_id); }
+        } else { roles.insert(role_id.into(), percent); }
+        Ok(true)
+    }
+
+    pub fn export_camera_framing(&self, set_id: &str, set: &mut Set) {
+        let mut write = |layout: &str, role: &str, percent: u16| {
+            if !set.layouts.get(layout).is_some_and(|l| l.orientation == Orientation::Vertical) { return; }
+            if let Some(role) = set.camera_roles.get_mut(role).filter(|r| r.adjustable_zoom) {
+                if percent == 100 { role.default_zoom_by_layout.remove(layout); }
+                else { role.default_zoom_by_layout.insert(layout.into(), percent); }
+            }
+        };
+        if let Some(layouts) = self.camera_framing.get(set_id) {
+            for (layout, roles) in layouts {
+                for (role, percent) in roles { write(layout, role, *percent); }
+            }
+        }
+    }
+
     pub fn demo() -> Self {
         let mut d = Document::empty("native-room-lab", "Native Studio");
         for (id, role) in [
@@ -637,6 +676,8 @@ impl RoomProject {
         Self {
             mfm_direction: HostDirection::default(),
             mfm_framing: Default::default(),
+            camera_framing: Default::default(),
+            controller_values: Default::default(),
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -857,7 +898,7 @@ impl RoomProject {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        anyhow::ensure!(self.mfm_framing.values().flatten().all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
+        anyhow::ensure!(self.mfm_framing.values().flatten().chain(self.camera_framing.values().flat_map(|layouts| layouts.values()).flat_map(|roles| roles.values())).all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
         self.validate_room()?;
         validate_document(&self.production)?;
         Ok(())
@@ -907,7 +948,13 @@ impl RoomProject {
     /// Room overrides adapt a prepared copy. The library Set/document stays unchanged.
     pub fn compile(&self) -> Result<Arc<compile::Plan>> {
         self.validate_room()?;
-        let set = &self.production.sets[&self.scene];
+        let mut projected;
+        let doc = if self.production.sets[&self.scene].controller.fields.is_empty() { &self.production } else {
+            projected = self.production.clone();
+            producer_production_contract::controller::apply_controller(projected.sets.get_mut(&self.scene).unwrap(), self.controller_values.get(&self.scene));
+            &projected
+        };
+        let set = &doc.sets[&self.scene];
         if set.canvas_fit == CanvasFit::Contain || set.layouts.values().all(|layout| {
             let size = match layout.orientation {
                 Orientation::Landscape => self.canvas.landscape,
@@ -917,10 +964,10 @@ impl RoomProject {
                 && layout.root.frame.as_ref().is_none_or(|f| f.width == size.width as f64 && f.height == size.height as f64)
         }) {
             // The compiler validates this exact document before producing its plan.
-            return self.select_compiled_sequence(compile::compile(&self.production)?);
+            return self.select_compiled_sequence(compile::compile(doc)?);
         }
-        validate_document(&self.production)?;
-        let mut render = self.production.clone();
+        validate_document(doc)?;
+        let mut render = doc.clone();
         if let Some(set) = render.sets.get_mut(&self.scene) {
             for l in set.layouts.values_mut() {
                 let size = match l.orientation {

@@ -265,6 +265,43 @@
       ],
       "type": "string"
     },
+    "CameraRole": {
+      "additionalProperties": false,
+      "properties": {
+        "adjustableZoom": {
+          "type": "boolean"
+        },
+        "defaultZoomByLayout": {
+          "additionalProperties": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Linked output-pair zoom in percent, keyed by the vertical layout ID.",
+          "type": "object"
+        },
+        "followCamera": {
+          "description": "Keep this selected live camera visible while the show sequence is playing.",
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "label",
+        "paths"
+      ],
+      "type": "object"
+    },
     "CanvasFit": {
       "description": "How a room maps its authored sets to an output with different dimensions.",
       "enum": [
@@ -477,6 +514,56 @@
           "type": "object"
         }
       ]
+    },
+    "ControllerField": {
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FieldBinding"
+          },
+          "type": "array"
+        },
+        "input": {
+          "$ref": "#/$defs/FieldInput"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "input"
+      ],
+      "type": "object"
+    },
+    "ControllerSection": {
+      "additionalProperties": false,
+      "properties": {
+        "collapsed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "controls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "controls"
+      ],
+      "type": "object"
     },
     "Counter": {
       "pattern": "^(0|[1-9][0-9]{0,19})$",
@@ -737,6 +824,86 @@
           "type": "object"
         }
       ]
+    },
+    "FieldBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "layouts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Relative to the layout root. Omit layouts to match across outputs and looks.",
+          "type": "string"
+        },
+        "property": {
+          "$ref": "#/$defs/FieldProperty"
+        }
+      },
+      "required": [
+        "path",
+        "property"
+      ],
+      "type": "object"
+    },
+    "FieldInput": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "const": "slider",
+              "type": "string"
+            },
+            "max": {
+              "format": "double",
+              "type": "number"
+            },
+            "min": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max",
+            "default"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FieldProperty": {
+      "enum": [
+        "text",
+        "fontSize"
+      ],
+      "type": "string"
     },
     "Fit": {
       "enum": [
@@ -1843,6 +2010,38 @@
       ],
       "type": "object"
     },
+    "ReviewAction": {
+      "enum": [
+        "loadProfile",
+        "pageGrid",
+        "playPost",
+        "clearGrid"
+      ],
+      "type": "string"
+    },
+    "ReviewPlacement": {
+      "additionalProperties": false,
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/Rect",
+          "description": "Layout-local pixel bounds for the grid and optional playback overlay."
+        },
+        "player": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "grid"
+      ],
+      "type": "object"
+    },
     "Role": {
       "enum": [
         "hostCamera",
@@ -2059,8 +2258,17 @@
           "default": {},
           "type": "object"
         },
+        "cameraRoles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CameraRole"
+          },
+          "type": "object"
+        },
         "canvasFit": {
           "$ref": "#/$defs/CanvasFit"
+        },
+        "controller": {
+          "$ref": "#/$defs/SetController"
         },
         "controls": {
           "default": [],
@@ -2117,11 +2325,41 @@
           },
           "default": {},
           "type": "object"
+        },
+        "tiktokReview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TikTokReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "layouts"
       ],
+      "type": "object"
+    },
+    "SetController": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ControllerField"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "sections": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ControllerSection"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "ShotKey": {
@@ -2487,6 +2725,41 @@
         "weight",
         "ink",
         "align"
+      ],
+      "type": "object"
+    },
+    "TikTokReview": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "default": [
+            "loadProfile",
+            "pageGrid",
+            "playPost",
+            "clearGrid"
+          ],
+          "items": {
+            "$ref": "#/$defs/ReviewAction"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "layouts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ReviewPlacement"
+          },
+          "type": "object"
+        },
+        "version": {
+          "default": 1,
+          "format": "uint8",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layouts"
       ],
       "type": "object"
     },

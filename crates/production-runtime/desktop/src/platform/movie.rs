@@ -262,3 +262,33 @@ impl MovieAudio {
         BLOCK_SAMPLES / 2
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_movie_decodes_picture_and_stereo_sound() {
+        let scratch = tempfile::tempdir().unwrap();
+        let file = scratch.path().join("probe.mp4");
+        let status = ffmpeg()
+            .args(["-loglevel", "error", "-nostdin", "-f", "lavfi", "-i",
+                "color=red:size=64x48:rate=30", "-f", "lavfi", "-i",
+                "sine=frequency=440:sample_rate=48000", "-t", "1",
+                "-c:v", "mpeg4", "-c:a", "aac"])
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut movie = Movie::open(&file).unwrap();
+        let frame = movie.frame(0., 1).expect("first decoded picture");
+        assert_eq!((frame.width, frame.height), (64, 48));
+        assert!(frame.bgra[2] > 180 && frame.bgra[0] < 50);
+        let mut audio = movie.audio().expect("movie has audio");
+        let mut samples = [0.; BLOCK_SAMPLES];
+        assert_eq!(audio.read(0.25, 1, &mut samples), BLOCK_SAMPLES / 2);
+        for channel in 0..2 {
+            assert!(samples[channel..].iter().step_by(2).any(|sample| sample.abs() > 0.01));
+        }
+    }
+}
