@@ -214,6 +214,17 @@ impl MfmSubject {
     }
 }
 
+// Earlier studios wrote program state into room.json. Accept those keys while
+// keeping transport state local to the running session.
+fn discard_saved_transport<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default,
+{
+    serde::de::IgnoredAny::deserialize(input)?;
+    Ok(T::default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomProject {
@@ -235,11 +246,11 @@ pub struct RoomProject {
     pub untimed_segments: BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Program selection belongs to this running harness. Reopening a studio
     /// never restarts an editorial segment merely because its set is mounted.
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub playing_segment: Option<(String, String)>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub shot_override: Option<SetLayoutPair>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub rendering_show: bool,
     #[serde(default)]
     pub room_scenes: BTreeMap<String, RoomScene>,
@@ -1609,6 +1620,23 @@ pub fn time(seconds: f64) -> Result<Time> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn legacy_studio_transport_loads_without_starting_output() {
+        let mut saved = serde_json::to_value(RoomProject::demo()).unwrap();
+        saved["playingSegment"] = serde_json::json!(["old-show", "old-segment"]);
+        saved["renderingShow"] = true.into();
+        saved["shotOverride"] = serde_json::json!({"landscape":"old-shot","vertical":"other-shot"});
+        let room: RoomProject = serde_json::from_value(saved.clone()).unwrap();
+        assert!(room.playing_segment.is_none() && room.shot_override.is_none() && !room.rendering_show);
+        let resaved = serde_json::to_value(room).unwrap();
+        for key in ["playingSegment", "shotOverride", "renderingShow"] {
+            assert!(resaved.get(key).is_none());
+        }
+        saved["unexpectedRoomProperty"] = 1.into();
+        assert!(serde_json::from_value::<RoomProject>(saved).is_err());
+    }
+
 
     #[test]
     fn sets_offer_their_authored_layouts_without_a_show_or_conventional_names() {

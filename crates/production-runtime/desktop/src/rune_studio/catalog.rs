@@ -150,6 +150,18 @@ pub(super) fn starters(s: &Studio, width: f32) -> El {
         .child(page)
         .scroll(Default::default())
 }
+fn studio_card(width: f32) -> El {
+    col().w(width).h(116.).padding(12.).gap(5.).radius(12.)
+        .fill(color(theme::ROW)).border(1., color(theme::SEAM))
+}
+
+fn interactive_card(card: El) -> El {
+    card.role("button").focusable(true)
+        .focus_ring(2., 2., color(MINT))
+        .hover_fill(color(SURFACE)).hover_border(color(theme::SLIDER_VALUE))
+        .press_fill(color(theme::TOOL_SELECTED))
+}
+
 pub(super) fn studios(s: &Studio, width: f32) -> El {
     let available = (width - 44.).max(160.);
     let cols = ((available + 14.) / 234.).floor().max(1.) as usize;
@@ -193,9 +205,11 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
         }).or(last_set);
         let history = title(last_set.map_or_else(|| "No set history".into(), |set| format!("Last set · {set}")), 12., 450., MUTED);
         let menu = s.card_menu.as_ref().filter(|m| m.path == path && m.belongs_to(s));
-        let mut card = col().key(format!("studio-card-{i}")).w(tile_width).h(112.)
-            .padding(10.).gap(5.).radius(12.).fill(color(theme::ROW))
-            .border(1., color(if active || main { 0x197c64 } else { 0x263443 }));
+        let tile = col().key(format!("studio-card-{i}")).w(tile_width).h(116.);
+        let mut card = studio_card(tile_width);
+        if main || active {
+            card = card.border(1., color(MINT).alpha(0.42));
+        }
         if let Some(menu) = menu {
             let heading = row().w_full().items_center().gap(4.)
                 .child(title(&name, 15., 650., TEXT).grow(1.).help_when_truncated(name.clone()))
@@ -205,7 +219,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             if menu.mode == CardMode::Actions {
                 card = card.child(history);
             }
-            tiles.push(card.child(manage_controls(s, menu, active)));
+            tiles.push(tile.child(card.child(manage_controls(s, menu, active))));
             continue;
         }
         let can_manage = remote.as_ref().is_none_or(|(_, studio)| studio.can_manage != Some(false));
@@ -224,30 +238,22 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
                     });
                 }).size(25., 24.));
         }
-        card = card.child(heading);
-        let open = col().key(format!("room-{i}")).role("button").label(name.clone()).focusable(true)
-            .w_full().grow(1.).min_h(0.).gap(3.).hover_fill(color(SURFACE))
-            .child(title(&name,16.,650.,TEXT).wrap().max_lines(2).help_when_truncated(name))
+        let open = interactive_card(card)
+            .key(format!("room-{i}")).label(name.clone())
+            .child(heading)
+            .child(title(&name, 17., 650., TEXT).wrap().max_lines(2).help_when_truncated(name))
             .child(history)
             .on_press(move |s: &mut Studio| {
                 s.card_menu = None;
                 if let Some((brand, studio)) = &remote { s.open_remote(brand.clone(), studio.clone(), None); }
                 else { s.open(path.clone()); }
             });
-        tiles.push(card.child(open));
+        tiles.push(tile.child(open));
     }
     tiles.push(
-        col()
+        interactive_card(studio_card(tile_width))
             .key("new")
-            .fill(color(theme::ROW))
-            .hover_fill(color(SURFACE))
-            .w(tile_width)
-            .h(109.)
-            .padding(20.)
-            .gap(5.)
-            .radius(16.)
-            .border(1., color(0x263443))
-            .role("button")
+            .justify_center()
             .label("New Studio")
             .focusable(true)
             .child(title("+", 17., 550., TEXT))
