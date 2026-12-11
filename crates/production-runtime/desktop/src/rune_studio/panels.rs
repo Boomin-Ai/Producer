@@ -181,7 +181,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .help(if s.activity { "Hide studio activity" } else { "Show studio activity" })
             .radius(5.).hover_fill(color(0x21303c))
             .child(glyph("activity", 17., if notice.is_some() { 0xe9b666 } else { MUTED }))
-            .child(if narrow_toolbar { el().size(0., 0.) } else { title(notice.unwrap_or("Activity"), 12., 500., if notice.is_some() { TEXT } else { MUTED }) })
+            .child(if narrow_toolbar { el().size(0., 0.) } else { title("Activity", 12., 500., if notice.is_some() { TEXT } else { MUTED }) })
             .on_press(|s: &mut Studio| s.activity = !s.activity))
         .child(row().key("titlebar-drag-space").grow(1.).shrink().h_full().items_center()
             .justify_center().window_drag()
