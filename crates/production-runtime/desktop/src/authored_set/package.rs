@@ -1,5 +1,7 @@
 //! Portable native authoring folder. Playback protocol and signed production bundles remain independent.
 use super::{prepare, SavedDesign};
+#[path = "package_rekey.rs"]
+mod rekey;
 use crate::{engine, model::RoomProject};
 use anyhow::{ensure, Context, Result};
 use producer_production_contract::{
@@ -269,6 +271,14 @@ fn load_room(root: &Path) -> Result<RoomProject> {
     Ok(serde_json::from_slice(&fs::read(root.join("room.json"))?)?)
 }
 
+fn upgrade_legacy(id: &str, set: &mut Set) {
+    if id == crate::aic_layout::SET {
+        crate::aic_layout::upgrade_camera_roles(set);
+        crate::aic_layout::declare_tiktok_review(id, set);
+        super::legacy_controller::declare_questions(set);
+    }
+}
+
 pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
     ensure!(!dst.try_exists()?, "Choose an unused export destination");
     let room = load_room(root)?;
@@ -277,7 +287,11 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
     if let Some(design) = design { design.verify(id, set)?; }
     let shows: BTreeMap<_,_> = room.production.shows.iter().filter(|(_, show)| show.set == id)
         .map(|(k,v)| (k.clone(), v.clone())).collect();
-    let mut deps = Dependencies::collect(&room.production, set, &root.join("assets"))?;
+    let mut portable_set = set.clone();
+    if design.is_some() {
+        crate::aic_layout::strip_review_grids(&mut portable_set);
+    }
+    let mut deps = Dependencies::collect(&room.production, &portable_set, &root.join("assets"))?;
     let sequences = show_sequences(&room.production, &shows, &root.join("assets"), &mut deps)?;
     let parent = dst
         .parent()
@@ -289,12 +303,19 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
         &stage.path().join("assets"),
         &deps.files,
     )?;
+    // Saved designs authenticate their compiled bytes. Enrich only legacy compiled AIC exports.
+    if design.is_none() { upgrade_legacy(id, &mut portable_set); }
+    room.export_camera_framing(id, &mut portable_set);
+    let portable_design = design.map(|design| {
+        if portable_set.camera_roles == set.camera_roles { Ok((**design).clone()) }
+        else { design.with_camera_roles(&portable_set) }
+    }).transpose()?;
     let package = Package {
-        version: if design.is_some() && shows.is_empty() && set.controller.is_empty() { 1 } else { 2 },
+        version: if design.is_some() && shows.is_empty() && set.controller.is_empty() && set.camera_roles.is_empty() && set.tiktok_review.is_none() { 1 } else { 2 },
         id: id.into(),
-        design: design.map(|s| (**s).clone()),
+        design: portable_design,
         shows, sequences,
-        set: set.clone(),
+        set: portable_set,
         dependencies: deps,
     };
     fs::write(
@@ -314,7 +335,7 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
 pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()> {
     let _exclusive = crate::ipc::reserve(root)?;
     let mut room = load_room(root)?;
-    let p: Package = serde_json::from_slice(&read_bytes(&src.join("set.json"), 8 * 1024 * 1024)?)?;
+    let mut p: Package = serde_json::from_slice(&read_bytes(&src.join("set.json"), 8 * 1024 * 1024)?)?;
     ensure!(
         matches!(p.version, 1 | 2),
         "Unsupported native set package version {}",
@@ -322,7 +343,8 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     );
     ensure!(p.version == 2 || (p.design.is_some() && p.shows.is_empty() && p.sequences.is_empty()), "Invalid version 1 package");
     if let Some(design) = &p.design { design.verify(&p.id, &p.set)?; }
-    let id = new_id.unwrap_or(&p.id);
+    let destination_id = new_id.unwrap_or(&p.id).to_owned();
+    let id = destination_id.as_str();
     ensure!(
         valid_id(id) && !room.production.sets.contains_key(id),
         "Choose an unused set ID"
@@ -372,8 +394,8 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     merge!(assets);
     merge!(components);
     merge!(sources);
-    // Preserve exported target paths in timelines and actions.
-    ensure!(id == p.id || p.shows.is_empty(), "Import a complete show under its original set ID");
+    if p.design.is_none() { upgrade_legacy(&p.id, &mut p.set); }
+    if id != p.id { rekey::rename(&mut p, id)?; }
     for (name, seq) in &p.sequences {
         ensure!(room.production.sequences.get(name).is_none_or(|old| old == seq), "Conflicting sequence {name}");
         room.production.sequences.insert(name.clone(), seq.clone());
@@ -419,6 +441,46 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Run against a freshly imported studio to exercise real show content without starting devices.
+    #[test]
+    #[ignore = "requires a local imported show"]
+    fn imported_show_rebinds_roles_and_compiles_every_segment() -> Result<()> {
+        let root = std::env::var_os("PRODUCER_QUALIFICATION_ROOM").context("Set PRODUCER_QUALIFICATION_ROOM")?;
+        let show_id = std::env::var("PRODUCER_QUALIFICATION_SHOW")?;
+        let mut room = load_room(Path::new(&root))?;
+        let show = room.production.shows.get(&show_id).context("Missing qualification show")?.clone();
+        let set = room.production.sets.get_mut(&show.set).context("Missing qualification set")?;
+        // Model fresh local device identifiers, independent of hardware or studio settings.
+        let mut sources = Vec::new();
+        for (index, (id, role)) in set.camera_roles.iter().enumerate() {
+            let source = format!("qualification-camera-{index}");
+            for layout in set.layouts.values_mut() { role.assign(&mut layout.root, &source); }
+            sources.push((id.clone(), source));
+        }
+        ensure!(sources.len() >= 2, "Select a show with at least two camera roles");
+        for (_, source) in &sources {
+            room.production.sources.insert(source.clone(), Source::Live { role: producer_production_contract::Role::HostCamera });
+        }
+        for segment in &show.segments {
+            room.enter_segment(&show_id, &segment.id)?;
+            let live = room.live_set()?;
+            live.compile()?;
+            let set = &live.production.sets[&show.set];
+            for layout in live.output_layout_pair().ids() {
+                let root = &set.layouts[layout].root;
+                let mut visible = false;
+                for (id, source) in &sources {
+                    if let Some(actual) = set.camera_roles[id].source_in(root) {
+                        ensure!(actual == source, "Wrong role binding in {layout}");
+                        visible = true;
+                    }
+                }
+                ensure!(visible, "Expected a bound camera in {layout}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn explicit_native_font_round_trips_a_descriptorless_studio() {

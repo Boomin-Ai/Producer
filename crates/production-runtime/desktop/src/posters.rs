@@ -549,7 +549,7 @@ fn capture_outputs(
     seq.evaluate_into(model::time(sample.timeline)?, &mut samples)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     std::fs::create_dir_all(out)?;
-    let camera_zoom = project.aic_camera_zoom.get(&visuals.pair.vertical).copied().unwrap_or(100);
+    let camera_zoom = project.camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&visuals.pair.vertical));
     for (i, ((_, size), target)) in project.output_layouts().into_iter().zip(targets).enumerate() {
         let mut draws = Vec::new();
         visuals.draw_transition(

@@ -1,4 +1,4 @@
-use super::{PlayingPost, Post, Studio, OVERLAY, SET};
+use super::{PlayingPost, Post, Studio, Target, ReviewAction};
 use producer_production_contract::{Content, Layout, Node, Paint};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CString};
@@ -34,16 +34,20 @@ fn open(s: &mut Studio, data: Value) {
         close(s);
         return;
     }
-    let Some(g) = grid(s, true) else {
+    let Some(g) = visible_grid(s) else {
         s.brand_review.status = "Show the post grid on program to play a video.".into();
         return;
     };
+    if !super::review_action(g.set_id, g.set, ReviewAction::PlayPost) { return; }
+    let (set, layout) = (g.set_id.to_owned(), g.layout_id.to_owned());
+    let pair = g.pair.clone();
     let context = (g.owner.to_owned(), g.page);
     let json = CString::new(data.to_string()).expect("JSON escapes NUL");
     if !unsafe { nr_review_open(json.as_ptr()) } {
         s.brand_review.status = "Video unavailable. Pull the latest posts to refresh its link.".into();
     } else {
-        s.brand_review.playing_post = Some(PlayingPost { grid: context, id: id.to_owned() });
+        crate::aic_layout::select_review_target(Some((set.clone(), pair)));
+        s.brand_review.playing_post = Some(PlayingPost { set, layout, grid: context, id: id.to_owned() });
         s.brand_review.status = "Playing on program.".into();
     }
 }
@@ -53,20 +57,30 @@ pub(super) fn paused() -> bool { unsafe { nr_review_paused() } }
 pub(super) fn toggle_pause(_: &mut Studio) { unsafe { nr_review_toggle_pause() } }
 
 pub(super) fn close(s: &mut Studio) {
+    crate::aic_layout::select_review_target(None);
     unsafe { nr_review_close(); }
     s.brand_review.playing_post = None;
     s.brand_review.status.clear();
 }
 
-pub(super) fn open_post(s: &mut Studio, index: usize) {
+pub(super) fn open_post(s: &mut Studio, target: &Target, index: usize) {
+    let Some(visible) = visible_grid(s) else { return };
+    if visible.set_id != target.set || !target.layouts.iter().any(|id| id == visible.layout_id) { return; }
     let Some(profile) = s.brand_review.loaded.as_ref() else { return };
+    if !profile.handle.eq_ignore_ascii_case(visible.owner) {
+        s.brand_review.status = "Show the loaded profile’s grid on program first.".into();
+        return;
+    }
     if let Some(post) = profile.posts.get(index) {
         open(s, player_post(post, &profile.handle));
     }
 }
 
 struct Grid<'a> {
+    set_id: &'a str,
+    set: &'a producer_production_contract::Set,
     layout_id: &'a str,
+    pair: &'a crate::model::SetLayoutPair,
     layout: &'a Layout,
     overlay: &'a Node,
     owner: &'a str,
@@ -80,18 +94,31 @@ fn grid(s: &Studio, portrait: bool) -> Option<Grid<'_>> {
     let snap = &live.snapshot;
     if snap.previewing || live.reviewing.load(std::sync::atomic::Ordering::Acquire) { return None; }
     let p = &snap.project;
-    if !snap.program_segment.as_ref().is_some_and(|(show, _)| show == SET)
-        && !(snap.program_kind == "set" && p.mounted_set.as_deref() == Some(SET)) { return None; }
+    let set_id = program_set(snap)?;
     let pair = snap.program_layout.as_ref().or(p.mounted_layout.as_ref())?;
     let layout_id = if portrait { &pair.vertical } else { &pair.landscape };
-    let layout = p.production.sets.get(SET)?.layouts.get(layout_id)?;
-    let overlay = layout.root.children.iter().find(|n| n.id == OVERLAY)?;
+    let set = p.production.sets.get(set_id)?;
+    super::review_placement(set_id, set, layout_id)?;
+    let layout = set.layouts.get(layout_id)?;
+    let overlay = layout.root.children.iter().find(|n| super::review_grid(n))?;
     let text = |id| match &overlay.children.iter().find(|n| n.id == id)?.content {
         Content::Text { value, .. } => Some(value.as_str()), _ => None,
     };
     let owner = text("review-grid-owner")?.strip_prefix('@')?;
     let start = text("review-grid-range")?.strip_prefix("POSTS ")?.split('–').next()?.parse::<usize>().ok()?;
-    Some(Grid { layout_id, layout, overlay, owner, page: start.checked_sub(1)? / 6 })
+    Some(Grid { set_id, set, pair, layout_id, layout, overlay, owner, page: start.checked_sub(1)? / 6 })
+}
+
+fn program_set(snap: &crate::engine::Snapshot) -> Option<&str> {
+    match snap.program_kind.as_str() {
+        "show" => snap.project.production.shows.get(&snap.program_segment.as_ref()?.0).map(|show| show.set.as_str()),
+        "set" => snap.project.mounted_set.as_deref(),
+        _ => None,
+    }
+}
+
+fn visible_grid(s: &Studio) -> Option<Grid<'_>> {
+    grid(s, true).or_else(|| grid(s, false))
 }
 
 fn tile_id<'a>(tile: &'a Node, profile: Option<&'a super::Profile>) -> Option<&'a str> {
@@ -111,25 +138,45 @@ pub(in super::super) fn sync_grid(s: &mut Studio) -> bool {
         return false;
     }
     s.brand_review.last_grid_check = Some(now);
+    let selected = s.live.as_ref().and_then(|live| super::super::editor::selection(s, &live.snapshot.project)).map(|(id, _)| id);
+    let changed_set = selected != s.brand_review.editor_set;
+    if changed_set {
+        s.brand_review.editor_set = selected;
+        s.brand_review.handle.replace_text(String::new());
+        s.brand_review.loaded = None;
+        s.brand_review.fetch = None;
+        s.brand_review.collector = None;
+        s.brand_review.first_grid = None;
+        s.brand_review.collection_note.clear();
+        s.brand_review.status.clear();
+        s.brand_review.grid_page = 0;
+        s.brand_review.restored = false;
+    }
     if s.brand_review.first_grid.is_some() && s.brand_review.fetch.is_none()
         && s.brand_review.loaded.as_ref().is_some_and(|p| !p.posts.is_empty()) {
-        if let Some(targets) = s.brand_review.first_grid.take() {
-            if s.live.as_ref().and_then(|live| live.snapshot.program_layout.as_ref())
-                .is_some_and(|pair| pair.vertical == targets[0]) {
-                super::show_grid(s, &targets, 0);
-            }
+        if let Some(target) = s.brand_review.first_grid.take() {
+            let current = s.live.as_ref().and_then(|live| {
+                let snap = &live.snapshot;
+                let id = program_set(snap)?;
+                let set = snap.project.production.sets.get(id)?;
+                Target::for_pair(id, set, snap.program_layout.as_ref().or(snap.project.mounted_layout.as_ref())?)
+            });
+            if current.as_ref() == Some(&target) { super::show_grid(s, &target, 0); }
         }
     }
-    let visible = grid(s, true).map(|g| (g.owner.to_owned(), g.page));
+    let current_grid = visible_grid(s);
+    let editing_program = current_grid.as_ref().is_some_and(|g| s.brand_review.editor_set.as_deref() == Some(g.set_id));
+    let visible = current_grid.as_ref().map(|g| (g.owner.to_owned(), g.page));
     let finished = s.brand_review.playing_post.as_ref().is_some_and(|post|
-        Some(&post.grid) != visible.as_ref() || !crate::aic_layout::review_playing());
+        current_grid.as_ref().is_none_or(|g| g.set_id != post.set || g.layout_id != post.layout)
+        || Some(&post.grid) != visible.as_ref() || !crate::aic_layout::review_playing());
     if finished {
         let failed = unsafe { nr_review_failed() };
         close(s);
         if failed { s.brand_review.status = "Video unavailable. Pull the latest posts to refresh its link.".into(); }
     }
     if let Some((owner, page)) = &visible {
-        if !s.brand_review.restored && s.brand_review.handle.text.is_empty() {
+        if editing_program && !s.brand_review.restored && s.brand_review.handle.text.is_empty() {
             s.brand_review.handle.replace_text(owner.clone());
             s.brand_review.fetch();
             s.brand_review.grid_page = *page;
@@ -153,7 +200,7 @@ pub(in super::super) fn sync_grid(s: &mut Studio) -> bool {
     }
     let profile = cached.map(|(_, p)| p);
     let mut entries = Vec::new();
-    if let (Some(profile), Some(g)) = (profile, grid(s, true)) {
+    if let (Some(profile), Some(g)) = (profile, visible_grid(s)) {
         for tile in &g.overlay.children {
             if let Some(id) = tile_id(tile, Some(profile)) {
                 if let Some(post) = profile.posts.iter().find(|p| p.id == id) {
@@ -168,21 +215,22 @@ pub(in super::super) fn sync_grid(s: &mut Studio) -> bool {
         unsafe { nr_review_page(c.as_ptr()) };
         s.brand_review.warm_page = Some(json);
     }
-    finished
+    finished || changed_set
 }
 
 pub(in super::super) fn monitor_tiles(s: &Studio, mut monitor: super::El, portrait: bool, width: f32, height: f32) -> super::El {
     let Some(g) = grid(s, portrait) else { return monitor };
+    if !super::review_action(g.set_id, g.set, ReviewAction::PlayPost) { return monitor; }
     let Some(panel) = g.overlay.frame else { return monitor };
     let p = &s.live.as_ref().unwrap().snapshot.project;
     let canvas = &p.canvas;
-    let transform = canvas.transform(&p.production.sets[SET], g.layout);
+    let transform = canvas.transform(g.set, g.layout);
     let target = if portrait { canvas.vertical } else { canvas.landscape };
     let sx = width / target.width as f32;
     let sy = height / target.height as f32;
     if s.brand_review.playing_post.is_some() {
         let id = g.layout_id;
-        if let Some(f) = crate::aic_layout::review_panel(p, id) {
+        if let Some(f) = crate::aic_layout::review_panel_for(p, g.set_id, id) {
             return monitor.role("group").child(rune::el().key(format!("review-dismiss-{id}"))
                 .role("button").label("Back to grid").focusable(true)
                 .absolute(f.x as f32*sx, f.y as f32*sy).size(f.width as f32*sx, f.height as f32*sy)

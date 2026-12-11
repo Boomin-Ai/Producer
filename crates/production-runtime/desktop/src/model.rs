@@ -213,6 +213,9 @@ impl MfmSubject {
     }
 }
 
+/// Set, vertical layout in the output pair, then camera role.
+pub type CameraFraming = BTreeMap<String, BTreeMap<String, BTreeMap<String, u16>>>;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomProject {
@@ -224,8 +227,12 @@ pub struct RoomProject {
     pub controller_values: BTreeMap<String, BTreeMap<String, producer_production_contract::Value>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aic_camera_zoom: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera_framing: CameraFraming,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aic_last_segment: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_show_segments: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -305,17 +312,56 @@ impl RoomProject {
         Ok(changed)
     }
 
-    pub fn set_aic_camera_zoom(&mut self, pair: &SetLayoutPair, percent: u16) -> Result<bool> {
-        let set = self.production.sets.get(crate::aic_layout::SET).context("AIC is unavailable")?;
+    pub fn set_camera_zoom(&mut self, set_id: &str, pair: &SetLayoutPair, role_id: &str, percent: u16) -> Result<bool> {
+        let set = self.production.sets.get(set_id).context("Set unavailable")?;
+        let role = set.camera_roles.get(role_id).context("Camera role unavailable")?;
         anyhow::ensure!(pair.exists_in(set) && (100..=300).contains(&percent), "Invalid layout or zoom");
-        anyhow::ensure!(pair.ids().iter().any(|id| crate::aic_layout::has_host(set, id)), "No host camera in this layout");
-        let changed = self.aic_camera_zoom.get(&pair.vertical).copied().unwrap_or(100) != percent;
-        if percent == 100 {
-            self.aic_camera_zoom.remove(&pair.vertical);
-        } else {
-            self.aic_camera_zoom.insert(pair.vertical.clone(), percent);
+        anyhow::ensure!(role.adjustable_zoom && pair.ids().iter().any(|id| role.source_in(&set.layouts[*id].root).is_some()), "No adjustable camera in this layout");
+        let default = role.default_zoom(&pair.vertical);
+        let old = self.camera_framing.get(set_id).and_then(|layouts| layouts.get(&pair.vertical))
+            .and_then(|roles| roles.get(role_id)).copied().unwrap_or(default);
+        if old == percent { return Ok(false); }
+        let layouts = self.camera_framing.entry(set_id.into()).or_default();
+        let roles = layouts.entry(pair.vertical.clone()).or_default();
+        if percent == default {
+            roles.remove(role_id);
+            if roles.is_empty() { layouts.remove(&pair.vertical); }
+            if layouts.is_empty() { self.camera_framing.remove(set_id); }
+        } else { roles.insert(role_id.into(), percent); }
+        Ok(true)
+    }
+
+    /// Bake the operator's current framing into the export-only set copy.
+    pub fn export_camera_framing(&self, set_id: &str, set: &mut Set) {
+        let mut write = |layout: &str, role: &str, percent: u16| {
+            if !set.layouts.get(layout).is_some_and(|l| l.orientation == Orientation::Vertical) { return; }
+            if let Some(role) = set.camera_roles.get_mut(role).filter(|r| r.adjustable_zoom) {
+                if percent == 100 { role.default_zoom_by_layout.remove(layout); }
+                else { role.default_zoom_by_layout.insert(layout.into(), percent); }
+            }
+        };
+        if set_id == crate::aic_layout::SET {
+            for (layout, percent) in &self.aic_camera_zoom { write(layout, "host", *percent); }
         }
-        Ok(changed)
+        if let Some(layouts) = self.camera_framing.get(set_id) {
+            for (layout, roles) in layouts {
+                for (role, percent) in roles { write(layout, role, *percent); }
+            }
+        }
+    }
+
+    pub fn upgrade_legacy_camera_framing(&mut self) {
+        let pair = self.output_layout_pair();
+        if let Some(set) = self.production.sets.get_mut(crate::aic_layout::SET) {
+            if set.camera_roles.is_empty() {
+                crate::aic_layout::upgrade_camera_roles(set);
+                crate::aic_layout::restore_legacy_camera_bindings(set, &pair);
+            }
+            for (layout, percent) in std::mem::take(&mut self.aic_camera_zoom) {
+                self.camera_framing.entry(crate::aic_layout::SET.into()).or_default()
+                    .entry(layout).or_default().entry("host".into()).or_insert(percent);
+            }
+        }
     }
 
     pub fn validate_grade(&self, source: &str, grade: CameraGrade) -> Result<()> {
@@ -524,6 +570,8 @@ impl RoomProject {
         );
         let set = Set {
             controller: Default::default(),
+            camera_roles: Default::default(),
+            tiktok_review: None,
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
@@ -658,7 +706,9 @@ impl RoomProject {
             mfm_framing: Default::default(),
             controller_values: Default::default(),
             aic_camera_zoom: Default::default(),
+            camera_framing: Default::default(),
             aic_last_segment: None,
+            last_show_segments: BTreeMap::new(),
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -880,7 +930,7 @@ impl RoomProject {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        anyhow::ensure!(self.mfm_framing.values().flatten().chain(self.aic_camera_zoom.values()).all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
+        anyhow::ensure!(self.mfm_framing.values().flatten().chain(self.aic_camera_zoom.values()).chain(self.camera_framing.values().flat_map(|layouts| layouts.values()).flat_map(|roles| roles.values())).all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
         self.validate_room()?;
         validate_document(&self.production)?;
         Ok(())
@@ -1031,14 +1081,12 @@ impl RoomProject {
 
     pub fn show_entry_segment(&self, show_id: &str) -> Option<&Segment> {
         let show = self.production.shows.get(show_id)?;
-        if show_id == crate::aic_layout::SET && show.set == crate::aic_layout::SET {
-            if let Some(id) = &self.aic_last_segment {
-                if let Some(segment) = show.segments.iter().find(|segment| segment.id == *id) {
-                    return Some(segment);
-                }
-            }
-        }
-        show.segments.first()
+        let remembered = self.last_show_segments.get(show_id).or_else(|| {
+            (show_id == crate::aic_layout::SET && show.set == show_id)
+                .then_some(self.aic_last_segment.as_ref()).flatten()
+        });
+        remembered.and_then(|id| show.segments.iter().find(|segment| segment.id == *id))
+            .or_else(|| show.segments.first())
     }
 
     pub fn enter_segment(&mut self, show_id: &str, segment_id: &str) -> Result<()> {
@@ -1051,9 +1099,7 @@ impl RoomProject {
         if let Some(scene) = self.room_scenes.get_mut(&self.active_scene) {
             scene.mounted_show = Some(show_id.to_owned());
         }
-        if show_id == crate::aic_layout::SET && self.mounted_set.as_deref() == Some(crate::aic_layout::SET) {
-            self.aic_last_segment = Some(segment_id.into());
-        }
+        self.last_show_segments.insert(show_id.into(), segment_id.into());
         self.playing_segment = Some((show_id.into(), segment_id.into()));
         Ok(())
     }

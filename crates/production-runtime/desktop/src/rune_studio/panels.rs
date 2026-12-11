@@ -606,7 +606,7 @@ mod workbench_toolbar_tests {
             "fields":{"level":{"label":"Level","input":{"kind":"slider","min":0,"max":100,"default":20}}},
             "sections":[{"id":"mix","label":"Mix","controls":["level"]}]
         })).unwrap();
-            authored_controls(s, "desk", &panel)
+            authored_controls(s, "desk", &panel, None)
         }, (360.,200.), rune::Env::default());
         rt.frame(0.);
         let field_key = "controller/desk/fields/level";
@@ -2118,11 +2118,15 @@ fn set_disclosure(id: &str, name: &str, detail: &str, open: bool, toggle: impl F
         .child(glyph(if open { "chevron-up" } else { "chevron-down" }, 13., MUTED)).on_press(toggle)
 }
 
-fn authored_controls(s: &Studio, set: &str, controller: &producer_production_contract::SetController) -> El {
+fn authored_controls(s: &Studio, set: &str, controller: &producer_production_contract::SetController, layouts: Option<&crate::model::SetLayoutPair>) -> El {
     use producer_production_contract::{FieldInput, Value};
     let values = s.live.as_ref().and_then(|l| l.snapshot.project.controller_values.get(set));
     let mut panel = col().w_full().gap(4.);
+    let visible = |id: &String| controller.fields.get(id).is_some_and(|field|
+        layouts.is_none_or(|pair| field.bindings.is_empty() || field.bindings.iter().any(|binding|
+            binding.layouts.is_empty() || pair.ids().iter().any(|id| binding.layouts.iter().any(|layout| layout == id)))));
     for section in &controller.sections {
+        if !section.controls.is_empty() && !section.controls.iter().any(visible) { continue; }
         let key = format!("controller/{set}/sections/{}", section.id);
         let open = section.collapsed == s.controller_folds.contains(&key);
         let toggle = key.clone();
@@ -2130,7 +2134,7 @@ fn authored_controls(s: &Studio, set: &str, controller: &producer_production_con
             if !s.controller_folds.remove(&toggle) { s.controller_folds.insert(toggle.clone()); }
         }));
         if !open { continue; }
-        for id in &section.controls {
+        for id in section.controls.iter().filter(|id| visible(id)) {
             let Some(spec) = controller.fields.get(id) else { continue; };
             let key = format!("controller/{set}/fields/{id}");
             let current = values.and_then(|v| v.get(id)).filter(|v| spec.input.accepts(v))
@@ -2166,8 +2170,8 @@ fn authored_controls(s: &Studio, set: &str, controller: &producer_production_con
     panel
 }
 
-fn layout_zoom_control(label: &str, percent: u16, op: impl Fn(u16) -> RoomCommand) -> El {
-    let prefix = format!("shot-zoom-{}", label.replace(' ', "-").to_lowercase());
+fn layout_zoom_control(key: &str, label: &str, percent: u16, default: u16, op: impl Fn(u16) -> RoomCommand) -> El {
+    let prefix = format!("shot-zoom-{key}");
     let step = |direction: &str, glyph: &str, next| {
         command(format!("{prefix}-{direction}"), glyph, false, op(next)).size(22., 23.).padding(0.)
             .label(format!("Zoom {label} {direction}")).disabled(next == percent)
@@ -2175,7 +2179,7 @@ fn layout_zoom_control(label: &str, percent: u16, op: impl Fn(u16) -> RoomComman
     row().w_full().items_center().gap(3.)
         .child(title(label, 11., 550., TEXT).grow(1.))
         .child(step("out", "−", percent.saturating_sub(10).max(100)))
-        .child(command(format!("{prefix}-reset"), format!("{:.1}×", f32::from(percent)/100.), false, op(100))
+        .child(command(format!("{prefix}-reset"), format!("{:.1}×", f32::from(percent)/100.), false, op(default))
             .size(32., 23.).padding(0.).help(format!("Reset {label} zoom")))
         .child(step("in", "+", (percent + 10).min(300)))
 }
@@ -2790,7 +2794,7 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             ));
         }
         if !set.controller.sections.is_empty() {
-            let controls = authored_controls(s, key, &set.controller);
+            let controls = authored_controls(s, key, &set.controller, Some(&pair));
             if section == Some(DockControl::LayoutControls) {
                 b = b.child(controls);
             } else {
@@ -2799,15 +2803,11 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
         }
         let mfm = key == "my-first-million";
         let aic = key == crate::aic_layout::SET;
-        let question = aic.then(|| crate::aic_layout::question(set, &pair.vertical)).flatten();
-        let aic_camera = aic && pair.ids().iter().any(|id| crate::aic_layout::has_host(set, id));
-        let brand_review = aic.then(|| {
-            p.production.shows.get(key)?.segments.iter().find(|segment| {
-                segment.id == "the-launch-room" && segment.vertical == pair.vertical
-                    && segment.landscape == pair.landscape
-            })
-        }).flatten();
-        let layout_controls = aic_camera || brand_review.is_some() || question.is_some() || mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+        let question = (aic && !set.controller.fields.contains_key("question-line-1")).then(|| crate::aic_layout::question(set, &pair.vertical)).flatten();
+        let zoom_roles: Vec<_> = set.camera_roles.iter().filter(|(_, role)| role.adjustable_zoom
+            && pair.ids().iter().filter_map(|id| set.layouts.get(*id)).any(|layout| role.source_in(&layout.root).is_some())).collect();
+        let brand_review = super::brand_review::Target::for_pair(key, set, &pair);
+        let layout_controls = !zoom_roles.is_empty() || brand_review.is_some() || question.is_some() || mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
             || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
             || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
             || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
@@ -2816,14 +2816,16 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
                 if let Some(question) = question {
                     b = b.child(qa_question_control(s, &pair.vertical, question));
                 }
-                if aic_camera {
-                    let percent = p.aic_camera_zoom.get(&pair.vertical).copied().unwrap_or(100);
-                    b = b.child(layout_zoom_control("Camera zoom", percent, |percent| {
-                        RoomCommand::AicCameraZoom { layout: pair.clone(), percent }
+                for (id, role) in zoom_roles {
+                    let default = role.default_zoom(&pair.vertical);
+                    let percent = p.camera_framing.get(key).and_then(|layouts| layouts.get(&pair.vertical))
+                        .and_then(|roles| roles.get(id)).copied().unwrap_or(default);
+                    b = b.child(layout_zoom_control(&format!("role-{id}"), &format!("{} zoom", role.label), percent, default, |percent| {
+                        RoomCommand::CameraZoom { set: key.to_owned(), role: id.clone(), layout: pair.clone(), percent }
                     }));
                 }
-                if let Some(segment) = brand_review {
-                    b = b.child(super::brand_review::controls(s, &segment.vertical, &segment.landscape));
+                if let Some(target) = brand_review {
+                    b = b.child(super::brand_review::controls(s, set, target));
                 }
             }
             if mfm && layout_open {
@@ -2831,7 +2833,7 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
                 let framing = p.mfm_framing.get(&pair.landscape).copied().unwrap_or([100; 3]);
                 for subject in [MfmSubject::Shaan, MfmSubject::Sam, MfmSubject::Screen] {
                     if slots.iter().any(|slot| MfmSubject::from_slot(&slot.name) == Some(subject)) {
-                        b = b.child(layout_zoom_control(subject.label(), framing[subject as usize], |percent| {
+                        b = b.child(layout_zoom_control(&subject.label().replace(' ', "-").to_lowercase(), subject.label(), framing[subject as usize], 100, |percent| {
                             RoomCommand::MfmZoom { layout: pair.clone(), subject, percent }
                         }));
                     }
@@ -2847,7 +2849,7 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
         }
         if section == Some(DockControl::LayoutControls) {
-            if !set.controller.sections.is_empty() { return authored_controls(s, key, &set.controller); }
+            if !set.controller.sections.is_empty() { return authored_controls(s, key, &set.controller, Some(&pair)); }
             return title("This layout has no adjustable controls.", 12., 500., MUTED);
         }
         if shelf {

@@ -1,4 +1,4 @@
-use super::{count, metric, replace_overlay, script_data, Post, Profile, OVERLAY, SET};
+use super::{count, metric, replace_overlay, script_data, Post, Profile, Target, REVIEW_GRID};
 use crate::engine::{Handle, RoomCommand};
 use anyhow::{ensure, Context, Result};
 use producer_production_contract::{Node, Rect};
@@ -189,7 +189,7 @@ struct GridTile {
     published_at: Option<u64>,
 }
 
-pub(super) async fn grid(room: &Handle, layouts: &[String; 2], profile: &Profile, offset: usize) -> Result<()> {
+pub(super) async fn grid(room: &Handle, target: &Target, profile: &Profile, offset: usize) -> Result<()> {
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(6)).build()?;
     let posts = &profile.posts[offset..profile.posts.len().min(offset + 6)];
@@ -204,27 +204,21 @@ pub(super) async fn grid(room: &Handle, layouts: &[String; 2], profile: &Profile
         });
     }
     let range = format!("POSTS {}–{}", offset + 1, offset + tiles.len());
-    install(room, layouts, |frame| grid_card(frame, profile, &range, &tiles))
+    install(room, target, |frame| grid_card(frame, profile, &range, &tiles))
 }
 
-fn install(room: &Handle, layouts: &[String; 2], graphic: impl Fn(Rect) -> Result<Node>) -> Result<()> {
+fn install(room: &Handle, target: &Target, graphic: impl Fn(Rect) -> Result<Node>) -> Result<()> {
     let snapshot = room.snapshot();
-    let before = snapshot.project.production.sets.get(SET).context("AIC is unavailable.")?;
+    let before = snapshot.project.production.sets.get(&target.set).context("Review set is unavailable.")?;
     let mut draft = before.clone();
-    for (i, name) in layouts.iter().enumerate() {
-        let layout = draft.layouts.get_mut(name).context("Brand Review layout is missing.")?;
-        let nodes = &mut layout.root.children;
-        let frame = nodes.iter().find(|n| n.id == "aic-brand-review-data-slot")
-            .and_then(|n| n.frame).unwrap_or_else(|| {
-                let w = f64::from(layout.width);
-                let h = f64::from(layout.height);
-                if i == 0 { Rect { x:w*0.066, y:h*0.57, width:w*0.868, height:h*0.33 } }
-                else { Rect { x:w*0.55, y:h*0.14, width:w*0.40, height:h*0.72 } }
-            });
-        let graph = graphic(frame)?;
-        replace_overlay(nodes, Some(graph));
+    for name in &target.layouts {
+        let placement = super::review_placement(&target.set, before, name).context("Review placement was removed.")?;
+        let graph = graphic(placement.grid)?;
+        let layout = draft.layouts.get_mut(name).context("Review layout is missing.")?;
+        replace_overlay(&mut layout.root.children, Some(graph));
     }
-    check(room.request(RoomCommand::SetEditSave {id: SET.into(), expected: before.clone(), draft, layout: None})?)
+    check(room.request(RoomCommand::SetEditSave {id: target.set.clone(), expected: before.clone(), draft, layout: None})?)
+
 }
 
 fn check(reply: Value) -> Result<()> {
@@ -289,7 +283,7 @@ fn grid_card(frame: Rect, profile: &Profile, range: &str, tiles: &[GridTile]) ->
                 x+5.,y+row,224.,17.,"#F6F7EC"));
         }
     }
-    Ok(serde_json::from_value(json!({"id":OVERLAY,"frame":frame,"content":{"kind":"group"},
+    Ok(serde_json::from_value(json!({"id":REVIEW_GRID,"frame":frame,"content":{"kind":"group"},
         "style":{"radius":12.,"fill":{"kind":"solid","ink":{"color":"#101512","opacity":0.98}}},
         "children":children}))?)
 }

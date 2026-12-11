@@ -117,17 +117,13 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
     let snap = &s.live.as_ref().unwrap().snapshot;
     let guests = people::stage_guests(s);
     let mut pictures = slots.to_vec();
-    if set == crate::aic_layout::SET {
-        // Prefer the actual host layer as the picker address, even if the cue is visited first.
-        pictures.sort_by_key(|slot| match slot.name.as_str() {
-            "host" => 0, "promo-host" => 1, "guest" => 2, _ => 3,
-        });
+    if let Some(document) = snap.project.production.sets.get(set) {
         let mut shown = std::collections::BTreeSet::new();
         pictures.retain_mut(|slot| {
-            if !slot.component && slot.key.starts_with("node/") {
-                if let Some(role) = crate::aic_layout::camera_role(&slot.name) {
-                    role.clone_into(&mut slot.name);
-                    return shown.insert(role);
+            if !slot.component {
+                if let Some((id, role)) = slot.key.strip_prefix("node/").and_then(|path| document.camera_role_for_path(path)) {
+                    slot.name.clone_from(&role.label);
+                    return shown.insert(id);
                 }
             }
             true

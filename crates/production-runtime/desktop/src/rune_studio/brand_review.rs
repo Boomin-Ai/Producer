@@ -7,14 +7,31 @@ use std::{collections::{BTreeMap, BTreeSet}, sync::{mpsc, Arc}, time::{Duration,
 #[path = "brand_review_post.rs"]
 mod post_card;
 
-const SET: &str = "attention-is-currency";
-const OVERLAY: &str = "aic-brand-review-profile";
+use crate::aic_layout::{review_action, review_grid, review_placement, REVIEW_GRID};
+use producer_production_contract::capability::ReviewAction;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct Target {
+    set: String,
+    layouts: Vec<String>,
+}
+
+impl Target {
+    pub(super) fn for_pair(id: &str, set: &Set, pair: &crate::model::SetLayoutPair) -> Option<Self> {
+        let layouts: Vec<_> = pair.ids().into_iter()
+            .filter(|name| review_placement(id, set, name).is_some())
+            .map(str::to_owned).collect();
+        (!layouts.is_empty()).then(|| Self { set: id.into(), layouts })
+    }
+}
+
 #[path = "brand_review_collector.rs"]
 mod collector;
 const PROFILE_CACHE_LIMIT: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Review {
+    editor_set: Option<String>,
     handle: TextEdit,
     loaded: Option<Profile>,
     fetch: Option<mpsc::Receiver<Result<Profile>>>,
@@ -29,11 +46,13 @@ pub(super) struct Review {
     restored: bool,
     collector: Option<collector::Collector>,
     collection_note: String,
-    first_grid: Option<[String; 2]>,
+    first_grid: Option<Target>,
     status: String,
 }
 
 struct PlayingPost {
+    set: String,
+    layout: String,
     grid: (String, usize),
     id: String,
 }
@@ -263,21 +282,25 @@ fn stats(profile: &Profile) -> String {
         metric(profile.followers), metric(profile.following), metric(profile.likes), metric(profile.video_count))
 }
 
-pub(super) fn controls(s: &Studio, vertical: &str, landscape: &str) -> El {
+pub(super) fn controls(s: &Studio, set: &Set, target: Target) -> El {
+    let allowed = |action| review_action(&target.set, set, action);
     let review = &s.brand_review;
     let busy = review.save.is_some() || review.post.is_some();
-    let first = [vertical.to_owned(), landscape.to_owned()];
-    let mut panel = col().gap(5.).w_full().min_w(0.)
-        .child(title("TikTok profile", 12., 650., TEXT))
-        .child(field("brand-review-handle", &review.handle, |s| &mut s.brand_review.handle))
-        .child(button("brand-review-fetch", "Load profile posts", false, move |s| { s.brand_review.fetch(); s.brand_review.first_grid = Some(first.clone()); })
-            .disabled(review.fetch.is_some() || busy));
-    let targets = [vertical.to_string(), landscape.to_string()];
+    let mut panel = col().gap(5.).w_full().min_w(0.);
+    if allowed(ReviewAction::LoadProfile) {
+        let first = target.clone();
+        panel = panel.child(title("TikTok profile", 12., 650., TEXT))
+            .child(field("brand-review-handle", &review.handle, |s| &mut s.brand_review.handle))
+            .child(button("brand-review-fetch", "Load profile posts", false, move |s| {
+                s.brand_review.fetch();
+                if s.brand_review.fetch.is_some() { s.brand_review.first_grid = Some(first.clone()); }
+            }).disabled(review.fetch.is_some() || busy));
+    }
     if let Some(profile) = &review.loaded {
         panel = panel.child(title(format!("{}  ·  @{}", profile.name, profile.handle), 12., 650., TEXT))
             .child(title(stats(profile), 10., 550., MUTED));
-        if !profile.posts.is_empty() {
-            let (grid, previous, next) = (targets.clone(), targets.clone(), targets.clone());
+        if !profile.posts.is_empty() && allowed(ReviewAction::PageGrid) {
+            let (grid, previous, next) = (target.clone(), target.clone(), target.clone());
             let page = review.grid_page;
             panel = panel.child(row().gap(4.)
                 .child(button("review-grid-previous", "‹", false, move |s| show_grid(s, &previous, page.saturating_sub(1)))
@@ -292,12 +315,13 @@ pub(super) fn controls(s: &Studio, vertical: &str, landscape: &str) -> El {
         for (i, post) in profile.posts.iter().enumerate().skip(review.grid_page * 6).take(6) {
             let label = if post.caption.is_empty() { format!("Post {} · {}", i + 1, post.id) }
                 else { post.caption.chars().take(65).collect() };
+            let post_target = target.clone();
             items = items.child(button(format!("brand-review-post-{}", post.id),
                 format!("{} views · {label}", metric(post.views)),
                 review.playing_post.as_ref().is_some_and(|playing| playing.id == post.id),
-                move |s| open_post(s, i)).disabled(busy));
+                move |s| open_post(s, &post_target, i)).disabled(busy));
         }
-        if !profile.posts.is_empty() {
+        if !profile.posts.is_empty() && allowed(ReviewAction::PlayPost) {
             panel = panel.child(items.max_h(140.).scroll(Default::default()));
         }
     }
@@ -307,23 +331,23 @@ pub(super) fn controls(s: &Studio, vertical: &str, landscape: &str) -> El {
             .child(button("review-pause", action, false, player::toggle_pause).grow(1.))
             .child(button("review-back-to-grid", "Back to grid", false, player::close).grow(1.)));
     }
-    let has_graphic = s.live.as_ref().and_then(|l| l.snapshot.project.production.sets.get(SET))
-        .and_then(|set| set.layouts.get(vertical)).is_some_and(|layout| layout.root.children.iter().any(|n| n.id == OVERLAY));
-    if has_graphic {
+    let has_graphic = target.layouts.iter().filter_map(|id| set.layouts.get(id))
+        .any(|layout| layout.root.children.iter().any(review_grid));
+    if has_graphic && allowed(ReviewAction::ClearGrid) {
         panel = panel.child(row().child(button("brand-review-clear", "Clear graphic", false,
-            move |s| clear_graphic(s, &targets)).disabled(busy)));
+            move |s| clear_graphic(s, &target)).disabled(busy)));
     }
     if !review.status.is_empty() { panel = panel.child(title(review.status.clone(), 10., 550., MINT)); }
     panel
 }
 
-fn show_grid(s: &mut Studio, layouts: &[String; 2], page: usize) {
+fn show_grid(s: &mut Studio, target: &Target, page: usize) {
     if s.brand_review.post.is_some() || s.brand_review.save.is_some() { return; }
     let Some(live) = &s.live else { return; };
     let Some(profile) = &s.brand_review.loaded else { return; };
     let offset = page * 6;
     if offset >= profile.posts.len() { return; }
-    let (profile, layouts, room) = (profile.clone(), layouts.clone(), live.handle.clone());
+    let (profile, target, room) = (profile.clone(), target.clone(), live.handle.clone());
     let (tx, rx) = mpsc::channel();
     s.brand_review.grid_page = page;
     s.brand_review.status = "Loading post grid…".into();
@@ -331,7 +355,7 @@ fn show_grid(s: &mut Studio, layouts: &[String; 2], page: usize) {
     std::thread::spawn(move || {
         let result = tokio::runtime::Builder::new_current_thread().enable_all().build()
             .map_err(anyhow::Error::from)
-            .and_then(|runtime| runtime.block_on(post_card::grid(&room, &layouts, &profile, offset)));
+            .and_then(|runtime| runtime.block_on(post_card::grid(&room, &target, &profile, offset)));
         let _ = tx.send(result);
     });
 }
@@ -341,12 +365,12 @@ mod player;
 use player::{media_url, open_post};
 pub(super) use player::{monitor_tiles, sync_grid};
 
-fn clear_graphic(s: &mut Studio, targets: &[String; 2]) {
+fn clear_graphic(s: &mut Studio, target: &Target) {
     let Some(live) = &s.live else { return; };
-    let Some(before) = live.snapshot.project.production.sets.get(SET) else { return; };
-    let result = cleared_layouts(before, targets);
+    let Some(before) = live.snapshot.project.production.sets.get(&target.set) else { return; };
+    let result = cleared_layouts(before, target);
     match result.and_then(|draft| live.handle.submit(super::RoomCommand::SetEditSave {
-        id: SET.into(), expected: before.clone(), draft, layout: None,
+        id: target.set.clone(), expected: before.clone(), draft, layout: None,
     })) {
         Ok(rx) => {
             s.brand_review.status = "Updating graphic…".into();
@@ -357,18 +381,19 @@ fn clear_graphic(s: &mut Studio, targets: &[String; 2]) {
 }
 
 fn replace_overlay(children: &mut Vec<Node>, overlay: Option<Node>) {
-    children.retain(|node| node.id != OVERLAY);
+    let existing = children.iter().position(review_grid);
+    children.retain(|node| !review_grid(node));
     if let Some(node) = overlay {
-        let position = children.iter()
-            .position(|node| matches!(node.id.as_str(), "aic-brand-review-title" | "show-cues"))
+        let position = existing.or_else(|| children.iter()
+            .position(|node| matches!(node.id.as_str(), "aic-brand-review-title" | "show-cues")))
             .unwrap_or(children.len());
         children.insert(position, node);
     }
 }
 
-fn cleared_layouts(before: &Set, targets: &[String; 2]) -> Result<Set> {
+fn cleared_layouts(before: &Set, target: &Target) -> Result<Set> {
     let mut draft = before.clone();
-    for id in targets {
+    for id in &target.layouts {
         let layout = draft.layouts.get_mut(id).context("Brand Review layout is missing.")?;
         replace_overlay(&mut layout.root.children, None);
     }
