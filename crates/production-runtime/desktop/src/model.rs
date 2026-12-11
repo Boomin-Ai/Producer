@@ -234,6 +234,8 @@ pub struct RoomProject {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub last_show_segments: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imported_show_entries: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub authored_designs: BTreeMap<String, Arc<crate::authored_set::SavedDesign>>,
@@ -709,6 +711,7 @@ impl RoomProject {
             camera_framing: Default::default(),
             aic_last_segment: None,
             last_show_segments: BTreeMap::new(),
+            imported_show_entries: BTreeMap::new(),
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -1073,10 +1076,12 @@ impl RoomProject {
                 self.speaker_segments.get(show).is_some_and(|ids| ids.contains(segment)))
     }
 
-    pub fn aic_return_segment(&self) -> Option<&Segment> {
-        let id = crate::aic_layout::SET;
-        self.production.shows.get(id).filter(|show| show.set == id)?;
-        self.show_entry_segment(id)
+    pub fn entry_show_for_set(&self, set: &str) -> Option<(&str, &Segment)> {
+        let preferred = self.imported_show_entries.get(set).map(String::as_str).or_else(|| {
+            (set == crate::aic_layout::SET).then_some(crate::aic_layout::SET)
+        })?;
+        let (id, _) = self.production.shows.get_key_value(preferred).filter(|(_, show)| show.set == set)?;
+        Some((id, self.show_entry_segment(id)?))
     }
 
     pub fn show_entry_segment(&self, show_id: &str) -> Option<&Segment> {
@@ -1672,16 +1677,16 @@ mod tests {
         room.production.sets.insert(id.into(), set);
         room.production.shows.insert(id.into(), show);
 
-        assert_eq!(room.aic_return_segment().unwrap().id, "teaching");
+        assert_eq!(room.entry_show_for_set(id).unwrap().1.id, "teaching");
         room.enter_segment(id, "q-and-a").unwrap();
         room.mount_set(Some("studio".into()), None).unwrap();
 
         let mut saved: RoomProject = serde_json::from_value(serde_json::to_value(room).unwrap()).unwrap();
-        let resume = saved.aic_return_segment().unwrap().id.clone();
+        let resume = saved.entry_show_for_set(id).unwrap().1.id.clone();
         saved.enter_segment(id, &resume).unwrap();
         assert_eq!(saved.playing_segment, Some((id.into(), "q-and-a".into())));
         saved.production.shows.get_mut(id).unwrap().segments.pop();
-        assert_eq!(saved.aic_return_segment().unwrap().id, "teaching");
+        assert_eq!(saved.entry_show_for_set(id).unwrap().1.id, "teaching");
     }
 
     #[test]

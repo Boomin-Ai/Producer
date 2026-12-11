@@ -395,9 +395,10 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     merge!(components);
     merge!(sources);
     if p.design.is_none() { upgrade_legacy(&p.id, &mut p.set); }
-    if id != p.id { rekey::rename(&mut p, id)?; }
+    let renamed = id != p.id;
+    if renamed { rekey::rename(&mut p, id)?; }
     for (name, seq) in &p.sequences {
-        ensure!(room.production.sequences.get(name).is_none_or(|old| old == seq), "Conflicting sequence {name}");
+        ensure!(room.production.sequences.get(name).is_none_or(|old| !renamed && old == seq), "Conflicting sequence {name}");
         room.production.sequences.insert(name.clone(), seq.clone());
     }
     if let Some(design) = &p.design {
@@ -430,6 +431,11 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     for (name, show) in &p.shows {
         ensure!(!room.production.shows.contains_key(name), "Conflicting show {name}");
         room.production.shows.insert(name.clone(), show.clone());
+    }
+    if p.shows.len() == 1 {
+        if let Some(show) = p.shows.keys().next() {
+            room.imported_show_entries.insert(id.into(), show.clone());
+        }
     }
     room.validate()?;
     crate::render_graph::inspect(&p.set)?;
@@ -479,6 +485,23 @@ mod tests {
                 ensure!(visible, "Expected a bound camera in {layout}");
             }
         }
+        // Exercise the same reviewed edit that the assistant submits for an imported compiled set.
+        let set = &room.production.sets[&show.set];
+        if let Some(section) = set.controller.sections.iter().find(|section| section.controls.len() >= 2) {
+            let field = section.controls.last().unwrap().clone();
+            let section_id = section.id.clone();
+            let layouts = set.layouts.clone();
+            prepare(&room, json!({"op":"editAuthoredSet","id":show.set,"changes":[
+                {"op":"moveControl","field":field,"section":section_id,"index":0}
+            ]}))?.install(&mut room)?;
+            let edited = &room.production.sets[&show.set];
+            let section = edited.controller.sections.iter().find(|s| s.id == section_id).unwrap();
+            ensure!(section.controls.first() == Some(&field) && edited.layouts == layouts,
+                "A reviewed controller move must preserve the imported layout artwork");
+        }
+        let last = show.segments.last().context("Empty show")?;
+        ensure!(room.entry_show_for_set(&show.set).is_some_and(|(id, segment)|
+            id == show_id && segment.id == last.id), "Imported show lost its segment");
         Ok(())
     }
 

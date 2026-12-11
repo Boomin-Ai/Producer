@@ -394,7 +394,7 @@ pub(super) fn controller_show<'a>(s: &'a Studio, snap: &'a Snapshot, set: &str) 
     let project = &snap.project;
     let selected = s.set_selection.as_ref().filter(|sel| {
         sel.scene == project.active_scene && sel.set == set
-            && !(set == crate::aic_layout::SET && snap.program_kind == "show" && sel.show.is_none())
+            && !(project.entry_show_for_set(set).is_some() && snap.program_kind == "show" && sel.show.is_none())
     });
     let id = match selected {
         Some(sel) => sel.show.as_deref()?,

@@ -2651,9 +2651,9 @@ fn control(
                         | RoomCommand::SceneRemove { .. } => {
                             let mut next = state.project.clone();
                             let restored = match &envelope.command {
-                                RoomCommand::SetMount { id: Some(id), .. } if id == crate::aic_layout::SET => {
-                                    next.aic_return_segment().map(|segment| RoomCommand::RunSegment {
-                                        show: id.clone(), segment: segment.id.clone(), paused: true, restart: true,
+                                RoomCommand::SetMount { id: Some(id), .. } => {
+                                    next.entry_show_for_set(id).map(|(show, segment)| RoomCommand::RunSegment {
+                                        show: show.to_owned(), segment: segment.id.clone(), paused: true, restart: true,
                                     })
                                 }
                                 _ => None,
