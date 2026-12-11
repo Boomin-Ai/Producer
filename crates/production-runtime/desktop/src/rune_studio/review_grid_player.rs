@@ -6,6 +6,7 @@ use std::{sync::atomic::Ordering, time::{Duration,Instant}};
 pub(in super::super) struct ReviewMonitor {
     cache: MediaCache,
     page: Option<Page>,
+    next_posts: Vec<String>,
     checked: Option<Instant>,
     status: Option<(String,String)>,
 }
@@ -82,24 +83,28 @@ pub(in super::super) fn sync_player(s: &mut Studio) -> bool {
     let playback = live.handle.review.clone();
     let current = on_program(s);
     let changed = s.review_monitor.page.as_ref() != current.as_ref().map(|(p,_)|p);
-    if changed {
-        if s.review_monitor.page.is_some() { playback.close(); }
+    let next = current.as_ref().and_then(|(page,profile)| {
+        let profile = (*profile)?;
+        let last = page.posts.last()?;
+        let index = profile.posts.iter().position(|p| &p.id == last)?;
+        Some(profile.posts.iter().skip(index+1).take(6))
+    });
+    let next_ids: Vec<_> = next.clone().into_iter().flatten().map(|p|p.id.clone()).collect();
+    if changed || s.review_monitor.next_posts != next_ids {
+        if changed && s.review_monitor.page.is_some() { playback.close(); }
         let mut requests = Vec::new();
         if let Some((page,profile)) = &current {
             for id in &page.posts {
                 let details = profile.and_then(|p| p.posts.iter().find(|p| p.id == *id)).cloned();
                 requests.push(Request {owner:page.owner.clone(), post:id.clone(), details});
             }
-            if let (Some(profile), Some(last)) = (profile,page.posts.last()) {
-                if let Some(index) = profile.posts.iter().position(|p| &p.id == last) {
-                    for post in profile.posts.iter().skip(index+1).take(6) {
-                        requests.push(Request {owner:page.owner.clone(),post:post.id.clone(),details:Some(post.clone())});
-                    }
-                }
+            for post in next.into_iter().flatten() {
+                requests.push(Request {owner:page.owner.clone(),post:post.id.clone(),details:Some(post.clone())});
             }
         }
         s.review_monitor.cache.warm(requests);
         s.review_monitor.page = current.map(|(page,_)|page);
+        s.review_monitor.next_posts = next_ids;
     }
     let status = playback.selected();
     let refresh = s.review_monitor.status != status;

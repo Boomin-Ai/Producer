@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
+// Older AIC rooms saved a dedicated segment field before shows had a registration map.
+const LEGACY_AIC_SHOW: &str = "attention-is-currency";
+
 pub(crate) const GUEST_SOURCES: [&str; 2] = ["rtc-guest", "rtc-guest-2"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +239,12 @@ pub struct RoomProject {
     pub camera_framing: CameraFraming,
     #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
     pub controller_values: BTreeMap<String, BTreeMap<String, producer_production_contract::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aic_last_segment: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_show_segments: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imported_show_entries: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -689,6 +698,9 @@ impl RoomProject {
             mfm_framing: Default::default(),
             camera_framing: Default::default(),
             controller_values: Default::default(),
+            last_show_segments: BTreeMap::new(),
+            imported_show_entries: BTreeMap::new(),
+            aic_last_segment: None,
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -1052,6 +1064,24 @@ impl RoomProject {
                 self.speaker_segments.get(show).is_some_and(|ids| ids.contains(segment)))
     }
 
+    pub fn entry_show_for_set(&self, set: &str) -> Option<(&str, &Segment)> {
+        let preferred = self.imported_show_entries.get(set).map(String::as_str).or_else(|| {
+            (set == LEGACY_AIC_SHOW).then_some(LEGACY_AIC_SHOW)
+        })?;
+        let (id, _) = self.production.shows.get_key_value(preferred).filter(|(_, show)| show.set == set)?;
+        Some((id, self.show_entry_segment(id)?))
+    }
+
+    pub fn show_entry_segment(&self, show_id: &str) -> Option<&Segment> {
+        let show = self.production.shows.get(show_id)?;
+        let remembered = self.last_show_segments.get(show_id).or_else(|| {
+            (show_id == LEGACY_AIC_SHOW && show.set == show_id)
+                .then_some(self.aic_last_segment.as_ref()).flatten()
+        });
+        remembered.and_then(|id| show.segments.iter().find(|segment| segment.id == *id))
+            .or_else(|| show.segments.first())
+    }
+
     pub fn enter_segment(&mut self, show_id: &str, segment_id: &str) -> Result<()> {
         let show = self.production.shows.get(show_id).context("Show unavailable")?;
         let segment = show.segments.iter().find(|s| s.id == segment_id).context("Segment unavailable")?;
@@ -1062,6 +1092,7 @@ impl RoomProject {
         if let Some(scene) = self.room_scenes.get_mut(&self.active_scene) {
             scene.mounted_show = Some(show_id.to_owned());
         }
+        self.last_show_segments.insert(show_id.into(), segment_id.into());
         self.playing_segment = Some((show_id.into(), segment_id.into()));
         Ok(())
     }

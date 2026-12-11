@@ -447,6 +447,11 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
         ensure!(!room.production.shows.contains_key(name), "Conflicting show {name}");
         room.production.shows.insert(name.clone(), show.clone());
     }
+    if p.shows.len() == 1 {
+        if let Some(show) = p.shows.keys().next() {
+            room.imported_show_entries.insert(id.into(), show.clone());
+        }
+    }
     room.validate()?;
     crate::render_graph::inspect(&p.set)?;
     copy_assets(&input_dir, &root.join("assets"), &p.dependencies.files)?;
@@ -491,6 +496,8 @@ mod tests {
         export(source.path(), id, &exported).unwrap();
         import(destination.path(), &exported, Some("new-desk")).unwrap();
         let reopened = load_room(destination.path()).unwrap();
+        assert_eq!(reopened.entry_show_for_set("new-desk").map(|(show, s)| (show, s.id.as_str())),
+            Some(("new-desk-broadcast", "opening")));
         let show = &reopened.production.shows["new-desk-broadcast"];
         assert_eq!(show.segments.len(), 5);
         assert_eq!(show.set, "new-desk");
@@ -526,7 +533,19 @@ mod tests {
                     && node.text.as_deref() == Some("On air")));
             }
         }
-
+        program.enter_segment("new-desk-broadcast", "guest").unwrap();
+        program.mount_set(Some("studio".into()), None).unwrap();
+        engine::persist(destination.path(), &program).unwrap();
+        let mut restored = load_room(destination.path()).unwrap();
+        assert!(restored.playing_segment.is_none());
+        let (id, segment) = restored.entry_show_for_set("new-desk").unwrap();
+        let (id, segment) = (id.to_owned(), segment.id.clone());
+        assert_eq!((&*id, &*segment), ("new-desk-broadcast", "guest"));
+        restored.enter_segment(&id, &segment).unwrap();
+        assert_eq!(restored.output_layout_pair().vertical, "guest-vertical");
+        restored.last_show_segments.insert(id.clone(), "removed".into());
+        assert_eq!(restored.show_entry_segment(&id).unwrap().id, "opening");
+        assert!(restored.entry_show_for_set("studio").is_none());
     }
 
     #[test]

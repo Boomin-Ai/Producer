@@ -2649,7 +2649,16 @@ fn control(
                         | RoomCommand::SceneSelect { .. }
                         | RoomCommand::SceneRemove { .. } => {
                             let mut next = state.project.clone();
-                            match &envelope.command {
+                            let restored = match &envelope.command {
+                                RoomCommand::SetMount { id: Some(id), .. } => {
+                                    next.entry_show_for_set(id).map(|(show, segment)| RoomCommand::RunSegment {
+                                        show: show.to_owned(), segment: segment.id.clone(), paused: true, restart: true,
+                                    })
+                                }
+                                _ => None,
+                            };
+                            let command = restored.as_ref().unwrap_or(&envelope.command);
+                            match command {
                                 RoomCommand::MarqueeReveal {id, revision, text} => {
                                     if *revision != state.program_revision || state.program_kind!="set" || next.mounted_set.as_ref()!=Some(id) {
                                         bail!("The selected set is no longer on output");
@@ -2689,17 +2698,17 @@ fn control(
                             let live = next.live_set()?;
                             let revision = state.program_revision + 1;
                             let switch = state.program_kind == "set" && has_set
-                                && matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. })
+                                && matches!(command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. })
                                 && state.project.mounted_set == next.mounted_set
                                 && state.project.mounted_layout != next.mounted_layout;
-                            let playing = !matches!(envelope.command, RoomCommand::RunSegment { paused: true, .. });
+                            let playing = !matches!(command, RoomCommand::RunSegment { paused: true, .. });
                             let prepared = if switch {
                                 render.prepare_layout(live, revision, &mut visual_cache, &root)?
                             } else {
                                 prepare_publish(&root, live, 0., playing, revision, &mut visual_cache)?
                             };
                             let authored = next.mounted_set.as_deref().filter(|id|
-                                matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) && next.authored_designs.contains_key(*id));
+                                matches!(command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) && next.authored_designs.contains_key(*id));
                             let confirmed = authored.is_some();
                             if let Some(id) = authored {
                                 activate_authored(&root, &handle, &mut state, &next, id, &render, &mut visual_cache, prepared)?;
@@ -2713,7 +2722,7 @@ fn control(
                             state.project = next;
                             state.program_kind = if state.project.playing_segment.is_some() { "show" } else if has_set { "set" } else { "room" }.into();
                             state.program_revision += 1;
-                            if let RoomCommand::RunSegment { show, restart, paused, .. } = &envelope.command {
+                            if let RoomCommand::RunSegment { show, restart, paused, .. } = command {
                                 run_clock.enter(show, *restart, !paused, Instant::now());
                             } else { run_clock.leave(); }
                             state.program_segment = state.project.playing_segment.clone();
@@ -2724,7 +2733,7 @@ fn control(
                             }
                             // Publish the accepted cut to the UI immediately. The control
                             // worker still orders disk commits and durable CLI replies.
-                            if matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) {
+                            if matches!(command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) {
                                 state.error = None;
                                 state.assistant_context = state.project.assistant_context();
                                 *handle.snapshot.lock().unwrap() = state.clone();

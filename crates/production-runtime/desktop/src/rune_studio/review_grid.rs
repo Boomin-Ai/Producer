@@ -38,6 +38,8 @@ impl Target {
 #[derive(Default)]
 pub(super) struct Review {
     handle: TextEdit,
+    #[cfg(windows)]
+    requested_handle: String,
     loaded: Option<Profile>,
     fetch: Option<mpsc::Receiver<Result<Profile>>>,
     update: Option<mpsc::Receiver<Result<usize>>>,
@@ -202,7 +204,11 @@ impl Review {
         self.status = format!("Loading @{handle}…");
         self.loaded = None;
         #[cfg(windows)]
-        { self.collector = None; self.collection_note.clear(); }
+        {
+            self.requested_handle = handle.clone();
+            self.collector = None;
+            self.collection_note.clear();
+        }
         self.grid_page = 0;
         self.fetch = Some(job(move || {
             tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(load(handle))
@@ -219,7 +225,8 @@ impl Review {
                 Err(error) => {
                     self.status = error.to_string();
                     #[cfg(windows)]
-                    if let Ok(handle) = handle(&self.handle.text) {
+                    {
+                        let handle = self.requested_handle.clone();
                         self.loaded = Some(Profile {name:handle.clone(), handle,..Default::default()});
                     }
                 }
@@ -228,6 +235,7 @@ impl Review {
             if let Some(profile) = &self.loaded {
                 match collector::Collector::start(profile) {
                     Ok(collector) => {
+                        self.status.clear();
                         self.collector = Some(collector);
                         self.collection_note = "Loading more public posts…".into();
                     }

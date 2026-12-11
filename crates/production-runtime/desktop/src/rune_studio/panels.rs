@@ -1838,8 +1838,11 @@ fn show_player(s: &Studio, snap: &Snapshot, show_id: &str, show: &producer_produ
     let segments = &show.segments;
     let active = snap.program_kind == "show" && snap.project.playing_segment.as_ref()
         .is_some_and(|(id, _)| id == show_id);
-    let index = snap.project.playing_segment.as_ref().filter(|_| active)
-        .and_then(|(_, id)| segments.iter().position(|part| &part.id == id)).unwrap_or(0);
+    let entry = match snap.project.playing_segment.as_ref().filter(|_| active) {
+        Some((_, id)) => Some(id.as_str()),
+        None => snap.project.show_entry_segment(show_id).map(|segment| segment.id.as_str()),
+    };
+    let index = entry.and_then(|id| segments.iter().position(|part| part.id == id)).unwrap_or(0);
     let current = segments.get(index)?;
     let duration = snap.project.segment_duration(show_id, current);
     let elapsed = if !active { 0. } else if let Some(limit) = duration {
@@ -1992,7 +1995,7 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
     let scene = project.active_scene.clone();
     let set_id = key.to_owned();
     let selected_show = show_id.map(str::to_owned);
-    let opener = show_id.and_then(|id| project.production.shows.get(id)?.segments.first().map(|seg| (id.to_owned(), seg.id.clone())));
+    let opener = show_id.and_then(|id| project.show_entry_segment(id).map(|seg| (id.to_owned(), seg.id.clone())));
     let layouts = pair.clone();
     let action_label = if on { "Switch output to studio scene" } else { "Show set on output" };
     let mut action = row().key("control-set-output").role("button").focusable(true)
