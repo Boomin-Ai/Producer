@@ -1,0 +1,19 @@
+name: TikTok review program recording
+on:
+  push:
+    branches: [review/portable-shows-056]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  record-and-decode:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the installed media tools
+        run: ffmpeg -version
+      - name: Record and decode both program outputs
+        run: python3 scripts/native-tests/tiktok-review-program.py
