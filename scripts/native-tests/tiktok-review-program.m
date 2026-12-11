@@ -63,6 +63,10 @@ int main(int argc, const char **argv) {
         nr_review_page([NSString stringWithFormat:@"[%@]", json].UTF8String);
         pump(nr_host_time() + 1);
         NRRecordTrack tracks[] = {{320,180,0}, {180,320,1}};
+        if (!nr_prepare(room, tracks[0].width, tracks[0].height, tracks[1].width, tracks[1].height)) {
+            fprintf(stderr, "Could not allocate the program surfaces.\n");
+            return 2;
+        }
         double origin = nr_host_time() + 0.5;
         if (!nr_record_start(room, 1, origin, tracks, 2, segment)) return 2;
         void *sources[8] = {};
