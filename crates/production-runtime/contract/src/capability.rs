@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TikTokReview {
+    #[serde(default = "review_version")]
+    #[schemars(range(min = 1, max = 1))]
+    pub version: u8,
     pub layouts: BTreeMap<Id, ReviewPlacement>,
     #[serde(default = "ReviewAction::all")]
     pub actions: BTreeSet<ReviewAction>,
@@ -36,8 +39,13 @@ impl ReviewAction {
     }
 }
 
+fn review_version() -> u8 { 1 }
+
 impl TikTokReview {
     pub fn check(&self, set: &Set) -> Result<(), String> {
+        if self.version != 1 {
+            return Err(format!("unsupported TikTok review version {}", self.version));
+        }
         if self.layouts.is_empty() {
             return Err("TikTok review requires a target layout".into());
         }

@@ -265,6 +265,43 @@
       ],
       "type": "string"
     },
+    "CameraRole": {
+      "additionalProperties": false,
+      "properties": {
+        "adjustableZoom": {
+          "type": "boolean"
+        },
+        "defaultZoomByLayout": {
+          "additionalProperties": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Linked output-pair zoom in percent, keyed by the vertical layout ID.",
+          "type": "object"
+        },
+        "followCamera": {
+          "description": "Keep this selected live camera visible while the show sequence is playing.",
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "label",
+        "paths"
+      ],
+      "type": "object"
+    },
     "CanvasFit": {
       "description": "How a room maps its authored sets to an output with different dimensions.",
       "enum": [
@@ -1973,6 +2010,38 @@
       ],
       "type": "object"
     },
+    "ReviewAction": {
+      "enum": [
+        "loadProfile",
+        "pageGrid",
+        "playPost",
+        "clearGrid"
+      ],
+      "type": "string"
+    },
+    "ReviewPlacement": {
+      "additionalProperties": false,
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/Rect",
+          "description": "Layout-local pixel bounds for the grid and optional playback overlay."
+        },
+        "player": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "grid"
+      ],
+      "type": "object"
+    },
     "Role": {
       "enum": [
         "hostCamera",
@@ -2189,6 +2258,12 @@
           "default": {},
           "type": "object"
         },
+        "cameraRoles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CameraRole"
+          },
+          "type": "object"
+        },
         "canvasFit": {
           "$ref": "#/$defs/CanvasFit"
         },
@@ -2250,6 +2325,16 @@
           },
           "default": {},
           "type": "object"
+        },
+        "tiktokReview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TikTokReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2640,6 +2725,41 @@
         "weight",
         "ink",
         "align"
+      ],
+      "type": "object"
+    },
+    "TikTokReview": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "default": [
+            "loadProfile",
+            "pageGrid",
+            "playPost",
+            "clearGrid"
+          ],
+          "items": {
+            "$ref": "#/$defs/ReviewAction"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "layouts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ReviewPlacement"
+          },
+          "type": "object"
+        },
+        "version": {
+          "default": 1,
+          "format": "uint8",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layouts"
       ],
       "type": "object"
     },

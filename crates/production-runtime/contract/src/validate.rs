@@ -587,6 +587,10 @@ pub fn validate_with_scratch(
         }
     }
     for (id, set) in &d.sets {
+        set.check_camera_roles().map_err(|why| err(id, &why))?;
+        if let Some(review) = &set.tiktok_review {
+            review.check(set).map_err(|why| err(id, &why))?;
+        }
         set.controller.check(set).map_err(|why| err(id, &why))?;
         keys(&set.participant_inputs, id)?;
         let mut bindings = std::collections::BTreeMap::new();

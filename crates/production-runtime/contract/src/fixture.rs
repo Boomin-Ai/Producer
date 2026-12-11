@@ -122,6 +122,8 @@ pub fn responsive_layout() -> Document {
         "teaching".into(),
         Set {
             controller: Default::default(),
+            camera_roles: Default::default(),
+            tiktok_review: None,
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
@@ -293,7 +295,9 @@ pub fn classic_like() -> Document {
     };
     let mut set = Set {
         controller: Default::default(),
-            participant_inputs: Default::default(),
+        camera_roles: Default::default(),
+        tiktok_review: None,
+        participant_inputs: Default::default(),
         canvas_fit: Default::default(),
         graphs: Default::default(),
             output_graphs: Default::default(),

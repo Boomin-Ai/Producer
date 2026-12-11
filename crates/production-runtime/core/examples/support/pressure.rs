@@ -105,6 +105,8 @@ pub fn document(id: &str, nested: bool) -> Document {
         "pressure".into(),
         Set {
             controller: Default::default(),
+            camera_roles: Default::default(),
+            tiktok_review: None,
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
