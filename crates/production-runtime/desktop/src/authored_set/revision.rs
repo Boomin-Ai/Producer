@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-pub const EDIT_GUIDE: &str = r#"For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
+pub const EDIT_GUIDE: &str = r#"Use change {op:"tiktokReview",value:<adapter declaration or null>} to configure review actions and placement on any set. For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To add a layer to a blank or existing look use {op:"addLayer",look,value:<authorSet layer>}. For any set, use changes {op:"controller",value:{fields,sections}} to define an operator panel. Use {op:"cameraRoles",value:<cameraRoles>} to edit shared camera inputs and per-layout zoom support. Read the authorSet guide for field and binding shapes. For a reorder use {op:"moveControl",field,section,index} or {op:"moveSection",section,index}. Index is zero-based in the destination after removal. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
 
 fn authored_set_hash(set: &Set) -> Result<String> {
     if set.tiktok_review.is_none() { return hash(set); }
@@ -61,6 +61,7 @@ impl SavedDesign {
         Ok(&self.source_hash)
     }
 
+    /// Refresh an export copy's authored camera defaults after its original revision has been verified.
     pub(crate) fn with_camera_roles(&self, set: &Set) -> Result<Self> {
         let mut source = self.source.clone();
         source["cameraRoles"] = json!(set.camera_roles);
@@ -104,7 +105,9 @@ impl SavedDesign {
                         .as_array_mut()
                         .context("Missing design layers")?
                     {
-                        if layer["id"] == *layer_id && layer["content"]["kind"] == "source" {
+                        let same_role = key.strip_prefix("node/").and_then(|path| before.camera_role_for_path(path))
+                            .is_some_and(|(_, role)| layer["id"].as_str().is_some_and(|id| role.paths.contains(&format!("stage/{id}"))));
+                        if (layer["id"] == *layer_id || same_role) && layer["content"]["kind"] == "source" {
                             layer["content"]["source"] = json!(src);
                         }
                     }
@@ -192,6 +195,9 @@ impl SavedDesign {
             entry
         }).collect::<Vec<_>>();
         let mut manifest = json!({"id":id,"version":self.version,"revision":self.source_hash,"looks":looks,"materials":materials});
+        if let Some(review) = &set.tiktok_review { manifest["tiktokReview"] = json!(review); }
+        manifest["controller"] = json!(set.controller);
+        manifest["cameraRoles"] = json!(set.camera_roles);
         if self.source.get("styles").is_some() { manifest["styles"] = self.inspect("authoredStyle", ""); }
         manifest
     }
@@ -223,6 +229,13 @@ struct Edit {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
+    AddLayer { look: String, value: Value },
+    MoveSection { section: String, index: usize },
+    MoveControl { field: String, section: String, index: usize },
+    Controller { value: producer_production_contract::SetController },
+    #[serde(rename = "tiktokReview")]
+    TikTokReview { value: Option<producer_production_contract::capability::TikTokReview> },
+    CameraRoles { value: std::collections::BTreeMap<String, producer_production_contract::camera_roles::CameraRole> },
     Translate {
         look: String,
         layer: String,
@@ -289,6 +302,30 @@ fn layer_mut<'a>(source: &'a mut Value, look_id: &str, layer_id: &str) -> Result
 
 fn apply_change(source: &mut Value, change: Change) -> Result<()> {
     match change {
+        Change::AddLayer { look, value } => {
+            let target = source["looks"].as_array_mut().and_then(|looks| looks.iter_mut().find(|l| l["id"] == look))
+                .context("Unknown destination look")?;
+            target["layers"].as_array_mut().context("Missing layers")?.push(value);
+        }
+        Change::MoveSection { section, index } => {
+            let sections = source["controller"]["sections"].as_array_mut().context("Missing controller sections")?;
+            let old = sections.iter().position(|s| s["id"] == section).context("Unknown controller section")?;
+            ensure!(index < sections.len(), "Section index outside controller");
+            let moved = sections.remove(old);
+            sections.insert(index, moved);
+        }
+        Change::MoveControl { field, section, index } => {
+            let mut panel: producer_production_contract::SetController = serde_json::from_value(source["controller"].clone())?;
+            ensure!(panel.fields.contains_key(&field), "Unknown field {field}");
+            for group in &mut panel.sections { group.controls.retain(|id| id != &field); }
+            let group = panel.sections.iter_mut().find(|s| s.id == section).context("Unknown destination section")?;
+            ensure!(index <= group.controls.len(), "Field index outside destination section");
+            group.controls.insert(index, field);
+            source["controller"] = json!(panel);
+        }
+        Change::TikTokReview { value } => source["tiktokReview"] = serde_json::to_value(value)?,
+        Change::Controller { value } => source["controller"] = serde_json::to_value(value)?,
+        Change::CameraRoles { value } => source["cameraRoles"] = serde_json::to_value(value)?,
         Change::Translate { look, layer, landscape, vertical } => {
             ensure!(landscape.is_some() || vertical.is_some(), "Supply a landscape or vertical displacement");
             let target = layer_mut(source, &look, &layer)?;
@@ -411,7 +448,8 @@ fn apply_change(source: &mut Value, change: Change) -> Result<()> {
 pub struct Prepared {
     id: String,
     expected_source: Option<String>,
-    source: Arc<SavedDesign>,
+    expected_compiled: Option<String>,
+    source: Option<Arc<SavedDesign>>,
     transaction: Command,
 }
 
@@ -421,7 +459,10 @@ impl Prepared {
     }
 
     pub(crate) fn install(&self, project: &mut RoomProject) -> Result<()> {
-        if let Some(expected) = &self.expected_source {
+        if let Some(expected) = &self.expected_compiled {
+            let current = project.production.sets.get(&self.id).context("Set was removed")?;
+            ensure!(hash(current)? == *expected && !project.authored_designs.contains_key(&self.id), "Set changed after review");
+        } else if let Some(expected) = &self.expected_source {
             let current = project
                 .authored_designs
                 .get(&self.id)
@@ -445,9 +486,7 @@ impl Prepared {
             );
         }
         project.command(self.transaction.clone())?;
-        project
-            .authored_designs
-            .insert(self.id.clone(), self.source.clone());
+        if let Some(source) = &self.source { project.authored_designs.insert(self.id.clone(), source.clone()); }
         Ok(())
     }
 }
@@ -474,6 +513,28 @@ pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared>
                 edit.op == "editAuthoredSet" && (1..=128).contains(&edit.changes.len()),
                 "Supply 1 to 128 design changes"
             );
+            if !project.authored_designs.contains_key(&edit.id) {
+                let original = project.production.sets.get(&edit.id).context("Missing compiled set")?;
+                let mut source = json!({"controller": original.controller, "cameraRoles": original.camera_roles, "tiktokReview": original.tiktok_review});
+                for change in edit.changes {
+                    ensure!(matches!(change, Change::TikTokReview { .. } | Change::CameraRoles { .. } | Change::Controller { .. } | Change::MoveSection { .. } | Change::MoveControl { .. }), "This set supports controller, camera role and TikTok review edits through editAuthoredSet");
+                    apply_change(&mut source, change)?;
+                }
+                let mut set = original.clone();
+                let review = serde_json::from_value(source["tiktokReview"].take())?;
+                if set.tiktok_review != review {
+                    crate::review_layers::strip_generated(&mut set);
+                    set.tiktok_review = review;
+                }
+                if let Some(review) = &set.tiktok_review { review.check(&set).map_err(anyhow::Error::msg)?; }
+                set.camera_roles = serde_json::from_value(source["cameraRoles"].take())?;
+                set.check_camera_roles().map_err(anyhow::Error::msg)?;
+                set.controller = serde_json::from_value(source["controller"].take())?;
+                set.controller.check(&set).map_err(anyhow::Error::msg)?;
+                let op = Operation::ReplaceSet { id: edit.id.clone(), value: set };
+                return Ok(Prepared { id: edit.id, expected_compiled: Some(hash(original)?), expected_source: None,
+                    source: None, transaction: Command::Transaction { operations: vec![op] } });
+            }
             let old = project
                 .authored_designs
                 .get(&edit.id)
@@ -511,7 +572,8 @@ pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared>
     Ok(Prepared {
         id,
         expected_source,
-        source: record,
+        expected_compiled: None,
+        source: Some(record),
         transaction,
     })
 }
@@ -530,6 +592,85 @@ mod tests {
         room
     }
 
+    #[test]
+    fn camera_roles_bind_across_looks_and_zoom_persists_per_set_and_layout() {
+        let mut room = room_with_design();
+        let id = "native-edit";
+        let pair = crate::model::SetLayoutPair { landscape: "duo-landscape".into(), vertical: "duo-vertical".into() };
+        let role = json!({"presenter":{"label":"Presenter","paths":["stage/speaker","stage/closeup"],"adjustableZoom":true,"followCamera":true}});
+        let layer = json!({"id":"closeup","content":{"kind":"source","source":"camera","fit":"cover"},"landscape":[0,0,1,1],"vertical":[0,0,1,1]});
+        let edit = json!({"op":"editAuthoredSet","id":id,"changes":[{"op":"addLayer","look":"opening","value":layer},{"op":"cameraRoles","value":role}]});
+        prepare(&room, edit).unwrap().install(&mut room).unwrap();
+        let before = &room.production.sets[id];
+        let mut after = before.clone();
+        let presenter = &before.camera_roles["presenter"];
+        for layout in after.layouts.values_mut() { presenter.assign(&mut layout.root, "screen"); }
+        assert!(after.layouts.values().all(|l| presenter.source_in(&l.root) == Some("screen")));
+        let saved = room.authored_designs[id].rebound(id, before, &after, "node/stage/speaker", "screen").unwrap().unwrap();
+        for look in saved.source["looks"].as_array().unwrap() {
+            assert!(look["layers"].as_array().unwrap().iter().filter(|l| l["content"]["kind"] == "source").all(|l| l["content"]["source"] == "screen"));
+        }
+        assert!(room.set_camera_zoom(id, &pair, "presenter", 160).unwrap());
+        assert!(!room.set_camera_zoom(id, &pair, "presenter", 160).unwrap());
+        let mut restored: RoomProject = serde_json::from_slice(&serde_json::to_vec(&room).unwrap()).unwrap();
+        assert_eq!(restored.camera_framing[id][&pair.vertical]["presenter"],160);
+        assert_eq!(restored.camera_framing[id].len(), 1);
+        let mut exported = restored.production.sets[id].clone();
+        restored.export_camera_framing(id, &mut exported);
+        assert_eq!(exported.camera_roles["presenter"].default_zoom(&pair.vertical),160);
+        assert_eq!(restored.production.sets[id].camera_roles["presenter"].default_zoom(&pair.vertical),100);
+        assert!(exported.check_camera_roles().is_ok());
+        let record = restored.authored_designs[id].with_camera_roles(&exported).unwrap();
+        record.verify(id, &exported).unwrap();
+        let mut fresh = RoomProject::demo();
+        prepare(&fresh, record.source).unwrap().install(&mut fresh).unwrap();
+        assert_eq!(fresh.production.sets[id].camera_roles["presenter"].default_zoom(&pair.vertical),160);
+        assert!(fresh.set_camera_zoom(id, &pair, "presenter", 100).unwrap());
+        assert!(fresh.set_camera_zoom(id, &pair, "presenter", 160).unwrap());
+        assert!(fresh.camera_framing.is_empty());
+        assert!(restored.set_camera_zoom("studio", &pair, "presenter", 180).is_err());
+        assert!(restored.set_camera_zoom(id, &pair, "presenter", 301).is_err());
+        assert!(restored.set_camera_zoom(id, &pair, "presenter", 100).unwrap());
+        assert!(restored.camera_framing.is_empty());
+    }
+
+    #[test]
+    fn controller_moves_preserve_live_values_across_both_outputs_and_legacy_sets() {
+        use producer_production_contract::Value as FieldValue;
+        let mut room = RoomProject::demo();
+        let id = "demo-not-aic";
+        let blank = json!({"op":"authorSet","id":id,"looks":[{"id":"opening","layers":[]}]});
+        prepare(&room, blank).unwrap().install(&mut room).unwrap();
+        let panel = json!({"fields":{
+            "caption":{"label":"Caption","input":{"kind":"text","default":"Before"},"bindings":[{"path":"caption","property":"text"}]},
+            "scale":{"label":"Size","input":{"kind":"slider","min":24,"max":120,"default":64},"bindings":[{"path":"caption","property":"fontSize"}]}
+        },"sections":[{"id":"editorial","label":"Editorial","controls":["caption","scale"]},{"id":"type","label":"Typography","controls":[]}]});
+        let layer = json!({"id":"caption","landscape":[0.1,0.1,0.8,0.3],"vertical":[0.1,0.4,0.8,0.2],
+            "content":{"kind":"text","value":"Before"},"style":{"text":{"fontSize":64,"weight":700,"align":"center","ink":{"color":"#FFFFFF","opacity":1}}}});
+        let edit = |changes| json!({"op":"editAuthoredSet","id":id,"changes":changes});
+        prepare(&room,edit(json!([{"op":"addLayer","look":"opening","value":layer},{"op":"controller","value":panel}]))).unwrap().install(&mut room).unwrap();
+        room.mount_set(Some(id.into()), None).unwrap();
+        room.controller_values.insert(id.into(), [("caption".into(),FieldValue::Text("After".into())),("scale".into(),FieldValue::Number(88.))].into());
+        for legacy in [false,true] {
+            if legacy { room.authored_designs.remove(id); }
+            let old = room.production.sets[id].clone();
+            let moves = json!([{"op":"moveControl","field":"scale","section":"type","index":0},{"op":"moveSection","section":"type","index":0}]);
+            let prepared = prepare(&room,edit(moves)).unwrap();
+            prepared.install(&mut room).unwrap();
+            let set = &room.production.sets[id];
+            assert_eq!(old.layouts, set.layouts);
+            assert_eq!(set.controller.sections[0].controls, ["scale"]);
+            let plan = room.live_set().unwrap().compile().unwrap();
+            let matching: Vec<_> = plan.nodes.iter().filter(|n| n.path.starts_with("sets/demo-not-aic/") && n.path.ends_with("/caption")).collect();
+            assert_eq!(matching.len(),2);
+            for node in matching {
+                assert_eq!(node.text.as_deref(),Some("After"));
+                assert_eq!(node.style.as_ref().unwrap().text.as_ref().unwrap().font_size,88.);
+            }
+            let invalid = edit(json!([{"op":"moveControl","field":"scale","section":"missing","index":0}]));
+            assert!(prepare(&room, invalid).is_err());
+        }
+    }
     fn movement(id: &str, y: f64) -> Value {
         json!({"op":"editAuthoredSet","id":id,"changes":[{"op":"frame","look":"duo","layer":"speaker","vertical":[0.1,y,0.8,0.4]}]})
     }
