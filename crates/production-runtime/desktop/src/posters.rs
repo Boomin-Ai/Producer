@@ -567,6 +567,7 @@ fn capture_outputs(
             sample.progress,
             crate::speaker_split::CENTER,
             [100; 3],
+            project.camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&visuals.pair.vertical)),
         );
         let completions = native.shared.poster_frames.get_or_init(Default::default);
         let submitted = platform::host_time();

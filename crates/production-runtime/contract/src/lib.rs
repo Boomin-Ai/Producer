@@ -1,4 +1,6 @@
 //! Experimental production document contract. No app, device or renderer linkage.
+pub mod capability;
+pub mod camera_roles;
 pub mod fixture;
 pub mod geometry;
 pub mod ingress;
@@ -104,3 +106,6 @@ pub fn schema() -> serde_json::Value {
 pub fn digest<T: Serialize>(value: &T) -> Result<String> {
     wire::Scratch::default().digest(value)
 }
+
+pub mod controller;
+pub use controller::{SetController, ControllerSection, ControllerField, FieldInput};

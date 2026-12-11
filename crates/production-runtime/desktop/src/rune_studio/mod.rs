@@ -9,6 +9,7 @@ mod mixer;
 mod monitor;
 mod network;
 mod panels;
+mod review_grid;
 mod panel_frame;
 mod controls;
 mod theme;
@@ -297,6 +298,9 @@ struct Studio {
     release_show: release_show::Viewer,
     room_transition: Option<RoomTransition>,
     chat: chat::Chat,
+    review_grids: std::collections::BTreeMap<String, review_grid::Review>,
+    #[cfg(windows)]
+    review_monitor: review_grid::ReviewMonitor,
     editor: Option<editor::Editor>,
     set_library: set_library::Library,
     job_rx: mpsc::Receiver<(PathBuf, anyhow::Result<String>)>,
@@ -356,6 +360,9 @@ struct Studio {
     headline: TextEdit,
     expanded_rundown: Option<String>,
     folded_shots: std::collections::BTreeSet<String>,
+    controller_scrubs: std::collections::BTreeMap<(String, String), panels::ControllerScrub>,
+    controller_folds: std::collections::BTreeSet<String>,
+    controller_edits: std::collections::BTreeMap<String, TextEdit>,
     compact_control: Option<(String, crate::workspace::DockControl)>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
     slot_picker: Option<(String, String)>,
@@ -387,6 +394,9 @@ impl Studio {
             editor: None,
             set_library: Default::default(),
             chat: Default::default(),
+            review_grids: Default::default(),
+            #[cfg(windows)]
+            review_monitor: Default::default(),
             base,
             page: Page::Studios,
             updates: Default::default(),
@@ -444,6 +454,9 @@ impl Studio {
             headline: TextEdit::new(""),
             expanded_rundown: None,
             folded_shots: Default::default(),
+            controller_scrubs: Default::default(),
+            controller_folds: Default::default(),
+            controller_edits: Default::default(),
             expanded_layout_controls: Default::default(),
             compact_control: None,
             slot_picker: None,
@@ -520,6 +533,9 @@ impl Studio {
     fn finish_open(&mut self, result: anyhow::Result<Live>) {
         match result {
             Ok(l) => {
+                self.review_grids.clear();
+                #[cfg(windows)]
+                { self.review_monitor = Default::default(); }
                 *crate::ACTIVE_ROOT.write().unwrap() = Some(l.handle.root.clone());
                 if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
                     if let Ok(relative) = l.handle.root.strip_prefix(&self.base) {
@@ -539,6 +555,8 @@ impl Studio {
                 self.editor = None;
                 self.quick_controls = Default::default();
                 self.studio_settings = None;
+                self.controller_scrubs.clear();
+                self.controller_edits.clear();
                 self.mixer_scrub = None;
                 self.set_selection = None;
                 self.slot_picker = None;
@@ -578,7 +596,7 @@ impl Studio {
                 channels::Channels::preferences(self);
                 self.show_chat = false;
             }
-            Err(e) => self.error = e.to_string(),
+            Err(e) => self.error = format!("Couldn’t open this studio.\n{e:#}"),
         }
     }
     fn commit_resize(&mut self, command: WorkspaceCommand) {
@@ -648,6 +666,10 @@ impl Studio {
             update_changed | settings_changed | self.channels.poll(&mut self.error) | self.people.poll();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         { accounts |= settings::poll_camera(self); }
+        for review in self.review_grids.values_mut() { accounts |= review.poll(); }
+        #[cfg(windows)]
+        { accounts |= review_grid::sync_player(self); }
+        accounts |= panels::poll_controller_scrubs(self);
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         let browser_visible = self.live.as_ref().is_some_and(|l| l.handle.monkey.browser_visible());
         accounts |= self.browser_visible != browser_visible;

@@ -118,7 +118,7 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, set.canvas_fit, crate::headline::visible(set)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, &set.camera_roles, set.canvas_fit, crate::headline::visible(set)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
             let entry = self.entries.remove(index).unwrap();
@@ -220,6 +220,8 @@ struct Element {
     key: String,
     wave_border: bool,
     framing_subject: Option<crate::model::MfmSubject>,
+    live_host_camera: bool,
+    zoom_role: Option<(String,u16)>,
     speaker_region: Option<Region>,
     depth: usize,
     tracks: Vec<(usize, Property)>,
@@ -342,6 +344,7 @@ impl Visuals {
         let mut pixels = 0u64;
         let mut images = Vec::<image::RgbaImage>::new();
         let mut image_slots = std::collections::HashMap::new();
+        let output_pair = project.output_layout_pair();
         for (out, (name, size)) in project.output_layouts()
         .into_iter()
         .enumerate()
@@ -538,9 +541,15 @@ impl Visuals {
                         }
                     })
                 } else { None };
+                let camera_role = set.camera_role_for_path(key);
                 outputs[out].push(Element {
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
+                    live_host_camera: camera_role.is_some_and(|(_, role)| role.follow_camera)
+                        && n.source.as_ref().is_some_and(|id| id == "camera"
+                            || project.inputs.get(id).is_some_and(|binding| binding.kind == "camera")),
+                    zoom_role: camera_role.filter(|(_, r)| r.adjustable_zoom)
+                        .map(|(id, role)| (id.clone(), role.default_zoom(&output_pair.vertical))),
                     key: key.to_owned(), wave_border, speaker_region, node: index, depth, tracks,
                     fill,
                     content,
@@ -727,7 +736,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3])
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None)
     }
     pub fn draw_transition(
         &self,
@@ -746,6 +755,7 @@ impl Visuals {
         graph_progress: Option<f32>,
         speaker_share: f32,
         framing: [u16; 3],
+        camera_zoom: Option<&std::collections::BTreeMap<String, u16>>,
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -845,7 +855,7 @@ impl Visuals {
                 }
                 if d.kind == 1 {
                     let i = d.source as usize;
-                    if !active[i] {
+                    if !active[i] && !e.live_host_camera {
                         continue;
                     }
                     let Some(frame) = frames[i].as_ref() else {
@@ -853,16 +863,17 @@ impl Visuals {
                     };
                     fit_source(&mut d, node.fit, frame.width, frame.height, size);
                 }
-                if let Some(subject) = e.framing_subject {
-                    if matches!(d.kind, 1 | 3) {
-                        let percent = framing[subject as usize];
-                        if percent > 100 {
-                            let factor = 100. / f32::from(percent.min(300));
-                            let [x, y, width, height] = d.uv;
-                            d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
-                                width * factor, height * factor];
-                        }
-                    }
+                let percent = if let Some((role, default)) = e.zoom_role.as_ref().filter(|_| d.kind == 1) {
+                    camera_zoom.and_then(|values| values.get(role)).copied().unwrap_or(*default)
+                } else {
+                    e.framing_subject.filter(|_| matches!(d.kind, 1 | 3))
+                        .map_or(100, |subject| framing[subject as usize])
+                };
+                if percent > 100 {
+                    let factor = 100. / f32::from(percent.min(300));
+                    let [x, y, width, height] = d.uv;
+                    d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
+                        width * factor, height * factor];
                 }
                 let center = pose.point([(d.rect[0]+0.5*d.rect[2])*w,(d.rect[1]+0.5*d.rect[3])*h]);
                 d.rect[2] *= pose.scale;
@@ -1077,7 +1088,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3],
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None,
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

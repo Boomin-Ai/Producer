@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
+// Older AIC rooms saved a dedicated segment field before shows had a registration map.
+const LEGACY_AIC_SHOW: &str = "attention-is-currency";
+
 pub(crate) const GUEST_SOURCES: [&str; 2] = ["rtc-guest", "rtc-guest-2"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +200,7 @@ impl Default for HostDirection {
 }
 
 /// Optical framing within an authored slot. Each shot stores its own crop for both outputs.
+pub type CameraFraming = BTreeMap<String, BTreeMap<String, BTreeMap<String, u16>>>;
 pub type MfmFraming = BTreeMap<String, [u16; 3]>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +217,17 @@ impl MfmSubject {
     }
 }
 
+// Earlier studios wrote program state into room.json. Accept those keys while
+// keeping transport state local to the running session.
+fn discard_saved_transport<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default,
+{
+    serde::de::IgnoredAny::deserialize(input)?;
+    Ok(T::default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomProject {
@@ -220,6 +235,16 @@ pub struct RoomProject {
     pub mfm_direction: HostDirection,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mfm_framing: MfmFraming,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub camera_framing: CameraFraming,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub controller_values: BTreeMap<String, BTreeMap<String, producer_production_contract::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aic_last_segment: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_show_segments: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imported_show_entries: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -230,11 +255,11 @@ pub struct RoomProject {
     pub untimed_segments: BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Program selection belongs to this running harness. Reopening a studio
     /// never restarts an editorial segment merely because its set is mounted.
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub playing_segment: Option<(String, String)>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub shot_override: Option<SetLayoutPair>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub rendering_show: bool,
     #[serde(default)]
     pub room_scenes: BTreeMap<String, RoomScene>,
@@ -467,6 +492,40 @@ pub(crate) fn discussion_layout(width: u32, height: u32, orientation: Orientatio
 }
 
 impl RoomProject {
+    pub fn set_camera_zoom(&mut self, set_id: &str, pair: &SetLayoutPair, role_id: &str, percent: u16) -> Result<bool> {
+        let set = self.production.sets.get(set_id).context("Set unavailable")?;
+        let role = set.camera_roles.get(role_id).context("Camera role unavailable")?;
+        anyhow::ensure!(pair.exists_in(set) && (100..=300).contains(&percent), "Invalid layout or zoom");
+        anyhow::ensure!(role.adjustable_zoom && pair.ids().iter().any(|id| role.source_in(&set.layouts[*id].root).is_some()), "No adjustable camera in this layout");
+        let default = role.default_zoom(&pair.vertical);
+        let old = self.camera_framing.get(set_id).and_then(|layouts| layouts.get(&pair.vertical))
+            .and_then(|roles| roles.get(role_id)).copied().unwrap_or(default);
+        if old == percent { return Ok(false); }
+        let layouts = self.camera_framing.entry(set_id.into()).or_default();
+        let roles = layouts.entry(pair.vertical.clone()).or_default();
+        if percent == default {
+            roles.remove(role_id);
+            if roles.is_empty() { layouts.remove(&pair.vertical); }
+            if layouts.is_empty() { self.camera_framing.remove(set_id); }
+        } else { roles.insert(role_id.into(), percent); }
+        Ok(true)
+    }
+
+    pub fn export_camera_framing(&self, set_id: &str, set: &mut Set) {
+        let mut write = |layout: &str, role: &str, percent: u16| {
+            if !set.layouts.get(layout).is_some_and(|l| l.orientation == Orientation::Vertical) { return; }
+            if let Some(role) = set.camera_roles.get_mut(role).filter(|r| r.adjustable_zoom) {
+                if percent == 100 { role.default_zoom_by_layout.remove(layout); }
+                else { role.default_zoom_by_layout.insert(layout.into(), percent); }
+            }
+        };
+        if let Some(layouts) = self.camera_framing.get(set_id) {
+            for (layout, roles) in layouts {
+                for (role, percent) in roles { write(layout, role, *percent); }
+            }
+        }
+    }
+
     pub fn demo() -> Self {
         let mut d = Document::empty("native-room-lab", "Native Studio");
         for (id, role) in [
@@ -502,6 +561,9 @@ impl RoomProject {
             },
         );
         let set = Set {
+            controller: Default::default(),
+            camera_roles: Default::default(),
+            tiktok_review: None,
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
@@ -634,6 +696,11 @@ impl RoomProject {
         Self {
             mfm_direction: HostDirection::default(),
             mfm_framing: Default::default(),
+            camera_framing: Default::default(),
+            controller_values: Default::default(),
+            last_show_segments: BTreeMap::new(),
+            imported_show_entries: BTreeMap::new(),
+            aic_last_segment: None,
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -854,7 +921,7 @@ impl RoomProject {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        anyhow::ensure!(self.mfm_framing.values().flatten().all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
+        anyhow::ensure!(self.mfm_framing.values().flatten().chain(self.camera_framing.values().flat_map(|layouts| layouts.values()).flat_map(|roles| roles.values())).all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
         self.validate_room()?;
         validate_document(&self.production)?;
         Ok(())
@@ -904,7 +971,13 @@ impl RoomProject {
     /// Room overrides adapt a prepared copy. The library Set/document stays unchanged.
     pub fn compile(&self) -> Result<Arc<compile::Plan>> {
         self.validate_room()?;
-        let set = &self.production.sets[&self.scene];
+        let mut projected;
+        let doc = if self.production.sets[&self.scene].controller.fields.is_empty() { &self.production } else {
+            projected = self.production.clone();
+            producer_production_contract::controller::apply_controller(projected.sets.get_mut(&self.scene).unwrap(), self.controller_values.get(&self.scene));
+            &projected
+        };
+        let set = &doc.sets[&self.scene];
         if set.canvas_fit == CanvasFit::Contain || set.layouts.values().all(|layout| {
             let size = match layout.orientation {
                 Orientation::Landscape => self.canvas.landscape,
@@ -914,10 +987,10 @@ impl RoomProject {
                 && layout.root.frame.as_ref().is_none_or(|f| f.width == size.width as f64 && f.height == size.height as f64)
         }) {
             // The compiler validates this exact document before producing its plan.
-            return self.select_compiled_sequence(compile::compile(&self.production)?);
+            return self.select_compiled_sequence(compile::compile(doc)?);
         }
-        validate_document(&self.production)?;
-        let mut render = self.production.clone();
+        validate_document(doc)?;
+        let mut render = doc.clone();
         if let Some(set) = render.sets.get_mut(&self.scene) {
             for l in set.layouts.values_mut() {
                 let size = match l.orientation {
@@ -991,6 +1064,24 @@ impl RoomProject {
                 self.speaker_segments.get(show).is_some_and(|ids| ids.contains(segment)))
     }
 
+    pub fn entry_show_for_set(&self, set: &str) -> Option<(&str, &Segment)> {
+        let preferred = self.imported_show_entries.get(set).map(String::as_str).or_else(|| {
+            (set == LEGACY_AIC_SHOW).then_some(LEGACY_AIC_SHOW)
+        })?;
+        let (id, _) = self.production.shows.get_key_value(preferred).filter(|(_, show)| show.set == set)?;
+        Some((id, self.show_entry_segment(id)?))
+    }
+
+    pub fn show_entry_segment(&self, show_id: &str) -> Option<&Segment> {
+        let show = self.production.shows.get(show_id)?;
+        let remembered = self.last_show_segments.get(show_id).or_else(|| {
+            (show_id == LEGACY_AIC_SHOW && show.set == show_id)
+                .then_some(self.aic_last_segment.as_ref()).flatten()
+        });
+        remembered.and_then(|id| show.segments.iter().find(|segment| segment.id == *id))
+            .or_else(|| show.segments.first())
+    }
+
     pub fn enter_segment(&mut self, show_id: &str, segment_id: &str) -> Result<()> {
         let show = self.production.shows.get(show_id).context("Show unavailable")?;
         let segment = show.segments.iter().find(|s| s.id == segment_id).context("Segment unavailable")?;
@@ -1001,6 +1092,7 @@ impl RoomProject {
         if let Some(scene) = self.room_scenes.get_mut(&self.active_scene) {
             scene.mounted_show = Some(show_id.to_owned());
         }
+        self.last_show_segments.insert(show_id.into(), segment_id.into());
         self.playing_segment = Some((show_id.into(), segment_id.into()));
         Ok(())
     }
@@ -1559,6 +1651,23 @@ pub fn time(seconds: f64) -> Result<Time> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn legacy_studio_transport_loads_without_starting_output() {
+        let mut saved = serde_json::to_value(RoomProject::demo()).unwrap();
+        saved["playingSegment"] = serde_json::json!(["old-show", "old-segment"]);
+        saved["renderingShow"] = true.into();
+        saved["shotOverride"] = serde_json::json!({"landscape":"old-shot","vertical":"other-shot"});
+        let room: RoomProject = serde_json::from_value(saved.clone()).unwrap();
+        assert!(room.playing_segment.is_none() && room.shot_override.is_none() && !room.rendering_show);
+        let resaved = serde_json::to_value(room).unwrap();
+        for key in ["playingSegment", "shotOverride", "renderingShow"] {
+            assert!(resaved.get(key).is_none());
+        }
+        saved["unexpectedRoomProperty"] = 1.into();
+        assert!(serde_json::from_value::<RoomProject>(saved).is_err());
+    }
+
 
     #[test]
     fn sets_offer_their_authored_layouts_without_a_show_or_conventional_names() {

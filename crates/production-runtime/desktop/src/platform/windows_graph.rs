@@ -449,6 +449,7 @@ impl From<Draw> for LayerUniform {
 pub(super) struct Scratch {
     outputs: Vec<Option<Surface>>,
     live: [Option<LiveTexture>; 8],
+    review: Option<(Surface, u64, u64)>,
     output: Option<Surface>,
     readback: Option<Buffer>,
     depth: Option<(TextureView, u32, u32)>,
@@ -483,6 +484,7 @@ impl Scratch {
         title: Option<&Texture>,
         bank: Option<&GraphBank>,
         profile: bool,
+        overlay: Option<(&Frame, [f32; 4])>,
     ) -> Result<(Vec<u8>, Option<serde_json::Value>)> {
         let gpu = gpu()?;
         let passes = bank.map_or(&[][..], |bank| bank.passes.as_slice());
@@ -602,6 +604,23 @@ impl Scratch {
             self.readback = None;
         }
 
+        // A separate post texture leaves every live input available. Reuse it
+        // until the decoded frame changes, including when the guest clock retries.
+        if let Some((frame, _)) = overlay {
+            let (w, h) = (frame.width as u32, frame.height as u32);
+            if self.review.as_ref().is_none_or(|(s, _, _)| !s.matches(w, h)) {
+                self.review = Some((Surface::new(gpu, w, h,
+                    TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST), u64::MAX, u64::MAX));
+            }
+            let (texture, generation, time) = self.review.as_mut().unwrap();
+            if *generation != frame.generation || *time != frame.at.to_bits() {
+                texture.write(&gpu.queue, &frame.bgra);
+                *generation = frame.generation;
+                *time = frame.at.to_bits();
+            }
+        } else {
+            self.review = None;
+        }
         let output = self.output.as_ref().unwrap();
         let title = title.map(|t| t.view(gpu));
         let mut explicit_output = false;
@@ -632,7 +651,7 @@ impl Scratch {
                         images,
                         title,
                         &ready,
-                        Color::TRANSPARENT,
+                        Some(Color::TRANSPARENT), None,
                     ),
                     PassKind::Fragment(program) => {
                         let inputs = graph_pass
@@ -679,8 +698,20 @@ impl Scratch {
                 images,
                 title,
                 &ready,
-                clear,
+                Some(clear), None,
             );
+        }
+        if let Some((_, rect)) = overlay {
+            let texture = &self.review.as_ref().unwrap().0;
+            let mut shade = Draw::solid(rect, [0., 0., 0., 2. / 3.]);
+            shade.metrics[1] = width as f32 * rect[2];
+            shade.metrics[2] = height as f32 * rect[3];
+            let mut post = Draw::solid(rect, [1.; 4]);
+            post.kind = 1;
+            post.source = u32::MAX;
+            contain(&mut post, output, texture);
+            self.layers(gpu, &mut encoder, output, 0, &[shade, post], &[], None,
+                &ready, None, Some(&texture.view));
         }
         self.depth = depth;
         let row = width * 4;
@@ -797,7 +828,8 @@ impl Scratch {
         images: &[Texture],
         title: Option<&TextureView>,
         ready: &[bool; 64],
-        clear: Color,
+        clear: Option<Color>,
+        post: Option<&TextureView>,
     ) {
         let alignment = gpu.device.limits().min_uniform_buffer_offset_alignment as usize;
         let stride = 160_usize.div_ceil(alignment) * alignment;
@@ -813,6 +845,10 @@ impl Scratch {
             let index = draw.source as usize;
             let picture = match draw.kind {
                 0 => &gpu.empty.view,
+                1 if draw.source == u32::MAX => {
+                    let Some(texture) = post else { continue; };
+                    texture
+                }
                 1 => {
                     let Some(live) = self.live.get(index).and_then(Option::as_ref) else {
                         continue;
@@ -848,7 +884,7 @@ impl Scratch {
                 .copy_from_slice(bytemuck::bytes_of(&LayerUniform::from(draw)));
             pictures.push(picture);
         }
-        let mut pass = begin(encoder, target, clear);
+        let mut pass = begin_with_load(encoder, target, clear.map_or(LoadOp::Load, LoadOp::Clear), None);
         if uniforms.is_empty() {
             return;
         }
@@ -941,6 +977,15 @@ fn begin_with_depth<'a>(
     clear: Color,
     depth: Option<&TextureView>,
 ) -> RenderPass<'a> {
+    begin_with_load(encoder, target, LoadOp::Clear(clear), depth)
+}
+
+fn begin_with_load<'a>(
+    encoder: &'a mut CommandEncoder,
+    target: &Surface,
+    load: LoadOp<Color>,
+    depth: Option<&TextureView>,
+) -> RenderPass<'a> {
     encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some("Producer Set pass"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -948,7 +993,7 @@ fn begin_with_depth<'a>(
             resolve_target: None,
             depth_slice: None,
             ops: Operations {
-                load: LoadOp::Clear(clear),
+                load,
                 store: StoreOp::Store,
             },
         })],

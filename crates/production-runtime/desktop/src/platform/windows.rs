@@ -338,6 +338,14 @@ impl RenderTarget {
         at: f64,
         revision: u64,
     ) -> bool {
+        self.render_with_review(output, w, h, draws, frames, text, dj, at, revision, None)
+    }
+
+    pub fn render_with_review(
+        &self, output: usize, w: u32, h: u32, draws: &[Draw], frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache, dj: Option<&TextCache>, at: f64, revision: u64,
+        overlay: Option<(&Frame, [f32;4])>,
+    ) -> bool {
         if output >= 2 || !valid_size(w, h) || draws.len() > 1024 {
             return false;
         }
@@ -362,6 +370,7 @@ impl RenderTarget {
             title,
             text.1.as_ref(),
             profile,
+            overlay,
         ) {
             Ok((pixels, timing)) => {
                 if profile {
@@ -377,7 +386,11 @@ impl RenderTarget {
             Err(_) => {
                 // Flat scenes can still open on a system without a D3D12 device.
                 state.graph.clear();
-                software_frame(w as usize, h as usize, draws, frames, &grades, &text.0, title)
+                let mut pixels = software_frame(w as usize, h as usize, draws, frames, &grades, &text.0, title);
+                if let Some((post, rect)) = overlay {
+                    crate::review_playback::composite(&mut pixels, w as usize, h as usize, post, rect);
+                }
+                pixels
             }
         };
         let (w, h) = (w as usize, h as usize);
@@ -792,3 +805,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "windows_review_record_test.rs"]
+mod review_record_test;

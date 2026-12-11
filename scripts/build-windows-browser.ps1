@@ -14,6 +14,7 @@ New-Item -ItemType Directory -Force $browser | Out-Null
 $lib=Join-Path $SdkDir lib/net462
 $source=Join-Path $PSScriptRoot '../crates/production-runtime/desktop/native'
 $inputFile=(Resolve-Path "$source/windows-browser/StudioBrowser.cs").Path
-& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$browser/producer-browser.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/r:$lib/Microsoft.Web.WebView2.Core.dll" "/r:$lib/Microsoft.Web.WebView2.WinForms.dll" $inputFile
+$reviewForm=(Resolve-Path "$source/windows-browser/ReviewCollector.cs").Path
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$browser/producer-browser.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/r:$lib/Microsoft.Web.WebView2.Core.dll" "/r:$lib/Microsoft.Web.WebView2.WinForms.dll" $inputFile $reviewForm
 if ($LASTEXITCODE) {throw 'Studio Browser compile failed'}
-Copy-Item "$lib/Microsoft.Web.WebView2.Core.dll","$lib/Microsoft.Web.WebView2.WinForms.dll","$SdkDir/runtimes/win-x64/native/WebView2Loader.dll","$source/monkey.js","$source/discord.js" $browser -Force
+Copy-Item "$lib/Microsoft.Web.WebView2.Core.dll","$lib/Microsoft.Web.WebView2.WinForms.dll","$SdkDir/runtimes/win-x64/native/WebView2Loader.dll","$source/monkey.js","$source/discord.js","$source/windows-browser/review-profile.js" $browser -Force
