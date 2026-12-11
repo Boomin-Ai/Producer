@@ -290,7 +290,8 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
             root.frame = Some(rect([0., 0., 1., 1.], size.width, size.height)?);
             for layer in &look.layers {
                 guest |= matches!(&layer.content, Content::Source{source,..} if source=="rtc-guest");
-                root.children.push(layer_node(layer, orientation, size.width, size.height)?);
+                root.children.push(layer_node(layer, orientation, size.width, size.height)
+                    .with_context(|| format!("{id}/{}", layer.id))?);
             }
             if let Some(material) = material {
                 guest |= material.needs_guest();

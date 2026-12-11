@@ -915,7 +915,7 @@ fn window_edges(content: El) -> El {
                 NorthWest | SouthEast => rune::Cursor::ResizeNwse,
                 NorthEast | SouthWest => rune::Cursor::ResizeNesw,
             };
-            edge = edge.cursor(cursor);
+            edge = edge.window_resize(direction).cursor(cursor);
         }
         #[cfg(not(target_os = "macos"))]
         { edge = edge.window_resize(direction); }
