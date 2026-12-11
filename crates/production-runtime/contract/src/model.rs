@@ -119,6 +119,12 @@ impl CanvasFit {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Set {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera_roles: BTreeMap<Id, crate::camera_roles::CameraRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiktok_review: Option<crate::capability::TikTokReview>,
+    #[serde(default, skip_serializing_if = "crate::SetController::is_empty")]
+    pub controller: crate::SetController,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub participant_inputs: BTreeMap<Id, ParticipantInput>,
     #[serde(default, skip_serializing_if = "CanvasFit::is_reflow")]
     pub canvas_fit: CanvasFit,

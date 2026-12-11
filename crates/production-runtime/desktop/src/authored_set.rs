@@ -21,6 +21,12 @@ struct Design {
     id: String,
     looks: Vec<Look>,
     #[serde(default)]
+    controller: producer_production_contract::SetController,
+    #[serde(default, rename = "cameraRoles")]
+    camera_roles: BTreeMap<String, producer_production_contract::camera_roles::CameraRole>,
+    #[serde(default, rename = "tiktokReview")]
+    tiktok_review: Option<producer_production_contract::capability::TikTokReview>,
+    #[serde(default)]
     styles: BTreeMap<String, SurfaceStyle>,
     #[serde(default)]
     materials: BTreeMap<String, materials::Material>,
@@ -112,6 +118,9 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
     );
     let mut set: Set =
         serde_json::from_value(serde_json::json!({"layouts":{},"canvasFit":"contain"}))?;
+    set.controller = design.controller;
+    set.camera_roles = design.camera_roles;
+    set.tiktok_review = design.tiktok_review;
     set.layout_transition_ms = design.layout_transition_ms;
     for (animated, resting) in &design.reversible_looks {
         for view in ["landscape", "vertical"] {
@@ -127,8 +136,8 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
     }
     for look in &mut design.looks {
         ensure!(
-            !look.layers.is_empty() && look.layers.len() <= 63,
-            "{} needs 1 to 63 layers",
+            look.layers.len() <= 63,
+            "{} supports at most 63 layers",
             look.id
         );
         for layer in &mut look.layers {

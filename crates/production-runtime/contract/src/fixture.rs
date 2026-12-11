@@ -121,6 +121,9 @@ pub fn responsive_layout() -> Document {
     d.sets.insert(
         "teaching".into(),
         Set {
+            controller: Default::default(),
+            camera_roles: Default::default(),
+            tiktok_review: None,
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
@@ -291,6 +294,9 @@ pub fn classic_like() -> Document {
         property: Property::Opacity,
     };
     let mut set = Set {
+        controller: Default::default(),
+        camera_roles: Default::default(),
+        tiktok_review: None,
         participant_inputs: Default::default(),
         canvas_fit: Default::default(),
         graphs: Default::default(),

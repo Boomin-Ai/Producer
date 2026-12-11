@@ -1,0 +1,22 @@
+name: Windows portable show qualification
+on:
+  push:
+    branches: [review/windows-portable-056]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: portable-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install release Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Exercise the native package importer and exporter
+        shell: pwsh
+        working-directory: crates/production-runtime/desktop
+        run: cargo +1.99.1 test --locked -j 4 authored_set::package::tests

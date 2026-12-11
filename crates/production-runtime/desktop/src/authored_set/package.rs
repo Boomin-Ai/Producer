@@ -1,10 +1,12 @@
 //! Portable native authoring folder. Playback protocol and signed production bundles remain independent.
 use super::{prepare, SavedDesign};
+#[path = "package_rekey.rs"]
+mod rekey;
 use crate::{engine, model::RoomProject};
 use anyhow::{ensure, Context, Result};
 use producer_production_contract::{
     geometry::Mesh, validate::valid_id, AspectRatio, Asset, AssetKind, Component, Content,
-    Document, GraphInput, GraphPass, Node, Paint, Set, Source,
+    Document, GraphInput, GraphPass, Node, Paint, Sequence, Set, Show, Source,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -152,6 +154,7 @@ impl Dependencies {
 
     fn collect(doc: &Document, set: &Set, dir: &Path) -> Result<Self> {
         let mut deps = Self::default();
+        for input in set.participant_inputs.values() { deps.source(doc, &input.source, dir)?; }
         for l in set.layouts.values() {
             deps.node(doc, &l.root, dir)?;
         }
@@ -191,9 +194,35 @@ impl Dependencies {
 struct Package {
     version: u32,
     id: String,
-    design: SavedDesign,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    design: Option<SavedDesign>,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    shows: BTreeMap<String, Show>,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    sequences: BTreeMap<String, Sequence>,
     set: Set,
     dependencies: Dependencies,
+}
+
+fn show_sequences(doc: &Document, shows: &BTreeMap<String, Show>, dir: &Path, deps: &mut Dependencies) -> Result<BTreeMap<String, Sequence>> {
+    let mut pending: Vec<_> = shows.values().flat_map(|s| &s.segments).filter_map(|s| s.sequence.clone()).collect();
+    let mut found = BTreeMap::new();
+    while let Some(id) = pending.pop() {
+        if found.contains_key(&id) { continue; }
+        let seq = doc.sequences.get(&id).with_context(|| format!("Missing show sequence {id}"))?;
+        for instance in &seq.instances {
+            pending.push(instance.sequence.clone());
+            for binding in &instance.source_bindings {
+                deps.source(doc, &binding.from, dir)?;
+                deps.source(doc, &binding.to, dir)?;
+            }
+        }
+        for source in seq.placements.iter().map(|p| &p.source).chain(seq.audio_routes.iter().map(|r| &r.source)) {
+            deps.source(doc, source, dir)?;
+        }
+        found.insert(id, seq.clone());
+    }
+    Ok(found)
 }
 
 fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
@@ -255,12 +284,13 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
     ensure!(!dst.try_exists()?, "Choose an unused export destination");
     let room = load_room(root)?;
     let set = room.production.sets.get(id).context("Missing set")?;
-    let design = room
-        .authored_designs
-        .get(id)
-        .context("Set has no saved authoring source")?;
-    design.verify(id, set)?;
-    let deps = Dependencies::collect(&room.production, set, &root.join("assets"))?;
+    let design = room.authored_designs.get(id);
+    if let Some(design) = design { design.verify(id, set)?; }
+    let shows: BTreeMap<_,_> = room.production.shows.iter().filter(|(_, show)| show.set == id)
+        .map(|(k,v)| (k.clone(), v.clone())).collect();
+    let portable_set = set.clone();
+    let mut deps = Dependencies::collect(&room.production, &portable_set, &root.join("assets"))?;
+    let sequences = show_sequences(&room.production, &shows, &root.join("assets"), &mut deps)?;
     let parent = dst
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -272,10 +302,11 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
         &deps.files,
     )?;
     let package = Package {
-        version: 1,
+        version: if design.is_some() && shows.is_empty() && set.controller.is_empty() && set.camera_roles.is_empty() && set.tiktok_review.is_none() { 1 } else { 2 },
         id: id.into(),
-        design: (**design).clone(),
-        set: set.clone(),
+        design: design.map(|s| (**s).clone()),
+        shows, sequences,
+        set: portable_set,
         dependencies: deps,
     };
     fs::write(
@@ -316,14 +347,16 @@ fn publish_directory(src: &Path, dst: &Path) -> Result<()> {
 pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()> {
     let _exclusive = crate::ipc::reserve(root)?;
     let mut room = load_room(root)?;
-    let p: Package = serde_json::from_slice(&read_bytes(&src.join("set.json"), 8 * 1024 * 1024)?)?;
+    let mut p: Package = serde_json::from_slice(&read_bytes(&src.join("set.json"), 8 * 1024 * 1024)?)?;
     ensure!(
-        p.version == 1,
+        matches!(p.version, 1 | 2),
         "Unsupported native set package version {}",
         p.version
     );
-    p.design.verify(&p.id, &p.set)?;
-    let id = new_id.unwrap_or(&p.id);
+    ensure!(p.version == 2 || (p.design.is_some() && p.shows.is_empty() && p.sequences.is_empty()), "Invalid version 1 package");
+    if let Some(design) = &p.design { design.verify(&p.id, &p.set)?; }
+    let destination_id = new_id.unwrap_or(&p.id).to_owned();
+    let id = destination_id.as_str();
     ensure!(
         valid_id(id) && !room.production.sets.contains_key(id),
         "Choose an unused set ID"
@@ -339,9 +372,18 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     for (k, v) in &p.dependencies.sources {
         doc.sources.insert(k.clone(), v.clone());
     }
+    doc.sets.insert(p.id.clone(), p.set.clone());
+    for (name, sequence) in &p.sequences { doc.sequences.insert(name.clone(), sequence.clone()); }
+    for (name, show) in &p.shows {
+        ensure!(show.set == p.id, "Show references an unrelated set");
+        doc.shows.insert(name.clone(), show.clone());
+    }
     let input_dir = src.join("assets");
+    let mut deps = Dependencies::collect(&doc, &p.set, &input_dir)?;
+    ensure!(show_sequences(&doc, &p.shows, &input_dir, &mut deps)? == p.sequences, "Unreferenced show sequences");
+    producer_production_contract::validate_document(&doc)?;
     ensure!(
-        Dependencies::collect(&doc, &p.set, &input_dir)? == p.dependencies,
+        deps == p.dependencies,
         "Package has unrelated or missing resources"
     );
     macro_rules! merge {
@@ -364,7 +406,13 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     merge!(assets);
     merge!(components);
     merge!(sources);
-    let saved = p.design.renamed(id)?;
+    if id != p.id { rekey::rename(&mut p, id)?; }
+    for (name, seq) in &p.sequences {
+        ensure!(room.production.sequences.get(name).is_none_or(|old| old == seq), "Conflicting sequence {name}");
+        room.production.sequences.insert(name.clone(), seq.clone());
+    }
+    if let Some(design) = &p.design {
+    let saved = design.renamed(id)?;
     let mut authored_canvas = room.clone();
     for l in p.set.layouts.values() {
         let size = producer_native_media::boundary::OutputSize {
@@ -387,6 +435,14 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
         room.production.sets.get(id) == Some(&p.set),
         "Playable set differs from its authored source"
     );
+    } else {
+        room.production.sets.insert(id.into(), p.set.clone());
+    }
+    for (name, show) in &p.shows {
+        ensure!(!room.production.shows.contains_key(name), "Conflicting show {name}");
+        room.production.shows.insert(name.clone(), show.clone());
+    }
+    room.validate()?;
     crate::render_graph::inspect(&p.set)?;
     copy_assets(&input_dir, &root.join("assets"), &p.dependencies.files)?;
     engine::persist(root, &room)
@@ -396,6 +452,50 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn five_segment_compiled_show_imports_under_new_id_and_reexports() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let exported = source.path().join("export");
+        let mut studio = RoomProject::demo();
+        let id = "synthetic-desk";
+        let layer = json!({"id":"presenter","landscape":[0,0,1,1],"vertical":[0,0,1,1],
+            "content":{"kind":"source","source":"camera","fit":"cover"}});
+        let names = ["opening", "questions", "guest", "review", "closing"];
+        let looks: Vec<_> = names.iter().map(|name| json!({"id":name, "layers":[layer]})).collect();
+        let design = json!({"op":"authorSet", "id":id, "looks":looks,
+            "cameraRoles":{"host":{"label":"Host","paths":["stage/presenter"],"followCamera":true}},
+            "tiktokReview":{"version":1,"layouts":{"review-vertical":{"grid":{"x":4,"y":8,"width":32,"height":32}}}}});
+        prepare(&studio, design).unwrap().install(&mut studio).unwrap();
+        studio.authored_designs.remove(id);
+        let segments: Vec<_> = names.iter().map(|name| json!({"id":name, "title":name,
+            "landscape":format!("{name}-landscape"), "vertical":format!("{name}-vertical"),
+            "sequence":"clock"})).collect();
+        studio.production.sequences.insert("clock".into(),
+            serde_json::from_value(json!({"duration":{"ticks":"30","rate":30}})).unwrap());
+        studio.production.shows.insert("broadcast".into(),
+            serde_json::from_value(json!({"set":id,"authority":"local","segments":segments})).unwrap());
+        engine::persist(source.path(), &studio).unwrap();
+        engine::persist(destination.path(), &RoomProject::demo()).unwrap();
+        export(source.path(), id, &exported).unwrap();
+        import(destination.path(), &exported, Some("new-desk")).unwrap();
+        let reopened = load_room(destination.path()).unwrap();
+        let show = &reopened.production.shows["new-desk-broadcast"];
+        assert_eq!(show.segments.len(), 5);
+        assert_eq!(show.set, "new-desk");
+        for segment in &show.segments {
+            assert_eq!(segment.sequence.as_deref(), Some("new-desk-clock"));
+            let set = &reopened.production.sets[&show.set];
+            assert!(set.layouts.contains_key(&segment.landscape) && set.layouts.contains_key(&segment.vertical));
+        }
+        let copy = destination.path().join("copy");
+        export(destination.path(), "new-desk", &copy).unwrap();
+        let round_trip: Package = serde_json::from_slice(&fs::read(copy.join("set.json")).unwrap()).unwrap();
+        assert_eq!(round_trip.version, 2);
+        assert_eq!(round_trip.set, studio.production.sets[id]);
+        assert_eq!(round_trip.sequences.len(), 1);
+    }
 
     #[test]
     fn explicit_native_font_round_trips_a_descriptorless_studio() {
