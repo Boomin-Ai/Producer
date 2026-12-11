@@ -597,7 +597,7 @@ impl Studio {
                 channels::Channels::preferences(self);
                 self.show_chat = false;
             }
-            Err(e) => self.error = e.to_string(),
+            Err(e) => self.error = format!("Couldn’t open this studio.\n{e:#}"),
         }
     }
     fn commit_resize(&mut self, command: WorkspaceCommand) {
