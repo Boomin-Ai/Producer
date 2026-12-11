@@ -104,6 +104,7 @@ pub fn document(id: &str, nested: bool) -> Document {
     d.sets.insert(
         "pressure".into(),
         Set {
+            controller: Default::default(),
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),

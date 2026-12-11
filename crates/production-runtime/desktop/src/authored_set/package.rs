@@ -4,7 +4,7 @@ use crate::{engine, model::RoomProject};
 use anyhow::{ensure, Context, Result};
 use producer_production_contract::{
     geometry::Mesh, validate::valid_id, AspectRatio, Asset, AssetKind, Component, Content,
-    Document, GraphInput, GraphPass, Node, Paint, Set, Source,
+    Document, GraphInput, GraphPass, Node, Paint, Sequence, Set, Show, Source,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -148,6 +148,7 @@ impl Dependencies {
 
     fn collect(doc: &Document, set: &Set, dir: &Path) -> Result<Self> {
         let mut deps = Self::default();
+        for input in set.participant_inputs.values() { deps.source(doc, &input.source, dir)?; }
         for l in set.layouts.values() {
             deps.node(doc, &l.root, dir)?;
         }
@@ -187,9 +188,35 @@ impl Dependencies {
 struct Package {
     version: u32,
     id: String,
-    design: SavedDesign,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    design: Option<SavedDesign>,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    shows: BTreeMap<String, Show>,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    sequences: BTreeMap<String, Sequence>,
     set: Set,
     dependencies: Dependencies,
+}
+
+fn show_sequences(doc: &Document, shows: &BTreeMap<String, Show>, dir: &Path, deps: &mut Dependencies) -> Result<BTreeMap<String, Sequence>> {
+    let mut pending: Vec<_> = shows.values().flat_map(|s| &s.segments).filter_map(|s| s.sequence.clone()).collect();
+    let mut found = BTreeMap::new();
+    while let Some(id) = pending.pop() {
+        if found.contains_key(&id) { continue; }
+        let seq = doc.sequences.get(&id).with_context(|| format!("Missing show sequence {id}"))?;
+        for instance in &seq.instances {
+            pending.push(instance.sequence.clone());
+            for binding in &instance.source_bindings {
+                deps.source(doc, &binding.from, dir)?;
+                deps.source(doc, &binding.to, dir)?;
+            }
+        }
+        for source in seq.placements.iter().map(|p| &p.source).chain(seq.audio_routes.iter().map(|r| &r.source)) {
+            deps.source(doc, source, dir)?;
+        }
+        found.insert(id, seq.clone());
+    }
+    Ok(found)
 }
 
 fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
@@ -246,12 +273,12 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
     ensure!(!dst.try_exists()?, "Choose an unused export destination");
     let room = load_room(root)?;
     let set = room.production.sets.get(id).context("Missing set")?;
-    let design = room
-        .authored_designs
-        .get(id)
-        .context("Set has no saved authoring source")?;
-    design.verify(id, set)?;
-    let deps = Dependencies::collect(&room.production, set, &root.join("assets"))?;
+    let design = room.authored_designs.get(id);
+    if let Some(design) = design { design.verify(id, set)?; }
+    let shows: BTreeMap<_,_> = room.production.shows.iter().filter(|(_, show)| show.set == id)
+        .map(|(k,v)| (k.clone(), v.clone())).collect();
+    let mut deps = Dependencies::collect(&room.production, set, &root.join("assets"))?;
+    let sequences = show_sequences(&room.production, &shows, &root.join("assets"), &mut deps)?;
     let parent = dst
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -263,9 +290,10 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
         &deps.files,
     )?;
     let package = Package {
-        version: 1,
+        version: if design.is_some() && shows.is_empty() && set.controller.is_empty() { 1 } else { 2 },
         id: id.into(),
-        design: (**design).clone(),
+        design: design.map(|s| (**s).clone()),
+        shows, sequences,
         set: set.clone(),
         dependencies: deps,
     };
@@ -288,11 +316,12 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     let mut room = load_room(root)?;
     let p: Package = serde_json::from_slice(&read_bytes(&src.join("set.json"), 8 * 1024 * 1024)?)?;
     ensure!(
-        p.version == 1,
+        matches!(p.version, 1 | 2),
         "Unsupported native set package version {}",
         p.version
     );
-    p.design.verify(&p.id, &p.set)?;
+    ensure!(p.version == 2 || (p.design.is_some() && p.shows.is_empty() && p.sequences.is_empty()), "Invalid version 1 package");
+    if let Some(design) = &p.design { design.verify(&p.id, &p.set)?; }
     let id = new_id.unwrap_or(&p.id);
     ensure!(
         valid_id(id) && !room.production.sets.contains_key(id),
@@ -309,9 +338,18 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     for (k, v) in &p.dependencies.sources {
         doc.sources.insert(k.clone(), v.clone());
     }
+    doc.sets.insert(p.id.clone(), p.set.clone());
+    for (name, sequence) in &p.sequences { doc.sequences.insert(name.clone(), sequence.clone()); }
+    for (name, show) in &p.shows {
+        ensure!(show.set == p.id, "Show references an unrelated set");
+        doc.shows.insert(name.clone(), show.clone());
+    }
     let input_dir = src.join("assets");
+    let mut deps = Dependencies::collect(&doc, &p.set, &input_dir)?;
+    ensure!(show_sequences(&doc, &p.shows, &input_dir, &mut deps)? == p.sequences, "Unreferenced show sequences");
+    producer_production_contract::validate_document(&doc)?;
     ensure!(
-        Dependencies::collect(&doc, &p.set, &input_dir)? == p.dependencies,
+        deps == p.dependencies,
         "Package has unrelated or missing resources"
     );
     macro_rules! merge {
@@ -334,7 +372,14 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     merge!(assets);
     merge!(components);
     merge!(sources);
-    let saved = p.design.renamed(id)?;
+    // Preserve exported target paths in timelines and actions.
+    ensure!(id == p.id || p.shows.is_empty(), "Import a complete show under its original set ID");
+    for (name, seq) in &p.sequences {
+        ensure!(room.production.sequences.get(name).is_none_or(|old| old == seq), "Conflicting sequence {name}");
+        room.production.sequences.insert(name.clone(), seq.clone());
+    }
+    if let Some(design) = &p.design {
+    let saved = design.renamed(id)?;
     let mut authored_canvas = room.clone();
     for l in p.set.layouts.values() {
         let size = producer_native_media::boundary::OutputSize {
@@ -357,6 +402,14 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
         room.production.sets.get(id) == Some(&p.set),
         "Playable set differs from its authored source"
     );
+    } else {
+        room.production.sets.insert(id.into(), p.set.clone());
+    }
+    for (name, show) in &p.shows {
+        ensure!(!room.production.shows.contains_key(name), "Conflicting show {name}");
+        room.production.shows.insert(name.clone(), show.clone());
+    }
+    room.validate()?;
     crate::render_graph::inspect(&p.set)?;
     copy_assets(&input_dir, &root.join("assets"), &p.dependencies.files)?;
     engine::persist(root, &room)

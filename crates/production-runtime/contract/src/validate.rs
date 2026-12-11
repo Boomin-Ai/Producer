@@ -587,6 +587,7 @@ pub fn validate_with_scratch(
         }
     }
     for (id, set) in &d.sets {
+        set.controller.check(set).map_err(|why| err(id, &why))?;
         keys(&set.participant_inputs, id)?;
         let mut bindings = std::collections::BTreeMap::new();
         for input in set.participant_inputs.values() {

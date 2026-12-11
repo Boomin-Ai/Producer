@@ -478,6 +478,56 @@
         }
       ]
     },
+    "ControllerField": {
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FieldBinding"
+          },
+          "type": "array"
+        },
+        "input": {
+          "$ref": "#/$defs/FieldInput"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "input"
+      ],
+      "type": "object"
+    },
+    "ControllerSection": {
+      "additionalProperties": false,
+      "properties": {
+        "collapsed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "controls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "controls"
+      ],
+      "type": "object"
+    },
     "Counter": {
       "pattern": "^(0|[1-9][0-9]{0,19})$",
       "type": "string",
@@ -737,6 +787,86 @@
           "type": "object"
         }
       ]
+    },
+    "FieldBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "layouts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Relative to the layout root. Omit layouts to match across outputs and looks.",
+          "type": "string"
+        },
+        "property": {
+          "$ref": "#/$defs/FieldProperty"
+        }
+      },
+      "required": [
+        "path",
+        "property"
+      ],
+      "type": "object"
+    },
+    "FieldInput": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "const": "slider",
+              "type": "string"
+            },
+            "max": {
+              "format": "double",
+              "type": "number"
+            },
+            "min": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max",
+            "default"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FieldProperty": {
+      "enum": [
+        "text",
+        "fontSize"
+      ],
+      "type": "string"
     },
     "Fit": {
       "enum": [
@@ -2062,6 +2192,9 @@
         "canvasFit": {
           "$ref": "#/$defs/CanvasFit"
         },
+        "controller": {
+          "$ref": "#/$defs/SetController"
+        },
         "controls": {
           "default": [],
           "items": {
@@ -2122,6 +2255,26 @@
       "required": [
         "layouts"
       ],
+      "type": "object"
+    },
+    "SetController": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ControllerField"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "sections": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ControllerSection"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "ShotKey": {
