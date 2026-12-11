@@ -8,12 +8,16 @@ permissions:
 jobs:
   record-and-decode:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check the installed media tools
-        run: ffmpeg -version
+      - name: Prepare FFmpeg for the recording check
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          if ! command -v ffmpeg >/dev/null; then brew install ffmpeg; fi
+          ffmpeg -version
       - name: Record and decode both program outputs
         run: python3 scripts/native-tests/tiktok-review-program.py
