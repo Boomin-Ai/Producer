@@ -1,4 +1,5 @@
 //! Rune owns the operator window. The native engine owns capture, timing, recording and output.
+mod brand_review;
 mod catalog;
 mod channels;
 mod chat;
@@ -101,6 +102,7 @@ fn field(
             "studio-name" => "Studio name",
             "profile-name" => "Workspace display name",
             "profile-username" => "Public username",
+            "brand-review-handle" => "TikTok handle",
             "qa-line-one" => "Question, line 1",
             "qa-line-two" => "Question, line 2",
             _ => key,
@@ -108,6 +110,8 @@ fn field(
         .placeholder(
             if key.starts_with("assistant") {
                 "Ask…"
+            } else if key == "brand-review-handle" {
+                "@handle"
             } else {
                 ""
             },
@@ -353,9 +357,14 @@ struct Studio {
     city_searched: String,
     city_worker: Option<mpsc::Receiver<anyhow::Result<Vec<crate::weather::Place>>>>,
     headline: TextEdit,
+    brand_review: brand_review::Review,
     qa_question: Option<[TextEdit; 2]>,
+    mic_delay_edit: Option<((String, String, String), TextEdit)>,
     expanded_rundown: Option<String>,
     folded_shots: std::collections::BTreeSet<String>,
+    controller_scrubs: std::collections::BTreeMap<(String, String), panels::ControllerScrub>,
+    controller_folds: std::collections::BTreeSet<String>,
+    controller_edits: std::collections::BTreeMap<String, TextEdit>,
     folded_global_controls: std::collections::BTreeSet<String>,
     compact_control: Option<(String, crate::workspace::DockControl)>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
@@ -443,9 +452,14 @@ impl Studio {
             city_results: vec![],
             city_worker: None,
             headline: TextEdit::new(""),
+            brand_review: Default::default(),
             qa_question: None,
+            mic_delay_edit: None,
             expanded_rundown: None,
             folded_shots: Default::default(),
+            controller_scrubs: Default::default(),
+            controller_folds: Default::default(),
+            controller_edits: Default::default(),
             folded_global_controls: Default::default(),
             expanded_layout_controls: Default::default(),
             compact_control: None,
@@ -542,6 +556,7 @@ impl Studio {
                 self.editor = None;
                 self.quick_controls = Default::default();
                 self.studio_settings = None;
+                self.controller_scrubs.clear();
                 self.mixer_scrub = None;
                 self.set_selection = None;
                 self.slot_picker = None;
@@ -555,6 +570,7 @@ impl Studio {
                 self.pending_resize = None;
                 self.drag_tile = None;
                 self.drop_edge = None;
+                self.brand_review = Default::default();
                 self.city_worker = None;
                 self.city_slot = None;
                 self.marquee_cue = None;
@@ -651,6 +667,9 @@ impl Studio {
             update_changed | settings_changed | self.channels.poll(&mut self.error) | self.people.poll();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         { accounts |= settings::poll_camera(self); }
+        accounts |= panels::poll_controller_scrubs(self);
+        accounts |= self.brand_review.poll();
+        accounts |= brand_review::sync_grid(self);
         accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
         let browser_visible = self.live.as_ref().is_some_and(|l| l.handle.monkey.browser_visible());
         accounts |= self.browser_visible != browser_visible;
@@ -845,7 +864,7 @@ pub(super) fn run() {
 }
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let palette = s.live.as_ref().filter(|_| s.page == Page::Studio).map(|l| l.snapshot.project.workspace.theme).unwrap_or_default();
-    theme::with(palette, || {
+    let content = theme::with(palette, || {
         if let Some(t) = &s.room_transition {
             let elapsed = t.started.elapsed().as_millis();
             if elapsed >= 180 {
@@ -860,7 +879,44 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             return desk_view(s, cx).disabled(true);
         }
         desk_view(s, cx)
-    })
+    });
+    if cx.is_full_screen() { return content; }
+    window_edges(content)
+}
+
+// Keep the perimeter outside the dock layout so panels never reserve space for a grip.
+fn window_edges(content: El) -> El {
+    use rune::ResizeEdge::*;
+    let mut frame = el().w_full().h_full().child(content);
+    for (direction, x, y) in [
+        (West, -1, 0), (East, 1, 0), (North, 0, 1), (South, 0, -1),
+        (NorthWest, -1, 1), (NorthEast, 1, 1), (SouthWest, -1, -1), (SouthEast, 1, -1),
+    ] {
+        let corner = x != 0 && y != 0;
+        let width = if corner { 10. } else { 5. };
+        let mut edge = el().key(format!("window-edge-{direction:?}")).pin(
+            (x <= 0).then_some(0.), (y >= 0).then_some(0.),
+            (x >= 0).then_some(0.), (y <= 0).then_some(0.),
+        );
+        if x != 0 { edge = edge.w(width); }
+        if y != 0 { edge = edge.h(width); }
+        #[cfg(target_os = "macos")]
+        {
+            let cursor = match direction {
+                East | West => rune::Cursor::ResizeEw,
+                North | South => rune::Cursor::ResizeNs,
+                NorthWest | SouthEast => rune::Cursor::ResizeNwse,
+                NorthEast | SouthWest => rune::Cursor::ResizeNesw,
+            };
+            edge = edge.cursor(cursor).on_drag(move |_: &mut Studio, drag, _| {
+                crate::platform::resize_window_edge(x, y, drag);
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        { edge = edge.window_resize(direction); }
+        frame = frame.child(edge);
+    }
+    frame
 }
 fn desk_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     cx.help_look(rune::HelpLook::system(true)
@@ -897,4 +953,29 @@ fn desk_content(s: &Studio, width: f32, height: f32) -> El {
         return updates::popover(root.child(panels::workspace(s, width, height)), s, width, height, true);
     }
     updates::popover(settings::shell(s, width, height), s, width, height, false)
+}
+
+#[cfg(test)]
+mod window_edge_tests {
+    use super::*;
+
+    #[test]
+    fn side_borders_are_resizable_along_their_height() {
+        for (w, h) in [(580., 380.), (1320., 820.)] {
+            let mut rt = rune::App::new(AppSpec::new(
+                "Window edge test", (w, h), || Studio::new(PathBuf::new()), view,
+            )).headless_runtime((w, h), rune::Env::default());
+            rt.frame(0.);
+            for x in [2., w - 2.] {
+                for y in [12., h / 2., h - 12.] {
+                    rt.pointer_move(x, y);
+                    assert_eq!(rt.cursor(), rune::Cursor::ResizeEw, "border at ({x}, {y})");
+                }
+            }
+            rt.pointer_move(w - 2., h - 2.);
+            assert_eq!(rt.cursor(), rune::Cursor::ResizeNwse);
+            rt.pointer_move(w - 20., h / 2.);
+            assert_ne!(rt.cursor(), rune::Cursor::ResizeEw);
+        }
+    }
 }

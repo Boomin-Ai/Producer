@@ -272,6 +272,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                 .frame_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT))
                 .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
         }
+        if !s.editing_docks {
+            monitor = super::brand_review::monitor_tiles(s, monitor, i == 1, width, frame_height);
+        }
         body = body.child(monitor);
         monitor_x += width + gap;
     }
@@ -558,6 +561,89 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod workbench_toolbar_tests {
     use super::*;
+
+    #[test]
+    fn side_dock_mixer_stacks_both_faders_within_a_narrow_panel() {
+        for edge in [Edge::Left, Edge::Right] {
+            let root = tempfile::tempdir().unwrap();
+            let (handle, _commands, _) = engine::initial_room(root.path()).unwrap();
+            let snapshot = handle.snapshot();
+            let mut studio = Studio::new(root.path().into());
+            studio.live = Some(Live {
+                handle, snapshot, performance: StudioPerformance::new(0), clip_view: None,
+                broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+                guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+                previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+            });
+            studio.live.as_mut().unwrap().snapshot.project.workspace.panels.get_mut(&PanelId::Mixer).unwrap().edge = edge;
+            let mut rt = rune::Runtime::new(studio, |s, _| {
+                let edge = s.live.as_ref().unwrap().snapshot.project.workspace.panels[&PanelId::Mixer].edge;
+                panel_body(s, PanelId::Mixer, edge, 150.)
+            },
+                (150., 340.), rune::Env::default());
+            rt.frame(0.);
+            let (movie_x, movie_y) = rt.find("gain-movie").unwrap();
+            let (mic_x, mic_y) = rt.find("gain-microphone").unwrap();
+            assert!((mic_x - movie_x).abs() < 1. && mic_y > movie_y + 26.);
+            assert!(mic_x >= 48. && mic_x + 48. <= 150.);
+        }
+    }
+
+    #[test]
+    fn authored_slider_tracks_pointer_coalesces_previews_and_commits_release() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let snapshot = handle.snapshot();
+        let mut studio = Studio::new(root.path().into());
+        studio.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(studio, |s, _| {
+            let panel = serde_json::from_value(serde_json::json!({
+            "fields":{"level":{"label":"Level","input":{"kind":"slider","min":0,"max":100,"default":20}}},
+            "sections":[{"id":"mix","label":"Mix","controls":["level"]}]
+        })).unwrap();
+            authored_controls(s, "desk", &panel)
+        }, (360.,200.), rune::Env::default());
+        rt.frame(0.);
+        let field_key = "controller/desk/fields/level";
+        let (x,y) = rt.find(field_key).unwrap();
+        let thumb = format!("{field_key}/thumb");
+        let (start, _) = rt.find(&thumb).unwrap();
+        rt.pointer_down(x,y);
+        rt.frame(0.02);
+        let preview = commands.try_recv().unwrap();
+        assert!(matches!(preview.command, RoomCommand::ControllerScrub { .. }));
+        rt.pointer_move(x+20.,y);
+        rt.frame(0.02);
+        let (moved, _) = rt.find(&thumb).unwrap();
+        assert!(moved > start);
+        assert!((moved - (x+20.)).abs() < 1.5, "thumb at {moved} for pointer {}", x+20.);
+        assert!(commands.try_recv().is_err(), "an in-flight preview must coalesce later motion");
+        preview.reply.unwrap().send(serde_json::json!({"ok":true})).unwrap();
+        rt.pointer_move(400.,y);
+        rt.frame(0.02);
+        let latest = commands.try_recv().unwrap();
+        assert!(matches!(latest.command, RoomCommand::ControllerScrub { value: producer_production_contract::Value::Number(100.), .. }));
+        rt.pointer_up(400.,y);
+        rt.frame(0.02);
+        latest.reply.unwrap().send(serde_json::json!({"ok":true})).unwrap();
+        rt.update(|s, _| { poll_controller_scrubs(s); });
+
+        assert!(matches!(commands.try_recv().unwrap().command,
+            RoomCommand::ControllerValue {set,field,value: producer_production_contract::Value::Number(100.)} if set=="desk" && field=="level"));
+        let (end, _) = rt.find(&thumb).unwrap();
+        assert!(end > moved && end <= 354., "thumb should remain inside the track at max, got {end}");
+        let (x,y) = rt.find("controller/desk/sections/mix").unwrap();
+        rt.pointer_down(x,y);
+        rt.pointer_up(x,y);
+        rt.frame(0.02);
+        assert!(rt.find(field_key).is_none());
+        assert!(commands.try_recv().is_err());
+    }
 
     #[test]
     fn camera_hotplug_updates_sources_without_selecting_the_new_default() {
@@ -872,17 +958,7 @@ pub(super) fn open_source(s: &mut Studio, source: &str, owner: PanelId, anchor: 
 }
 
 pub(super) fn selected_device_id<'a>(snap: &'a Snapshot, source: &str, kind: &str) -> Option<&'a str> {
-    if let Some(binding) = snap.project.inputs.get(source) {
-        if binding.kind != kind { return None; }
-        if !binding.device.is_empty() { return Some(&binding.device); }
-    } else if source != kind {
-        return None;
-    }
-    if source == "camera" && kind == "camera" {
-        if let Some(id) = snap.captured_camera_id.as_deref() { return Some(id); }
-    }
-    let devices = if kind == "camera" { &snap.cameras } else { &snap.microphones };
-    devices.as_array()?.iter().find(|d| d["default"] == true)?["id"].as_str()
+    snap.input_device(source, kind)
 }
 
 fn device_used_elsewhere(snap: &Snapshot, source: &str, kind: &str, id: &str) -> bool {
@@ -969,6 +1045,45 @@ fn source_popout(s: &Studio, source: &str, edge: Edge, anchor: &str, w: f32, h: 
         )
         .child(content)
         .scroll(Default::default())
+}
+
+fn microphone_sync(s: &Studio, snap: &Snapshot, source: &str) -> El {
+    let mut section = col().gap(4.).child(title("Audio sync", 12., 600., TEXT));
+    let (Some(mic), Some(cam)) = (snap.input_device(source, "microphone"), snap.sync_camera()) else {
+        return section.child(title("Select a microphone and host camera to set delay.", 11., 500., MUTED).wrap());
+    };
+    let name = snap.cameras.as_array().into_iter().flatten()
+        .find(|d| d["id"].as_str() == Some(cam)).and_then(|d| d["name"].as_str()).unwrap_or(cam);
+    section = section.child(title(format!("Mic delay for {name}"), 11., 500., MUTED).wrap());
+    let ms = snap.project.mic_sync.get(mic).and_then(|p| p.get(cam)).copied().unwrap_or(0);
+    let pair = (source.to_owned(), mic.to_owned(), cam.to_owned());
+    let op = |ms| RoomCommand::MicSync { source: pair.0.clone(), microphone: pair.1.clone(), camera: pair.2.clone(), ms };
+    let mut controls = row().items_center().gap(4.)
+        .child(command("mic-sync-down", "−10", false, op(ms.saturating_sub(10))).disabled(ms == 0));
+    if let Some((_, edit)) = s.mic_delay_edit.as_ref().filter(|(key, _)| key == &pair) {
+        let apply = move |s: &mut Studio| {
+            let Some((key, edit)) = &s.mic_delay_edit else { return };
+            let Ok(ms) = edit.text.trim().parse::<u16>() else {return};
+            if ms > crate::mic_sync::MAX_MS {return}
+            let command = RoomCommand::MicSync {source:key.0.clone(), microphone:key.1.clone(), camera:key.2.clone(), ms};
+            s.send(command);
+            s.mic_delay_edit = None;
+        };
+        let valid = edit.text.trim().parse::<u16>().is_ok_and(|ms| ms <= crate::mic_sync::MAX_MS);
+        return section.child(row().gap(4.).items_center()
+            .child(field("Mic delay in milliseconds", edit, |s| &mut s.mic_delay_edit.as_mut().unwrap().1)
+                .grow(1.).on_submit(move |s, _| apply(s)))
+            .child(button("mic-sync-apply", "Apply", false, apply).disabled(!valid))
+            .child(button("mic-sync-cancel", "Cancel", false, |s| s.mic_delay_edit = None)))
+            .child(title("0–1000 ms", 10., 500., MUTED));
+    }
+    let edit_pair = pair.clone();
+    controls = controls.child(button("mic-sync-value", format!("{ms} ms"), false, move |s| {
+            s.mic_delay_edit = Some((edit_pair.clone(), TextEdit::new(ms.to_string())));
+        }).label("Edit microphone delay in milliseconds"))
+        .child(command("mic-sync-up", "+10", false, op((ms + 10).min(crate::mic_sync::MAX_MS))).disabled(ms >= crate::mic_sync::MAX_MS))
+        .child(command("mic-sync-reset", "Reset", false, op(0)).disabled(ms == 0));
+    section.child(controls)
 }
 
 pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
@@ -1064,6 +1179,9 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
                         }),
                 );
             }
+        }
+        if kind == "microphone" && has_source {
+            pick = pick.child(microphone_sync(s, snap, source));
         }
         if (inline || kind == "microphone") && devices.as_array().is_none_or(Vec::is_empty) {
             pick = pick.child(title(if kind == "camera" { "No camera found" } else { "No microphone found" }, 11., 500., MUTED));
@@ -1480,7 +1598,7 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
     let mut r = row().h(34.).items_center().gap(4.).min_w(0.);
     match id {
         PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
-        PanelId::Mixer => return super::mixer::channels(s, true),
+        PanelId::Mixer => return super::mixer::channels(s, edge, true),
         PanelId::People => return super::people::compact(s),
         PanelId::Controls => return compact_set_strip(s, snap),
         PanelId::Assistant => return super::chat::compact(s),
@@ -1789,8 +1907,11 @@ fn show_player(s: &Studio, snap: &Snapshot, show_id: &str, show: &producer_produ
     let segments = &show.segments;
     let active = snap.program_kind == "show" && snap.project.playing_segment.as_ref()
         .is_some_and(|(id, _)| id == show_id);
-    let index = snap.project.playing_segment.as_ref().filter(|_| active)
-        .and_then(|(_, id)| segments.iter().position(|part| &part.id == id)).unwrap_or(0);
+    let entry = match snap.project.playing_segment.as_ref().filter(|_| active) {
+        Some((_, id)) => Some(id.as_str()),
+        None => snap.project.show_entry_segment(show_id).map(|segment| segment.id.as_str()),
+    };
+    let index = entry.and_then(|id| segments.iter().position(|part| part.id == id)).unwrap_or(0);
     let current = segments.get(index)?;
     let duration = snap.project.segment_duration(show_id, current);
     let elapsed = if !active { 0. } else if let Some(limit) = duration {
@@ -1802,7 +1923,7 @@ fn show_player(s: &Studio, snap: &Snapshot, show_id: &str, show: &producer_produ
     let run = |i: usize, paused: bool, restart: bool| RoomCommand::RunSegment {
         show: show_id.to_owned(), segment: segments[i].id.clone(), paused, restart,
     };
-    let play = if !active || finished { run(0, false, true) } else {
+    let play = if !active || finished { run(if finished { 0 } else { index }, false, true) } else {
         RoomCommand::ShowPlayback { show: show_id.to_owned(), segment: current.id.clone(), playing: !playing }
     };
     let toggle = if playing { ("pause", "Pause show") } else if active && !finished {
@@ -1943,7 +2064,7 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
     let scene = project.active_scene.clone();
     let set_id = key.to_owned();
     let selected_show = show_id.map(str::to_owned);
-    let opener = show_id.and_then(|id| project.production.shows.get(id)?.segments.first().map(|seg| (id.to_owned(), seg.id.clone())));
+    let opener = show_id.and_then(|id| project.show_entry_segment(id).map(|segment| (id.to_owned(), segment.id.clone())));
     let layouts = pair.clone();
     let action_label = if on { "Switch output to studio scene" } else { "Show set on output" };
     let mut action = row().key("control-set-output").role("button").focusable(true)
@@ -1995,6 +2116,54 @@ fn set_disclosure(id: &str, name: &str, detail: &str, open: bool, toggle: impl F
         .hover_fill(color(SURFACE)).child(title(name, 12., 640., TEXT))
         .child(title(detail, 10., 500., MUTED).grow(1.))
         .child(glyph(if open { "chevron-up" } else { "chevron-down" }, 13., MUTED)).on_press(toggle)
+}
+
+fn authored_controls(s: &Studio, set: &str, controller: &producer_production_contract::SetController) -> El {
+    use producer_production_contract::{FieldInput, Value};
+    let values = s.live.as_ref().and_then(|l| l.snapshot.project.controller_values.get(set));
+    let mut panel = col().w_full().gap(4.);
+    for section in &controller.sections {
+        let key = format!("controller/{set}/sections/{}", section.id);
+        let open = section.collapsed == s.controller_folds.contains(&key);
+        let toggle = key.clone();
+        panel = panel.child(set_disclosure(&key, &section.label, "", open, move |s| {
+            if !s.controller_folds.remove(&toggle) { s.controller_folds.insert(toggle.clone()); }
+        }));
+        if !open { continue; }
+        for id in &section.controls {
+            let Some(spec) = controller.fields.get(id) else { continue; };
+            let key = format!("controller/{set}/fields/{id}");
+            let current = values.and_then(|v| v.get(id)).filter(|v| spec.input.accepts(v))
+                .cloned().unwrap_or_else(|| spec.input.default_value());
+            let set = set.to_owned();
+            let field = id.clone();
+            match (&spec.input, current) {
+                (FieldInput::Text { .. }, Value::Text(text)) => {
+                    let edit = key.clone();
+                    let initial = TextEdit::new(text);
+                    let draft = s.controller_edits.get(&key).unwrap_or(&initial);
+                    let input = text_input(draft, TextStyle::new(13., 450.)).key(key.clone())
+                        .label(spec.label.clone()).grow(1.).min_w(0.).h(32.).px(8.).radius(5.)
+                        .fill(color(SURFACE)).color(color(TEXT)).focus_ring(2., 1., color(MINT))
+                        .on_edit(move |s: &mut Studio| s.controller_edits.entry(edit.clone()).or_insert_with(|| initial.clone()));
+                    let dirty = s.controller_edits.contains_key(&key);
+                    panel = panel.child(title(&spec.label, 12., 550., TEXT)).child(row().gap(4.)
+                        .child(input).child(button(format!("{key}/apply"), "Apply", false, move |s| {
+                            if let Some(draft) = s.controller_edits.remove(&key) {
+                                s.send(RoomCommand::ControllerValue { set: set.clone(), field: field.clone(), value: Value::Text(draft.text.clone()) });
+                            }
+                        }).disabled(!dirty)));
+                }
+                (FieldInput::Slider { min, max, .. }, Value::Number(value)) => {
+                    let shown = s.controller_scrubs.get(&(set.clone(), field.clone())).map_or(value, |drag| drag.value);
+                    panel = panel.child(title(format!("{}   {shown:.1}", spec.label), 12., 550., TEXT))
+                        .child(controller_slider(&key, &spec.label, set, field, shown, *min, *max));
+                }
+                _ => {}
+            }
+        }
+    }
+    panel
 }
 
 fn layout_zoom_control(label: &str, percent: u16, op: impl Fn(u16) -> RoomCommand) -> El {
@@ -2620,11 +2789,25 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
                 },
             ));
         }
+        if !set.controller.sections.is_empty() {
+            let controls = authored_controls(s, key, &set.controller);
+            if section == Some(DockControl::LayoutControls) {
+                b = b.child(controls);
+            } else {
+                shots = shots.child(controls);
+            }
+        }
         let mfm = key == "my-first-million";
         let aic = key == crate::aic_layout::SET;
         let question = aic.then(|| crate::aic_layout::question(set, &pair.vertical)).flatten();
         let aic_camera = aic && pair.ids().iter().any(|id| crate::aic_layout::has_host(set, id));
-        let layout_controls = aic_camera || question.is_some() || mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
+        let brand_review = aic.then(|| {
+            p.production.shows.get(key)?.segments.iter().find(|segment| {
+                segment.id == "the-launch-room" && segment.vertical == pair.vertical
+                    && segment.landscape == pair.landscape
+            })
+        }).flatten();
+        let layout_controls = aic_camera || brand_review.is_some() || question.is_some() || mfm || uses("frame.controls.x") || uses("frame.controls.z") || uses("frame.screenPan")
             || (on && pair.ids().iter().any(|id| crate::headline::supports(set, id)))
             || set.theme.contains_key("marquee") || set.theme.contains_key("weather-desk") || (on && pair.has_flythrough(set))
             || (on && set.theme.contains_key("quiz")) || (set.theme.contains_key("ipo-chart") && uses("frame.controls.y"));
@@ -2638,6 +2821,9 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
                     b = b.child(layout_zoom_control("Camera zoom", percent, |percent| {
                         RoomCommand::AicCameraZoom { layout: pair.clone(), percent }
                     }));
+                }
+                if let Some(segment) = brand_review {
+                    b = b.child(super::brand_review::controls(s, &segment.vertical, &segment.landscape));
                 }
             }
             if mfm && layout_open {
@@ -2661,6 +2847,7 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             shots = shots.child(el().w_full().h(1.).fill(color(theme::SEAM))).child(sections);
         }
         if section == Some(DockControl::LayoutControls) {
+            if !set.controller.sections.is_empty() { return authored_controls(s, key, &set.controller); }
             return title("This layout has no adjustable controls.", 12., 500., MUTED);
         }
         if shelf {
@@ -2704,7 +2891,7 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
     let mut b = col().gap(4.).min_w(0.);
     match id {
         PanelId::Scenes | PanelId::Sources => studio_list(snap, id, false),
-        PanelId::Mixer => super::mixer::channels(s, false),
+        PanelId::Mixer => super::mixer::channels(s, edge, false),
         PanelId::QuickControls => super::quick_controls::panel(s, width),
         PanelId::Controls => set_controls_body(s, edge, width, None),
         PanelId::Clips => {
@@ -3114,6 +3301,95 @@ fn compact_slider(key: &str, label: &str, value: f32, set: impl Fn(&mut Studio, 
         })
         .on_step(move |s, delta, _| keyboard(s, (value + delta as f32 * 0.02).clamp(0., 1.)))
         .on_set_value(move |s, value, _| accessible(s, value as f32))
+}
+
+/// A drag keeps its local display value until the final room acknowledgement.
+pub(super) struct ControllerScrub {
+    origin: f64,
+    value: f64,
+    finished: bool,
+    submitted: Option<(f64, bool)>,
+    reply: Option<mpsc::Receiver<serde_json::Value>>,
+}
+
+pub(super) fn poll_controller_scrubs(s: &mut Studio) -> bool {
+    let Some(live) = &mut s.live else { return false };
+    let mut changed = false;
+    s.controller_scrubs.retain(|(set, field), drag| {
+        if let Some(rx) = &drag.reply {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(reply) if reply["ok"] == true => {}
+                result => {
+                    s.error = result.ok().and_then(|r| r["error"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "Slider update interrupted".into());
+                    changed = true;
+                    return false;
+                }
+            }
+            drag.reply = None;
+        }
+        let desired = (drag.value, drag.finished);
+        if drag.submitted == Some(desired) {
+            if drag.finished {
+                live.snapshot = live.handle.snapshot();
+                changed = true;
+            }
+            return !drag.finished;
+        }
+        let value = producer_production_contract::Value::Number(drag.value);
+        let command = if drag.finished {
+            RoomCommand::ControllerValue { set: set.clone(), field: field.clone(), value }
+        } else {
+            RoomCommand::ControllerScrub { set: set.clone(), field: field.clone(), value }
+        };
+        match live.handle.submit(command) {
+            Ok(rx) => {
+                drag.submitted = Some(desired);
+                drag.reply = Some(rx);
+                true
+            }
+            Err(e) if e.is::<engine::RoomQueueFull>() => true,
+            Err(e) => { s.error = e.to_string(); changed = true; false }
+        }
+    });
+    changed
+}
+
+fn controller_slider(key: &str, label: &str, set: String, field: String, value: f64, min: f64, max: f64) -> El {
+    let position = ((value - min) / (max - min)).clamp(0., 1.) as f32;
+    let update = std::rc::Rc::new(move |s: &mut Studio, next: f64, finished: bool, cancelled: bool| {
+        let drag = s.controller_scrubs.entry((set.clone(), field.clone())).or_insert(ControllerScrub {
+            origin: value, value, finished: false, submitted: None, reply: None,
+        });
+        if drag.finished { drag.origin = drag.value; }
+        drag.value = if cancelled { drag.origin } else { next.clamp(min, max) };
+        drag.finished = finished || cancelled;
+        poll_controller_scrubs(s);
+    });
+    let keyboard = update.clone();
+    let accessible = update.clone();
+    let limit = update.clone();
+    const THUMB: f32 = 14.;
+    let step = (max - min) / 100.;
+    row().key(key.to_owned()).w_full().h(28.).items_center()
+        .role("slider").label(label.to_owned()).focusable(true).focus_ring(2., 1., color(MINT))
+        .radius(5.).cursor(rune::Cursor::ResizeEw).range_value(value, min, max).range_step(step)
+        .child(el().w(0.).grow(position).h(4.).radius(2.).fill(color(MINT)))
+        .child(el().key(format!("{key}/thumb")).size(THUMB, THUMB).radius(THUMB/2.).fill(color(TEXT)))
+        .child(el().w(0.).grow(1.-position).h(4.).radius(2.).fill(color(theme::SLIDER_RAIL_COMPACT)))
+        .on_drag(move |s: &mut Studio, d, _| {
+            if d.w <= THUMB { return; }
+            if matches!(d.phase, rune::Phase::Down) {
+                let offset = d.x - (THUMB/2. + position * (d.w - THUMB));
+                d.data = if offset.abs() <= THUMB/2. { offset } else { 0. };
+            }
+            let frac = ((d.x - d.data - THUMB/2.) / (d.w - THUMB)).clamp(0., 1.);
+            update(s, min + f64::from(frac) * (max - min), matches!(d.phase, rune::Phase::Up), d.cancelled());
+        })
+        .on_step(move |s, delta, _| keyboard(s, value + f64::from(delta)*step, true, false))
+        .on_step_limit(move |s, upper, _| limit(s, if upper { max } else { min }, true, false))
+        .on_set_value(move |s, value, _| accessible(s, value, true, false))
 }
 
 fn slider(label: &str, value: f32, set: impl Fn(&mut Studio, f32) + 'static) -> El {

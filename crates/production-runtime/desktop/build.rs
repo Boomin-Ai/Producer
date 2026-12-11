@@ -34,6 +34,11 @@ fn main() {
         println!("cargo:rerun-if-changed=native/chromium_media_consent.inc");
         println!("cargo:rerun-if-changed=native/chromium_camera.h");
         println!("cargo:rerun-if-changed=native/chromium_camera.m");
+        println!("cargo:rerun-if-changed=native/brand_review_player.m");
+        println!("cargo:rerun-if-changed=native/brand_review_audio.inc");
+        println!("cargo:rerun-if-changed=native/brand_review_stats.inc");
+        println!("cargo:rerun-if-changed=native/brand_review_render.inc");
+        println!("cargo:rerun-if-changed=native/brand_review_metrics.h");
         let mut platform = cc::Build::new();
         if let Some(sdk) = std::env::var_os("PRODUCER_CEF_ROOT") {
             platform.include(sdk).define("PRODUCER_CEF", None).define("NR_CEF_DISCORD_BRIDGE", None);
@@ -46,6 +51,7 @@ fn main() {
         platform.file("native/chromium_tab.m").file("native/chromium_camera.m")
             .file("native/macos.m")
             .file("native/monkey.m")
+            .file("native/brand_review_player.m")
             .file("native/studio_browser.m")
             .file("native/assistant_voice.m")
             .flag("-fobjc-arc")
@@ -62,6 +68,7 @@ fn main() {
             "AVFoundation",
             "AVKit",
             "AudioToolbox",
+            "MediaToolbox",
             "ScreenCaptureKit",
             "CoreMedia",
             "CoreVideo",

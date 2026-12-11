@@ -9,26 +9,28 @@ const ZONES: [(f32, f32, u32); 3] = [
 ];
 const GAIN_STEP: f32 = 0.02;
 
-pub(super) fn channels(s: &Studio, compact: bool) -> El {
+pub(super) fn channels(s: &Studio, edge: Edge, compact: bool) -> El {
     let snapshot = &s.live.as_ref().unwrap().snapshot;
-    let mut channels = row().key("mixer-channels").w_full().min_w(0.).gap(8.);
+    let stack = edge.side();
+    let mut channels = (if stack { col() } else { row() }).key("mixer-channels").w_full().min_w(0.).gap(8.);
     let mut count = 0;
     for lane in &snapshot.project.lanes {
         if lane.kind == "audio" || matches!(lane.source.as_str(), "movie" | "take") {
-            channels = channels.child(channel(snapshot, lane, compact));
+            channels = channels.child(channel(snapshot, lane, compact, stack));
             count += 1;
         }
     }
     if count == 0 {
         return channels.child(title("No audio sources", 11., 500., MUTED));
     }
+    if stack { return channels; }
     if !compact && count == 1 {
         channels = channels.justify_center();
     }
     channels.scroll_x()
 }
 
-fn channel(snapshot: &Snapshot, lane: &Lane, compact: bool) -> El {
+fn channel(snapshot: &Snapshot, lane: &Lane, compact: bool, stack: bool) -> El {
     let peak = snapshot.mixer_peaks.get(&lane.source).copied().unwrap_or(0.);
     let level = meter_level(peak * lane.gain, lane.muted);
     let db = gain_readout(lane.gain);
@@ -45,7 +47,13 @@ fn channel(snapshot: &Snapshot, lane: &Lane, compact: bool) -> El {
     ).size(26., 26.);
     let name = title(&lane.label, 11., 550., TEXT).help(&lane.label);
     let readout = title(&db, 10., 450., MUTED);
-    let fader = fader(lane, level, &db, compact, "");
+    let fader = fader(lane, level, &db, compact || stack, "");
+    if stack {
+        return col().key(format!("mixer-channel-{}", lane.source)).w_full().min_w(0.).gap(2.)
+            .child(row().w_full().items_center().gap(4.)
+                .child(name.min_w(0.).grow(1.).shrink()).child(readout))
+            .child(row().items_center().gap(6.).child(mute).child(fader));
+    }
     if compact {
         row().items_center().gap(6.)
             .child(mute)

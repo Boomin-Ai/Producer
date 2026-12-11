@@ -259,6 +259,7 @@ struct CameraAvailability {
     pending: Option<mpsc::Receiver<(String, bool)>>,
     checked: Option<Instant>,
     current: Option<(String, bool)>,
+    sender_state: (bool, String),
 }
 
 // The system-extension probe can enumerate devices and dispatch to AppKit. Keep it out of layout.
@@ -267,17 +268,23 @@ pub(super) fn poll_camera(s: &mut Studio) -> bool {
     let visible = s.settings.section == Section::Output && (s.page == Page::Settings ||
         (s.page == Page::Studio && s.studio_settings == Some(StudioSheet::Preferences)));
     let probe = &mut s.settings.virtual_camera;
+    let sender_changed = if visible {
+        let next = (s.camera.active(), s.camera.status());
+        let changed = next != probe.sender_state;
+        probe.sender_state = next;
+        changed
+    } else { false };
     if let Some(rx) = &probe.pending {
         let result = match rx.try_recv() {
             Ok(status) => status,
-            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Empty) => return sender_changed,
             Err(mpsc::TryRecvError::Disconnected) => ("Virtual camera status unavailable".into(), false),
         };
         probe.pending = None;
         probe.checked = Some(Instant::now());
         let changed = probe.current.as_ref() != Some(&result);
         probe.current = Some(result);
-        return visible && changed;
+        return sender_changed || (visible && changed);
     }
     if visible && probe.checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
         let (tx, rx) = mpsc::channel();
@@ -288,7 +295,7 @@ pub(super) fn poll_camera(s: &mut Studio) -> bool {
             if let Some(wake) = wake { wake(); }
         });
     }
-    false
+    sender_changed
 }
 
 fn output(s: &Studio, compact: bool) -> El {
@@ -309,9 +316,11 @@ fn output(s: &Studio, compact: bool) -> El {
     {
         let (status, can_install) = s.settings.virtual_camera.current.as_ref()
             .map_or(("Checking virtual camera…", false), |(status, install)| (status.as_str(), *install));
+        let sender = s.camera.status();
+        let message = if sender.is_empty() { status } else { &sender };
         body = body
             .child(title("Virtual camera", 18., 650., TEXT))
-            .child(title(status, 13., 450., MUTED));
+            .child(text(message.to_owned()).font(TextStyle::new(13., 450.)).color(color(TEXT)).w_full());
         if can_install {
             body = body.child(button(
                 "install-camera",
@@ -334,7 +343,7 @@ fn output(s: &Studio, compact: bool) -> El {
                     }));
                 }
             }
-            body = body.child(title(s.camera.status(), 12., 450., MUTED));
+
         }
     }
     body

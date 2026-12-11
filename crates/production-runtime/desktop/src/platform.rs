@@ -125,7 +125,13 @@ pub fn opaque_controls_preferred() -> bool {
     unsafe { nr_opaque_controls_preferred() != 0 }
 }
 
+pub fn resize_window_edge(x: i32, y: i32, drag: &rune::Drag) {
+    unsafe { nr_resize_window_edge(x, y, drag.dx, drag.dy, drag.phase == rune::Phase::Down,
+        drag.phase == rune::Phase::Up, drag.cancelled()) }
+}
+
 unsafe extern "C" {
+    fn nr_resize_window_edge(x: i32, y: i32, dx: f32, dy: f32, begin: bool, end: bool, cancelled: bool);
     fn nr_opaque_controls_preferred() -> i32;
     fn nr_device_registry_id(room: *mut c_void) -> u64;
     fn nr_create(

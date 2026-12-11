@@ -59,7 +59,7 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
         [encoder setFragmentTexture:r->_white atIndex:0];
         for(size_t i=0;i<count;i++) {
             NRDraw d=draws[i];
-            if(d.kind==5 || (groups && (d.group>=64 || !(groups & (1ull << d.group)))))continue;id<MTLTexture> texture=nil;
+            if(d.kind==6 || d.kind==5 || (groups && (d.group>=64 || !(groups & (1ull << d.group)))))continue;id<MTLTexture> texture=nil;
             if(d.kind==1){if(d.source>=8||!live[d.source])continue;texture=live[d.source];}
             if(d.kind==1 && d.reserved==1){
                 float boxW=d.rect[2]*w, boxH=d.rect[3]*h;

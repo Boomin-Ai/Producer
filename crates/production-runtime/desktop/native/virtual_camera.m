@@ -47,6 +47,49 @@ void nr_vcam_close(NRVirtualCamera *v) {
     free(v);
 }
 static void queueChanged(__unused CMIOStreamID stream, __unused void *token, __unused void *refcon) { }
+static bool matchesFormat(CMFormatDescriptionRef format, int width, int height) {
+    if (!format || CMFormatDescriptionGetMediaSubType(format) != kCVPixelFormatType_32BGRA) return false;
+    CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format);
+    return size.width == width && size.height == height;
+}
+static bool streamMatches(CMIOStreamID stream, int width, int height) {
+    CMIOObjectPropertyAddress address = property(kCMIOStreamPropertyFormatDescription);
+    CMFormatDescriptionRef active = NULL;
+    UInt32 used = 0;
+    OSStatus status = CMIOObjectGetPropertyData(stream, &address, 0, NULL, sizeof(active), &used, &active);
+    bool matches = !status && matchesFormat(active, width, height);
+    if (active) CFRelease(active);
+    return matches;
+}
+static bool selectFormat(CMIOStreamID stream, int width, int height, char *error, size_t cap) {
+    if (streamMatches(stream, width, height)) return true;
+    CMIOObjectPropertyAddress address = property(kCMIOStreamPropertyFormatDescriptions);
+    CFArrayRef formats = NULL;
+    UInt32 used = 0;
+    OSStatus status = CMIOObjectGetPropertyData(stream, &address, 0, NULL, sizeof(formats), &used, &formats);
+    CMFormatDescriptionRef selected = NULL;
+    if (!status && formats) {
+        for (CFIndex i = 0; i < CFArrayGetCount(formats); i++) {
+            CMFormatDescriptionRef format = (CMFormatDescriptionRef)CFArrayGetValueAtIndex(formats, i);
+            if (matchesFormat(format, width, height)) { selected = format; break; }
+        }
+    }
+    if (!selected) {
+        snprintf(error, cap, "The camera did not advertise %d × %d BGRA (OSStatus %d).", width, height, (int)status);
+        if (formats) CFRelease(formats);
+        return false;
+    }
+    address = property(kCMIOStreamPropertyFormatDescription);
+    status = CMIOObjectSetPropertyData(stream, &address, 0, NULL, sizeof(selected), &selected);
+    CFRelease(formats);
+    // The extension notifies the CMIO client after its active index changes.
+    for (int i = 0; !status && i < 10; i++) {
+        if (streamMatches(stream, width, height)) return true;
+        [NSThread sleepForTimeInterval:0.025];
+    }
+    snprintf(error, cap, "Could not switch to %d × %d. Disconnect Producer Virtual Camera in receiving apps, then retry (OSStatus %d).", width, height, (int)status);
+    return false;
+}
 NRVirtualCamera *nr_vcam_open(bool portrait, char *error, size_t cap) {
     @autoreleasepool {
         const char *reason="Producer Virtual Camera is unavailable. Install or approve it in setup.";
@@ -59,21 +102,12 @@ NRVirtualCamera *nr_vcam_open(bool portrait, char *error, size_t cap) {
         if (streams.length>=sizeof(v->stream)) memcpy(&v->stream,streams.bytes,sizeof(v->stream));
         int w=portrait?1080:1920,h=portrait?1920:1080;
         if (v->stream) {
-            reason="The camera rejected this format. Close the receiving camera and retry.";
-            a=property(kCMIOStreamPropertyFormatDescription);
-            CMVideoFormatDescriptionRef requested=NULL, actual=NULL; UInt32 used=0;
-            BOOL ok=!CMVideoFormatDescriptionCreate(NULL,kCVPixelFormatType_32BGRA,w,h,NULL,&requested)
-                && !CMIOObjectSetPropertyData(v->stream,&a,0,NULL,sizeof(requested),&requested)
-                && !CMIOObjectGetPropertyData(v->stream,&a,0,NULL,sizeof(actual),&used,&actual) && actual;
-            if (requested) CFRelease(requested);
-            if (actual) {
-                CMVideoDimensions dimensions=CMVideoFormatDescriptionGetDimensions(actual);
-                ok=ok && dimensions.width==w && dimensions.height==h && CMFormatDescriptionGetMediaSubType(actual)==kCVPixelFormatType_32BGRA;
-                CFRelease(actual);
+            if (!selectFormat(v->stream, w, h, error, cap)) {
+                nr_vcam_close(v); return NULL;
             }
             NSDictionary *attrs=@{(id)kCVPixelBufferWidthKey:@(w),(id)kCVPixelBufferHeightKey:@(h),
                 (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
-            if (ok) {
+            {
                 reason="Could not start the camera sink. Check that another Producer is not using it.";
                 OSStatus status=CVPixelBufferPoolCreate(NULL,NULL,(__bridge CFDictionaryRef)attrs,&v->pool);
                 if (!status) status=VTPixelTransferSessionCreate(NULL,&v->transfer);

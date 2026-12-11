@@ -50,6 +50,7 @@ mod clips_media;
 mod engine;
 mod ipc;
 mod model;
+mod mic_sync;
 mod native_update;
 mod set_slots;
 mod monkey;
@@ -133,7 +134,12 @@ fn main() -> Result<()> {
             let id=design["id"].as_str().context("Missing set ID")?.to_owned();
             authored_set::prepare(&room, design)?.install(&mut room)?;
             render_graph::inspect(&room.production.sets[&id])?;
-            posters::authored_pairs(&room,&id,std::path::Path::new(&args[3]), |_| Ok(()))?;
+            if args[3] != "-" {
+                posters::authored_pairs(&room,&id,std::path::Path::new(&args[3]), |_| Ok(()))?;
+            } else {
+                anyhow::ensure!(args.len() == 5, "Provide a new rehearsal studio directory when omitting posters");
+                room.compile()?;
+            }
             if let Some(dir) = args.get(4) {
                 use std::io::Write;
                 room.room.clone_from(&id);

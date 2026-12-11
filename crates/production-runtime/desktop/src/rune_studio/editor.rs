@@ -392,7 +392,10 @@ impl ControllerSelection {
 
 pub(super) fn controller_show<'a>(s: &'a Studio, snap: &'a Snapshot, set: &str) -> Option<&'a str> {
     let project = &snap.project;
-    let selected = s.set_selection.as_ref().filter(|sel| sel.scene == project.active_scene && sel.set == set);
+    let selected = s.set_selection.as_ref().filter(|sel| {
+        sel.scene == project.active_scene && sel.set == set
+            && !(set == crate::aic_layout::SET && snap.program_kind == "show" && sel.show.is_none())
+    });
     let id = match selected {
         Some(sel) => sel.show.as_deref()?,
         None if snap.program_kind == "show" => snap.program_segment.as_ref()?.0.as_str(),
@@ -546,8 +549,8 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
                 show: id.clone(), segment: segment.clone(), layout: Some(e.pair.clone()),
             }))
         } else if let Some(id) = selected_show {
-            p.production.shows.get(id).and_then(|show| show.segments.first()).map(|first|
-                ("Take show", RoomCommand::RunSegment { show: id.into(), segment: first.id.clone(), paused: true, restart: true }))
+            p.show_entry_segment(id).map(|segment|
+                ("Take show", RoomCommand::RunSegment { show: id.into(), segment: segment.id.clone(), paused: true, restart: true }))
         } else {
             Some(("Show on output", RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) }))
         };

@@ -13,6 +13,40 @@
 #import <stdatomic.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+// Use screen coordinates throughout the drag. The window's local origin moves
+// underneath the pointer when resizing from the left or bottom.
+void nr_resize_window_edge(int x, int y, float dx, float dy, bool begin, bool end, bool cancelled) {
+    static __weak NSWindow *target;
+    static NSRect original;
+    if (begin) {
+        NSWindow *window = NSApp.currentEvent.window ?: NSApp.keyWindow;
+        target = nil;
+        if (!(window.styleMask & NSWindowStyleMaskResizable) ||
+            (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+        original = window.frame;
+        target = window;
+        return;
+    }
+    NSWindow *window = target;
+    if (end || cancelled) target = nil;
+    if (!window || cancelled) return;
+    NSRect current = window.frame;
+    CGFloat screenDX = dx + NSMinX(current) - NSMinX(original);
+    CGFloat screenDY = -dy + NSMaxY(current) - NSMaxY(original);
+    NSRect frame = original;
+    NSSize min = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMinSize}].size;
+    NSSize max = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMaxSize}].size;
+    if (x) {
+        frame.size.width = MIN(max.width, MAX(min.width, original.size.width + x * screenDX));
+        if (x < 0) frame.origin.x = NSMaxX(original) - frame.size.width;
+    }
+    if (y) {
+        frame.size.height = MIN(max.height, MAX(min.height, original.size.height + y * screenDY));
+        if (y < 0) frame.origin.y = NSMaxY(original) - frame.size.height;
+    }
+    if (!NSEqualRects(frame, window.frame)) [window setFrame:frame display:YES animate:NO];
+}
+
 int nr_opaque_controls_preferred(void) {
     if (![NSThread isMainThread]) return 1;
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
@@ -320,6 +354,7 @@ static id<MTLTexture> cvtexture(NRRoom *r,CVPixelBufferRef b,MTLPixelFormat fmt,
 
 #include "rehearsal_timing.inc"
 #include "render_graph.inc"
+#include "brand_review_render.inc"
 
 uint64_t nr_device_registry_id(void *room) {
     NRRoom *r = (__bridge NRRoom *)room;
@@ -973,6 +1008,8 @@ int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *d
             for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}
             CVPixelBufferRelease(result);finishCommand(r,output);return 0;
         }
+        if (count && draws[count-1].kind == 6)
+            encodeReviewPost(r, command, r->_rgb[output], draws[count-1], pts, output);
         CVMetalTextureRef y=NULL,uv=NULL;id<MTLTexture> yt=cvtexture(r,result,MTLPixelFormatR8Unorm,w,h,0,&y),uvt=cvtexture(r,result,MTLPixelFormatRG8Unorm,w/2,h/2,1,&uv);
         if(!yt||!uvt){if(y)CFRelease(y);if(uv)CFRelease(uv);for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}CVPixelBufferRelease(result);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         id<MTLComputeCommandEncoder> convert=[command computeCommandEncoder];[convert setComputePipelineState:r->_convert];[convert setTexture:r->_rgb[output] atIndex:0];[convert setTexture:yt atIndex:1];[convert setTexture:uvt atIndex:2];

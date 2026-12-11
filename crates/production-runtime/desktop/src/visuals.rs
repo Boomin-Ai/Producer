@@ -118,7 +118,7 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, set.canvas_fit, crate::headline::visible(set)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, set.canvas_fit, crate::headline::visible(set), project.rendering_show), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
             let entry = self.entries.remove(index).unwrap();
@@ -221,6 +221,7 @@ struct Element {
     wave_border: bool,
     framing_subject: Option<crate::model::MfmSubject>,
     aic_host: bool,
+    live_host_camera: bool,
     speaker_region: Option<Region>,
     depth: usize,
     tracks: Vec<(usize, Property)>,
@@ -474,6 +475,11 @@ impl Visuals {
                             bail!("Native text cache budget exceeded; working output retained");
                         }
                         let value = name.and_then(|k| fields.get(k)).unwrap_or(text);
+                        // A saved Brand Review tile can contain a wide count such as
+                        // "👁️ 146.2K". Fit its footer as one line in the existing frame.
+                        let grid_stat = n.path.rsplit_once("/aic-brand-review-profile/review-grid-")
+                            .is_some_and(|(_, field)| field.starts_with("views-")
+                                || field.starts_with("reactions-") || field.starts_with("actions-"));
                         strings.push(CString::new(value.as_str())?);
                         d.source = specs.len() as u32;
                         specs.push(TextSpec {
@@ -484,7 +490,8 @@ impl Visuals {
                             font_size: style.map_or(48., |s| s.font_size as f32),
                             weight: style.map_or(600, |s| s.weight as u32),
                             // Field-bound titles use the authored height for multiline copy.
-                            single_line: u32::from(style.is_some_and(|s| name.is_some() && (h as f64) < 2. * s.font_size)),
+                            single_line: u32::from(grid_stat || style.is_some_and(|s|
+                                name.is_some() && (h as f64) < 2. * s.font_size)),
                             align: style.map_or(0, |s| match s.align {
                                 TextAlign::Left => 0,
                                 TextAlign::Center => 1,
@@ -542,6 +549,10 @@ impl Visuals {
                 outputs[out].push(Element {
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
+                    live_host_camera: project.rendering_show
+                        && matches!(key.rsplit('/').next(), Some("host" | "host-camera"))
+                        && n.source.as_ref().is_some_and(|id| id == "camera"
+                            || project.inputs.get(id).is_some_and(|binding| binding.kind == "camera")),
                     aic_host: project.scene == crate::aic_layout::SET && key.rsplit('/').next() == Some("host"),
                     key: key.to_owned(), wave_border, speaker_region, node: index, depth, tracks,
                     fill,
@@ -844,7 +855,7 @@ impl Visuals {
                 }
                 if d.kind == 1 {
                     let i = d.source as usize;
-                    if !active[i] {
+                    if !active[i] && !e.live_host_camera {
                         continue;
                     }
                     let Some(frame) = frames[i].as_ref() else {

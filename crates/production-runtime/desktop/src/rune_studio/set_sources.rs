@@ -116,7 +116,24 @@ impl Picker {
 pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) -> El {
     let snap = &s.live.as_ref().unwrap().snapshot;
     let guests = people::stage_guests(s);
-    let mut bindings: Vec<_> = slots.iter().cloned().map(Binding::Picture).collect();
+    let mut pictures = slots.to_vec();
+    if set == crate::aic_layout::SET {
+        // Prefer the actual host layer as the picker address, even if the cue is visited first.
+        pictures.sort_by_key(|slot| match slot.name.as_str() {
+            "host" => 0, "promo-host" => 1, "guest" => 2, _ => 3,
+        });
+        let mut shown = std::collections::BTreeSet::new();
+        pictures.retain_mut(|slot| {
+            if !slot.component && slot.key.starts_with("node/") {
+                if let Some(role) = crate::aic_layout::camera_role(&slot.name) {
+                    role.clone_into(&mut slot.name);
+                    return shown.insert(role);
+                }
+            }
+            true
+        });
+    }
+    let mut bindings: Vec<_> = pictures.into_iter().map(Binding::Picture).collect();
     if set == "my-first-million" {
         bindings.extend([Binding::Microphone(0), Binding::Microphone(1)]);
     }

@@ -48,7 +48,94 @@ pub fn set_question(set: &mut Set, layout: &str, lines: &[String; 2]) -> Result<
     Ok(())
 }
 
+// The same camera role can appear in both orientations and in a global cue.
+pub fn camera_role(node_id: &str) -> Option<&'static str> {
+    match node_id {
+        "host" | "promo-host" => Some("host"),
+        "guest" => Some("guest"),
+        _ => None,
+    }
+}
+
+pub fn bind_camera_role(set: &mut Set, role: &str, source: &str) {
+    fn visit(node: &mut Node, role: &str, source: &str) {
+        if camera_role(&node.id) == Some(role) {
+            if let Content::Source { source: current, .. } = &mut node.content {
+                source.clone_into(current);
+            }
+        }
+        for child in &mut node.children {
+            visit(child, role, source);
+        }
+    }
+    for layout in set.layouts.values_mut() {
+        visit(&mut layout.root, role, source);
+    }
+}
+
+pub fn restore_camera_roles(set: &mut Set, pair: &crate::model::SetLayoutPair) {
+    for role in ["host", "guest"] {
+        let selected = [&pair.vertical, &pair.landscape].into_iter()
+            .filter_map(|id| set.layouts.get(id))
+            .chain(set.layouts.values())
+            .find_map(|layout| match &find(&layout.root, role)?.content {
+                Content::Source { source, .. } => Some(source.clone()),
+                _ => None,
+            });
+        if let Some(source) = selected {
+            bind_camera_role(set, role, &source);
+        }
+    }
+}
+
 pub fn has_host(set: &Set, layout: &str) -> bool {
     set.layouts.get(layout).and_then(|layout| find(&layout.root, "host"))
         .is_some_and(|node| matches!(node.content, Content::Source { .. }))
+}
+
+extern "C" {
+    fn nr_review_on_program() -> bool;
+    fn nr_review_mix(dest: *mut f32, frames: usize, host: f64);
+}
+
+pub fn review_panel(project: &crate::model::RoomProject, layout_id: &str) -> Option<producer_production_contract::Rect> {
+    let set = project.production.sets.get(SET)?;
+    let layout = set.layouts.get(layout_id)?;
+    let panel = layout.root.children.iter().find(|n| n.id == "aic-brand-review-profile")?;
+    // Anchor the player to the post tiles. The account column, show header
+    // and host camera stay visible in both orientations.
+    let frame = panel.frame?;
+    let tile = panel.children.iter().find(|n| n.id.starts_with("review-grid-cover-0"))?.frame?;
+    let rect = producer_production_contract::Rect {
+        x: frame.x + tile.x,
+        y: frame.y + tile.y,
+        width: frame.width - tile.x - frame.width * 0.02,
+        height: frame.height - tile.y - frame.height * 0.025,
+    };
+    Some(project.canvas.transform(set, layout).rect(rect))
+}
+
+pub fn review_playing() -> bool {
+    unsafe { nr_review_on_program() }
+}
+
+pub fn mix_review(pcm: &mut [f32], host: f64) {
+    unsafe { nr_review_mix(pcm.as_mut_ptr(), pcm.len()/2, host) }
+}
+
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[repr(C)]
+pub struct ReviewTiming {
+    selection: u64,
+    rendered: [u64; 2],
+    first_frame_micros: [u64; 2],
+    audible_blocks: u64,
+}
+
+pub fn review_timing() -> ReviewTiming {
+    extern "C" { fn nr_review_metrics(out: *mut ReviewTiming); }
+    let mut timing = ReviewTiming::default();
+    unsafe { nr_review_metrics(&mut timing) }
+    timing
 }

@@ -19,6 +19,10 @@ pub enum AssistantRequest {AssistantStatus,AssistantReview{generation:u64},Assis
 #[derive(serde::Deserialize)]
 #[serde(tag="op", rename_all="camelCase",deny_unknown_fields)]
 enum OutputRequest { OutputFrameTiming }
+// The dev director client uses the same authored candidate and revision fence as the native assistant.
+#[derive(serde::Deserialize)]
+#[serde(tag="op", rename_all="camelCase", deny_unknown_fields)]
+enum AuthorRequest { ReviewSetCandidate { candidate: serde_json::Value }, SaveSetCandidate { revision: u64, candidate: serde_json::Value } }
 const MAX_REQUEST: u64 = 256 * 1024;
 fn socket(root: &Path) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
@@ -83,6 +87,24 @@ pub fn serve(reserved:RoomListener,handle:Arc<Handle>)->Result<()>{
                     if bytes.len() as u64 > MAX_REQUEST {
                         bail!("Control request too large");
                     }
+                    #[cfg(debug_assertions)]
+                    if let Ok(req) = serde_json::from_slice::<AuthorRequest>(&bytes) {
+                        let snap = handle.snapshot();
+                        let (body, expected) = match req {
+                            AuthorRequest::ReviewSetCandidate { candidate } => (candidate, None),
+                            AuthorRequest::SaveSetCandidate { revision, candidate } => (candidate, Some(revision)),
+                        };
+                        let prepared = crate::authored_set::prepare(&snap.project, body)?;
+                        if let Some(revision) = expected {
+                            anyhow::ensure!(revision == snap.revision, "Studio changed since review");
+                            return handle.request(RoomCommand::ApplyAuthoredDesign { revision, candidate: Arc::new(prepared) });
+                        }
+                        let mut draft = snap.project.clone();
+                        prepared.install(&mut draft)?;
+                        let set = &draft.production.sets[prepared.id()];
+                        crate::render_graph::inspect(set)?;
+                        return Ok(serde_json::json!({"ok":true,"revision":snap.revision,"set":prepared.id(),"controller":set.controller,"layouts":set.layouts.keys().collect::<Vec<_>>()}));
+                    }
                     if let Ok(command)=serde_json::from_slice::<AssistantRequest>(&bytes){
                         let (tx,rx)=std::sync::mpsc::sync_channel(1);
                         let mut queue=handle.assistant_requests.lock().unwrap();
@@ -100,7 +122,7 @@ pub fn serve(reserved:RoomListener,handle:Arc<Handle>)->Result<()>{
                                 "firstFrameAt": f64::from_bits(media.first_revision_at[i].load(Ordering::Relaxed))
                             }))
                         }).collect();
-                        return Ok(serde_json::json!({"ok":true,"hostTime":crate::platform::host_time(),"outputs":outputs}));
+                        return Ok(serde_json::json!({"ok":true,"hostTime":crate::platform::host_time(),"outputs":outputs,"reviewPlayback":crate::aic_layout::review_timing()}));
                     }
                     let command: RoomCommand = serde_json::from_slice(&bytes)?;
                     if matches!(
@@ -132,7 +154,7 @@ pub fn request(root: &Path, json: &str) -> Result<()> {
     if json.len() > MAX_REQUEST as usize {
         bail!("Control request too large");
     }
-    if serde_json::from_str::<AssistantRequest>(json).is_err() && serde_json::from_str::<OutputRequest>(json).is_err(){let _:RoomCommand=serde_json::from_str(json)?;}
+    if !(cfg!(debug_assertions) && serde_json::from_str::<AuthorRequest>(json).is_ok()) && serde_json::from_str::<AssistantRequest>(json).is_err() && serde_json::from_str::<OutputRequest>(json).is_err(){let _:RoomCommand=serde_json::from_str(json)?;}
     let mut stream = UnixStream::connect(socket(root))?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.write_all(json.as_bytes())?;
