@@ -224,20 +224,20 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
         }
         let can_manage = remote.as_ref().is_none_or(|(_, studio)| studio.can_manage != Some(false));
         let badge = if main { "Main stage" } else if active { "Open on this Mac" } else { "" };
-        let mut heading = row().w_full().items_center()
+        let heading = row().w_full().h(24.).items_center()
             .child(title(badge, 11., 600., MINT).grow(1.));
-        if can_manage || active {
+        let manage = if can_manage || active {
             let edit_path = path.clone();
             let edit_name = name.clone();
             let edit_remote = remote.as_ref().map(|(brand, studio)| (brand.clone(), studio.id));
-            heading = heading.child(super::panels::tool(&format!("manage-studio-{i}"), "more",
+            Some(super::panels::tool(&format!("manage-studio-{i}"), "more",
                 "Manage studio", false, move |s| {
                     s.card_menu = Some(Manage {
                         path: edit_path.clone(), main, remote: edit_remote.clone(),
-                        edit: TextEdit::new(&edit_name), mode: CardMode::Actions,
+                        edit: TextEdit::new(&edit_name), mode: CardMode::Actions, submitted: false,
                     });
-                }).size(25., 24.));
-        }
+                }).size(25., 24.).absolute(tile_width - 37., 12.))
+        } else { None };
         let open = interactive_card(card)
             .key(format!("room-{i}")).label(name.clone())
             .child(heading)
@@ -248,7 +248,8 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
                 if let Some((brand, studio)) = &remote { s.open_remote(brand.clone(), studio.clone(), None); }
                 else { s.open(path.clone()); }
             });
-        tiles.push(tile.child(open));
+        let tile = tile.child(open);
+        tiles.push(if let Some(manage) = manage { tile.child(manage) } else { tile });
     }
     tiles.push(
         interactive_card(studio_card(tile_width))
@@ -285,6 +286,7 @@ pub(super) struct Manage {
     remote: Option<(String, uuid::Uuid)>,
     edit: TextEdit,
     mode: CardMode,
+    submitted: bool,
 }
 
 impl Manage {
@@ -338,8 +340,15 @@ fn manage_controls(s: &Studio, menu: &Manage, active: bool) -> El {
         ),
         CardMode::Stop => (title("Stop this studio?", 13., 500., TEXT),
             button("confirm-stop-studio", "Stop studio", true, apply_card)),
-        CardMode::Delete => (title("Delete this studio?", 13., 500., TEXT),
-            button("confirm-delete-studio", "Delete", true, apply_card)),
+        CardMode::Delete => {
+            let busy = s.settings.busy();
+            let status = if menu.submitted && busy { "Deleting studio…" }
+                else if menu.submitted && !s.settings.auth_error.is_empty() { &s.settings.auth_error }
+                else { "Delete this studio?" };
+            (title(status, 12., 500., TEXT).wrap().max_lines(2).help(status),
+             button("confirm-delete-studio", if menu.submitted && !busy { "Retry delete" } else { "Delete" },
+                    true, apply_card).disabled(busy))
+        },
     };
     let cancel = button("cancel-studio-action", "Cancel", false, |s| s.card_menu = None);
     let hint = menu.name_error();
@@ -370,7 +379,12 @@ fn apply_card(s: &mut Studio) {
             CardMode::Delete => Action::DeleteStudio(account.login.clone(), *id),
             _ => return,
         };
+        let deleting = menu.mode == CardMode::Delete;
         s.settings.dispatch(s.base.clone(), op);
+        if deleting {
+            if let Some(menu) = &mut s.card_menu { menu.submitted = true; }
+            return;
+        }
     } else if active && menu.mode == CardMode::Rename {
         s.send(crate::engine::RoomCommand::RenameStudio { title: name });
     } else {
@@ -400,4 +414,36 @@ fn apply_card(s: &mut Studio) {
         }
     }
     s.card_menu = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_card_delete_can_cancel_then_confirm() {
+        let root = tempfile::tempdir().unwrap();
+        let room = create_room(root.path(), "Disposable studio", None).unwrap();
+        let mut studio = Studio::new(root.path().into());
+        studio.rooms = catalog(root.path()).unwrap();
+        let mut ui = rune::Runtime::new(studio, |s, _| studios(s, 1000.), (1000., 600.), rune::Env::default());
+        ui.frame(0.);
+        let click = |ui: &mut rune::Runtime<Studio>, key: &str| {
+            ui.settle_all();
+            let (x, y) = ui.find(key).unwrap_or_else(|| panic!("Missing {key}"));
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.05);
+        };
+        click(&mut ui, "manage-studio-1");
+        click(&mut ui, "delete-studio");
+        click(&mut ui, "cancel-studio-action");
+        assert!(room.join("room.json").is_file());
+        click(&mut ui, "manage-studio-1");
+        click(&mut ui, "delete-studio");
+        click(&mut ui, "confirm-delete-studio");
+        assert!(!room.exists());
+        assert_eq!(catalog(root.path()).unwrap().len(), 1);
+        assert!(ui.find("room-1").is_none());
+    }
 }

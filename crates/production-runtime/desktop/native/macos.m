@@ -13,38 +13,52 @@
 #import <stdatomic.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// Use screen coordinates throughout the drag. The window's local origin moves
-// underneath the pointer when resizing from the left or bottom.
-void nr_resize_window_edge(int x, int y, float dx, float dy, bool begin, bool end, bool cancelled) {
-    static __weak NSWindow *target;
-    static NSRect original;
-    if (begin) {
-        NSWindow *window = NSApp.currentEvent.window ?: NSApp.keyWindow;
-        target = nil;
-        if (!(window.styleMask & NSWindowStyleMaskResizable) ||
-            (window.styleMask & NSWindowStyleMaskFullScreen)) return;
-        original = window.frame;
-        target = window;
-        return;
-    }
-    NSWindow *window = target;
-    if (end || cancelled) target = nil;
-    if (!window || cancelled) return;
-    NSRect current = window.frame;
-    CGFloat screenDX = dx + NSMinX(current) - NSMinX(original);
-    CGFloat screenDY = -dy + NSMaxY(current) - NSMaxY(original);
-    NSRect frame = original;
-    NSSize min = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMinSize}].size;
-    NSSize max = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMaxSize}].size;
-    if (x) {
-        frame.size.width = MIN(max.width, MAX(min.width, original.size.width + x * screenDX));
-        if (x < 0) frame.origin.x = NSMaxX(original) - frame.size.width;
-    }
-    if (y) {
-        frame.size.height = MIN(max.height, MAX(min.height, original.size.height + y * screenDY));
-        if (y < 0) frame.origin.y = NSMaxY(original) - frame.size.height;
-    }
-    if (!NSEqualRects(frame, window.frame)) [window setFrame:frame display:YES animate:NO];
+// Route perimeter drags before Rune dispatches input to a dock or modal.
+void nr_install_window_resize(void) {
+    static id monitor;
+    if (monitor) return;
+    __block __weak NSWindow *target;
+    __block NSPoint start;
+    __block NSRect original;
+    __block int x, y;
+    NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
+        if (event.type == NSEventTypeLeftMouseDown) {
+            target = nil;
+            NSWindow *window = event.window;
+            if (![window.title isEqualToString:@"Producer"] ||
+                !(window.styleMask & NSWindowStyleMaskResizable) ||
+                (window.styleMask & NSWindowStyleMaskFullScreen)) return event;
+            original = window.frame;
+            start = [window convertPointToScreen:event.locationInWindow];
+            if (!NSPointInRect(start, original)) return event;
+            CGFloat left = start.x - NSMinX(original), right = NSMaxX(original) - start.x;
+            CGFloat bottom = start.y - NSMinY(original), top = NSMaxY(original) - start.y;
+            CGFloat margin = (MIN(left,right) < 10 && MIN(top,bottom) < 10) ? 10 : 6;
+            x = left < margin ? -1 : right < margin ? 1 : 0;
+            y = bottom < margin ? -1 : top < margin ? 1 : 0;
+            if (!x && !y) return event;
+            target = window;
+            return nil;
+        }
+        NSWindow *window = target;
+        if (!window) return event;
+        if (event.type == NSEventTypeLeftMouseUp) target = nil;
+        NSPoint point = event.window ? [event.window convertPointToScreen:event.locationInWindow] : NSEvent.mouseLocation;
+        NSRect frame = original;
+        NSSize min = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMinSize}].size;
+        NSSize max = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMaxSize}].size;
+        if (x) {
+            frame.size.width = MIN(max.width, MAX(min.width, original.size.width + x * (point.x - start.x)));
+            if (x < 0) frame.origin.x = NSMaxX(original) - frame.size.width;
+        }
+        if (y) {
+            frame.size.height = MIN(max.height, MAX(min.height, original.size.height + y * (point.y - start.y)));
+            if (y < 0) frame.origin.y = NSMaxY(original) - frame.size.height;
+        }
+        if (!NSEqualRects(frame, window.frame)) [window setFrame:frame display:YES animate:NO];
+        return nil;
+    }];
 }
 
 int nr_opaque_controls_preferred(void) {

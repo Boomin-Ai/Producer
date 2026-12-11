@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-pub const EDIT_GUIDE: &str = r#"Use change {op:"tiktokReview",value:<adapter declaration or null>} to configure review actions and placement on any set. For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To add a layer to a blank or existing look use {op:"addLayer",look,value:<authorSet layer>}. For any set, use changes {op:"controller",value:{fields,sections}} to define an operator panel. Use {op:"cameraRoles",value:<cameraRoles>} to edit shared camera inputs and per-layout zoom support. Read the authorSet guide for field and binding shapes. For a reorder use {op:"moveControl",field,section,index} or {op:"moveSection",section,index}. Index is zero-based in the destination after removal. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
+pub const EDIT_GUIDE: &str = r#"Use change {op:"tiktokReview",value:<adapter declaration or null>} to configure review actions and placement on any set. For any set, add or update one global overlay with {op:"globalCue",value:{id,label,layers:[...]}}. For authored sets use {op:"globalCues",value:[...]} to replace the cue list, preserving other cues from the manifest. For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To add a layer to a blank or existing look use {op:"addLayer",look,value:<authorSet layer>}. For any set, use changes {op:"controller",value:{fields,sections}} to define an operator panel. Use {op:"cameraRoles",value:<cameraRoles>} to edit shared camera inputs and per-layout zoom support. Read the authorSet guide for field and binding shapes. For a reorder use {op:"moveControl",field,section,index} or {op:"moveSection",section,index}. Index is zero-based in the destination after removal. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
 
 fn authored_set_hash(set: &Set) -> Result<String> {
     if set.tiktok_review.is_none() { return hash(set); }
@@ -196,6 +196,7 @@ impl SavedDesign {
         }).collect::<Vec<_>>();
         let mut manifest = json!({"id":id,"version":self.version,"revision":self.source_hash,"looks":looks,"materials":materials});
         if let Some(review) = &set.tiktok_review { manifest["tiktokReview"] = json!(review); }
+        if let Some(cues) = self.source.get("globalCues") { manifest["globalCues"] = cues.clone(); }
         manifest["controller"] = json!(set.controller);
         manifest["cameraRoles"] = json!(set.camera_roles);
         if self.source.get("styles").is_some() { manifest["styles"] = self.inspect("authoredStyle", ""); }
@@ -232,6 +233,8 @@ enum Change {
     AddLayer { look: String, value: Value },
     MoveSection { section: String, index: usize },
     MoveControl { field: String, section: String, index: usize },
+    GlobalCue { value: Value },
+    GlobalCues { value: Vec<Value> },
     Controller { value: producer_production_contract::SetController },
     #[serde(rename = "tiktokReview")]
     TikTokReview { value: Option<producer_production_contract::capability::TikTokReview> },
@@ -324,6 +327,14 @@ fn apply_change(source: &mut Value, change: Change) -> Result<()> {
             source["controller"] = json!(panel);
         }
         Change::TikTokReview { value } => source["tiktokReview"] = serde_json::to_value(value)?,
+        Change::GlobalCue { value } => {
+            let id = value["id"].as_str().context("Missing global cue ID")?;
+            let list = source.as_object_mut().context("Expected set")?.entry("globalCues")
+                .or_insert_with(|| json!([])).as_array_mut().context("Expected global cues array")?;
+            if let Some(old) = list.iter_mut().find(|cue| cue["id"] == id) { *old = value; }
+            else { list.push(value); }
+        }
+        Change::GlobalCues { value } => source["globalCues"] = Value::Array(value),
         Change::Controller { value } => source["controller"] = serde_json::to_value(value)?,
         Change::CameraRoles { value } => source["cameraRoles"] = serde_json::to_value(value)?,
         Change::Translate { look, layer, landscape, vertical } => {
@@ -517,7 +528,7 @@ pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared>
                 let original = project.production.sets.get(&edit.id).context("Missing compiled set")?;
                 let mut source = json!({"controller": original.controller, "cameraRoles": original.camera_roles, "tiktokReview": original.tiktok_review});
                 for change in edit.changes {
-                    ensure!(matches!(change, Change::TikTokReview { .. } | Change::CameraRoles { .. } | Change::Controller { .. } | Change::MoveSection { .. } | Change::MoveControl { .. }), "This set supports controller, camera role and TikTok review edits through editAuthoredSet");
+                    ensure!(matches!(change, Change::GlobalCue { .. } | Change::TikTokReview { .. } | Change::CameraRoles { .. } | Change::Controller { .. } | Change::MoveSection { .. } | Change::MoveControl { .. }), "This set supports global cue, controller, camera role and TikTok review edits through editAuthoredSet");
                     apply_change(&mut source, change)?;
                 }
                 let mut set = original.clone();
@@ -531,9 +542,17 @@ pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared>
                 set.check_camera_roles().map_err(anyhow::Error::msg)?;
                 set.controller = serde_json::from_value(source["controller"].take())?;
                 set.controller.check(&set).map_err(anyhow::Error::msg)?;
-                let op = Operation::ReplaceSet { id: edit.id.clone(), value: set };
+                let mut fonts = Default::default();
+                let mut guest = false;
+                super::normalize_fonts(project, &mut source, &mut fonts)?;
+                for raw in source["globalCues"].as_array().into_iter().flatten() {
+                    let mut cue = serde_json::from_value(raw.clone())?;
+                    super::lower_global_cue(project, &mut set, &mut cue, &Default::default(), &mut Default::default(), &mut guest)?;
+                }
+                let mut operations = super::dependencies(project, fonts, guest)?;
+                operations.push(Operation::ReplaceSet { id: edit.id.clone(), value: set });
                 return Ok(Prepared { id: edit.id, expected_compiled: Some(hash(original)?), expected_source: None,
-                    source: None, transaction: Command::Transaction { operations: vec![op] } });
+                    source: None, transaction: Command::Transaction { operations } });
             }
             let old = project
                 .authored_designs

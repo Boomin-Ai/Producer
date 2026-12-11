@@ -12,7 +12,7 @@ make check
 make dev
 ```
 
-Setup downloads the engine selected by `engine/obs.lock` and verifies its checksum, architecture, browser helpers, camera components and muxer. The development commands test and run the Rust desktop target. Use the bundled candidate below to exercise the Chromium Studio Browser with its shipping helpers. Keep development and production profiles separate when testing capture ownership.
+Setup downloads the engine selected by `engine/obs.lock` and verifies its checksum, architecture, browser helpers, camera components and muxer. On a Mac with a bundled dev candidate in `$HOME/Documents/Codex/Producer Dev/Producer Dev.app`, `make dev` opens that bundle or brings its running instance forward. Set `PRODUCER_DEV_HOME` to choose another candidate directory. Use `make dev-compat` for an intentional second instance with a fresh studio under `Compatibility/`. Use `make dev-source` to compile and run the current Rust checkout. On machines without a configured bundle, `make dev` runs the checkout. Use the bundled candidate below to exercise the Chromium Studio Browser with its shipping helpers. Keep development and production profiles separate when testing capture ownership.
 
 ## Publication and concurrent work
 

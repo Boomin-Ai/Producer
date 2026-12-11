@@ -16,7 +16,7 @@ pub(super) struct Settings {
     email: TextEdit,
     code: TextEdit,
     code_sent: bool,
-    auth_error: String,
+    pub(super) auth_error: String,
     workspace_name: TextEdit,
     pub(super) login_panel: PanelId,
     choosing_workspace: bool,
@@ -109,6 +109,11 @@ impl Settings {
         });
         match result {
             Ok(Outcome::Created(..)) => unreachable!(),
+            Ok(Outcome::DeletedStudio(brand, id)) => {
+                if let Some(account) = self.account.as_mut().filter(|a| a.login.brand == brand) {
+                    account.rooms.retain(|room| room.id != id);
+                }
+            }
             Ok(Outcome::Authenticated(a)) => {
                 self.avatar = a.avatar.as_ref().map(|img| {
                     let p = rune::Pixels::new();

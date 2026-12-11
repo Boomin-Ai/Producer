@@ -364,6 +364,7 @@ struct Studio {
     folded_shots: std::collections::BTreeSet<String>,
     controller_scrubs: std::collections::BTreeMap<(String, String), panels::ControllerScrub>,
     controller_folds: std::collections::BTreeSet<String>,
+    pending_controller_text: std::collections::BTreeMap<String, (String, mpsc::Receiver<serde_json::Value>)>,
     controller_edits: std::collections::BTreeMap<String, TextEdit>,
     folded_global_controls: std::collections::BTreeSet<String>,
     compact_control: Option<(String, crate::workspace::DockControl)>,
@@ -460,6 +461,7 @@ impl Studio {
             controller_scrubs: Default::default(),
             controller_folds: Default::default(),
             controller_edits: Default::default(),
+            pending_controller_text: Default::default(),
             folded_global_controls: Default::default(),
             expanded_layout_controls: Default::default(),
             compact_control: None,
@@ -593,6 +595,8 @@ impl Studio {
                 self.error.clear();
                 self.source = None;
                 self.pending_trim = None;
+                self.controller_edits.clear();
+                self.pending_controller_text.clear();
                 self.channels = Default::default();
                 channels::Channels::preferences(self);
                 self.show_chat = false;
@@ -617,6 +621,8 @@ impl Studio {
         }
     }
     fn setup(&mut self, wake: Waker) {
+        #[cfg(target_os = "macos")]
+        crate::platform::install_window_resize();
         self.updates.start();
         if crate::native_update::installed_app().is_some() { self.release_show.start(&self.base); }
         if crate::CHROMIUM_DEV_BUILD || std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
@@ -667,6 +673,7 @@ impl Studio {
             update_changed | settings_changed | self.channels.poll(&mut self.error) | self.people.poll();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         { accounts |= settings::poll_camera(self); }
+        accounts |= panels::poll_controller_text(self);
         accounts |= panels::poll_controller_scrubs(self);
         accounts |= self.brand_review.poll();
         accounts |= brand_review::sync_grid(self);
@@ -893,7 +900,7 @@ fn window_edges(content: El) -> El {
         (NorthWest, -1, 1), (NorthEast, 1, 1), (SouthWest, -1, -1), (SouthEast, 1, -1),
     ] {
         let corner = x != 0 && y != 0;
-        let width = if corner { 10. } else { 5. };
+        let width = if corner { 10. } else { 6. };
         let mut edge = el().key(format!("window-edge-{direction:?}")).pin(
             (x <= 0).then_some(0.), (y >= 0).then_some(0.),
             (x >= 0).then_some(0.), (y <= 0).then_some(0.),
@@ -908,9 +915,7 @@ fn window_edges(content: El) -> El {
                 NorthWest | SouthEast => rune::Cursor::ResizeNwse,
                 NorthEast | SouthWest => rune::Cursor::ResizeNesw,
             };
-            edge = edge.cursor(cursor).on_drag(move |_: &mut Studio, drag, _| {
-                crate::platform::resize_window_edge(x, y, drag);
-            });
+            edge = edge.cursor(cursor);
         }
         #[cfg(not(target_os = "macos"))]
         { edge = edge.window_resize(direction); }

@@ -20,6 +20,7 @@ pub(super) struct Publish {
     pub(super) scope: Option<(String, String)>,
     channels: Vec<Channel>,
     jobs: Vec<Job>,
+    published_jobs: Option<Vec<Job>>,
     selected: BTreeSet<String>,
     expanded: Option<String>,
     pub(super) options: BTreeMap<String, Options>,
@@ -32,12 +33,12 @@ pub(super) struct Publish {
     avatars: BTreeMap<String, Thumbnail>,
     awaiting_default: bool,
     clips_open: bool,
-    accounts_open: bool,
+    pub(super) accounts_open: bool,
     tab: PublishTab,
     pub(super) composing: bool,
     history: Option<super::publish_history::History>,
     history_worker: Option<mpsc::Receiver<Result<super::publish_history::History>>>,
-    history_next: Option<Instant>,
+    pub(super) history_next: Option<Instant>,
     history_error: String,
     pub(super) limit: usize,
     pub(super) notice: String,
@@ -236,6 +237,7 @@ struct Submission {
     body: Value,
 }
 struct Catalog {
+    published_jobs: Vec<Job>,
     channels: Vec<Channel>,
     jobs: Vec<Job>,
     pending: bool,
@@ -299,7 +301,7 @@ impl Api {
         key: Option<&str>,
         params: &[(&str, &str)],
     ) -> Result<Value> {
-        let url = if matches!(path, "files/get" | "channels/list" | "content/social-posts") {
+        let url = if matches!(path, "files/get" | "channels/list" | "content/social-posts" | "content/overview") {
             format!(
                 "{}/{path}",
                 self.root
@@ -372,15 +374,17 @@ impl Api {
                 )
                 .await?;
         }
-        jobs.retain(|job| !matches!(job.state.as_str(), "published" | "canceled"));
+        jobs.retain(|job| job.state != "canceled");
         let titles = self.titles()?;
         for job in &mut jobs {
             if let Some(name) = job.intent_id.as_ref().and_then(|id| titles.get(id)) {
                 job.title = name.clone();
             }
         }
+        let (mut published_jobs, jobs): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|job| job.state == "published");
+        published_jobs.sort_by(|a, b| b.due_at.cmp(&a.due_at));
         Ok(Catalog {
-            channels: serde_json::from_value(channels["channels"].clone())?,
+            published_jobs,            channels: serde_json::from_value(channels["channels"].clone())?,
             jobs,
             pending: self.receipt.exists(),
         })
@@ -890,6 +894,7 @@ pub(super) fn poll(s: &mut Studio) -> bool {
                 p.load_avatars();
                 select_default(p);
                 p.jobs = data.jobs;
+                p.published_jobs = Some(data.published_jobs);
                 p.sync_error.clear();
                 p.selected.retain(|id| {
                     p.channels
@@ -963,8 +968,9 @@ pub(super) fn poll(s: &mut Studio) -> bool {
         && s.publish.history_worker.is_none()
         && s.publish.history_next.is_none_or(|t| Instant::now() >= t)
     {
-        s.publish.history_worker = Some(worker(s, |api, rt| {
-            rt.block_on(super::publish_history::History::fetch(&api))
+        let limit = 20 + s.publish.limit;
+        s.publish.history_worker = Some(worker(s, move |api, rt| {
+            rt.block_on(super::publish_history::History::fetch(&api, limit))
         }));
     }
     let shortcut_settings = s.quick_controls.publish_settings_open()
@@ -1534,6 +1540,40 @@ fn open_accounts(s: &mut Studio) {
     }
 }
 
+pub(super) fn compact_new_post(s: &Studio) -> El {
+    button("compact-publish-new", "New post", false, |s| {
+        super::quick_controls::open_publish(s, None);
+    }).disabled(!s.publish.can_open_composer())
+}
+
+pub(super) fn compact(s: &Studio, mut rail: El, edge: Edge) -> El {
+    let expand = move |s: &mut Studio| {
+        s.send(RoomCommand::Workspace { command: WorkspaceCommand::Collapse { edge, collapsed: false } });
+    };
+    let p = &s.publish;
+    let local = s.live.as_ref().and_then(|live| live.clip_view.as_ref()).map_or(0, |(_, clips)| clips.len());
+    let scheduled = p.jobs.len() + p.outbox.len() + usize::from(p.staging.is_some());
+    for (key, label, tab) in [
+        ("timeline", "Timeline".to_owned(), PublishTab::Overview),
+        ("local", format!("Local · {local}"), PublishTab::Local),
+        ("scheduled", format!("Scheduled · {scheduled}"), PublishTab::Scheduled),
+    ] {
+        rail = rail.child(button(format!("compact-publish-{key}"), label, p.tab == tab, move |s| {
+            expand(s);
+            s.publish.tab = tab;
+            s.publish.composing = false;
+            s.publish.accounts_open = false;
+            s.publish.tab_menu = false;
+            if tab == PublishTab::Scheduled { s.publish.next = None; }
+        }).disabled(p.scope.is_none() && tab != PublishTab::Local));
+    }
+    rail.child(compact_new_post(s))
+    .child(panels::tool("compact-publish-accounts", "settings", "Publishing accounts", false, move |s| {
+        expand(s);
+        open_accounts(s);
+    }).size(28., 28.)).scroll_x()
+}
+
 pub(super) fn header_actions(s: &Studio, split: bool) -> Option<El> {
     let signed = s.publish.scope.is_some();
     if !signed || s.publish.accounts_open || split { return None; }
@@ -1622,16 +1662,16 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
     }
     if let Some(h) = &p.history {
         if split || p.tab == PublishTab::Overview {
-            b = h.metrics(s, b);
+            b = h.metrics(s, b, split);
         }
     }
     if split {
-        let pane = |key: &str, content: El| {
+        let pane = |key: &str, weight: f32, content: El| {
             col()
                 .key(key.to_owned())
                 .w(0.)
-                .grow(1.)
-                .min_w(0.)
+                .grow(weight)
+                .min_w(if key == "publish-summary-column" { 224. } else { 0. })
                 .min_h(0.)
                 .h_full()
                 .child(content.w_full())
@@ -1644,14 +1684,14 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
             .h(0.)
             .grow(1.)
             .min_h(0.)
-            .child(pane("publish-summary-column", b))
+            .child(pane("publish-summary-column", 1., b))
             .child(el().w(1.).h_full().fill(color(SURFACE)))
             .child(pane(
-                "publish-posts-column",
-                post_list(s, queued, col().min_w(0.).gap(4.), true, hidden_header),
+                "publish-posts-column", 1.75,
+                post_list(s, queued, col().min_w(0.).gap(4.), true),
             ))
     } else {
-        post_list(s, queued, b, false, hidden_header)
+        post_list(s, queued, b, false)
     }
 }
 fn local_list(s: &Studio, mut b: El, queued: &[crate::clips::Saved]) -> El {
@@ -1732,7 +1772,7 @@ fn accounts_tool() -> El {
         .size(28., 28.)
 }
 
-fn local_date(input: &str) -> String {
+pub(super) fn local_date(input: &str) -> String {
     // Boomin returns UTC timestamps, optionally with fractional seconds.
     if !(input.ends_with('Z') || input.ends_with("+00:00")) { return input.into(); }
     let Some(stamp)=input.get(..19).and_then(|s|std::ffi::CString::new(s).ok()) else { return input.into() };
@@ -1748,7 +1788,20 @@ fn local_date(input: &str) -> String {
     }
 }
 
-fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool, hidden_header: bool) -> El {
+pub(super) fn post_cards(horizontal: bool) -> El {
+    if horizontal {
+        row().w_full().min_w(0.).items_start().gap(6.).scroll_x()
+    } else {
+        col().w_full().min_w(0.).gap(4.)
+    }
+}
+
+pub(super) fn post_card(card: El, horizontal: bool) -> El {
+    if horizontal { card.w(245.).min_w(245.) } else { card.w_full().min_w(0.) }
+}
+
+fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool) -> El {
+    let horizontal = s.live.as_ref().is_some_and(|live| !live.snapshot.project.workspace.panels[&PanelId::Publish].edge.side());
     let mut heading = row().key("publish-list-heading").w_full().items_center().gap(4.)
         .child(subhead(match s.publish.tab {
             PublishTab::Overview => "Published timeline",
@@ -1756,7 +1809,7 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
             PublishTab::Scheduled => "Scheduled posts",
         }).min_w(0.).grow(1.));
     if split {
-        if hidden_header { heading = heading.child(accounts_tool()); }
+        heading = heading.child(accounts_tool());
         heading = heading.child(new_button(s));
     }
     b = b.child(heading);
@@ -1767,29 +1820,52 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
     let signed = p.scope.is_some();
     let busy = p.working.is_some() || p.staging.is_some();
     if p.tab == PublishTab::Overview {
-        if !p.history_error.is_empty() {
-            b = b
-                .child(title(&p.history_error, 11., 500., MUTED))
-                .child(button("publish-reload", "Retry history", false, |s| {
-                    s.publish.history_next = None
-                }));
+        if p.history_error.is_empty() {
+            return match &p.history {
+                Some(history) => history.timeline(s, b, 20 + p.limit, horizontal),
+                None => b.child(title("Loading published posts…", 12., 450., MUTED)),
+            };
         }
-        return if let Some(history) = &p.history {
-            history.timeline(s, b, 20 + p.limit)
-        } else if p.history_error.is_empty() {
-            b.child(title("Loading published posts…", 12., 450., MUTED))
-        } else {
-            b
-        };
+        let status = if p.history.is_some() { "Showing last loaded timeline" }
+            else if p.published_jobs.is_some() { "Producer publishing history" }
+            else { "Published history unavailable" };
+        b = b.child(row().w_full().items_center().gap(4.)
+            .child(title(status, 11., 500., MUTED).min_w(0.).grow(1.))
+            .child(button("publish-reload", "Refresh", false, |s| {
+                s.publish.history_next = None;
+                s.publish.next = None;
+            }).disabled(p.history_worker.is_some()).help("Refresh published history")));
+        if let Some(history) = &p.history {
+            return history.timeline(s, b, 20 + p.limit, horizontal);
+        }
+        if let Some(jobs) = &p.published_jobs {
+            if jobs.is_empty() {
+                return b.child(title("No posts published through Producer yet", 11., 450., MUTED));
+            }
+            let mut cards = post_cards(horizontal);
+            for job in jobs.iter().take(20 + p.limit) {
+                let channel = p.channels.iter().find(|c| c.id == job.channel_id)
+                    .map(Channel::label).unwrap_or_else(|| "Publishing account".into());
+                cards = cards.child(post_card(col(), horizontal).padding(6.).gap(3.).radius(5.).fill(color(SURFACE))
+                    .child(subhead(if job.title.is_empty() { "Published post" } else { &job.title }))
+                    .child(title(channel, 10., 500., MUTED)));
+            }
+            if jobs.len() > 20 + p.limit {
+                cards = cards.child(button("publish-more-posts", "Show older posts", false, |s| s.publish.limit += 20));
+            }
+            b = b.child(cards);
+        }
+        return b;
     }
     if !p.sync_error.is_empty() {
         b = b.child(title(&p.sync_error, 11., 500., MUTED));
     }
     {
+        let mut cards = post_cards(horizontal);
         if p.staging.is_some() {
             let caption = p.caption.text.trim();
             let title = if caption.is_empty() { "Media post" } else { caption };
-            b = b.child(col().key("publish-saving-post").padding(7.).gap(3.).radius(5.)
+            cards = cards.child(post_card(col(), horizontal).key("publish-saving-post").padding(7.).gap(3.).radius(5.)
                 .fill(color(SURFACE)).child(subhead(title))
                 .child(super::title("Saving on this device…", 10., 500., MUTED)));
         }
@@ -1805,7 +1881,7 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
                 card=card.child(title(message,10.,500.,MUTED).help(message))
                     .child(button(format!("retry-delivery-{id}"),"Retry",false,move |s|s.publish.retry_id=Some(id.clone())).self_start());
             }
-            b=b.child(card);
+            cards=cards.child(post_card(card, horizontal));
         }
         if p.jobs.is_empty() && p.outbox.is_empty() && p.staging.is_none() {
             b = b.child(title(
@@ -1881,8 +1957,9 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool,
                     .disabled(busy),
                 ); }
             }
-            b = b.child(card);
+            cards = cards.child(post_card(card, horizontal));
         }
+        b = b.child(cards);
     }
     b
 }

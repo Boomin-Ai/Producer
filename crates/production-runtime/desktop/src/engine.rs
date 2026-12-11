@@ -29,6 +29,7 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RoomCommand {
+    GlobalCue { set: String, cue: String, visible: bool },
     RenameStudio { title: String },
     P0StartCall,
     ForecastCity { slot: crate::weather::CitySlot, location: crate::weather::Connection },
@@ -256,6 +257,8 @@ pub struct Envelope {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub global_cues: crate::global_cues::BySet,
+    pub cue_media_status: Option<(String, crate::global_cues::Visibility)>,
     pub primary_camera_stopped: bool,
     pub camera_border_wave: bool,
     pub forecast_cities: [Option<String>; 2],
@@ -733,6 +736,7 @@ struct VideoDiagnostics {
 }
 #[derive(Clone, Default)]
 struct RenderStats {
+    cue_media_status: Option<(String, crate::global_cues::Visibility)>,
     active_host_shot: Option<usize>,
     clock_revision: u64,
     finished_show_revision: Option<u64>,
@@ -764,6 +768,7 @@ struct RenderStats {
 }
 impl RenderStats {
     fn merge(&self, s: &mut Snapshot) {
+        s.cue_media_status.clone_from(&self.cue_media_status);
         s.input_status = self.input_status.clone();
         // The control lane can acknowledge a cut before the next telemetry
         // sample. A timestamp from the outgoing segment cannot describe the new one.
@@ -903,6 +908,7 @@ impl ReversibleLayout {
 }
 
 enum RenderOp {
+    GlobalCue { set: String, cue: String, visible: bool },
     MicSync(crate::mic_sync::Routes),
     SetMotion(bool),
     ReplaceVisuals(Arc<crate::visuals::Visuals>),
@@ -1064,6 +1070,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
     let program = Arc::new(project.live_set()?);
     let camera_border_wave = camera_border_wave(&root)?;
     let snapshot = Snapshot {
+        global_cues: Default::default(), cue_media_status: None,
         primary_camera_stopped: false,
         camera_border_wave,
         forecast_cities: [crate::weather::CitySlot::Primary,crate::weather::CitySlot::Comparison].map(|slot|slot.location(&root).map(|c|c.city)),
@@ -1353,6 +1360,7 @@ fn apply(
             crate::weather::select(root, view)?;
             state.forecast_view = Some(view);
         }
+        RoomCommand::GlobalCue { .. } => unreachable!("handled on the live cue lane"),
         RoomCommand::State => {}
         #[cfg(debug_assertions)]
         RoomCommand::P0StallProgram => { render.request(RenderOp::P0StallProgram)?; }
@@ -2227,6 +2235,29 @@ fn control(
                 RoomCommand::SetBindSource { source, .. } | RoomCommand::ConfigureInput { source, .. }
                     if source == "camera" => state.primary_camera_stopped = false,
                 _ => {}
+            }
+            if let RoomCommand::GlobalCue { set, cue, visible } = &envelope.command {
+                let result = (|| -> Result<()> {
+                    anyhow::ensure!(matches!(state.program_kind.as_str(), "show" | "set")
+                        && state.project.mounted_set.as_ref() == Some(set), "This set is no longer on output");
+                    let definition = state.project.production.sets.get(set).context("Unknown cue set")?;
+                    anyhow::ensure!(crate::global_cues::declares(definition, cue)
+                        && crate::global_cues::default_visibility(definition, cue).is_some(), "Unknown global cue");
+                    render.request(RenderOp::GlobalCue { set: set.clone(), cue: cue.clone(), visible: *visible })?;
+                    state.global_cues.entry(set.clone()).or_default().insert(cue.clone(), *visible);
+                    handle.snapshot.lock().unwrap().global_cues.clone_from(&state.global_cues);
+                    Ok(())
+                })();
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(match result {
+                        Ok(()) => serde_json::json!({"ok":true}),
+                        Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                    });
+                } else if let Err(error) = result {
+                    state.error = Some(error.to_string());
+                    handle.snapshot.lock().unwrap().error.clone_from(&state.error);
+                }
+                continue;
             }
             if let RoomCommand::StageHistory{participant,before}=&envelope.command {
                 let reply=history.list(participant.as_deref(),before.as_deref()).unwrap_or_else(|e|serde_json::json!({"ok":false,"error":e.to_string()}));
@@ -3256,6 +3287,7 @@ fn render_loop(
     mut visuals: Arc<crate::visuals::Visuals>,
     preview_output: Option<Arc<Mutex<Option<Arc<Shared>>>>>,
 ) -> Result<()> {
+    let mut cue_visibility = crate::global_cues::BySet::new();
     let mut framing = handle.framing.read().unwrap().clone();
     let mut camera_framing = handle.camera_framing.read().unwrap().clone();
     let preview = preview_output.is_some();
@@ -3353,6 +3385,10 @@ fn render_loop(
                     RenderOp::SetMotion(playing) => {
                         set_motion.set_playing(playing, platform::host_time(), state.set_motion_position, state.playing);
                         state.set_motion_playing = playing;
+                    }
+                    RenderOp::GlobalCue { set, cue, visible } => {
+                        anyhow::ensure!(project.scene == set, "Cue set changed before playback");
+                        cue_visibility.entry(set).or_default().insert(cue, visible);
                     }
                     RenderOp::ReplaceVisuals(next) => visuals = next,
                     RenderOp::DetachGuest => {program_clock=None;guest=None;}
@@ -3942,6 +3978,7 @@ fn render_loop(
             let directed_visuals = state.active_host_shot.and_then(|i| visuals.host_shots[i].as_ref());
             let frame_visuals = reversible_layout.as_ref().map(|blend| &blend.visuals)
                 .or(directed_visuals).unwrap_or_else(|| visuals.at(position));
+            frame_visuals.update_cue_readiness(&project.scene, &frames, active, &mut state.cue_media_status);
             let mfm = project.scene == "my-first-million";
             if mfm {
                 if let Ok(current) = handle.framing.try_read() {
@@ -3976,7 +4013,7 @@ fn render_loop(
                     graph_progress,
                     speaker_share,
                     if mfm { framing.get(layout).copied().unwrap_or([100; 3]) } else { [100; 3] },
-                    camera_zoom,
+                    camera_zoom, cue_visibility.get(&project.scene),
                 );
                 for draw in draws[i].iter_mut().filter(|d| d.kind == 5) {
                     draw.opacity = headline_opacity * headline_opacity * (3. - 2. * headline_opacity);

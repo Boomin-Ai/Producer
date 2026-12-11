@@ -215,6 +215,7 @@ impl PodcastPair {
 }
 
 struct Element {
+    cue: Option<String>,
     solo_headline: Option<(u32, u32)>,
     podcast_panel: Option<PodcastPanel>,
     key: String,
@@ -230,6 +231,7 @@ struct Element {
     content: Option<Draw>,
 }
 pub struct Visuals {
+    cue_inputs: std::collections::BTreeMap<String, u16>,
     podcast_pair: [Option<PodcastPair>; 2],
     pub host_shots: [Option<Arc<Visuals>>; 2],
     pub pair: crate::model::SetLayoutPair,
@@ -331,6 +333,7 @@ impl Visuals {
     fn prepare(root: &std::path::Path, project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool, profile_labels: bool) -> Result<Self> {
         let weather_desk = project.production.sets.get(&project.scene)
             .is_some_and(|set| set.theme.contains_key("weather-desk"));
+        let mut cue_inputs = std::collections::BTreeMap::<String, u16>::new();
         let mut programs = std::collections::HashMap::new();
         let mut graph_specs = Vec::<crate::platform::GraphSpec>::new();
         let mut pass_labels = Vec::new();
@@ -549,7 +552,19 @@ impl Visuals {
                     })
                 } else { None };
                 let camera_role = set.camera_role_for_path(key);
+                let mut parts = key.split('/').skip(1);
+                let cue = if parts.next() == Some("show-cues") {
+                    parts.next().and_then(|id| {
+                        if n.source.is_some() {
+                            let bit = content.as_ref().filter(|d| d.kind == 1 && d.source < 8)
+                                .map_or(1 << 8, |d| 1u16 << d.source);
+                            *cue_inputs.entry(id.to_owned()).or_default() |= bit;
+                        }
+                        parts.next().is_none().then(|| id.to_owned())
+                    })
+                } else { None };
                 outputs[out].push(Element {
+                    cue,
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
                     live_host_camera: camera_role.map_or_else(
@@ -715,6 +730,7 @@ impl Visuals {
         });
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
+            cue_inputs,
             pair: project.output_layout_pair(),
             schedule: Vec::new(),
             podcast_pair,
@@ -729,6 +745,18 @@ impl Visuals {
             pass_labels,
         })
     }
+    pub fn update_cue_readiness(&self, set: &str, frames: &[Option<Arc<Frame>>; 8], active: [bool; 8],
+        status: &mut Option<(String, crate::global_cues::Visibility)>) {
+        if self.cue_inputs.is_empty() { *status = None; return; }
+        if status.as_ref().is_none_or(|(id, _)| id != set) { *status = Some((set.into(), Default::default())); }
+        let ready = &mut status.as_mut().unwrap().1;
+        ready.retain(|cue, _| self.cue_inputs.contains_key(cue));
+        let available = (0..8).fold(0u16, |mask, i| mask | (u16::from(active[i] && frames[i].is_some()) << i));
+        for (cue, required) in &self.cue_inputs {
+            let value = required & !available == 0;
+            if let Some(old) = ready.get_mut(cue) { *old = value; } else { ready.insert(cue.clone(), value); }
+        }
+    }
     pub fn draws(
         &self,
         plan: &Plan,
@@ -741,7 +769,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None)
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None,None)
     }
     pub fn draw_transition(
         &self,
@@ -761,6 +789,7 @@ impl Visuals {
         speaker_share: f32,
         framing: [u16; 3],
         camera_zoom: Option<&std::collections::BTreeMap<String, u16>>,
+        cue_visibility: Option<&crate::global_cues::Visibility>,
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -808,6 +837,7 @@ impl Visuals {
             for &(slot, prop) in &e.tracks {
                 if let Some(Some(sample)) = samples.get(slot) { property(prop,sample.value); }
             }
+            if let Some(value) = e.cue.as_ref().and_then(|id| cue_visibility?.get(id)) { visible = *value; }
             let fit = self.viewport[output];
             let frame = fit.rect(node.frame);
             let pivot = [(frame.x + node.pivot.x * frame.width) as f32,
@@ -1093,7 +1123,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None,
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None, None,
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

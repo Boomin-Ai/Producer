@@ -13,7 +13,7 @@ pub(crate) use revision::{prepare, Prepared, SavedDesign, EDIT_GUIDE};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const GUIDE: &str = r##"For a new standalone set, submit_set takes an authorSet candidate {op:"authorSet",id:"set-name",looks:[...],materials:{...}}. Name the set with id; use title text in its layouts. The command has no title property. Each look {id:"duo",layers:[...],material:"light"} becomes a named landscape and vertical pair. Supply exactly the requested number of distinct looks. For a new visual design, inspect mode:"overview" in preview_set to judge the full sequence and both orientations together. Inspect one crop or a second moment to resolve a visible problem. Give each look a distinct purpose and carry an identifiable event through the cut. Each layer {id,landscape:[x,y,width,height],vertical:[x,y,width,height],content,style?} uses fractions of its output (positive size, fully inside canvas). For a square slot add aspect:{width:1,height:1}. Native fits that pixel ratio centered inside each frame and attaches materials to the resulting edges. Layer order is back to front. content is native Node Content, e.g. {"kind":"source","source":"camera","fit":"cover"}, {"kind":"source","source":"rtc-guest","fit":"cover"}, {"kind":"group"}, or {"kind":"text","value":"LIVE"}. Text defaults to the room system font; supply font for an explicit asset digest. Define repeated SurfaceStyles once in the set-level styles dictionary, e.g. styles:{headline:{text:{...}}}, then give each matching layer styleRef:"headline". Use a local style for a one-off. Common forms are {fill:{kind:"solid",ink:{color:"#RRGGBB",opacity:1}}} and {text:{fontSize:36,weight:600,align:"left",ink:{color:"#RRGGBB",opacity:1}}}. Use the authorSet guide directly. The document commands schema describes the lower-level playback contract. Stable IDs begin with a lowercase ASCII letter, then lowercase ASCII letters, digits or hyphens, at most 64 characters. constructor and prototype are reserved. Keep look IDs to 54 characters so the generated -landscape suffix fits. Use guest-accent, never guestAccent. Give each visual role a stable layer ID. materials maps names to native material objects or raw WGSL fragment bodies. Native forms: {kind:"emissivePath",from:{layer,anchor},to:{layer,anchor},widthPx,color,highlight,motion}; {kind:"perimeter",layer,widthPx,color,highlight,motion}; {kind:"refraction",layer,displacementPx,wavelengthPx,motion}; {kind:"dimensionalDisplay",sources:["camera"],scene:<GeometryScene>,clock?} draws the lit video geometry behind the look layers, use transparent overlays. Colors are #RRGGBB, widthPx 0.25..64, displacementPx 0..64, wavelengthPx 4..2048; motion:{periodSeconds:0.1..600,phaseTurns?:0..1,clock?:"live"|"timeline"}. Paths connect anchors declared on each layer, e.g. attachments:{exit:{landscape:[1,0.5],vertical:[0.5,1]}} in local normalized coordinates. For a moving frame flare prefer the typed perimeter material. Reuse its period, phase and clock across looks for a synchronized cycle. Optional set fields layoutTransitionMs (1..5000) and reversibleLooks (animated look ID mapped to resting look ID) carry partial progress through interrupted changes. For dimensionalDisplay with clock:"layout", geometry camera keys at seconds 0 and 1 define the two endpoints. Refraction samples actual video in the named source layer; layers above the material remain clear. Choose materials to suit the brief. A look's optional material samples its ordered layers via textureSampleLevel(input0,linear_sampler,uv,0.). Return vec4<f32>. frame.info.xy = output pixels; frame.info.z = shared live seconds. No loops or extra functions. Custom WGSL is limited to 8,192 bytes and 512 compiled expressions. Reuse the typed effects when they fit. Avoid WGSL reserved identifiers such as loop. Materials can be shared between looks. Use purposeful motion, art-direct the two orientations independently, and preserve visible sources when shading. The installed TikTok review adapter can add public profile lookup, paged post grids and on-program video/audio playback to any look. Declare tiktokReview:{version:1,layouts:{"duo-landscape":{grid:{x:100,y:160,width:1200,height:750}},"duo-vertical":{grid:{x:30,y:550,width:1020,height:938}}},actions:["loadProfile","pageGrid","playPost","clearGrid"]}. Use pixels in each generated layout's canvas. An optional player rectangle alongside grid overrides the default tile-area playback bounds. Omit actions to enable all. Optional cameraRoles:{presenter:{label:"Presenter",paths:["stage/close-up","stage/presenter"],adjustableZoom:true,followCamera:true}} links source layers across looks and adds per-layout camera zoom. Paths start at stage for authorSet. Optional controller:{fields:{caption:{label:"Caption",input:{kind:"text",default:"Hello"},bindings:[{path:"headline",property:"text"}]},size:{label:"Size",input:{kind:"slider",min:12,max:120,default:48},bindings:[{path:"headline",property:"fontSize"}]}},sections:[{id:"editorial",label:"Editorial",controls:["caption","size"]}]}. Each section is an accordion. Section order and its controls array determine placement. Bind paths relative to layout roots; fontSize requires an explicit text style. Use editAuthoredSet change {op:"controller",value:<controller>} to rearrange, add or rename sections and fields, preserving stable field IDs and unrelated design. Inspect the authored manifest for the existing controller. For other graph topologies use document transactions and the native schema."##;
+pub const GUIDE: &str = r##"For a new standalone set, submit_set takes an authorSet candidate {op:"authorSet",id:"set-name",looks:[...],materials:{...}}. Name the set with id; use title text in its layouts. The command has no title property. Each look {id:"duo",layers:[...],material:"light"} becomes a named landscape and vertical pair. Supply exactly the requested number of distinct looks. For a new visual design, inspect mode:"overview" in preview_set to judge the full sequence and both orientations together. Inspect one crop or a second moment to resolve a visible problem. Give each look a distinct purpose and carry an identifiable event through the cut. Each layer {id,landscape:[x,y,width,height],vertical:[x,y,width,height],content,style?} uses fractions of its output (positive size, fully inside canvas). For a square slot add aspect:{width:1,height:1}. Native fits that pixel ratio centered inside each frame and attaches materials to the resulting edges. Layer order is back to front. content is native Node Content, e.g. {"kind":"source","source":"camera","fit":"cover"}, {"kind":"source","source":"rtc-guest","fit":"cover"}, {"kind":"group"}, or {"kind":"text","value":"LIVE"}. Text defaults to the room system font; supply font for an explicit asset digest. Define repeated SurfaceStyles once in the set-level styles dictionary, e.g. styles:{headline:{text:{...}}}, then give each matching layer styleRef:"headline". Use a local style for a one-off. Common forms are {fill:{kind:"solid",ink:{color:"#RRGGBB",opacity:1}}} and {text:{fontSize:36,weight:600,align:"left",ink:{color:"#RRGGBB",opacity:1}}}. Use the authorSet guide directly. The document commands schema describes the lower-level playback contract. Stable IDs begin with a lowercase ASCII letter, then lowercase ASCII letters, digits or hyphens, at most 64 characters. constructor and prototype are reserved. Keep look IDs to 54 characters so the generated -landscape suffix fits. Use guest-accent, never guestAccent. Give each visual role a stable layer ID. materials maps names to native material objects or raw WGSL fragment bodies. Native forms: {kind:"emissivePath",from:{layer,anchor},to:{layer,anchor},widthPx,color,highlight,motion}; {kind:"perimeter",layer,widthPx,color,highlight,motion}; {kind:"refraction",layer,displacementPx,wavelengthPx,motion}; {kind:"dimensionalDisplay",sources:["camera"],scene:<GeometryScene>,clock?} draws the lit video geometry behind the look layers, use transparent overlays. Colors are #RRGGBB, widthPx 0.25..64, displacementPx 0..64, wavelengthPx 4..2048; motion:{periodSeconds:0.1..600,phaseTurns?:0..1,clock?:"live"|"timeline"}. Paths connect anchors declared on each layer, e.g. attachments:{exit:{landscape:[1,0.5],vertical:[0.5,1]}} in local normalized coordinates. For a moving frame flare prefer the typed perimeter material. Reuse its period, phase and clock across looks for a synchronized cycle. Optional set fields layoutTransitionMs (1..5000) and reversibleLooks (animated look ID mapped to resting look ID) carry partial progress through interrupted changes. For dimensionalDisplay with clock:"layout", geometry camera keys at seconds 0 and 1 define the two endpoints. Refraction samples actual video in the named source layer; layers above the material remain clear. Choose materials to suit the brief. A look's optional material samples its ordered layers via textureSampleLevel(input0,linear_sampler,uv,0.). Return vec4<f32>. frame.info.xy = output pixels; frame.info.z = shared live seconds. No loops or extra functions. Custom WGSL is limited to 8,192 bytes and 512 compiled expressions. Reuse the typed effects when they fit. Avoid WGSL reserved identifiers such as loop. Materials can be shared between looks. Use purposeful motion, art-direct the two orientations independently, and preserve visible sources when shading. The installed TikTok review adapter can add public profile lookup, paged post grids and on-program video/audio playback to any look. Declare tiktokReview:{version:1,layouts:{"duo-landscape":{grid:{x:100,y:160,width:1200,height:750}},"duo-vertical":{grid:{x:30,y:550,width:1020,height:938}}},actions:["loadProfile","pageGrid","playPost","clearGrid"]}. Use pixels in each generated layout's canvas. An optional player rectangle alongside grid overrides the default tile-area playback bounds. Omit actions to enable all. Optional cameraRoles:{presenter:{label:"Presenter",paths:["stage/close-up","stage/presenter"],adjustableZoom:true,followCamera:true}} links source layers across looks and adds per-layout camera zoom. Paths start at stage for authorSet. For a set-wide overlay use globalCues:[{id:"schedule",label:"Show schedule",layers:[...]}]. Each cue layer uses the same landscape and vertical bounds, content and styles as a look layer. Producer prepares it hidden on every look and creates Show/Clear in Global. Optional controller:{fields:{caption:{label:"Caption",input:{kind:"text",default:"Hello"},bindings:[{path:"headline",property:"text"}]},size:{label:"Size",input:{kind:"slider",min:12,max:120,default:48},bindings:[{path:"headline",property:"fontSize"}]}},sections:[{id:"editorial",label:"Editorial",controls:["caption","size"]}]}. Each section is an accordion. Section order and its controls array determine placement. Bind paths relative to layout roots; fontSize requires an explicit text style. Use editAuthoredSet change {op:"controller",value:<controller>} to rearrange, add or rename sections and fields, preserving stable field IDs and unrelated design. Inspect the authored manifest for the existing controller. For other graph topologies use document transactions and the native schema."##;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +21,8 @@ struct Design {
     op: String,
     id: String,
     looks: Vec<Look>,
+    #[serde(default, rename = "globalCues")]
+    global_cues: Vec<GlobalCue>,
     #[serde(default)]
     controller: producer_production_contract::SetController,
     #[serde(default, rename = "cameraRoles")]
@@ -35,6 +37,13 @@ struct Design {
     layout_transition_ms: Option<u16>,
     #[serde(default, rename = "reversibleLooks")]
     reversible_looks: BTreeMap<String, String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlobalCue {
+    id: String,
+    label: String,
+    layers: Vec<Layer>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,10 +84,49 @@ fn rect(v: [f64; 4], w: u32, h: u32) -> Result<Rect> {
         height: height * f64::from(h),
     })
 }
-fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -> Result<Command> {
+fn prepare_layers(layers: &mut [Layer], id: &str, project: &RoomProject,
+    styles: &BTreeMap<String, SurfaceStyle>, styles_used: &mut BTreeSet<String>) -> Result<()> {
+    for layer in layers {
+        if let Some(name) = &layer.style_ref {
+            ensure!(layer.style.is_none(), "{}/{} specifies both style and styleRef", id, layer.id);
+            let style = styles.get(name)
+                .with_context(|| format!("{}/{} references missing style '{name}'", id, layer.id))?;
+            layer.style = Some(style.clone());
+            styles_used.insert(name.clone());
+        }
+        materials::validate_attachments(layer)?;
+        if let Some(aspect) = layer.aspect {
+            ensure!(producer_production_contract::layout::ratio_valid(aspect), "{}/{} aspect dimensions must be in 1..=65536", id, layer.id);
+            for (name, bounds, size) in [
+                ("landscape", &mut layer.landscape, project.canvas.landscape),
+                ("vertical", &mut layer.vertical, project.canvas.vertical),
+            ] {
+                let allocation = rect(*bounds, size.width, size.height)
+                    .with_context(|| format!("{}-{name}/{}", id, layer.id))?;
+                let (w, h) = producer_production_core::layout::contained_dimensions(allocation.width, allocation.height, aspect);
+                let cw = f64::from(size.width);
+                let ch = f64::from(size.height);
+                *bounds = [(allocation.x + (allocation.width - w) * 0.5) / cw,
+                           (allocation.y + (allocation.height - h) * 0.5) / ch, w / cw, h / ch];
+            }
+        }
+    }
+    Ok(())
+}
+
+fn layer_node(layer: &Layer, orientation: Orientation, width: u32, height: u32) -> Result<Node> {
+    let coords = match orientation { Orientation::Landscape => layer.landscape, Orientation::Vertical => layer.vertical };
+    Ok(Node { id: layer.id.clone(), content: layer.content.clone(), style: layer.style.clone(),
+        frame: Some(rect(coords, width, height).with_context(|| format!("Invalid bounds for {}", layer.id))?),
+        placement: None, flow: Default::default(), children: Vec::new(), bindings: Vec::new() })
+}
+
+fn normalize_fonts(project: &RoomProject, payload: &mut serde_json::Value, system_fonts: &mut BTreeMap<String, String>) -> Result<()> {
     // Keep explicit playback font identities while saving the original authoring shorthand.
-    let mut system_fonts = BTreeMap::<String, String>::new();
-    for look in payload.get_mut("looks").and_then(|v| v.as_array_mut()).into_iter().flatten() {
+
+    for look in payload.as_object_mut().context("Expected a set design")?.iter_mut()
+        .filter(|(key, _)| key.as_str() == "looks" || key.as_str() == "globalCues")
+        .flat_map(|(_, looks)| looks.as_array_mut().into_iter().flatten()) {
         for layer in look.get_mut("layers").and_then(|v| v.as_array_mut()).into_iter().flatten() {
             let Some(content) = layer.get_mut("content").and_then(|v| v.as_object_mut()) else { continue };
             if content.get("kind").and_then(|v| v.as_str()) != Some("text") {
@@ -108,6 +156,75 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
             system_fonts.insert(id, font.to_owned());
         }
     }
+    Ok(())
+}
+
+fn lower_global_cue(project: &RoomProject, set: &mut Set, cue: &mut GlobalCue,
+    styles: &BTreeMap<String, SurfaceStyle>, styles_used: &mut BTreeSet<String>, guest: &mut bool) -> Result<()> {
+    use producer_production_contract::{Action, Binding, Control, ControlScope, Expr, Property, Value};
+    ensure!(producer_production_contract::validate::valid_id(&cue.id) && !cue.label.trim().is_empty(),
+        "Global cues require a stable ID and a label");
+    ensure!(!cue.layers.is_empty() && cue.layers.len() <= 63, "A global cue needs 1 to 63 layers");
+    let updating = crate::global_cues::declares(set, &cue.id);
+    ensure!(!set.actions.contains_key(&cue.id) || updating, "Action {} already exists", cue.id);
+    ensure!(set.controls.iter().all(|c| c.id != cue.id || updating && c.action == cue.id), "Control ID already in use");
+    if updating {
+        for c in &mut set.controls { if c.action == cue.id { c.label.clone_from(&cue.label); } }
+    }
+    prepare_layers(&mut cue.layers, &cue.id, project, styles, styles_used)?;
+    set.actions.insert(cue.id.clone(), vec![Action::EmitCue { cue: cue.id.clone() }]);
+    if !updating { set.controls.push(Control { id: cue.id.clone(), label: cue.label.clone(), action: cue.id.clone(),
+        scope: ControlScope::EntireSet, compact: false, equal_width: false, primary: false }); }
+    for layout in set.layouts.values_mut() {
+        let children = &mut layout.root.children;
+        let full = rect([0., 0., 1., 1.], layout.width, layout.height)?;
+        let pos = children.iter().position(|n| n.id == "show-cues").unwrap_or(children.len());
+        if pos == children.len() {
+            let mut container: Node = serde_json::from_value(serde_json::json!({"id":"show-cues","content":{"kind":"group"}}))?;
+            container.frame = Some(full);
+            children.push(container);
+        }
+        let container = &mut children[pos];
+        ensure!(matches!(container.content, Content::Group), "The show-cues node must be a group");
+        let mut group: Node = serde_json::from_value(serde_json::json!({"id":cue.id,"content":{"kind":"group"}}))?;
+        group.frame = Some(full);
+        group.bindings.push(Binding { property: Property::Visibility, expression: Expr::Literal { value: Value::Bool(false) } });
+        for layer in &cue.layers {
+            *guest |= matches!(&layer.content, Content::Source{source,..} if source=="rtc-guest");
+            group.children.push(layer_node(layer, layout.orientation, layout.width, layout.height)?);
+        }
+        if let Some(old) = container.children.iter_mut().find(|n| n.id == cue.id) {
+            ensure!(updating, "Cue node ID already in use");
+            *old = group;
+        } else { container.children.push(group); }
+    }
+    Ok(())
+}
+
+fn dependencies(project: &RoomProject, system_fonts: BTreeMap<String, String>, guest: bool) -> Result<Vec<Operation>> {
+    let mut operations = Vec::new();
+    for (id, hash) in system_fonts {
+        operations.push(Operation::AddAsset {
+            id,
+            value: Asset { hash, kind: AssetKind::Font, available: None },
+        });
+    }
+    if guest {
+        match project.production.sources.get("rtc-guest") {
+            None => operations.push(Operation::AddSource {
+                id: "rtc-guest".into(),
+                value: Source::Live { role: Role::Guest },
+            }),
+            Some(Source::Live { role: Role::Guest }) => (),
+            Some(_) => anyhow::bail!("rtc-guest is already assigned to another role"),
+        }
+    }
+    Ok(operations)
+}
+
+fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -> Result<Command> {
+    let mut system_fonts = BTreeMap::new();
+    normalize_fonts(project, &mut payload, &mut system_fonts)?;
     let mut design: Design = serde_json::from_value(payload).context("Invalid authorSet design")?;
     ensure!(
         design.op == "authorSet" && project.production.sets.contains_key(&design.id) == replace,
@@ -141,31 +258,7 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
             "{} supports at most 63 layers",
             look.id
         );
-        for layer in &mut look.layers {
-            if let Some(name) = &layer.style_ref {
-                ensure!(layer.style.is_none(), "{}/{} specifies both style and styleRef", look.id, layer.id);
-                let style = design.styles.get(name)
-                    .with_context(|| format!("{}/{} references missing style '{name}'", look.id, layer.id))?;
-                layer.style = Some(style.clone());
-                styles_used.insert(name.clone());
-            }
-            materials::validate_attachments(layer)?;
-            if let Some(aspect) = layer.aspect {
-                ensure!(producer_production_contract::layout::ratio_valid(aspect), "{}/{} aspect dimensions must be in 1..=65536", look.id, layer.id);
-                for (name, bounds, size) in [
-                    ("landscape", &mut layer.landscape, project.canvas.landscape),
-                    ("vertical", &mut layer.vertical, project.canvas.vertical),
-                ] {
-                    let allocation = rect(*bounds, size.width, size.height)
-                        .with_context(|| format!("{}-{name}/{}", look.id, layer.id))?;
-                    let (w, h) = producer_production_core::layout::contained_dimensions(allocation.width, allocation.height, aspect);
-                    let cw = f64::from(size.width);
-                    let ch = f64::from(size.height);
-                    *bounds = [(allocation.x + (allocation.width - w) * 0.5) / cw,
-                               (allocation.y + (allocation.height - h) * 0.5) / ch, w / cw, h / ch];
-                }
-            }
-        }
+        prepare_layers(&mut look.layers, &look.id, project, &design.styles, &mut styles_used)?;
         let material = look
             .material
             .as_ref()
@@ -196,25 +289,8 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
             )?;
             root.frame = Some(rect([0., 0., 1., 1.], size.width, size.height)?);
             for layer in &look.layers {
-                let coords = if suffix == "landscape" {
-                    layer.landscape
-                } else {
-                    layer.vertical
-                };
-                let bounds = rect(coords, size.width, size.height)
-                    .with_context(|| format!("{id}/{}", layer.id))?;
-                guest |=
-                    matches!(&layer.content, Content::Source{source,..} if source=="rtc-guest");
-                root.children.push(Node {
-                    id: layer.id.clone(),
-                    content: layer.content.clone(),
-                    style: layer.style.clone(),
-                    frame: Some(bounds),
-                    placement: None,
-                    flow: Default::default(),
-                    children: vec![],
-                    bindings: vec![],
-                });
+                guest |= matches!(&layer.content, Content::Source{source,..} if source=="rtc-guest");
+                root.children.push(layer_node(layer, orientation, size.width, size.height)?);
             }
             if let Some(material) = material {
                 guest |= material.needs_guest();
@@ -244,6 +320,10 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
             );
         }
     }
+    for cue in &mut design.global_cues {
+        ensure!(!set.actions.contains_key(&cue.id), "Duplicate cue {}", cue.id);
+        lower_global_cue(project, &mut set, cue, &design.styles, &mut styles_used, &mut guest)?;
+    }
     ensure!(
         materials_used.len() == design.materials.len(),
         "Remove unassigned materials"
@@ -251,23 +331,7 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
     for name in design.styles.keys() {
         ensure!(styles_used.contains(name), "Shared style '{name}' needs a layer reference");
     }
-    let mut operations = Vec::new();
-    for (id, hash) in system_fonts {
-        operations.push(Operation::AddAsset {
-            id,
-            value: Asset { hash, kind: AssetKind::Font, available: None },
-        });
-    }
-    if guest {
-        match project.production.sources.get("rtc-guest") {
-            None => operations.push(Operation::AddSource {
-                id: "rtc-guest".into(),
-                value: Source::Live { role: Role::Guest },
-            }),
-            Some(Source::Live { role: Role::Guest }) => (),
-            Some(_) => anyhow::bail!("rtc-guest is already assigned to another role"),
-        }
-    }
+    let mut operations = dependencies(project, system_fonts, guest)?;
     let set = set.with_output_graphs();
     operations.push(if replace {
         Operation::ReplaceSet {
