@@ -1022,6 +1022,9 @@
           },
           "type": "array"
         },
+        "cinematic": {
+          "type": "boolean"
+        },
         "environment": {
           "description": "Optional digest of a 2:1 equirectangular environment image in the room assets.",
           "type": [
