@@ -42,6 +42,15 @@ framework and recording muxer from the engine. The Studio Browser helpers
 build against the matching pinned CEF SDK. RTC is built against the pinned
 WebRTC SDK. The FFmpeg and GitHub CLI downloads are checksum-verified.
 
+The candidate stages Producer Motion during bundle assembly. The script verifies
+the Apple Silicon Node distribution by SHA-256 and installs the locked Canvas
+modules with lifecycle scripts disabled. For a cached build, point
+`PRODUCER_MOTION_NODE_ARCHIVE` to the same official Darwin arm64 tarball.
+The worker runs without a JIT. Both native components are signed before the
+host application. The candidate tests Wind, Orbit and Spoken in both frame
+orientations and runs a pixel check after signing and after the isolated upgrade.
+Run `bash scripts/producer-motion.sh check /path/to/Producer.app` to check a bundle.
+
 On a clean Mac runner with Rust, Xcode CLI tools, GitHub CLI, npm, simde,
 minisign, and access to the engine artifact, set `RUNNER_TEMP` to a scratch
 directory and `VERSION` to the native crate version. Prepare and compile the

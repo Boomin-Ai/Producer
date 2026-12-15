@@ -8,6 +8,57 @@ pub(super) struct RoomEntry {
     pub path: PathBuf,
     pub title: String,
     pub last_set: Option<String>,
+    project: Option<Project>,
+}
+
+#[derive(Clone)]
+struct Project {
+    name: String,
+    revision: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn saved_project(path: &Path) -> Option<Project> {
+    #[derive(serde::Deserialize)]
+    struct Name { name: String }
+    #[derive(serde::Deserialize)]
+    struct Summary { project: Option<Name>, edit: Edit }
+    #[derive(serde::Deserialize)]
+    struct Edit { name: String, revision: u64 }
+    let dir = path.join("Editorial");
+    let file = dir.join("current.json");
+    if !dir.symlink_metadata().ok()?.is_dir() || !file.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let summary: Summary = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+    Some(Project {
+        name: summary.project.filter(|p| !p.name.trim().is_empty()).map(|p| p.name).unwrap_or(summary.edit.name),
+        revision: summary.edit.revision,
+        modified: file.metadata().and_then(|m| m.modified()).ok(),
+    })
+}
+
+fn private_project(base: &Path, path: &Path) -> bool {
+    path.parent() == Some(base) && path != base.join("rooms") && path != base.join("boomin-workspaces")
+}
+
+pub(super) struct Destination {
+    pub path: PathBuf,
+    pub name: String,
+    pub main: bool,
+    pub last_set: Option<String>,
+    project: Option<Project>,
+    pub remote: Option<(String, crate::boomin_account::RemoteRoom)>,
+}
+
+impl Destination {
+    pub fn open(&self, s: &mut Studio) {
+        if let Some((brand, room)) = &self.remote {
+            s.open_remote(brand.clone(), room.clone(), None);
+        } else {
+            s.open(self.path.clone());
+        }
+    }
 }
 pub(super) fn catalog(root: &Path) -> Result<Vec<RoomEntry>> {
     let mut paths = vec![root.to_path_buf()];
@@ -20,15 +71,29 @@ pub(super) fn catalog(root: &Path) -> Result<Vec<RoomEntry>> {
             }
         }
     }
-    paths.sort();
-    Ok(paths
+    let mut rooms: Vec<_> = paths
         .into_iter()
         .map(|path| {
             let (title, last_set) = crate::model::saved_studio(&path)
                 .unwrap_or_else(|| ("Native Studio".into(), None));
-            RoomEntry { path, title, last_set }
-        })
-        .collect())
+            RoomEntry { project: saved_project(&path), path, title, last_set }
+        }).collect();
+    // Private editing studios can live directly under Studio. Never walk
+    // boomin-workspaces here. Membership is supplied by the active account.
+    let Ok(children) = fs::read_dir(root) else { return Ok(rooms) };
+    for entry in children.flatten() {
+        let path = entry.path();
+        if !private_project(root, &path) || !entry.file_type().is_ok_and(|t| t.is_dir())
+            || !path.join("room.json").symlink_metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let Some(project) = saved_project(&path) else { continue };
+        if let Some((title, last_set)) = crate::model::saved_studio(&path) {
+            rooms.push(RoomEntry { path, title, last_set, project: Some(project) });
+        }
+    }
+    rooms.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(rooms)
 }
 pub(super) fn create_room(root: &Path, name: &str, starter: Option<Starter>) -> Result<PathBuf> {
     let name = name.trim();
@@ -162,37 +227,48 @@ fn interactive_card(card: El) -> El {
         .press_fill(color(theme::TOOL_SELECTED))
 }
 
+// Studio cards and the set picker must agree on who may open a room.
+pub(super) fn destinations(s: &Studio) -> Vec<Destination> {
+    let mut entries = Vec::new();
+    if let Some(a) = &s.settings.account {
+        for room in &a.rooms {
+            entries.push(Destination {
+                path: crate::boomin_account::room_path(&s.base, &a.login.storage_brand, room.id),
+                name: room.title.clone().unwrap_or_else(|| "Studio".into()),
+                main: room.is_default,
+                last_set: room.last_set.clone(),
+                project: None,
+                remote: Some((a.login.brand.clone(), room.clone())),
+            });
+        }
+    }
+    for room in &s.rooms {
+        if s.settings.account.is_some() && !private_project(&s.base, &room.path) { continue; }
+        entries.push(Destination {
+            path: room.path.clone(), name: room.title.clone(), main: room.path == s.base,
+            last_set: room.last_set.clone(), project: room.project.clone(), remote: None,
+        });
+    }
+    entries.sort_by_key(|entry| (
+        !s.live.as_ref().is_some_and(|live| entry.path == live.handle.root),
+        std::cmp::Reverse(entry.project.as_ref().and_then(|project| project.modified)),
+    ));
+    entries
+}
+
 pub(super) fn studios(s: &Studio, width: f32) -> El {
     let available = (width - 44.).max(160.);
     let cols = ((available + 14.) / 234.).floor().max(1.) as usize;
     let tile_width = (available - 14. * (cols - 1) as f32) / cols as f32;
     let mut page = col().w_full().px(22.).py(14.).gap(14.);
     let mut tiles = Vec::new();
-    let account = s.settings.account.as_ref();
-    let mut entries = Vec::new();
-    if let Some(a) = account {
-        for room in &a.rooms {
-            let path = crate::boomin_account::room_path(&s.base, &a.login.storage_brand, room.id);
-            entries.push((
-                path,
-                room.title.clone().unwrap_or_else(|| "Studio".into()),
-                room.is_default,
-                room.last_set.clone(),
-                Some((a.login.brand.clone(), room.clone())),
-            ));
-        }
-    } else {
-        entries.extend(s.rooms.iter().map(|room| {
-            (
-                room.path.clone(),
-                room.title.clone(),
-                room.path == s.base,
-                room.last_set.clone(),
-                None,
-            )
-        }));
-    }
-    for (i, (path, name, main, last_set, remote)) in entries.into_iter().enumerate() {
+    for (i, destination) in destinations(s).into_iter().enumerate() {
+        let path = destination.path.clone();
+        let main = destination.main;
+        let remote = &destination.remote;
+        let private = private_project(&s.base, &path);
+        let name = destination.name.clone();
+        let last_set = destination.last_set.clone();
         let active = s.live.as_ref().is_some_and(|l| l.handle.root == path);
         let name = if remote.is_none() && active {
             s.live.as_ref().unwrap().snapshot.project.production.title.clone()
@@ -203,7 +279,13 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             live.snapshot.program_segment.as_ref().and_then(|(show,_)| project.production.shows.get(show))
                 .map(|show| &show.set).or(project.last_output_set.as_ref()).or(project.mounted_set.as_ref()).map(|id| crate::model::set_label(id))
         }).or(last_set);
-        let history = title(last_set.map_or_else(|| "No set history".into(), |set| format!("Last set · {set}")), 12., 450., MUTED);
+        let detail = if let Some(project) = &destination.project {
+            let attached = active && s.nle.edit.revision >= project.revision;
+            let label = if attached { s.nle.project_name() } else { &project.name };
+            let revision = if attached { s.nle.edit.revision } else { project.revision };
+            format!("{label} · rev {revision}")
+        } else { last_set.map_or_else(|| "No set history".into(), |set| format!("Last set · {set}")) };
+        let history = title(&detail, 12., 450., MUTED).help_when_truncated(detail);
         let menu = s.card_menu.as_ref().filter(|m| m.path == path && m.belongs_to(s));
         let tile = col().key(format!("studio-card-{i}")).w(tile_width).h(116.);
         let mut card = studio_card(tile_width);
@@ -223,10 +305,10 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             continue;
         }
         let can_manage = remote.as_ref().is_none_or(|(_, studio)| studio.can_manage != Some(false));
-        let badge = if main { "Main stage" } else if active { "Open on this Mac" } else { "" };
+        let badge = if active { "Open on this Mac" } else if main { "Main stage" } else if private { "On this Mac" } else { "" };
         let heading = row().w_full().h(24.).items_center()
             .child(title(badge, 11., 600., MINT).grow(1.));
-        let manage = if can_manage || active {
+        let manage = if !private && (can_manage || active) {
             let edit_path = path.clone();
             let edit_name = name.clone();
             let edit_remote = remote.as_ref().map(|(brand, studio)| (brand.clone(), studio.id));
@@ -245,8 +327,7 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             .child(history)
             .on_press(move |s: &mut Studio| {
                 s.card_menu = None;
-                if let Some((brand, studio)) = &remote { s.open_remote(brand.clone(), studio.clone(), None); }
-                else { s.open(path.clone()); }
+                destination.open(s);
             });
         let tile = tile.child(open);
         tiles.push(if let Some(manage) = manage { tile.child(manage) } else { tile });

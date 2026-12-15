@@ -325,6 +325,7 @@ impl Sender {
 }
 #[derive(Default)]
 struct State {
+    editorial: crate::clips::Track,
     epoch: u64,
     start: Option<Instant>,
     senders: Vec<Sender>,
@@ -409,6 +410,7 @@ impl Broadcast {
         }
         let mut state = self.0.lock().unwrap();
         ensure!(state.start.is_none(), "A live session is already running");
+        state.editorial = Default::default();
         state.epoch += 1;
         state.start = Some(Instant::now());
         state.init = Default::default();
@@ -422,6 +424,7 @@ impl Broadcast {
             let mut s = self.0.lock().unwrap();
             s.brand.take();
             s.start = None;
+            s.editorial = Default::default();
             s.init = Default::default();
             s.error = error;
             std::mem::take(&mut s.senders)
@@ -448,6 +451,7 @@ impl Broadcast {
             let mut s = self.0.lock().unwrap();
             s.brand.take();
             s.start = None;
+            s.editorial = Default::default();
             s.init = Default::default();
             std::mem::take(&mut s.senders)
         };
@@ -473,7 +477,17 @@ impl Broadcast {
         let s = self.0.lock().unwrap();
         s.brand.as_ref().context("The live room has closed")?.respond(id, accept)
     }
+    pub(crate) fn editorial(&self) -> Option<Option<crate::clips::Buffer>> {
+        let s = self.0.try_lock().ok()?;
+        Some(s.start.filter(|_| !s.senders.is_empty()).map(|start| s.editorial.recent(start)))
+    }
+
+    #[cfg(test)]
     pub fn event(&self, epoch: u64, track: usize, kind: u32, bytes: &[u8]) {
+        self.segment(epoch, track, kind, bytes, &[]);
+    }
+
+    pub(crate) fn segment(&self, epoch: u64, track: usize, kind: u32, bytes: &[u8], spans: &[crate::recording::NativeSpan]) {
         let mut s = self.0.lock().unwrap();
         if s.senders.is_empty() || epoch != s.epoch {
             return;
@@ -492,6 +506,9 @@ impl Broadcast {
             return;
         }
         let chunk: Arc<[u8]> = bytes.into();
+        if track == 0 {
+            s.editorial.broadcast(kind, chunk.clone(), spans);
+        }
         if kind == 0 && track < 2 {
             s.init[track] = Some(chunk.clone());
         }
@@ -580,6 +597,52 @@ impl Broadcast {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn program_tap_shares_sealed_packets_without_consuming_the_sender_queue() {
+        use crate::recording::NativeSpan;
+        let broadcast = Broadcast::default();
+        let (tx, rx) = mpsc::sync_channel(8);
+        let now = Instant::now();
+        {
+            let mut state = broadcast.0.lock().unwrap();
+            state.epoch = 2;
+            state.start = Some(now);
+            // No socket, microphone, camera or credentials.
+            state.senders.push(Sender {
+                label: "fixture".into(), track: 0, queue: Some(tx), error: None,
+                child: Command::new("/usr/bin/true").spawn().unwrap(),
+                frames: Default::default(),
+                retry: Retry {
+                    tool: PathBuf::new(), key: vec![], attempt: 0, after: now, connected: now,
+                    row: Destination {
+                        id: "fixture".into(), label: String::new(), server: String::new(),
+                        vertical: false, platform: Default::default(), enabled: false,
+                        credential: String::new(),
+                    },
+                },
+            });
+        }
+        broadcast.segment(1, 0, 0, b"stale", &[]);
+        broadcast.segment(2, 0, 0, b"init", &[]);
+        let init = rx.try_recv().unwrap();
+        assert_eq!(&*init, b"init");
+        for i in 0..4 {
+            let video = NativeSpan { start: 2*i, duration: 2, rate: 1, duration_rate: 1, media: 0 };
+            broadcast.segment(2, 1, 1, b"alternate", &[video]);
+            broadcast.segment(2, 0, 1, &[i as u8], &[video]);
+            let on_air = rx.try_recv().unwrap();
+            let view = broadcast.editorial().flatten().unwrap();
+            let last = view.fragments.last().unwrap();
+            assert_eq!(view.since, now);
+            assert_eq!(last.end, (i+1) as f64 * 2.);
+            assert!(Arc::ptr_eq(&last.init, &init));
+            assert!(Arc::ptr_eq(&last.bytes, &on_air));
+            assert!(view.fragments.len() <= 3);
+        }
+        broadcast.end(None);
+        assert!(broadcast.editorial().unwrap().is_none());
+    }
+
     // Use two actual RTMP listeners. Fixture chunks are the same H.264/AAC bytes emitted by AVFoundation.
     #[test]
     #[ignore = "requires native program fixture, packaged ffmpeg, and loopback sockets"]

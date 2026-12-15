@@ -1,4 +1,5 @@
 //! Rune owns the operator window. The native engine owns capture, timing, recording and output.
+mod motion_cue;
 mod brand_review;
 mod catalog;
 mod channels;
@@ -8,8 +9,10 @@ mod editor;
 mod glyphs;
 mod mixer;
 mod monitor;
+mod source_tools;
 mod network;
 mod panels;
+#[cfg(test)] mod test_capture;
 mod panel_frame;
 mod controls;
 mod theme;
@@ -24,7 +27,7 @@ mod layout_posters;
 mod second_controller;
 mod set_sources;
 mod show_cues;
-mod timeline;
+pub(crate) mod timeline;
 mod updates;
 mod release_show;
 use crate::{
@@ -290,12 +293,14 @@ impl Drop for Live {
     }
 }
 struct RoomTransition {
+    preview_set: Option<String>,
     started: Instant,
     opening: bool,
     result: mpsc::Receiver<anyhow::Result<Option<Live>>>,
 }
 
 struct Studio {
+    nle: crate::nle::Session,
     updates: updates::Updates,
     release_show: release_show::Viewer,
     room_transition: Option<RoomTransition>,
@@ -311,18 +316,21 @@ struct Studio {
     live: Option<Live>,
     error: String,
     wake_stop: Arc<AtomicBool>,
+    display_wake: Option<monitor::DisplayWake>,
+    monitor_routes: monitor::RouteCache,
     name: TextEdit,
     starter: Option<Starter>,
     pending: Option<String>,
     quiet: bool,
     resize: Option<WorkspaceCommand>,
     pending_resize: Option<(WorkspaceCommand, mpsc::Receiver<serde_json::Value>)>,
+    source_tools: source_tools::Ui,
+    desk_ui: panels::DeskUi,
     editing_docks: bool,
     moving_panel: Option<PanelId>,
-    drop_edge: Option<Edge>,
     drag_tile: Option<(PanelId, [f32; 2])>,
     studio_panels: bool,
-    panel_menu: Option<Edge>,
+    panel_menu: Option<panels::PanelTarget>,
     set_selection: Option<editor::ControllerSelection>,
     pending_trim: Option<RoomCommand>,
     channels: channels::Channels,
@@ -375,6 +383,9 @@ struct Studio {
     camera: crate::virtual_camera::Camera,
 }
 impl Studio {
+    fn panel_labels(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.snapshot.project.workspace.layout.panel_labels)
+    }
     fn dev_startup_studio(&self) -> PathBuf {
         let saved = std::fs::read(self.base.join("last-studio.json")).ok()
             .and_then(|bytes| serde_json::from_slice::<PathBuf>(&bytes).ok())
@@ -393,6 +404,7 @@ impl Studio {
         let (job_tx, job_rx) = mpsc::channel();
         Self {
             room_transition: None,
+            nle: Default::default(),
             job_tx,
             job_rx,
             editor: None,
@@ -407,17 +419,20 @@ impl Studio {
             error,
             live: None,
             wake_stop: Default::default(),
+            display_wake: None,
+            monitor_routes: Default::default(),
             name: TextEdit::new(""),
             starter: None,
             pending: None,
             quiet: crate::CHROMIUM_DEV_BUILD || std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some(),
             resize: None,
             pending_resize: None,
+            source_tools: Default::default(),
+            desk_ui: Default::default(),
             editing_docks: false,
             drag_tile: None,
             studio_panels: false,
             moving_panel: None,
-            drop_edge: None,
             panel_menu: None,
             set_selection: None,
             pending_trim: None,
@@ -501,7 +516,7 @@ impl Studio {
     }
     fn transition(&mut self, opening: bool, task: impl FnOnce() -> anyhow::Result<Option<Live>> + Send + 'static) {
         let (send, result) = mpsc::channel();
-        self.room_transition = Some(RoomTransition { started: Instant::now(), opening, result });
+        self.room_transition = Some(RoomTransition { preview_set: None, started: Instant::now(), opening, result });
         std::thread::spawn(move || { let _ = send.send(task()); });
     }
     fn remember_cloud_studio_set(&mut self) {
@@ -521,6 +536,7 @@ impl Studio {
         self.chat.voice = Default::default();
         self.remember_cloud_studio_set();
         if let Some(live) = self.live.take() {
+            self.nle.reset_room();
             self.transition(false, move || {
                 let handle = live.handle.clone();
                 drop(live);
@@ -539,6 +555,7 @@ impl Studio {
     fn finish_open(&mut self, result: anyhow::Result<Live>) {
         match result {
             Ok(l) => {
+                self.source_tools = Default::default();
                 *crate::ACTIVE_ROOT.write().unwrap() = Some(l.handle.root.clone());
                 if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
                     if let Ok(relative) = l.handle.root.strip_prefix(&self.base) {
@@ -571,7 +588,6 @@ impl Studio {
                 self.resize = None;
                 self.pending_resize = None;
                 self.drag_tile = None;
-                self.drop_edge = None;
                 self.brand_review = Default::default();
                 self.city_worker = None;
                 self.city_slot = None;
@@ -581,6 +597,12 @@ impl Studio {
                 self.remember_cloud_studio_set();
                 if crate::CHROMIUM_DEV_BUILD && self.live.is_none() {
                     l.handle.monkey.open_browser(false);
+                }
+                self.monitor_routes = Default::default();
+                self.monitor_routes.sync(&l.snapshot.project.workspace, &l.handle.monitor_taps);
+                if let Some(display) = &self.display_wake {
+                    let signal = l.handle.monitor_taps.bind(display.live());
+                    for surface in &l.surfaces { surface.set_waker(signal.clone()); }
                 }
                 if let Some(previous) = self.live.replace(l) {
                     std::thread::spawn(move || drop(previous));
@@ -597,6 +619,7 @@ impl Studio {
                 self.pending_trim = None;
                 self.controller_edits.clear();
                 self.pending_controller_text.clear();
+                self.desk_ui=Default::default();
                 self.channels = Default::default();
                 channels::Channels::preferences(self);
                 self.show_chat = false;
@@ -621,6 +644,9 @@ impl Studio {
         }
     }
     fn setup(&mut self, wake: Waker) {
+        let display = monitor::DisplayWake::new(wake.clone());
+        self.nle.set_monitor_waker(display.timeline());
+        self.display_wake = Some(display.clone());
         #[cfg(target_os = "macos")]
         crate::platform::install_window_resize();
         self.updates.start();
@@ -631,18 +657,21 @@ impl Studio {
         let images = rune::ImageCache::new(wake.clone());
         self.starter_images = Some(Starter::ALL.map(|starter| images.load(starter.art())));
         self.set_library.setup(wake.clone());
+        timeline::setup(wake.clone());
         self.settings.restore(self.base.clone(), wake.clone());
         let stop = self.wake_stop.clone();
         std::thread::spawn(move || {
             while !stop.load(Ordering::Acquire) {
-                std::thread::sleep(Duration::from_millis(33));
-                if !stop.load(Ordering::Acquire) {
-                    wake();
-                }
+                std::thread::sleep(display.heartbeat());
             }
         });
     }
-    fn tick(&mut self, _: f64, _: &mut Tx) -> bool {
+    fn tick(&mut self, _: f64, tx: &mut Tx) -> bool {
+        if let Some(display) = &self.display_wake {
+            display.polled();
+        }
+        self.nle.ui.tick_motion_preview(tx);
+        source_tools::check(self, tx);
         if self.page != Page::Studio || self.editor.is_some() || self.room_transition.is_some()
             || self.release_show.open || self.studio_settings == Some(settings::StudioSheet::DeskTheme)
             || quick_controls::publish_open(self) {
@@ -656,19 +685,31 @@ impl Studio {
                 Err(mpsc::TryRecvError::Empty) => return true,
                 Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("Studio transition interrupted")),
             };
-            self.room_transition = None;
+            let preview_set = self.room_transition.take().and_then(|t| t.preview_set);
             match result {
                 Ok(None) => {
                     *crate::ACTIVE_ROOT.write().unwrap() = None;
                     self.rooms = catalog::catalog(&self.base).unwrap_or_default();
                     self.page = Page::Studios;
                 }
-                other => self.finish_open(other.and_then(|room| room.ok_or_else(|| anyhow::anyhow!("Studio missing")))),
+                Ok(Some(live)) => {
+                    self.finish_open(Ok(live));
+                    if let Some(id) = preview_set { set_library::studios::preview(self, id); }
+                }
+                Err(error) => {
+                    self.finish_open(Err(error));
+                    if preview_set.is_some() { self.set_library.switch_error(self.error.clone()); }
+                }
             }
             return true;
         }
         let settings_changed = self.settings.poll(&mut self.error);
-        if settings_changed { self.sync_studio_title(); }
+        if settings_changed {
+            self.sync_studio_title();
+            if self.editor.as_ref().is_some_and(|e| e.picker) {
+                set_library::studios::refresh(self);
+            }
+        }
         let mut accounts =
             update_changed | settings_changed | self.channels.poll(&mut self.error) | self.people.poll();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -728,6 +769,56 @@ impl Studio {
                 });
                 accounts = true;
             }
+            self.nle.prioritize_output(l.snapshot.recording || l.snapshot.take.busy() || l.broadcast_view.0.active);
+            accounts |= self.nle.tick(l.handle.clone(), &l.snapshot);
+            let project = &l.snapshot.project;
+            self.monitor_routes.sync(&project.workspace, &l.handle.monitor_taps);
+            l.handle.monitor_outputs.store(
+                if self.editor.is_some() || project.workspace.monitor_mounted(PanelId::Monitor) {
+                    monitor::output_mask(project.canvas.view, self.nle.private(),
+                        project.workspace.layout.pin_program, self.editor.is_some())
+                } else { 0 },
+                Ordering::Release,
+            );
+            self.desk_ui.observe(&self.nle.status);
+
+            if let Some(dialog) = self.nle.dialog.take() {
+                let root = l.handle.root.clone();
+                if let crate::nle::Dialog::ImportCaptions(revision)=&dialog {
+                    let revision=*revision;
+                    tx.open_files(rune::FileDialogOptions::default().filter("Captions", &["srt","vtt"]), move |s:&mut Studio,result,_| {
+                        if !s.live.as_ref().is_some_and(|l| l.handle.root == root) { return; }
+                        match result {
+                            Ok(Some(_)) if revision!=s.nle.edit.revision || s.nle.reviewed().is_some()=>s.nle.status="Timeline changed · import captions again".into(),
+                            Ok(Some(paths)) if paths.len()==1=>s.nle.import_captions(paths[0].clone()),
+                            Ok(Some(_))=>s.nle.status="Choose one SRT or WebVTT file".into(),
+                            Err(err) => s.nle.status = err.to_string(),
+                            _ => (),
+                        }
+                    });
+                }else if matches!(dialog, crate::nle::Dialog::Import | crate::nle::Dialog::Relink(_)) {
+                    tx.open_files(rune::FileDialogOptions::default().filter("Media", &["mov","mp4","m4v","mkv","webm","wav","mp3","m4a","flac","aac","aiff","jpg","jpeg","png"]), move |s:&mut Studio,result,_| {
+                        if !s.live.as_ref().is_some_and(|l| l.handle.root == root) { return; }
+                        match result {
+                            Ok(Some(paths)) => if let crate::nle::Dialog::Relink(id)=&dialog {
+                                if paths.len()==1 {s.nle.relink_path(id,paths[0].clone());}
+                                else {s.nle.status="Choose one original file to relink".into();}
+                            } else {for path in paths { s.nle.import_path(path); }},
+                            Err(err) => s.nle.status = err.to_string(),
+                            _ => (),
+                        }
+                    });
+                } else {
+                    tx.open_folder(rune::FileDialogOptions::default(), move |s:&mut Studio,result,_| {
+                        if !s.live.as_ref().is_some_and(|l| l.handle.root == root) { return; }
+                        match result {
+                            Ok(Some(path)) => s.nle.folder(dialog, path),
+                            Err(err) => s.nle.status = err.to_string(),
+                            _ => (),
+                        }
+                    });
+                }
+            }
             let assistant = &l.snapshot.project.workspace.panels[&PanelId::Assistant];
             let dock = &l.snapshot.project.workspace.docks[&assistant.edge];
             let mut changed_chat = false;
@@ -739,7 +830,7 @@ impl Studio {
                 self.chat.saved_set();
                 changed_chat = true;
             }
-            changed_chat |= self.chat.tick(l, self.editor.as_ref(), assistant.visible && !dock.hidden, assistant_target);
+            changed_chat |= self.chat.tick(l, self.editor.as_ref(), l.snapshot.project.workspace.centered(PanelId::Assistant) || (assistant.visible && !dock.hidden), assistant_target, &mut self.nle);
             if self.editor.is_none() {
                 if let Some(editor) = self.chat.take_review(l) {
                     self.editor = Some(editor);
@@ -815,6 +906,7 @@ impl Studio {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.camera.stop();
         if let Some(l) = self.live.take() {
+            self.nle = Default::default();
             let h = l.handle.clone();
             drop(l);
             let until = Instant::now() + Duration::from_secs(5);
@@ -955,7 +1047,10 @@ fn desk_content(s: &Studio, width: f32, height: f32) -> El {
                 .child(panels::workspace(s, width, height).disabled(true))
                 .child(settings::theme_overlay(s, width, height));
         }
-        return updates::popover(root.child(panels::workspace(s, width, height)), s, width, height, true);
+        // Space must drive the Edit desk transport before Rune activates
+        // whichever button was last clicked (including Delete or Export).
+        let desk = root.on_key_preview(timeline::preview_key).child(panels::workspace(s, width, height));
+        return updates::popover(desk, s, width, height, true);
     }
     updates::popover(settings::shell(s, width, height), s, width, height, false)
 }
@@ -984,3 +1079,8 @@ mod window_edge_tests {
         }
     }
 }
+
+#[cfg(all(debug_assertions,target_os="macos"))]
+mod interactive_check;
+#[cfg(all(debug_assertions,target_os="macos"))]
+pub(crate) fn check_monitor(){interactive_check::run();}

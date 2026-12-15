@@ -180,7 +180,7 @@ pub(super) struct Editor {
     fields: Vec<Field>,
     opened: Instant,
     draft_version: u64,
-    picker: bool,
+    pub(super) picker: bool,
     inspector: InspectorPage,
     layout_search: TextEdit,
     source_picker: Option<Vec<usize>>,
@@ -501,6 +501,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             let e = s.editor.as_mut().unwrap();
             if e.saved == e.draft && !e.saving {
                 e.picker = true;
+                super::set_library::browse(s);
             }
         }).disabled(dirty || e.saving))
         .child(el().grow(1.));
@@ -545,17 +546,19 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     ));
     if !mounted {
         let action = if let Some((id, segment)) = running_segment {
-            Some(("Take shot", RoomCommand::ShowLayout {
+            Some(RoomCommand::ShowLayout {
                 show: id.clone(), segment: segment.clone(), layout: Some(e.pair.clone()),
-            }))
+            })
         } else if let Some(id) = selected_show {
-            p.show_entry_segment(id).map(|segment|
-                ("Take show", RoomCommand::RunSegment { show: id.into(), segment: segment.id.clone(), paused: true, restart: true }))
+            p.show_entry_segment(id).map(|segment| RoomCommand::RunSegment {
+                show: id.into(), segment: segment.id.clone(), paused: true, restart: true,
+                layout: Some(e.pair.clone()),
+            })
         } else {
-            Some(("Show on output", RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) }))
+            Some(RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) })
         };
-        if let Some((label, cmd)) = action {
-            header = header.child(button("show-set", label, true, move |s| {
+        if let Some(cmd) = action {
+            header = header.child(button("show-set", "Show on output", true, move |s| {
                 s.set_selection = None;
                 s.send(cmd.clone());
             }).disabled(!e.ready || dirty || e.saving));

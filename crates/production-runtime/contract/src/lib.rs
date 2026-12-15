@@ -1,6 +1,7 @@
 //! Experimental production document contract. No app, device or renderer linkage.
 pub mod capability;
 pub mod camera_roles;
+pub mod editorial;
 pub mod fixture;
 pub mod geometry;
 pub mod ingress;

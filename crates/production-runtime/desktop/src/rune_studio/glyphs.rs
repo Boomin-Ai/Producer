@@ -1,6 +1,38 @@
 //! Operator toolbar glyphs, shared visually with the original studio artwork.
 pub fn glyph(name: &str) -> &'static rune::Icon {
     match name {
+        "monitor-expand" => &rune::Icon {
+            name: "monitor-expand", view: 24.,
+            body: r#"<path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>"#,
+        },
+        "monitor-restore" => &rune::Icon {
+            name: "monitor-restore", view: 24.,
+            body: r#"<path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>"#,
+        },
+        "undo" => &rune::Icon {
+            name: "undo", view: 24.,
+            body: r#"<path d="M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>"#,
+        },
+        "redo" => &rune::Icon {
+            name: "redo", view: 24.,
+            body: r#"<path d="m15 4 6 6-6 6m6-6H10a6 6 0 0 0 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>"#,
+        },
+        "track-visible" => &rune::Icon {
+            name: "track-visible", view: 24.,
+            body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/></g>"#,
+        },
+        "track-hidden" => &rune::Icon {
+            name: "track-hidden", view: 24.,
+            body: r#"<path d="m3 3 18 18M5 8q-2 2-3 4 6 9 13 7M9 5q7-2 13 7-1 2-3 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
+        },
+        "track-locked" => &rune::Icon {
+            name: "track-locked", view: 24.,
+            body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></g>"#,
+        },
+        "track-unlocked" => &rune::Icon {
+            name: "track-unlocked", view: 24.,
+            body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0m-4 7v3"/></g>"#,
+        },
         "browser" => &rune::Icon {
             name: "browser", view: 24.,
             body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></g>"#,
@@ -14,6 +46,14 @@ pub fn glyph(name: &str) -> &'static rune::Icon {
             name: "back",
             view: 24.,
             body: r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M20 12H4l7-7m-7 7 7 7"/></g>"#,
+        },
+        "chevron-right" => &rune::Icon {
+            name:"chevron-right", view:24.,
+            body:r#"<path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+        },
+        "chevron-left" => &rune::Icon {
+            name:"chevron-left", view:24.,
+            body:r#"<path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
         },
         "more" => &rune::Icon {
             name: "more", view: 24.,

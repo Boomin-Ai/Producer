@@ -96,8 +96,11 @@ mod tests {
         let mut room = RoomProject::demo();
         let full = |id: &str, color: &str| json!({"id":id,"content":{"kind":"group"},
             "landscape":[0,0,1,1],"vertical":[0,0,1,1],"style":{"fill":{"kind":"solid","ink":{"color":color,"opacity":1}}}});
-        let looks = ["one","two"].map(|id| json!({"id":id,"layers":[full("back","#000000")]}));
+        let mut looks = ["one","two"].map(|id| json!({"id":id,"layers":[full("back","#000000")]}));
+        // Custom materials sample only the original look layers.
+        looks[1]["material"] = json!("surface");
         let design = json!({"op":"authorSet","id":"cue-test","looks":looks,
+            "materials":{"surface":"return textureSampleLevel(input0,linear_sampler,uv,0.);"},
             "globalCues":[{"id":"banner","label":"Guest announcement","layers":[full("paper","#FFFFFF")]}]});
         authored_set::prepare(&room, design)?.install(&mut room)?;
         let pair = |name: &str| SetLayoutPair { landscape:format!("{name}-landscape"), vertical:format!("{name}-vertical") };
@@ -110,7 +113,7 @@ mod tests {
             let reply = handle.request(engine::RoomCommand::SetMount {id:Some("cue-test".into()),layout:Some(pair(look))})?;
             ensure!(reply["ok"] == true, "{reply}"); Ok(())
         };
-        take("one")?;
+        take("one").with_context(|| format!("Starting cue test: {:?}", handle.snapshot().error))?;
         let visible = |show: bool| -> Result<()> {
             let reply = handle.request(engine::RoomCommand::GlobalCue {set:"cue-test".into(),cue:"banner".into(),visible:show})?;
             ensure!(reply["ok"] == true, "{reply}"); Ok(())
@@ -145,7 +148,11 @@ mod tests {
         eprintln!("First global cue on both program outputs: {:.1} ms",first*1000.);
         assert_eq!(handle.snapshot().program_revision, revision);
         assert_eq!(fs::read(&file)?,before);
+        visible(false)?;
+        wait_picture(false, platform::host_time())?;
         take("two")?;
+        wait_picture(false, platform::host_time())?;
+        visible(true)?;
         wait_picture(true, platform::host_time())?;
         let start = platform::host_time();
         visible(false)?;
@@ -173,7 +180,7 @@ mod tests {
                     let mut draws=Vec::new();
                     let visibility=Visibility::from([("show-schedule".into(),shown)]);
                     visuals.draw_transition(&plan,&[],output,size,&std::array::from_fn(|_|None),[false;8],
-                        0.,0.,0.,false,&mut draws,None,None,0.5,[100;3],None,Some(&visibility));
+                        0.,0.,0.,false,&mut draws,None,None,0.5,[100;3],None,Some(&visibility),None);
                     draws.len()
                 };
                 ensure!(count(true)>count(false),"Cue missing in {}, output {output}",segment.id);

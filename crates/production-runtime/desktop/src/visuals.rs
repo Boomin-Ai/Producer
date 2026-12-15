@@ -215,6 +215,7 @@ impl PodcastPair {
 }
 
 struct Element {
+    source_path: Option<Arc<str>>,
     cue: Option<String>,
     solo_headline: Option<(u32, u32)>,
     podcast_panel: Option<PodcastPanel>,
@@ -231,6 +232,7 @@ struct Element {
     content: Option<Draw>,
 }
 pub struct Visuals {
+    pub guest_path: [Arc<str>; 2],
     cue_inputs: std::collections::BTreeMap<String, u16>,
     podcast_pair: [Option<PodcastPair>; 2],
     pub host_shots: [Option<Arc<Visuals>>; 2],
@@ -304,7 +306,7 @@ fn image_slot(
 
 /// An authored camera can exist before a device is connected. Leave its surface
 /// empty until that input owns a slot, including when the guest is already live.
-fn live_slot(project: &RoomProject, source: &str) -> Result<Option<u32>> {
+pub(crate) fn live_slot(project: &RoomProject, source: &str) -> Result<Option<u32>> {
     use producer_production_contract::{Role, Source};
     Ok(match source {
         "camera" => Some(0),
@@ -564,6 +566,7 @@ impl Visuals {
                     })
                 } else { None };
                 outputs[out].push(Element {
+                    source_path: n.source.as_ref().map(|source| format!("{out}/{}/{source}", n.path).into()),
                     cue,
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
@@ -715,6 +718,14 @@ impl Visuals {
                 base.reserved = first as u32;
                 if element.is_none() {
                     marker.opacity = f32::from(crate::headline::visible(set));
+                    // An explicit graph may predate the global cue branch. Composite it
+                    // over the result only when the graph does not already sample it.
+                    if let Some(&slot) = groups.get("show-cues") {
+                        let bit = 1u64.checked_shl(slot).ok_or_else(|| anyhow::anyhow!("cue layer exceeds graph mask"))?;
+                        if !layers.keys().any(|mask| mask & bit != 0) {
+                            marker.group = slot;
+                        }
+                    }
                     terminal[out] = Some(marker);
                 }
             }
@@ -730,6 +741,7 @@ impl Visuals {
         });
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
+            guest_path: pair.ids().map(|id| format!("fallback/{}/{id}/rtc-guest",project.scene).into()),
             cue_inputs,
             pair: project.output_layout_pair(),
             schedule: Vec::new(),
@@ -769,7 +781,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None,None)
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None,None,None)
     }
     pub fn draw_transition(
         &self,
@@ -790,6 +802,7 @@ impl Visuals {
         framing: [u16; 3],
         camera_zoom: Option<&std::collections::BTreeMap<String, u16>>,
         cue_visibility: Option<&crate::global_cues::Visibility>,
+        mut live: Option<&mut crate::live_sources::FrameEdits>,
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -848,6 +861,7 @@ impl Visuals {
             if !pose.visible || opacity <= 0. {
                 continue;
             }
+            let first_draw = out.len();
             for mut d in [e.fill, e.content].into_iter().flatten() {
                 if let (Some((pair, side)), Some(panel)) = (solo, e.podcast_panel) {
                     if panel.side != side { continue; }
@@ -929,6 +943,25 @@ impl Visuals {
                 if camera_wave && e.wave_border {
                     d.material = [2., 0., 0., production_seconds.rem_euclid(4.) as f32];
                 }
+                if d.kind == 1 {
+                    if let (Some(edits), Some(path), Some(frame)) = (live.as_deref_mut(), &e.source_path, &frames[d.source as usize]) {
+                        let aspect = frame.width as f32 / frame.height.max(1) as f32;
+                        if edits.apply(output, size, path, aspect, &mut d) {
+                            // A fill on this exact node is its backing plate.
+                            // Siblings and the authored set stay untouched.
+                            if self.terminal[output].is_some() {
+                                // A terminal shader may crop its input to a
+                                // fixed window. Lift edited video above that
+                                // shader, before the global cue overlay.
+                                d.group = u32::MAX;
+                            } else if let Some(plate) = out.get_mut(first_draw) {
+                                plate.rect = d.rect;
+                                plate.metrics = d.metrics;
+                                plate.surface[2] = d.surface[2];
+                            }
+                        }
+                    }
+                }
                 out.push(d);
             }
         }
@@ -995,7 +1028,7 @@ impl Pose {
         child
     }
 }
-fn fit_source(d: &mut Draw, fit: Option<Fit>, width: usize, height: usize, size: OutputSize) {
+pub(crate) fn fit_source(d: &mut Draw, fit: Option<Fit>, width: usize, height: usize, size: OutputSize) {
     let aspect = width as f32 / height.max(1) as f32;
     let dest = d.rect[2] * size.width as f32 / (d.rect[3] * size.height as f32);
     if fit == Some(Fit::Contain) {
@@ -1123,7 +1156,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None, None,
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None, None, None,
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

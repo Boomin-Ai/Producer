@@ -12,6 +12,7 @@ import tempfile
 import threading
 
 PREVIOUS_RELEASES = {
+    "0.5.56": ("ac0565d50abcca00a190861ac0cbe63f6d49c988", "shared/updater/producer.pub"),
     "0.5.5": ("8b67cdd382dd305707feef6bdac11e412cc57a01", "src-tauri/tauri.conf.json"),
     "0.5.55": ("bfd6260bd8e95233643697928484f301204afc87", "shared/updater/producer.pub"),
     "0.5.54": ("29fb9dd936d9b52d7303af5c3b89cf0dd80901db", "shared/updater/producer.pub"),

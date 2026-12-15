@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GeometryScene {
+    #[serde(default, skip_serializing_if="std::ops::Not::not")]
+    pub cinematic: bool,
     pub objects: Vec<MeshInstance>,
     pub camera: Vec<ShotKey>,
     pub portrait_camera: Option<Vec<ShotKey>>,

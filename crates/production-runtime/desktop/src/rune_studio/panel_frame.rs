@@ -33,6 +33,7 @@ pub(super) fn header(s: &Studio, id: PanelId, mode: HeaderMode, split: bool) -> 
         }).label("Close Timeline").help("Close Timeline").size(24., 24.).padding(0.)),
         _ => None,
     };
+    let mode = if s.panel_labels() { mode } else { HeaderMode::Hidden };
     let detail = match id {
         PanelId::Mixer => Some("48 kHz"),
         PanelId::Sound if s.sound_library => Some("Add sounds"),

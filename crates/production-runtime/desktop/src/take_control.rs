@@ -2,7 +2,7 @@
 //! including when the process stopped between render adoption and receipt sync.
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::{fs::{self,File},io::Write,path::{Path,PathBuf},sync::Mutex};
+use std::{fs::{self,File},io::Write,path::{Path,PathBuf},sync::{Arc, Mutex, atomic::{AtomicU64,Ordering}}};
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -22,7 +22,15 @@ pub struct Receipt {
 }
 #[derive(Serialize,Deserialize)]
 pub struct Grant { pub epoch:u64, pub enabled:bool }
-pub struct Journal { dir:PathBuf, grant:Mutex<Grant> }
+// Read-only permission fence for transient local overlays. A frame callback
+// must never wait for a disk-backed operation under the grant mutex.
+#[derive(Clone, Default)]
+pub(crate) struct LiveGrant(Arc<AtomicU64>);
+impl LiveGrant {
+    pub(crate) fn epoch(&self) -> u64 { self.0.load(Ordering::Acquire) }
+    fn publish(&self, g:&Grant) { self.0.store(if g.enabled {g.epoch} else {0},Ordering::Release); }
+}
+pub struct Journal { dir:PathBuf, grant:Mutex<Grant>, pub(crate) live:LiveGrant }
 pub(crate) fn save(path:&Path, value:&impl Serialize)->Result<()> {
     let tmp=path.with_extension("pending");
     let mut file=File::create(&tmp)?;
@@ -33,6 +41,9 @@ pub(crate) fn save(path:&Path, value:&impl Serialize)->Result<()> {
     Ok(())
 }
 impl Journal {
+    pub(crate) fn permission_epoch(&self) -> u64 {
+        self.grant.lock().unwrap().epoch
+    }
     pub fn open(root:&Path)->Result<Self> {
         let dir=root.join("take-operations");fs::create_dir_all(&dir)?;
         File::open(root)?.sync_all()?;
@@ -40,7 +51,9 @@ impl Journal {
         let grant=if path.exists(){serde_json::from_slice(&fs::read(path)?)?}else{
             let initial=Grant{epoch:1,enabled:true};save(&path,&initial)?;initial
         };
-        Ok(Self{dir,grant:Mutex::new(grant)})
+        let live=LiveGrant::default();
+        live.publish(&grant);
+        Ok(Self{dir,grant:Mutex::new(grant),live})
     }
     fn path(&self,id:&str)->Result<PathBuf>{
         ensure!(!id.is_empty() && id.len()<=96 && id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'),"Invalid Take ID");
@@ -55,7 +68,7 @@ impl Journal {
         ensure!(epoch==g.epoch,"Permission epoch changed");
         if g.enabled!=enable {
             let next=Grant{epoch:g.epoch.checked_add(1).ok_or_else(||anyhow::anyhow!("Grant epoch exhausted"))?,enabled:enable};
-            save(&self.dir.join("grant.json"),&next)?;*g=next;
+            save(&self.dir.join("grant.json"),&next)?;self.live.publish(&next);*g=next;
         }
         Ok(serde_json::json!({"ok":true,"permissionEpoch":g.epoch,"enabled":g.enabled}))
     }

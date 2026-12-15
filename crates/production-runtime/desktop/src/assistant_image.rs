@@ -1,4 +1,4 @@
-//! Only an explicitly chosen, downsampled preview enters a model request.
+//! Set artwork is stored locally. Model context uses downsampled previews.
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat};
@@ -25,6 +25,37 @@ pub fn load(path:PathBuf,production:bool,root:&Path)->Result<Attachment>{
     let mut bytes=Vec::new();
     fs::File::open(&path)?.take(limit+1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64<=limit,"Choose an image smaller than 12 MB.");
+    decode(bytes, path.file_name().context("Missing image name")?.to_string_lossy().into_owned(), production, root)
+}
+
+// Only an explicitly configured artwork credential enables separately billed requests.
+pub async fn request_art(key: &str, prompt: &str) -> Result<Value> {
+    let mut response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(180))
+        .build()?
+        .post("https://api.openai.com/v1/images/generations")
+        .bearer_auth(key.trim())
+        .json(&json!({"model":"gpt-image-2.5-sunburst","prompt":prompt,"n":1,
+            "size":"1536x1024","output_format":"png","quality":"medium"}))
+        .send().await.context("Image request failed")?;
+    ensure!(response.status().is_success(), "Image API returned {}", response.status());
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(body.len() + chunk.len() <= 17 * 1024 * 1024, "Artwork response too large");
+        body.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&body)?)
+}
+
+pub fn generated(output: &Value, root: &Path) -> Result<Attachment> {
+    let result = output.pointer("/data/0/b64_json").and_then(Value::as_str)
+        .context("No image returned")?;
+    ensure!(result.len() <= 16 * 1024 * 1024, "Generated image exceeds 12 MB");
+    decode(STANDARD.decode(result)?, "Generated set artwork".into(), true, root)
+}
+
+fn decode(mut bytes: Vec<u8>, name: String, production: bool, root: &Path) -> Result<Attachment> {
     let format=image::guess_format(&bytes)?;
     ensure!(matches!(format,ImageFormat::Png|ImageFormat::Jpeg|ImageFormat::WebP|ImageFormat::Gif),"Choose a PNG, JPEG, WebP or GIF image.");
     let (w,h)=image::ImageReader::with_format(Cursor::new(&bytes),format).into_dimensions()?;
@@ -42,7 +73,7 @@ pub fn load(path:PathBuf,production:bool,root:&Path)->Result<Attachment>{
         }
         Some(store_production_png(&bytes,root)?)
     }else{None};
-    Ok(Attachment{name:path.file_name().context("Missing image name")?.to_string_lossy().into_owned(),asset,preview:format!("data:image/jpeg;base64,{}",STANDARD.encode(jpeg))})
+    Ok(Attachment{name,asset,preview:format!("data:image/jpeg;base64,{}",STANDARD.encode(jpeg))})
 }
 
 // Callers validate the dimensions and encode the PNG before storing it.
@@ -69,9 +100,15 @@ mod tests{
         let path=room.path().join("studio.png");
         DynamicImage::new_rgba8(40,30).save(&path).unwrap();
         let reference=load(path.clone(),false,room.path()).unwrap();
-        assert!(reference.asset.is_none() && !room.path().join("assets").exists());
+        assert!(reference.asset.is_none());
         assert_eq!(reference.content()[1]["type"],"input_image");
+        assert!(!room.path().join("assets").exists());
+        let response = json!({"data":[{"b64_json":STANDARD.encode(fs::read(&path).unwrap())}]});
+        let generated_image = generated(&response,room.path()).unwrap();
+        assert!(generated(&json!({"data":[]}),room.path()).is_err());
+        assert!(generated(&json!({"data":[{"b64_json":"!"}]}),room.path()).is_err());
         let production=load(path.clone(),true,room.path()).unwrap();
+        assert_eq!(generated_image.asset, production.asset);
         let (id,asset)=production.asset.unwrap();
         use producer_production_core::commands::{Command,Operation};
         let mut project=crate::model::RoomProject::demo();

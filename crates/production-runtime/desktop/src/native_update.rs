@@ -354,6 +354,16 @@ mod tests {
         assert!(version("0.5.10").unwrap() > version("0.5.2").unwrap());
     }
 
+    #[test]
+    fn minor_upgrade_is_newer_even_when_the_patch_resets() {
+        let mut candidate: serde_json::Value = serde_json::from_slice(FEED).unwrap();
+        candidate["version"] = serde_json::json!("0.6.0");
+        let bytes = serde_json::to_vec(&candidate).unwrap();
+        let release = Release::newer(&bytes, "0.5.56").unwrap().unwrap();
+        assert!(release.archive_url().ends_with("/native-silicon-0.6.0/Producer_0.6.0_aarch64.app.tar.gz"));
+        assert!(Release::newer(&bytes, "0.6.0").unwrap().is_none());
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     #[ignore = "downloads and checks a signed public Apple Silicon release"]

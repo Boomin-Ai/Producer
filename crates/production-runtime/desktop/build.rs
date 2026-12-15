@@ -2,6 +2,25 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/macos.m");
+        println!("cargo:rerun-if-changed=native/gpu_scheduler.h");
+        println!("cargo:rerun-if-changed=native/gpu_scheduler.m");
+        println!("cargo:rerun-if-changed=native/slog3.inc");
+        println!("cargo:rerun-if-changed=native/live_grade.inc");
+        println!("cargo:rerun-if-changed=native/motion_schedule.h");
+        println!("cargo:rerun-if-changed=native/motion_compositor.metal");
+        println!("cargo:rerun-if-changed=native/motion_compositor.m");
+        println!("cargo:rerun-if-changed=native/motion_world.inc");
+        println!("cargo:rerun-if-changed=native/motion_world.m");
+        println!("cargo:rerun-if-changed=native/motion_reader.m");
+        println!("cargo:rerun-if-changed=native/motion_source.inc");
+        println!("cargo:rerun-if-changed=native/source_index.inc");
+        println!("cargo:rerun-if-changed=native/interactive_mix.metal");
+        println!("cargo:rerun-if-changed=native/interactive_mix.inc");
+        println!("cargo:rerun-if-changed=native/fast_overlay.inc");
+        println!("cargo:rerun-if-changed=native/geometry.metal");
+        cc::Build::new().file("native/gpu_scheduler.m").file("native/motion_compositor.m").file("native/motion_world.m").file("native/motion_reader.m")
+            .flag("-fobjc-arc").flag("-fblocks").flag("-mmacosx-version-min=13.0")
+            .opt_level(3).compile("producer_motion_compositor");
         println!("cargo:rerun-if-changed=native/monkey.m");
         println!("cargo:rerun-if-changed=native/studio_browser.m");
         println!("cargo:rerun-if-changed=native/studio_browser.h");

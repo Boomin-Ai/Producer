@@ -7,6 +7,7 @@ use std::{sync::{Arc,Mutex,atomic::{AtomicBool,AtomicU64,Ordering}},thread,time:
 pub struct Scene {
     pub frames: [Option<Arc<Frame>>;8],
     pub draws: [Vec<Draw>;2],
+    pub input_grades: Option<crate::live_sources::GradeTable>,
     pub sizes: [OutputSize;2],
     pub visuals: Arc<Visuals>,
     pub dj_title: Option<Arc<platform::TextCache>>,
@@ -49,7 +50,7 @@ fn render_worker(target: RenderTarget, state: Arc<State>, relief: bool)
                 let bit=1<<i;
                 if slot.accepted.load(Ordering::Acquire)&bit != 0 {continue;}
                 if target.render_with_dj(i,size.width,size.height,&slot.scene.draws[i],&slot.frames,
-                    &slot.scene.visuals.text,slot.scene.dj_title.as_deref(),slot.pts,slot.scene.revision) {
+                    &slot.scene.visuals.text,slot.scene.dj_title.as_deref(),slot.scene.input_grades.as_ref(),slot.pts,slot.scene.revision) {
                     slot.accepted.fetch_or(bit,Ordering::Release);
                     state.sent.fetch_add(1,Ordering::Relaxed);
                 }

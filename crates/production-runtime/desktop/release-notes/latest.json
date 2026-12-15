@@ -1,17 +1,17 @@
 [
   {
-    "icon": "browser",
-    "title": "Studio Browser",
-    "description": "Open a website from the globe in the studio toolbar. Use the Monkey tab to sign in and manage matches from People."
-  },
-  {
-    "icon": "camera",
-    "title": "Camera connections",
-    "description": "Plug in a camera to see it in Sources. Your on-air camera stays selected, and the set controller shows when it needs to reconnect."
+    "icon": "timeline",
+    "title": "Timeline · Beta",
+    "description": "Open Editor to cut footage, grade clips and make highlights while recording. Ask the Assistant to draft a cut for review."
   },
   {
     "icon": "studio",
-    "title": "Studio cards and shots",
-    "description": "Rename or stop a studio from its card, see the last set you used, and pick shots from illustrated previews."
+    "title": "Producer Motion · Beta",
+    "description": "Build animated titles and overlays in Assets → Graphics. Select a caption and choose Spoken to highlight each word."
+  },
+  {
+    "icon": "camera",
+    "title": "Live sources and monitors",
+    "description": "Frame and grade a camera on Program. Open Monitor settings to watch up to four feeds side by side."
   }
 ]

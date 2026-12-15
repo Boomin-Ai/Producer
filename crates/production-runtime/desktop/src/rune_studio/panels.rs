@@ -1,4 +1,9 @@
 use super::*;
+mod room;
+mod desks;
+mod viewer;
+mod auxiliary;
+pub(super) use desks::DeskUi;
 use crate::workspace::DockControl;
 use crate::platform::ScreenCaptureTarget;
 use crate::studio_audio::{Bus, Command as Audio, DeckId, Kind};
@@ -125,6 +130,24 @@ pub(super) fn toolbar_dropdown(key: &'static str, anchor: &'static str, align: r
         .focus_return(anchor).w(width).radius(10.).continuous_corners()
         .transition(rune::Transition::offset(0., -7.))
 }
+fn inspector_visible(s:&Studio, ws:&crate::workspace::Workspace, area:crate::workspace::DockRect) -> bool {
+    let id=PanelId::Inspector;
+    if ws.layout.maximized || !ws.visible(id) {return false;}
+    if ws.centered(id) {
+        let grid=ws.center_grid();
+        let compact=grid.len()>1 && grid.geometry(area).0.iter().any(|(_,r)|r.w<194.||r.h<122.);
+        if !compact {return true;}
+        return s.desk_ui.center_focus.filter(|p|grid.index(*p).is_some())
+            .or_else(||grid.ids().find(|p|*p==PanelId::Monitor))
+            .or_else(||grid.ids().next()) == Some(id);
+    }
+    let edge=ws.panels[&id].edge;
+    let dock=&ws.docks[&edge];
+    if dock.hidden || dock.collapsed {return false;}
+    let ids=ws.at(edge);
+    !ws.layout.tabbed[edge as usize] || dock.active.filter(|p|ids.contains(p)).or_else(||ids.first().copied())==Some(id)
+}
+
 pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
@@ -134,9 +157,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if let Some(c) = &s.resize {
         let _ = ws.apply(c.clone());
     }
-    // Keep the captured tile and all drop targets in place until pointer-up.
-    ws.apply_launch_visibility();
-    let [left, right, top, bottom] = ws.layout_extents(w, h - 74., s.editing_docks);
+    let bounds = ws.bounds(w, h, s.editing_docks);
+    let layout = ws.layout;
+    let maximized = layout.maximized && !s.editing_docks;
     let streaming = l.broadcast_view.0.active;
     let narrow_toolbar = w < if s.editing_docks { 940. } else { 740. };
     let room_title = p.production.title.as_str();
@@ -148,22 +171,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .gap(if narrow_toolbar { 1. } else { 4. })
         .items_center()
         .child(el().w(if cfg!(target_os = "macos") { 64. } else { 0. }).h_full().window_drag())
-        .child(tool("studios", "studio", "Studios", false, |s| {
-            s.page = Page::Studios
-        }))
-        .child(if w >= 990. {
-            title("Producer", 12., 600., TEXT).px(5.).window_drag()
-        } else { el().size(0.,0.) })
-        .child(
-            tool(
-                "edit",
-                if s.editing_docks { "done" } else { "edit" },
-                if s.editing_docks { "Finish editing dock layout (⌘E)" } else { "Edit dock layout (⌘E)" },
-                s.editing_docks,
-                toggle_docks,
-            )
-            .shortcut_hint("⌘E"),
-        )
+        .child(tool("studios", "back", "Back to Studios", false, |s| {
+            s.page = Page::Studios;
+            s.desk_ui=Default::default();
+        }).size(28.,28.))
+        .child(desks::tabs(s,&ws,w))
         .child(if s.editing_docks {
             tool("panels-menu", "panels", "Add or hide panels", false, |s| {
                 s.studio_panels = !s.studio_panels;
@@ -174,15 +186,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         .child(if s.editing_docks {
             button("layout-theme", "Desk theme", false, super::settings::open_theme)
         } else { el().size(0., 0.) })
-        .child(row().key("activity-trigger").focusable(true)
-            .items_center().gap(6.).px(6.).h(28.).min_w(0.)
-            .max_w(if narrow_toolbar { 30. } else { (w * 0.16).min(200.) })
-            .role("button").label("Activity")
-            .help(if s.activity { "Hide studio activity" } else { "Show studio activity" })
-            .radius(5.).hover_fill(color(0x21303c))
-            .child(glyph("activity", 17., if notice.is_some() { 0xe9b666 } else { MUTED }))
-            .child(if narrow_toolbar { el().size(0., 0.) } else { title("Activity", 12., 500., if notice.is_some() { TEXT } else { MUTED }) })
-            .on_press(|s: &mut Studio| s.activity = !s.activity))
+        .child(tool("studio-settings","settings","Studio settings",s.studio_settings.is_some(),super::settings::open_studio).size(28.,28.))
         .child(row().key("titlebar-drag-space").grow(1.).shrink().h_full().items_center()
             .justify_center().window_drag()
             .child(title(room_title, 14., 600., TEXT).shrink().help_when_truncated(room_title)))
@@ -204,182 +208,23 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
     let mut body = col().key("studio-dock-area").absolute(0., 48.)
         .w_full().h((h - 74.).max(0.)).clip_rounded(0.).instant_changes();
-    let divider_width = if s.editing_docks { 0. } else { 1. };
-    let dock_inset = |extent| if extent > 0. { extent + divider_width } else { 0. };
-    let middle_height = (h - 74. - dock_inset(top) - dock_inset(bottom)).max(0.);
-    let divider = |edge: Edge| {
-        let line = el().key(format!("dock-divider-{}", edge.key())).fill(color(theme::SEAM));
-        if edge.side() { line.w(divider_width).h_full() } else { line.h(divider_width).w_full() }
-    };
-    if top > 0. {
-        body = body
-            .child(dock(s, Edge::Top, w, w, &ws, [w, h]).key("studio-dock-top").h(top))
-            .child(divider(Edge::Top));
-    }
-    let mut middle = row().key("studio-middle").grow(1.).min_h(0.);
-    if left > 0. {
-        middle = middle
-            .child(
-                dock(
-                    s,
-                    Edge::Left,
-                    left,
-                    middle_height.max(1.),
-                    &ws,
-                    [w, h],
-                )
-                .key("studio-dock-left").w(left),
-            )
-            .child(divider(Edge::Left));
-    }
-    let view = p.canvas.view;
-    let stage_width = (w - dock_inset(left) - dock_inset(right)).max(0.);
-    let available = (stage_width - 8.).max(32.);
-    let aspect = |width: u32, height: u32| width as f32 / height.max(1) as f32;
-    let ratios = [
-        aspect(p.canvas.landscape.width, p.canvas.landscape.height),
-        aspect(p.canvas.vertical.width, p.canvas.vertical.height),
-    ];
-    let total = match view {
-        CanvasView::Landscape => ratios[0],
-        CanvasView::Vertical => ratios[1],
-        CanvasView::Both => ratios[0] + ratios[1],
-    };
-    let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
-    let gap = if view == CanvasView::Both { 8. } else { 0. };
-    let frame_height = ((available - gap) / total).min((middle_height - 8.).max(40.));
-    let mut monitor_x = dock_inset(left) + (stage_width - frame_height * total - gap) / 2.;
-    let monitor_y = dock_inset(top) + (middle_height - frame_height) / 2.;
-    // Keep the video in dock-area coordinates so the picture can ease as a unit
-    // while the dock controls settle in place. The docks paint above the picture.
-    for (i, name) in ["Landscape output", "Portrait output"]
-        .into_iter()
-        .enumerate()
-    {
-        if matches!(
-            (i, view),
-            (0, CanvasView::Vertical) | (1, CanvasView::Landscape)
-        ) {
-            continue;
-        }
-        let width = frame_height * ratios[i];
-        let mut monitor = el().key(format!("monitor-{i}")).role("img").label(name)
-            .absolute(monitor_x, monitor_y).paint_order(-1)
-            .size(width, frame_height).fill(Color::BLACK)
-            .native_surface(&l.surfaces[i], SurfaceFit::Fit);
-        if s.resize.is_none() && !s.editing_docks {
-            monitor = monitor.animated_changes()
-                .frame_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT))
-                .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
-        }
+    for edge in Edge::ALL {
+        let rect = bounds.docks[edge as usize];
+        if rect.w <= 0. || rect.h <= 0. { continue; }
+        body = body.child(dock(s, edge, rect.w, rect.length(edge), &ws, [w, h], rect.h)
+            .key(format!("studio-dock-{}", edge.key()))
+            .absolute(rect.x, rect.y - 48.).size(rect.w, rect.h).clip_rounded(0.));
         if !s.editing_docks {
-            monitor = super::brand_review::monitor_tiles(s, monitor, i == 1, width, frame_height);
+            let line = rect.divider(edge, 1.);
+            body = body.child(el().key(format!("dock-divider-{}", edge.key()))
+                .absolute(line.x, line.y - 48.).size(line.w, line.h).fill(color(theme::SEAM)));
         }
-        body = body.child(monitor);
-        monitor_x += width + gap;
     }
-    let mic = p_mic(snap);
-    let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
-    let sharing = snap.frame_age_ms[1] >= 0.;
-    let bar = theme::frosted(row()).key("program-transport").items_center().flex_wrap().gap(4.)
-        .self_center().justify_center().padding(4.).radius(20.).continuous_corners()
-        .border(1., color(theme::TRANSPORT_BORDER))
-        .max_w((w - left - right - 20.).max(120.));
-    let mut bar = bar
-        .child(send_tool(
-            "mic",
-            if snap.audio_frames > 0 && !mic.1 { "mic" } else { "mic-off" },
-            if snap.audio_frames == 0 { "Enable microphone" } else if mic.1 { "Unmute microphone" } else { "Mute microphone" },
-            snap.audio_frames > 0 && !mic.1,
-            if snap.audio_frames == 0 {
-                RoomCommand::Capture {
-                    camera: false,
-                    screen: false,
-                    mic: true,
-                }
-            } else {
-                RoomCommand::Gain {
-                    source: "microphone".into(),
-                    gain: mic.0,
-                    muted: !mic.1,
-                }
-            },
-        ))
-        .child(send_tool(
-            "connect-camera",
-            "camera",
-            if camera { "Turn camera off" } else { "Turn camera on" },
-            camera,
-            if camera { RoomCommand::StopCamera } else { RoomCommand::Capture {
-                camera: true,
-                screen: false,
-                mic: false,
-            } },
-        ))
-        .child(send_tool(
-            "screen",
-            "screen",
-            if sharing { "Stop sharing screen" } else { "Share screen" },
-            sharing,
-            RoomCommand::ScreenCapture {
-                target: if sharing { ScreenCaptureTarget::Stop } else { ScreenCaptureTarget::Any },
-            },
-        ))
-        .child(tool(
-            "studio-settings",
-            "settings",
-            if expanded { "Close studio settings" } else { "Studio settings" },
-            expanded,
-            super::settings::open_studio,
-        ));
-    if snap.previewing {
-        bar = bar.child(command(
-            "monitor-live",
-            "Program",
-            !snap.previewing,
-            RoomCommand::Monitor { preview: false },
-        ).help("View the current program output"));
-    }
-    let bar = bar.child(el().w(1.).h(18.).fill(color(theme::TRANSPORT_BORDER)))
-        .child(record_button("transport-record", snap.recording, available < 270.));
-    let center = col().key("studio-center").grow(1.).min_w(0.).min_h(0.);
-    let mut transport_overlay = col().absolute(0., 0.).w_full().h_full()
-        .items_center().justify_end().padding(4.).gap(4.);
-    if snap.previewing {
-        transport_overlay = transport_overlay.child(
-            command(
-                "take",
-                "Send timeline to output",
-                false,
-                super::timeline::send_to_output(),
-            )
-            .self_center(),
-        );
-    }
-    middle = middle.child(center.child(transport_overlay.child(bar)));
-    if right > 0. {
-        middle = middle
-            .child(divider(Edge::Right))
-            .child(
-                dock(
-                    s,
-                    Edge::Right,
-                    right,
-                    middle_height.max(1.),
-                    &ws,
-                    [w, h],
-                )
-                .key("studio-dock-right").w(right),
-            );
-    }
-    body = body.child(middle);
-    if bottom > 0. {
-        body = body
-            .child(divider(Edge::Bottom))
-            .child(dock(s, Edge::Bottom, w, w, &ws, [w, h]).key("studio-dock-bottom").h(bottom));
-    }
+    let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
+    body = room::center(body, s, &ws, bounds.center, [w,h]);
     let mode = if cfg!(debug_assertions) { "Native Dev" } else { "Producer" };
     let fps = l.performance.fps.map_or_else(|| "— fps".into(), |v| format!("{v:.0} fps"));
+    let fps = if s.nle.private() { format!("Program {fps}") } else { fps };
     let cpu = l.performance.cpu.map_or_else(|| "CPU —".into(), |v| format!("CPU {v:.0}%"));
     let (health, ink) = super::channels::health(&l.broadcast_view.0);
     let seam = |y| el().absolute(0., y).w_full().h(1.).fill(color(theme::SEAM));
@@ -390,7 +235,8 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .px(10.)
             .items_center()
             .gap(10.)
-            .child(title(mode, 10., 600., MUTED))
+            .child(desks::activity(s,w,notice))
+            .child(if w>=940. {title(mode, 10., 600., MUTED)} else {el().size(0.,0.)})
             .child(if super::updates::available(s) {
                 el().key("producer-update-live").size(26., 22.).center().role("button")
                     .label("Update available").help("Update available").focusable(true)
@@ -401,38 +247,61 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             })
             .child(title(if snap.recording { "Recording" } else { "Studio" }, 10., 550., if snap.recording { 0xff6672 } else { MUTED }))
             .child(el().grow(1.))
-            .child(title(fps, 10., 550., TEXT).help("Measured program frames per second"))
-            .child(title(cpu, 10., 550., TEXT).help(format!("Process CPU, one core = 100% · Frame submission p99 {:.2} ms", snap.cpu_p99_ms)))
+            .child(if s.nle.preparing_output() {
+                row().items_center().gap(6.)
+                    .child(title(if w < 640. { "Preparing…" } else { "Preparing timeline for output…" }, 11., 600., MINT))
+                    .child(button("status-cancel-edit-output", "Cancel", false, |s| s.nle.cancel_output())
+                        .h(20.).help("Cancel timeline output before switching Program"))
+            } else {
+                row().items_center().gap(10.)
+                    .child(title(fps, 10., 550., TEXT).help("Measured program frames per second"))
+                    .child(title(cpu, 10., 550., TEXT).help(format!("Process CPU, one core = 100% · Frame submission p99 {:.2} ms", snap.cpu_p99_ms)))
+            })
             .child(el().grow(1.))
             .child(el().size(6.,6.).radius(3.).fill(color(ink)))
             .child(title(health, 10., 550., ink)),
     );
     let mut completed = completed;
-    if !s.editing_docks {
-        let middle_y = 48. + dock_inset(top);
-        for (edge, size, x, y, length) in [
-            (Edge::Left, left, left - 3., middle_y, middle_height),
-            (Edge::Right, right, w - right - 4., middle_y, middle_height),
-            (Edge::Top, top, 0., 48. + top - 3., w),
-            (Edge::Bottom, bottom, 0., h - 26. - bottom - 4., w),
-        ] {
+    if !s.editing_docks && !maximized {
+        for edge in Edge::ALL {
+            let size = bounds.extents[edge as usize];
             if size > 0. {
-                completed = completed.child(grip(edge, size, ws.docks[&edge].collapsed, length).absolute(x, y));
+                let rect = bounds.docks[edge as usize];
+                let handle = rect.divider(edge, 7.);
+                let compact = !edge.side() && ws.at(edge).contains(&PanelId::Timeline);
+                completed = completed.child(grip(edge, size, ws.docks[&edge].collapsed,
+                    rect.length(edge), compact).absolute(handle.x, handle.y));
             }
+        }
+    }
+    if s.source.is_none() && s.source_tools.popup && !inspector_visible(s, &ws, bounds.center) {
+        if let Some(hit) = super::source_tools::selected(s) {
+            // Leave the opposite side of Program clickable, especially the
+            // selected source's handles. This is deliberately non-modal.
+            let width=(w-16.).clamp(160.,300.);
+            let [x,_,width_fraction,_]=hit.current();
+            let on_right=hit.target.output==1 ||
+                (p.canvas.view!=CanvasView::Both && x+width_fraction*0.5>0.5);
+            let left=if on_right {8.} else {(w-width-8.).max(0.)};
+            let popover=theme::overlay_surface(col())
+                .key("live-inspector-popout").role("group").label("Live source Inspector")
+                .absolute(left,90.).size(width,(h-126.).clamp(100.,650.)).radius(9.).hit()
+                .child(super::timeline::live_panel(s,&hit,width,true));
+            completed = completed.child(popover);
         }
     }
     if expanded {
         let width = (w - 20.).clamp(120., 410.);
         // Leave the room title bar and the floating transport accessible on short windows.
-        let height = (h - dock_inset(bottom) - 132.).clamp(110., 390.);
+        let height = (h - bounds.extents[Edge::Bottom as usize] - 132.).clamp(110., 390.);
         completed = completed.child(theme::overlay_surface(col()).key("expanded-quick-controller")
-            .anchored_fit("program-transport", rune::Side::Top, rune::Align::Center, 6.)
+            .anchored_fit("studio-settings", rune::Side::Bottom, rune::Align::Start, 6.)
             .role("dialog").label("Studio settings").focus_return("studio-settings")
             .w(width).h(height).radius(12.).clip_rounded(12.)
             .continuous_corners()
             .child(super::settings::quick_settings(s, width - 2., height - 2.)));
     }
-    if !s.editing_docks {
+    if !s.editing_docks && !maximized {
         for edge in Edge::ALL {
             let dock = &ws.docks[&edge];
             if !ws.at(edge).is_empty() && (dock.hidden || (edge.side() && dock.collapsed)) {
@@ -441,12 +310,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                 } else {
                     WorkspaceCommand::HideDock { edge, hidden: false }
                 };
-                let [x, y, width, height] = crate::workspace::Workspace::restore_bounds(
-                    edge,
-                    w,
-                    h,
-                    [left, right, top, bottom],
-                );
+                let [x, y, width, height] = bounds.restore(edge);
                 completed = completed.child(
                     el().key(format!("reopen-dock-{}", edge.key()))
                         .instant_changes().transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
@@ -471,13 +335,15 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             }
         }
     }
+    if let Some(ghost) = super::timeline::asset_overlay(s,w,h) { completed = completed.child(ghost); }
     let completed = if let Some((panel, [x, y])) = s.drag_tile {
-        let hint = match s.drop_edge {
-            Some(edge) if panel.accepts(edge) => {
-                format!("Release to place here · {} dock", edge.key())
-            }
-            Some(_) => "Timeline needs a top or bottom dock".into(),
-            None => "Drag to a dock · Esc to cancel".into(),
+        let hint = match panel_placement(&ws,panel,x,y,w,h) {
+            Some(WorkspaceCommand::Place { edge, .. }) => format!("Move to {} dock",edge.key()),
+            Some(WorkspaceCommand::PlaceCenter { .. }) if ws.centered(panel) => "Swap center panels".into(),
+            Some(WorkspaceCommand::PlaceCenter { .. }) => "Move to center".into(),
+            _ if panel==PanelId::Timeline => "Timeline needs a top or bottom dock".into(),
+            _ if room::inside(bounds.center,x,y) => "Center is full · Move a panel out first".into(),
+            _ => "Drag to a dock · Esc to cancel".into(),
         };
         completed.child(
             col()
@@ -511,21 +377,11 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         return completed.child(dialog.child(button("cancel-boomin-connect", "Close", false, |s| s.pending_link = None)));
     }
     if s.people_settings { return completed.child(super::people::popover(s,h)); }
-    if s.activity {
-        let mut card = col().padding(12.).gap(8.).child(title("Activity", 13., 650., TEXT));
-        if let Some(message) = notice {
-            card = card.child(text(message.to_owned()).font(TextStyle::new(12., 500.)).color(color(TEXT)).wrap());
-            if !s.error.is_empty() {
-                card = card.child(button("dismiss-notice", "Dismiss notice", false, |s| s.error.clear()));
-            }
-        }
-        card = card.child(title(format!("{} landscape frames · {} portrait frames",
-            snap.output_frames[0], snap.output_frames[1]), 11., 450., MUTED));
-        return completed.child(toolbar_dropdown("activity-popover", "activity-trigger", rune::Align::Start, 312.)
-            .modal(true, |s: &mut Studio| s.activity = false).child(card));
-    }
+    if s.activity {return completed.child(desks::feed(s,w,h,notice));}
+    if let Some(which)=s.desk_ui.monitor_menu {return completed.child(viewer::popup(s,which,w,h));}
+    if s.desk_ui.menu {return completed.child(desks::menu(s,&ws,h));}
     if s.editing_docks {
-        if let Some(sheet) = dock_picker(s, &ws, [w, h], [left, right, top, bottom]) {
+        if let Some(sheet) = dock_picker(s, &ws, [w, h], bounds) {
             return completed.child(sheet);
         }
     }
@@ -935,6 +791,262 @@ mod workbench_toolbar_tests {
     }
 
     #[test]
+    fn edit_desk_keeps_the_assistant_reachable_on_a_small_screen() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        snapshot.project.workspace.apply_studio(WorkspaceCommand::EditDesk { enabled: true }).unwrap();
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 580., 520.), (580., 520.), rune::Env::default());
+        rt.frame(0.);
+        rt.settle_all();
+        for key in ["assistant-open", "assistant-quick", "asset-tools", "timeline-ruler", "monitor-timeline", "monitor-program"] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!((0. ..580.).contains(&x) && (0. ..520.).contains(&y), "{key} at {x}, {y}");
+        }
+        let mut t = 0.;
+        for (key, expected) in [("monitor-timeline", true), ("monitor-program", false)] {
+            let (x,y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            t += 0.01;
+            rt.frame(t);
+            rt.settle_all();
+            assert_eq!(rt.state.nle.private(), expected);
+        }
+        let (x, y) = rt.find("assistant-open").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        rt.settle_all();
+        assert!(rt.find("assistant-input").is_some());
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn monitor_docks_and_menus_do_not_move_the_ruler_or_send_output() {
+        use crate::rune_studio::test_capture;
+        use producer_production_contract::editorial::{Asset,Clip};
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        snapshot.project.workspace.apply(WorkspaceCommand::EditDesk { enabled: true }).unwrap();
+        snapshot.project.canvas.view = CanvasView::Landscape;
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        state.page=Page::Studio;
+        let edit=Arc::make_mut(&mut state.nle.edit);
+        edit.assets.insert("v".into(),Asset{id:"v".into(),name:"Rehearsal.mp4".into(),hash:"1".repeat(64),
+          width:1920,height:1080,frames:300,video:true,audio:true,..Default::default()});
+        edit.clips.push(Clip{id:"a".into(),asset:"v".into(),lane:1,duration:90,..Default::default()});
+        test_capture::prepare_media(&mut state).unwrap();
+        state.nle.monitor(true);
+        state.nle.selected=Some(state.nle.edit.clips[0].id.clone());
+        let mut rt=rune::Runtime::new(state,|s,_|workspace(s,1320.,820.),(1320.,820.),rune::Env::default());
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.frame(0.);
+        rt.settle_all();
+        let shot=|rt:&mut rune::Runtime<Studio>,name:&str|{
+            if let Some(dir)=std::env::var_os("PRODUCER_INSPECTOR_TEST_PNG_DIR"){
+                let path=std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&path).unwrap();
+                for _ in 0..12 {
+                    std::thread::sleep(std::time::Duration::from_millis(18));
+                    rt.update(|_,_|{});
+                    rt.frame(0.05);
+                }
+                rt.settle_all();
+                test_capture::capture(rt,1320,820,&path.join(format!("desk-{name}.png")));
+            }
+        };
+        let click=|rt:&mut rune::Runtime<Studio>,k:&str|{
+            let (x,y)=rt.find(k).unwrap_or_else(||panic!("missing {k}"));
+            assert!((0. ..1320.).contains(&x) && (0. ..820.).contains(&y),"{k} offscreen {x} {y}");
+            rt.pointer_move(x,y);rt.pointer_down(x,y);rt.pointer_up(x,y);
+            rt.frame(0.05);rt.settle_all();
+        };
+        let ruler=rt.presented("timeline-ruler").unwrap().0;
+        for k in ["monitor-panel","monitor-quality","edit-play","previous-frame","next-frame","edit-menu","edit-export",
+            "sequence-menu","desk-settings","activity-trigger","monitor-settings","edit-split"]{
+            assert!(rt.find(k).is_some(),"missing {k}");
+        }
+        for hidden in ["copy-timeline","edit-title","edit-keys","edit-add-v","edit-add-a"] {
+            assert!(rt.find(hidden).is_none(),"{hidden} should be hidden");
+        }
+        click(&mut rt,"inspect-animate");
+        shot(&mut rt,"editor");
+        click(&mut rt,"monitor-settings");
+        click(&mut rt,"edit-keys");
+        assert!(rt.find("edit-shortcuts").is_some());
+        click(&mut rt,"close-edit-keys");
+        if std::env::var("PRODUCER_CAPTURE_MEDIA").as_deref()==Ok("1") {
+            click(&mut rt,"inspect-adjust");
+            click(&mut rt,"inspector-group-2");
+            click(&mut rt,"curve-s");
+            for _ in 0..3 {click(&mut rt,"edit-out");}
+            shot(&mut rt,"curves");
+            click(&mut rt,"lane-options-1");
+            shot(&mut rt,"lane-options");
+            rt.update(|s,_|s.nle.ui.lane_menu=None);
+            rt.frame(0.05);rt.settle_all();
+        }
+        for (key,control,name) in [("edit-menu","save-edit","file"),("monitor-quality","preview-original","quality"),
+            ("sequence-menu","timeline-name","tabs"),("monitor-settings","viewer-portrait","config")] {
+            click(&mut rt,key);
+            shot(&mut rt,name);
+            let (x,y)=rt.find(control).unwrap_or_else(||panic!("missing {control} after {key}"));
+            assert!((0. ..1320.).contains(&x) && (0. ..820.).contains(&y),"{control} offscreen {x} {y}");
+            assert_eq!(rt.presented("timeline-ruler").unwrap().0,ruler);
+            rt.update(|s,_|s.desk_ui.monitor_menu=None);
+            rt.frame(0.05);rt.settle_all();
+        }
+        for edge in Edge::ALL{
+            rt.update(|s,_|{
+                let ws=&mut s.live.as_mut().unwrap().snapshot.project.workspace;
+                ws.apply(WorkspaceCommand::Move{panel:PanelId::Monitor,edge}).unwrap();
+                ws.layout.tabbed[edge as usize]=true;
+            });
+            rt.frame(0.05);rt.settle_all();
+            let dock=rt.presented(&format!("studio-dock-{}",edge.key())).unwrap().0;
+            let area=rt.presented("monitor-panel").unwrap().0;
+            assert!(area[0]>=dock[0]-1. && area[1]>=dock[1]-1. && area[0]+area[2]<=dock[0]+dock[2]+1. &&
+                area[1]+area[3]<=dock[1]+dock[3]+1.,"{edge:?} monitor {area:?}, dock {dock:?}");
+            assert!(rt.find("empty-center").is_some());
+            if edge==Edge::Left{shot(&mut rt,"docked");}
+        }
+        rt.update(|s,_|s.live.as_mut().unwrap().snapshot.project.workspace.apply(WorkspaceCommand::CenterMonitor).unwrap());
+        rt.frame(0.05);rt.settle_all();
+        assert!(rt.find("monitor-panel").is_some() && rt.find("empty-center").is_none());
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn edit_desk_places_inspector_alongside_timeline_and_splits_only_private_surfaces() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        snapshot.project.workspace.apply(WorkspaceCommand::EditDesk { enabled: true }).unwrap();
+        snapshot.project.canvas.view = CanvasView::Landscape;
+        let mut state = Studio::new(root.path().into());
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        state.nle.monitor(true);
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+        for edge in [Edge::Bottom, Edge::Top] {
+            rt.update(|s, _| {
+                let ws = &mut s.live.as_mut().unwrap().snapshot.project.workspace;
+                ws.apply(WorkspaceCommand::Move { panel: PanelId::Timeline, edge }).unwrap();
+                ws.layout.pin_program = true;
+            });
+            rt.frame(0.01);
+            rt.settle_all();
+            let right = rt.presented("studio-dock-right").unwrap().0;
+            let shelf = rt.presented(&format!("studio-dock-{}", edge.key())).unwrap().0;
+            assert_eq!((right[1], right[3]), (48., 746.));
+            assert!(shelf[0] + shelf[2] < right[0]);
+            for key in ["monitor-0", "pinned-program-0", "monitor-timeline", "timeline-ruler"] {
+                assert!(rt.find(key).is_some(), "missing {key}");
+            }
+        }
+        for edge in Edge::ALL {
+            rt.update(|s,_| {
+                let layout = &mut s.live.as_mut().unwrap().snapshot.project.workspace.layout;
+                layout.monitor = Some(edge);
+                layout.pin_program = false;
+            });
+            rt.frame(0.02);
+            rt.settle_all();
+            let a = rt.presented("monitor-view-0").unwrap().0;
+            let b = rt.presented("center-inspector").unwrap().0;
+            assert!(rt.find("pinned-program-0").is_none());
+            assert!(rt.find("monitor-split-handle").is_some());
+            assert!(match edge {
+                Edge::Left => a[0]+a[2] <= b[0],
+                Edge::Right => b[0]+b[2] <= a[0],
+                Edge::Top => a[1]+a[3] <= b[1],
+                Edge::Bottom => b[1]+b[3] <= a[1],
+            });
+        }
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn four_monitor_feeds_have_independent_controls_and_emit_only_workspace_changes() {
+        use crate::workspace::{MonitorRoute, MonitorTarget};
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        let ws = &mut snapshot.project.workspace;
+        for panel in PanelId::AUX_MONITORS {
+            ws.apply(WorkspaceCommand::PlaceCenter { panel, index: None }).unwrap();
+        }
+        let mut state = Studio::new(root.path().into());
+        state.page = Page::Studio;
+        state.live = Some(Live {
+            handle, snapshot, performance: StudioPerformance::new(0), clip_view: Some(Default::default()),
+            broadcast_view: Default::default(), surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
+            previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
+        });
+        state.nle.monitor(true);
+        let mut rt = rune::Runtime::new(state, |s, _| workspace(s, 1320., 820.), (1320., 820.), rune::Env::default());
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.frame(0.);
+        rt.settle_all();
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            rt.settle_all();
+        };
+        for key in ["monitor-panel", "monitor2-panel", "monitor3-panel", "monitor4-panel", "edit-play", "monitor4-edit-play"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        let shot = |rt:&mut rune::Runtime<Studio>, name:&str| {
+            if let Some(dir) = std::env::var_os("PRODUCER_INSPECTOR_TEST_PNG_DIR") {
+                let path = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&path).unwrap();
+                super::super::test_capture::capture(rt,1320,820,&path.join(format!("monitor-{name}.png")));
+            }
+        };
+        shot(&mut rt,"grid");
+        click(&mut rt, "monitor3");
+        shot(&mut rt,"picker");
+        click(&mut rt, "monitor3-preview");
+        let change = commands.try_recv().unwrap().command;
+        assert!(change.changes_workspace_only());
+        assert!(matches!(change, RoomCommand::Workspace { command: WorkspaceCommand::RouteMonitor {
+            panel: PanelId::Monitor3, route: MonitorRoute { target: MonitorTarget::Preview, .. }
+        }}));
+        click(&mut rt, "monitor2");
+        click(&mut rt, "monitor2-timeline");
+        assert!(matches!(commands.try_recv().unwrap().command, RoomCommand::Workspace {
+            command: WorkspaceCommand::RouteMonitor {
+                panel: PanelId::Monitor2, route: MonitorRoute { target: MonitorTarget::Timeline, .. }
+            }
+        }));
+        assert!(rt.state.nle.private());
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
     fn chrome_routes_recording_and_orientation_to_existing_engine_commands() {
         let root = tempfile::tempdir().unwrap();
         let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
@@ -1005,6 +1117,7 @@ pub(super) fn dock_popover_side(edge: Edge) -> rune::Side {
     }
 }
 pub(super) fn open_source(s: &mut Studio, source: &str, owner: PanelId, anchor: String) {
+    if super::source_tools::inspect_source(s, source) { return; }
     s.source = Some((source.into(), owner, anchor));
     s.quick_controls.collapse();
     load_camera_info(s, source);
@@ -1343,34 +1456,39 @@ pub(super) fn source_settings(s: &Studio, source: &str, inline: bool) -> El {
             }
         }
         let grade = p.camera_grades.get(source).copied().unwrap_or_default();
-        pick = pick.child(title("Lighting & color", 13., 650., TEXT));
-        for (field, label, value, step, limit) in [
-            ("exposure", "Exposure", grade.exposure, 25_i16, 200_i16),
-            ("contrast", "Contrast", grade.contrast, 10, 100),
-            ("saturation", "Saturation", grade.saturation, 10, 100),
-            ("warmth", "Warmth", grade.warmth, 10, 100),
-        ] {
-            let display = if field == "exposure" { format!("{:+.2} EV", f32::from(value)/100.) } else { format!("{value:+}%") };
-            let mut line = row().gap(4.).items_center().child(title(label, 12., 500., TEXT))
-                .child(el().grow(1.)).child(title(display, 11., 500., MUTED));
-            for (sign, suffix, delta) in [("−","down",-step), ("+","up",step)] {
-                let mut next = grade;
-                let new_value = (value + delta).clamp(-limit, limit);
-                match field {
-                    "exposure" => next.exposure = new_value,
-                    "contrast" => next.contrast = new_value,
-                    "saturation" => next.saturation = new_value,
-                    _ => next.warmth = new_value,
+        // A selected live picture has one set of grading controls in its
+        // Inspector. Keep pre-existing hardware corrections reachable.
+        if grade != Default::default() || !super::source_tools::selected(s)
+            .is_some_and(|h|super::source_tools::id(&h)==source) {
+            pick = pick.child(title("Lighting & color", 13., 650., TEXT));
+            for (field, label, value, step, limit) in [
+                ("exposure", "Exposure", grade.exposure, 25_i16, 200_i16),
+                ("contrast", "Contrast", grade.contrast, 10, 100),
+                ("saturation", "Saturation", grade.saturation, 10, 100),
+                ("warmth", "Warmth", grade.warmth, 10, 100),
+            ] {
+                let display = if field == "exposure" { format!("{:+.2} EV", f32::from(value)/100.) } else { format!("{value:+}%") };
+                let mut line = row().gap(4.).items_center().child(title(label, 12., 500., TEXT))
+                    .child(el().grow(1.)).child(title(display, 11., 500., MUTED));
+                for (sign, suffix, delta) in [("−","down",-step), ("+","up",step)] {
+                    let mut next = grade;
+                    let new_value = (value + delta).clamp(-limit, limit);
+                    match field {
+                        "exposure" => next.exposure = new_value,
+                        "contrast" => next.contrast = new_value,
+                        "saturation" => next.saturation = new_value,
+                        _ => next.warmth = new_value,
+                    }
+                    line = line.child(command(format!("grade-{field}-{suffix}"), sign, false,
+                        RoomCommand::CameraGrade { source: source.into(), grade: next })
+                        .label(format!("{label} {suffix}")).disabled(new_value == value));
                 }
-                line = line.child(command(format!("grade-{field}-{suffix}"), sign, false,
-                    RoomCommand::CameraGrade { source: source.into(), grade: next })
-                    .label(format!("{label} {suffix}")).disabled(new_value == value));
+                pick = pick.child(line);
             }
-            pick = pick.child(line);
+            pick = pick.child(command("reset-camera-grade","Reset lighting & color",false,
+                RoomCommand::CameraGrade { source: source.into(), grade: Default::default() })
+                .disabled(grade == Default::default()));
         }
-        pick = pick.child(command("reset-camera-grade","Reset lighting & color",false,
-            RoomCommand::CameraGrade { source: source.into(), grade: Default::default() })
-            .disabled(grade == Default::default()));
         if let Some(msg) = info["error"].as_str() {
             pick = pick.child(title(msg, 11., 500., 0xff9b93));
         }
@@ -1501,6 +1619,7 @@ fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
                     .map(|c| c.id.clone())
             });
             let selected = clip.is_some() && snap.selected_clip == clip;
+            let inspect = source.clone();
             let mut name = row()
                 .min_w(0.)
                 .items_center()
@@ -1510,7 +1629,10 @@ fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
                 .focusable(true)
                 .child(glyph(symbol, 14., MUTED))
                 .child(title(&lane.label, 12., 500., TEXT))
-                .on_press(move |s: &mut Studio| s.send(RoomCommand::Select { clip: clip.clone() }));
+                .on_press(move |s: &mut Studio| {
+                    super::source_tools::inspect_source(s,&inspect);
+                    s.send(RoomCommand::Select { clip: clip.clone() });
+                });
             if !compact {
                 name = name.grow(1.);
             }
@@ -1651,6 +1773,7 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
     let mut r = row().h(34.).items_center().gap(4.).min_w(0.);
     match id {
         PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
+        PanelId::Timeline => return super::timeline::strip(s).scroll_x(),
         PanelId::Mixer => return super::mixer::channels(s, edge, true),
         PanelId::People => return super::people::compact(s),
         PanelId::Controls => return compact_set_strip(s, snap),
@@ -1732,9 +1855,24 @@ fn dock(
     length: f32,
     ws: &crate::workspace::Workspace,
     viewport: [f32; 2],
+    height: f32,
 ) -> El {
     if s.editing_docks {
         return edit_dock(s, ws, edge, length, width, viewport);
+    }
+    let ids = ws.at(edge);
+    if ws.layout.tabbed[edge as usize] && ids.len()>1 && !ws.docks[&edge].collapsed {
+        let current=ws.docks[&edge].active.filter(|id|ids.contains(id)).unwrap_or(ids[0]);
+        let mut single=ws.clone();
+        single.layout.tabbed[edge as usize]=false;
+        let mut tabs=row().w_full().h(28.).items_center().gap(3.).scroll_x();
+        for id in ids {
+            single.panels.get_mut(&id).unwrap().visible=id==current;
+            tabs=tabs.child(command(format!("tab-{}",id.key()),id.label(),id==current,
+                RoomCommand::Workspace{command:WorkspaceCommand::Activate{panel:id}}).h(24.));
+        }
+        let h=(height-28.).max(1.);
+        return theme::dock_surface(col()).child(tabs).child(dock(s,edge,width,if edge.side(){h}else{length},&single,viewport,h).size(width,h));
     }
     let mut list = theme::dock_surface(if edge.side() { col() } else { row() });
     let mut visible = ws.clone();
@@ -1760,6 +1898,23 @@ fn dock(
         }
         let frame = &ws.panels[&id];
         let mut panel = super::panel_frame::surface(id, frame);
+        if id.is_monitor() || matches!(id, PanelId::Timeline | PanelId::Assets | PanelId::Inspector) {
+            let content = if ws.docks[&edge].collapsed {
+                strip(s, id, edge)
+            } else {
+                let panel_width = if edge.side() { width } else { span };
+                let panel_height = if edge.side() { span } else { height };
+                match id {
+                    PanelId::Monitor => viewer::panel(s,panel_width,panel_height,ws.layout),
+                    _ if id.is_monitor() => auxiliary::panel(s, id, panel_width, panel_height),
+                    PanelId::Timeline => super::timeline::panel(s, panel_width, panel_height),
+                    PanelId::Assets => super::timeline::assets_panel(s, panel_width, panel_height),
+                    _ => super::timeline::inspector(s, panel_width, panel_height),
+                }
+            };
+            list = list.child(panel.padding(0.).gap(0.).child(content));
+            continue;
+        }
         let split_publish = !edge.side() && span >= 480.;
         let composing = id == PanelId::Publish && s.publish.composing && s.quick_controls.publish.is_none();
         if id == PanelId::QuickControls && !edge.side() {
@@ -1780,7 +1935,7 @@ fn dock(
             if let Some(header) = super::panel_frame::header(s, id, frame.header, split_publish) { panel = panel.child(header); }
         }
         if ws.docks[&edge].collapsed {
-            if matches!(id, PanelId::Controls | PanelId::QuickControls) { panel = panel.padding(3.).gap(0.); }
+            if matches!(id, PanelId::Controls | PanelId::QuickControls | PanelId::Assistant) { panel = panel.padding(3.).gap(0.); }
             panel = panel.child(strip(s, id, edge));
         } else if composing {
             panel = panel.child(super::publish::inline_composer(s, split_publish));
@@ -1979,7 +2134,7 @@ fn show_player(s: &Studio, snap: &Snapshot, show_id: &str, show: &producer_produ
     let finished = active && index + 1 == segments.len() && duration.is_some_and(|d| elapsed >= d);
     let expanded = s.expanded_rundown.as_deref() == Some(show_id);
     let run = |i: usize, paused: bool, restart: bool| RoomCommand::RunSegment {
-        show: show_id.to_owned(), segment: segments[i].id.clone(), paused, restart,
+        show: show_id.to_owned(), segment: segments[i].id.clone(), paused, restart, layout: None,
     };
     let play = if !active || finished { run(if finished { 0 } else { index }, false, true) } else {
         RoomCommand::ShowPlayback { show: show_id.to_owned(), segment: current.id.clone(), playing: !playing }
@@ -2136,7 +2291,7 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
         s.set_selection = Some(super::editor::ControllerSelection::new(scene.clone(), set_id.clone(), layouts.clone(), selected_show.clone()));
         if !on {
             if let Some((show, first)) = &opener {
-                s.send(RoomCommand::RunSegment { show: show.clone(), segment: first.clone(), paused: true, restart: true });
+                s.send(RoomCommand::RunSegment { show: show.clone(), segment: first.clone(), paused: true, restart: true, layout: None });
                 return;
             }
         }
@@ -3025,7 +3180,9 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
             }
             b
         }
-        PanelId::Timeline => super::timeline::panel(s, width),
+        // These panels manage their own scroll views directly inside dock().
+        PanelId::Timeline | PanelId::Inspector | PanelId::Assets | PanelId::Monitor
+        | PanelId::Monitor2 | PanelId::Monitor3 | PanelId::Monitor4 => b,
         PanelId::Network => super::network::panel(s, b),
         PanelId::Publish => super::publish::panel(s, b, false, p.workspace.panels[&id].header == crate::workspace::HeaderMode::Hidden),
         PanelId::Dj | PanelId::Sound => audio(s, id, b, edge, width),
@@ -3574,7 +3731,7 @@ fn split_handle(edge: Edge, first: PanelId, second: PanelId, ratio: f32, span: f
             }
         })
 }
-fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
+fn grip(edge: Edge, size: f32, collapsed: bool, length: f32, compact: bool) -> El {
     let side = edge.side();
     let line = if side {
         el().w(2.).h(28.)
@@ -3618,7 +3775,11 @@ fn grip(edge: Edge, size: f32, collapsed: bool, length: f32) -> El {
             if s.resize.is_none() && delta.abs() <= 4. {
                 return;
             }
-            let c = crate::workspace::Workspace::dock_drag(edge, d.data.abs(), d.data.is_sign_negative(), delta);
+            let c = if compact {
+                crate::workspace::Workspace::drag_with_min(edge, d.data.abs(), d.data.is_sign_negative(), delta, 96.)
+            } else {
+                crate::workspace::Workspace::dock_drag(edge, d.data.abs(), d.data.is_sign_negative(), delta)
+            };
             if matches!(d.phase, rune::Phase::Up) {
                 s.commit_resize(c);
             } else {
@@ -3715,20 +3876,136 @@ fn toggle_docks(s: &mut Studio) {
     s.studio_panels = false;
     s.panel_menu = None;
     s.moving_panel = None;
-    s.drop_edge = None;
     s.resize = None;
     s.activity = false;
     s.source = None;
     super::people::dismiss_compact_popout(s);
 }
-fn panel_placement(ws: &crate::workspace::Workspace, panel: PanelId, x: f32, y: f32, w: f32, h: f32) -> Option<WorkspaceCommand> {
-    let bounds = ws.layout_extents(w, h - 74., true);
-    let edge = crate::workspace::Workspace::drop_target(x, y, w, h, bounds)?;
-    if !panel.accepts(edge) { return None; }
-    let (coord, length) = if edge.side() {
-        (y - 48. - bounds[2], h - 74. - bounds[2] - bounds[3])
-    } else { (x, w) };
-    Some(WorkspaceCommand::Place { panel, edge, before: ws.insertion_before(panel, edge, coord, length) })
+fn panel_placement(
+    ws: &crate::workspace::Workspace,
+    panel: PanelId,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) -> Option<WorkspaceCommand> {
+    let bounds = ws.bounds(w, h, true);
+    if room::inside(bounds.center, x, y) {
+        if panel == PanelId::Timeline {
+            return None;
+        }
+        let grid = ws.center_grid();
+        let index = if grid.index(panel).is_some() {
+            let slots = grid.geometry(room::editing_area(bounds.center)).0;
+            Some(slots.iter().position(|(_, r)| room::inside(*r, x, y))?)
+        } else {
+            if grid.len() >= 4 {
+                return None;
+            }
+            None
+        };
+        return Some(WorkspaceCommand::PlaceCenter { panel, index });
+    }
+    let edge = bounds.target(x, y)?;
+    if !panel.accepts(edge) {
+        return None;
+    }
+    let r = bounds.docks[edge as usize];
+    let (coord, length) = (r.offset(edge, x, y), r.length(edge));
+    Some(WorkspaceCommand::Place {
+        panel,
+        edge,
+        before: ws.insertion_before(panel, edge, coord, length),
+    })
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PanelTarget {
+    Center,
+    Dock(Edge),
+}
+
+fn edit_tile(
+    s: &Studio,
+    id: PanelId,
+    target: PanelTarget,
+    tile_width: f32,
+    [w, h]: [f32; 2],
+) -> El {
+    let mut tile = el()
+        .key(format!("panel-placeholder-{}", id.key()))
+        .min_h(0.)
+        .min_w(0.)
+        .radius(6.)
+        .fill(color(PANEL))
+        .border(1., color(0x263443))
+        .center()
+        .child(
+            row()
+                .items_center()
+                .gap(6.)
+                .child(title("⠿", 14., 500., MUTED))
+                .child(title(id.label(), 14., 500., TEXT)),
+        )
+        .help(format!("Drag {} to the center or a dock", id.label()))
+        .cursor(rune::Cursor::Grab)
+        .on_drag(move |s: &mut Studio, d, _| {
+            if d.cancelled() {
+                s.drag_tile = None;
+                return;
+            }
+            if s.drag_tile.is_none() && d.dx.abs() + d.dy.abs() < 4. {
+                return;
+            }
+            let [x, y] = d.window_point();
+            s.drag_tile = Some((id, [x, y]));
+            if matches!(d.phase, rune::Phase::Up) {
+                s.drag_tile = None;
+                let ws = &s.live.as_ref().unwrap().snapshot.project.workspace;
+                if let Some(command) = panel_placement(ws, id, x, y, w, h) {
+                    s.send(RoomCommand::Workspace { command });
+                }
+            }
+        });
+    if s.drag_tile.is_some_and(|(dragged, _)| dragged == id) {
+        tile = tile
+            .fill(color(theme::TOOL_SELECTED))
+            .border(1., color(theme::SLIDER_VALUE));
+    }
+
+    let actions = row()
+        .gap(2.)
+        .absolute((tile_width - 50.).max(0.), 4.)
+        .child(
+            button(format!("move-{}", id.key()), "⋯", false, move |s| {
+                s.studio_panels = false;
+                s.moving_panel = if s.moving_panel == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                s.panel_menu = s.moving_panel.map(|_| target);
+            })
+            .label(format!("Move {}", id.label()))
+            .help(format!("Move {}", id.label()))
+            .size(22., 22.)
+            .px(0.),
+        )
+        .child(
+            button(format!("hide-{}", id.key()), "×", false, move |s| {
+                s.send(RoomCommand::Workspace {
+                    command: WorkspaceCommand::Visibility {
+                        panel: id,
+                        visible: false,
+                    },
+                })
+            })
+            .label(format!("Hide {}", id.label()))
+            .help(format!("Hide {}", id.label()))
+            .size(22., 22.)
+            .px(0.),
+        );
+
+    tile.child(actions)
 }
 fn edit_dock(
     s: &Studio,
@@ -3739,20 +4016,33 @@ fn edit_dock(
     [w, h]: [f32; 2],
 ) -> El {
     let side = edge.side();
-    let bounds = s.live.as_ref().unwrap().snapshot.project.workspace.layout_extents(w, h - 74., true);
+
     let mut content = if side { col() } else { row() }
         .padding(2.)
         .min_w(0.)
         .min_h(0.)
         .fill(color(PANEL));
-    let placement = s.drag_tile.and_then(|(panel, [x, y])| panel_placement(ws, panel, x, y, w, h));
+    let placement = s
+        .drag_tile
+        .and_then(|(panel, [x, y])| panel_placement(ws, panel, x, y, w, h));
     let insert_before = match placement {
-        Some(WorkspaceCommand::Place { edge: target, before, .. }) if target == edge => Some(before),
+        Some(WorkspaceCommand::Place {
+            edge: target,
+            before,
+            ..
+        }) if target == edge => Some(before),
         _ => None,
     };
     let insertion_mark = || {
-        let line = el().key("dock-insertion-mark").absolute(0., 0.).fill(color(theme::SLIDER_VALUE));
-        if side { line.w_full().h(3.) } else { line.w(3.).h_full() }
+        let line = el()
+            .key("dock-insertion-mark")
+            .absolute(0., 0.)
+            .fill(color(theme::SLIDER_VALUE));
+        if side {
+            line.w_full().h(3.)
+        } else {
+            line.w(3.).h_full()
+        }
     };
     let spans = ws.panel_spans(edge, length, true);
     for (index, &(id, _, span)) in spans.iter().enumerate() {
@@ -3766,108 +4056,26 @@ fn edit_dock(
                 (a + span).max(1.),
             ));
         }
-        let mut tile = el()
-            .key(format!("panel-placeholder-{}", id.key()))
-            .min_h(0.)
-            .min_w(0.)
-            .grow(ws.panels[&id].weight)
-            .radius(6.)
-            .fill(color(PANEL))
-            .border(1., color(0x263443))
-            .center()
-            .child(row().items_center().gap(6.)
-                .child(title("⠿", 14., 500., MUTED))
-                .child(title(id.label(), 14., 500., TEXT)))
-            .help(format!("Drag {} to a dock", id.label()))
-            .cursor(rune::Cursor::Grab)
-            .on_drag(move |s: &mut Studio, d, _| {
-                if d.cancelled() {
-                    s.drag_tile = None;
-                    s.drop_edge = None;
-                    return;
-                }
-                if s.drag_tile.is_none() && d.dx.abs() + d.dy.abs() < 4. {
-                    return;
-                }
-                let [x, y] = d.window_point();
-                s.drag_tile = Some((id, [x, y]));
-                let target =
-                    crate::workspace::Workspace::drop_target(x, y, w, h, bounds);
-                s.drop_edge = target;
-                if matches!(d.phase, rune::Phase::Up) {
-                    s.drop_edge = None;
-                    s.drag_tile = None;
-                    let ws = &s.live.as_ref().unwrap().snapshot.project.workspace;
-                    if let Some(command) = panel_placement(ws, id, x, y, w, h) {
-                        s.send(RoomCommand::Workspace { command });
-                    }
-                }
-            });
-        if s.drag_tile.is_some_and(|(dragged, _)| dragged == id) {
-            tile = tile.fill(color(theme::TOOL_SELECTED)).border(1., color(theme::SLIDER_VALUE));
-        }
+        let mut tile = edit_tile(
+            s,
+            id,
+            PanelTarget::Dock(edge),
+            if side { width - 4. } else { span },
+            [w, h],
+        )
+        .grow(ws.panels[&id].weight);
         tile = if side { tile.h(0.) } else { tile.w(0.) };
-        let actions = row()
-            .gap(2.)
-            .absolute(((if side { width - 4. } else { span }) - 50.).max(0.), 4.)
-            .child(
-                button(format!("move-{}", id.key()), "⋯", false, move |s| {
-                    s.studio_panels = false;
-                    s.moving_panel = if s.moving_panel == Some(id) {
-                        None
-                    } else {
-                        Some(id)
-                    };
-                    s.panel_menu = s.moving_panel.map(|_| edge);
-                })
-                .label(format!("Move {}", id.label())).help(format!("Move {}", id.label()))
-                .size(22., 22.)
-                .px(0.),
-            )
-            .child(
-                button(format!("hide-{}", id.key()), "×", false, move |s| {
-                    s.send(RoomCommand::Workspace {
-                        command: WorkspaceCommand::Visibility {
-                            panel: id,
-                            visible: false,
-                        },
-                    })
-                })
-                .label(format!("Hide {}", id.label())).help(format!("Hide {}", id.label()))
-                .size(22., 22.)
-                .px(0.),
-            );
         if insert_before == Some(Some(id)) {
             tile = tile.child(insertion_mark());
         }
-        content = content.child(tile.child(actions));
+        content = content.child(tile);
     }
-    let dock_name = match edge {
-        Edge::Left => "Left dock", Edge::Right => "Right dock",
-        Edge::Top => "Top dock", Edge::Bottom => "Bottom dock",
-    };
-    let add = row()
-        .key(format!("add-panel-{}", edge.key()))
-        .role("button")
-        .label(format!("Add a panel to the {}", dock_name.to_lowercase()))
-        .help(format!("Add a panel to the {}", dock_name.to_lowercase()))
-        .focusable(true).items_center().justify_center().gap(4.)
-        .border(1., color(theme::TAB_BORDER)).hover_fill(color(SURFACE))
-        .focus_ring(2., 2., color(theme::SLIDER_VALUE)).radius(5.)
-        .child(title("+", 13., 550., TEXT))
-        .child(title(dock_name, 11., 550., TEXT))
-        .on_press(move |s: &mut Studio| {
-            s.studio_panels = false;
-            s.panel_menu = if s.panel_menu == Some(edge) && s.moving_panel.is_none() {
-                None
-            } else {
-                Some(edge)
-            };
-            s.moving_panel = None;
-        });
+    let add = room::dock_controls(ws, edge, width, length, spans.len());
     let add = if insert_before == Some(None) && !spans.is_empty() {
         add.child(insertion_mark())
-    } else { add };
+    } else {
+        add
+    };
     if spans.is_empty() {
         content = content.center().border(1., color(0x14202a));
     } else {
@@ -3880,22 +4088,21 @@ fn edit_dock(
     if insert_before.is_some() {
         content = content.border(1., color(theme::SLIDER_VALUE));
     }
-    content.child(if side {
-        add.w_full().h(28.)
-    } else {
-        add.w(76.).h_full()
-    })
+    content.child(add)
 }
 fn dock_picker(
     s: &Studio,
     ws: &crate::workspace::Workspace,
     [w, h]: [f32; 2],
-    extents: [f32; 4],
+    bounds: crate::workspace::RoomBounds,
 ) -> Option<El> {
     if s.studio_panels {
         let mut menu = theme::overlay_surface(col())
-            .key("studio-panels").role("dialog").label("Studio panels")
-            .focus_return("panels-menu").modal(true, |s: &mut Studio| s.studio_panels = false)
+            .key("studio-panels")
+            .role("dialog")
+            .label("Studio panels")
+            .focus_return("panels-menu")
+            .modal(true, |s: &mut Studio| s.studio_panels = false)
             .absolute(8., 48.)
             .w(260.)
             .max_h((h - 100.).max(64.))
@@ -3911,13 +4118,24 @@ fn dock_picker(
         for id in PanelId::launch_panels() {
             let edge = ws.panels[&id].edge;
             let dock = &ws.docks[&edge];
-            let shown = ws.visible(id) && !dock.hidden && !(edge.side() && dock.collapsed);
-            menu = menu.child(button(format!("toggle-{}", id.key()), id.label(), shown, move |s| {
-                let command = if shown { WorkspaceCommand::Visibility { panel: id, visible: false } }
-                    else { WorkspaceCommand::Move { panel: id, edge } };
-                s.send(RoomCommand::Workspace { command });
-                if id == PanelId::Assistant && !shown { toggle_docks(s); }
-            }));
+            let shown = ws.centered(id)
+                || (ws.visible(id) && !dock.hidden && !(edge.side() && dock.collapsed));
+            menu = menu.child(button(
+                format!("toggle-{}", id.key()),
+                id.label(),
+                shown,
+                move |s| {
+                    let command = if shown {
+                        WorkspaceCommand::Visibility {
+                            panel: id,
+                            visible: false,
+                        }
+                    } else {
+                        WorkspaceCommand::Move { panel: id, edge }
+                    };
+                    s.send(RoomCommand::Workspace { command });
+                },
+            ));
         }
         return Some(
             menu.child(command(
@@ -3931,15 +4149,30 @@ fn dock_picker(
             .scroll(Default::default()),
         );
     }
-    let edge = s.panel_menu?;
+    let target = s.panel_menu?;
+    let center = target == PanelTarget::Center;
+    let edge = match target {
+        PanelTarget::Center => Edge::Right,
+        PanelTarget::Dock(edge) => edge,
+    };
+    let dest = if center { "center" } else { edge.key() };
+    // Offer one fresh monitor at a time alongside the existing placed panels.
+    let next_monitor = ws.next_monitor();
     let candidates = PanelId::launch_panels()
-        .filter(|p| p.accepts(edge) && !ws.at(edge).contains(p))
+        .filter(|p| !PanelId::AUX_MONITORS.contains(p) || ws.visible(*p) || Some(*p) == next_monitor)
+        .filter(|p| {
+            if center {
+                *p != PanelId::Timeline && !ws.centered(*p)
+            } else {
+                p.accepts(edge) && !ws.at(edge).contains(p)
+            }
+        })
         .collect::<Vec<_>>();
     let (_, mut r) = ws.panel_picker(
         edge,
         w,
         h,
-        extents,
+        bounds.extents,
         if s.moving_panel.is_some() {
             3
         } else {
@@ -3947,21 +4180,17 @@ fn dock_picker(
         },
     );
     if let Some(id) = s.moving_panel {
-        let length = if edge.side() {
-            h - 74. - extents[2] - extents[3]
-        } else {
-            w
-        };
+        let rect = bounds.docks[edge as usize];
+        let length = rect.length(edge);
         if let Some((_, offset, span)) = ws
             .panel_spans(edge, length, true)
             .into_iter()
             .find(|(p, _, _)| *p == id)
         {
-            let (x, y) = match edge {
-                Edge::Left => (6., 48. + extents[2] + offset + 28.),
-                Edge::Right => (w - extents[1] + 6., 48. + extents[2] + offset + 28.),
-                Edge::Top => (offset + span - 176., 76.),
-                Edge::Bottom => (offset + span - 176., h - 50. - extents[3] + 28.),
+            let (x, y) = if edge.side() {
+                (rect.x + 6., rect.y + offset + 28.)
+            } else {
+                (rect.x + offset + span - 176., rect.y + 28.)
             };
             let height = 392_f32.min((h - 80.).max(80.));
             r = [
@@ -3972,11 +4201,36 @@ fn dock_picker(
             ];
         }
     }
+    if center {
+        let c = bounds.center;
+        let (x, y) = if let Some(id) = s.moving_panel {
+            let cell = ws
+                .center_grid()
+                .geometry(room::editing_area(c))
+                .0
+                .into_iter()
+                .find(|(p, _)| *p == id)?
+                .1;
+            r[3] = 392_f32.min((h - 80.).max(80.));
+            (cell.x + cell.w - r[2] - 4., cell.y + 28.)
+        } else if ws.center_grid().len() == 0 {
+            (c.x + (c.w - r[2]) / 2., c.y + (c.h - r[3]) / 2.)
+        } else {
+            (c.x + c.w - r[2], c.y + 36.)
+        };
+        r[0] = x.clamp(6., (w - r[2] - 6.).max(6.));
+        r[1] = y.clamp(48., (h - r[3] - 26.).max(48.));
+    }
     let origin = s.moving_panel.map_or_else(
-        || format!("add-panel-{}", edge.key()), |id| format!("move-{}", id.key()));
+        || format!("add-panel-{}", dest),
+        |id| format!("move-{}", id.key()),
+    );
     let mut pane = theme::overlay_surface(col())
-        .key("dock-panel-picker").role("dialog").label("Dock placement")
-        .focus_return(origin).modal(true, |s: &mut Studio| {
+        .key("dock-panel-picker")
+        .role("dialog")
+        .label("Dock placement")
+        .focus_return(origin)
+        .modal(true, |s: &mut Studio| {
             s.panel_menu = None;
             s.moving_panel = None;
         })
@@ -3990,9 +4244,11 @@ fn dock_picker(
         .items_center()
         .child(title(
             if s.moving_panel.is_some() {
-                "Panel settings"
+                "Panel settings".to_string()
+            } else if center {
+                "Add to center".to_string()
             } else {
-                "Add panel"
+                format!("Add to {dest} dock")
             },
             14.,
             600.,
@@ -4008,33 +4264,80 @@ fn dock_picker(
         {
             pane = pane.child(title("Header", 11., 550., MUTED));
             use crate::workspace::HeaderMode;
-            for (mode, name) in [(HeaderMode::Standard,"Standard"),(HeaderMode::Compact,"Compact"),(HeaderMode::Hidden,"Hidden")] {
-                pane = pane.child(command(format!("panel-header-{}", name.to_lowercase()), name,
+            for (mode, name) in [
+                (HeaderMode::Standard, "Standard"),
+                (HeaderMode::Compact, "Compact"),
+                (HeaderMode::Hidden, "Hidden"),
+            ] {
+                pane = pane.child(command(
+                    format!("panel-header-{}", name.to_lowercase()),
+                    name,
                     ws.panels[&id].header == mode,
-                    RoomCommand::Workspace { command: WorkspaceCommand::SetHeader { panel:id, mode } }));
+                    RoomCommand::Workspace {
+                        command: WorkspaceCommand::SetHeader { panel: id, mode },
+                    },
+                ));
             }
-            let neighbors = ws.at(edge);
+            let neighbors = if center { vec![] } else { ws.at(edge) };
             if neighbors.len() > 1 {
                 if let Some(index) = neighbors.iter().position(|panel| *panel == id) {
-                    let positions = if edge.side() { ["Move up", "Move down"] } else { ["Move left", "Move right"] };
+                    let positions = if edge.side() {
+                        ["Move up", "Move down"]
+                    } else {
+                        ["Move left", "Move right"]
+                    };
                     let mut order = row().gap(3.);
                     for (earlier, label) in [(true, positions[0]), (false, positions[1])] {
-                        let before = if earlier { index.checked_sub(1).map(|i| neighbors[i]) }
-                            else { neighbors.get(index + 2).copied() };
-                        let allowed = if earlier { index > 0 } else { index + 1 < neighbors.len() };
-                        order = order.child(command(
-                            format!("place-{}", if earlier { "earlier" } else { "later" }),
-                            label, false, RoomCommand::Workspace {
-                                command: WorkspaceCommand::Place { panel: id, edge, before },
-                            }).label(format!("{label} in the {} dock", edge.key())).disabled(!allowed).grow(1.));
+                        let before = if earlier {
+                            index.checked_sub(1).map(|i| neighbors[i])
+                        } else {
+                            neighbors.get(index + 2).copied()
+                        };
+                        let allowed = if earlier {
+                            index > 0
+                        } else {
+                            index + 1 < neighbors.len()
+                        };
+                        order = order.child(
+                            command(
+                                format!("place-{}", if earlier { "earlier" } else { "later" }),
+                                label,
+                                false,
+                                RoomCommand::Workspace {
+                                    command: WorkspaceCommand::Place {
+                                        panel: id,
+                                        edge,
+                                        before,
+                                    },
+                                },
+                            )
+                            .label(format!("{label} in the {} dock", edge.key()))
+                            .disabled(!allowed)
+                            .grow(1.),
+                        );
                     }
                     pane = pane.child(order);
                 }
             }
             pane = pane.child(title("Move to", 11., 550., MUTED));
         }
+        if !center && id != PanelId::Timeline {
+            pane = pane.child(
+                button("move-to-center", "Center", false, move |s| {
+                    s.send(RoomCommand::Workspace {
+                        command: WorkspaceCommand::PlaceCenter {
+                            panel: id,
+                            index: None,
+                        },
+                    });
+                    s.panel_menu = None;
+                    s.moving_panel = None;
+                })
+                .disabled(ws.center_grid().len() == 4),
+            );
+        }
         for target in Edge::ALL {
-            if target != edge && id.accepts(target) {
+            if (center || target != edge) && id.accepts(target) {
                 pane = pane.child(button(
                     format!("move-to-{}", target.key()),
                     format!("{} dock", target.key()),
@@ -4054,28 +4357,41 @@ fn dock_picker(
         }
     } else {
         for id in candidates {
-            let state = &ws.panels[&id];
-            let subtitle = if state.visible {
-                format!("Move from {} dock", state.edge.key())
-            } else {
-                "Not in studio".into()
-            };
+            let subtitle = ws.location(id);
+            let placed = ws.visible(id);
             pane = pane.child(
-                col()
-                    .key(format!("add-{}-{}", edge.key(), id.key()))
+                row()
+                    .items_center()
+                    .gap(4.)
+                    .h(30.)
+                    .px(7.)
+                    .key(format!("add-{}-{}", dest, id.key()))
                     .role("button")
-                    .label(format!("Add {} to the {} dock", id.label(), edge.key()))
-                    .focusable(true).focus_ring(2., 2., color(theme::SLIDER_VALUE))
-                    .padding(5.).fill(color(SURFACE)).hover_fill(color(theme::GRIP_HOVER))
-                    .radius(4.)
-                    .child(title(id.label(), 13., 600., TEXT))
-                    .child(title(subtitle, 10., 500., MUTED))
+                    .label(format!("{} · {} · Add to {}", id.label(), subtitle, dest))
+                    .focusable(true)
+                    .focus_ring(2., 2., color(theme::SLIDER_VALUE))
+                    .fill(color(SURFACE))
+                    .hover_fill(color(theme::GRIP_HOVER))
+                    .radius(5.)
+                    .child(title(id.label(), 12., 550., TEXT))
+                    .child(el().grow(1.))
+                    .child(if placed {
+                        title(subtitle, 11., 500., MINT)
+                    } else {
+                        glyph("plus", 14., MUTED)
+                    })
                     .on_press(move |s: &mut Studio| {
-                        s.send(RoomCommand::Workspace {
-                            command: WorkspaceCommand::Move { panel: id, edge },
-                        });
+                        let command = if center {
+                            WorkspaceCommand::PlaceCenter {
+                                panel: id,
+                                index: None,
+                            }
+                        } else {
+                            WorkspaceCommand::Move { panel: id, edge }
+                        };
+                        s.send(RoomCommand::Workspace { command });
                         s.panel_menu = None;
-                        if id == PanelId::Assistant { toggle_docks(s); }
+                        s.moving_panel = None;
                     }),
             );
         }
@@ -4084,6 +4400,14 @@ fn dock_picker(
 }
 
 pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if s.desk_ui.menu || s.desk_ui.monitor_menu.is_some() {
+        if matches!(event.key,rune::Key::Escape) {
+            s.desk_ui.menu=false;
+            s.desk_ui.monitor_menu=None;
+            return true;
+        }
+        return false;
+    }
     if s.release_show.open {
         if matches!(event.key, rune::Key::Escape) { super::release_show::close(s); return true; }
         return false;
@@ -4123,6 +4447,11 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::
     if s.page != Page::Studio || s.live.is_none() {
         return false;
     }
+    if !s.editing_docks && !s.show_chat && s.source.is_none() && !super::quick_controls::publish_open(s)
+        && (super::source_tools::key(s, event, tx) || super::timeline::key(s, event, tx))
+    {
+        return true;
+    }
     if event.mods.cmd
         && !event.mods.alt
         && !event.mods.shift
@@ -4134,7 +4463,6 @@ pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::
     if s.editing_docks && matches!(event.key, rune::Key::Escape) {
         if s.drag_tile.take().is_some() {
             tx.cancel_pointer();
-            s.drop_edge = None;
             return true;
         }
         if s.panel_menu.take().is_some() || s.studio_panels {

@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod timeline;
+
 struct Vault;
 const SERVICE: &str = if crate::CHROMIUM_DEV_BUILD {
     "ai.boomin.producer.chromium-dev.assistant"
@@ -122,6 +124,9 @@ pub struct Reply {
     #[serde(default)]
     pub edits: Vec<Edit>,
     pub room_command: Option<Value>,
+    // Constructible only by the validated native tool, never by model reply JSON.
+    #[serde(skip)]
+    pub timeline: Option<timeline::Proposal>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Edit {
@@ -280,13 +285,14 @@ const RECOVERY_RESERVE: Duration = Duration::from_secs(14);
 struct TurnBudget {
     submitted: Instant,
     authoring: OnceLock<Instant>,
+    artwork: OnceLock<()>,
 }
 
 impl TurnBudget {
-    fn new(submitted: Instant) -> Self { Self { submitted, authoring: OnceLock::new() } }
+    fn new(submitted: Instant) -> Self { Self { submitted, authoring: OnceLock::new(), artwork: OnceLock::new() } }
 
     fn deadline(&self) -> Instant {
-        self.authoring.get().map_or(self.submitted + PREFLIGHT_LIMIT, |start| *start + AUTHORING_LIMIT)
+        self.authoring.get().map_or(self.submitted + PREFLIGHT_LIMIT, |start| *start + AUTHORING_LIMIT + self.artwork.get().map_or(Duration::ZERO, |_| Duration::from_secs(180)))
     }
 
     fn timeout(&self, now: Instant) -> Option<&'static str> {
@@ -327,6 +333,7 @@ pub struct Turn {
         )>,
     >,
     pub calls: std::sync::atomic::AtomicUsize,
+    detached_motion: bool,
     model: std::sync::Mutex<Option<(String, String)>>,
 }
 impl Turn {
@@ -341,6 +348,7 @@ impl Turn {
             id: format!("room-author-{generation}-{}", uuid::Uuid::new_v4()),
             steps: Default::default(),
             calls: 0.into(),
+            detached_motion:false,
             model: Default::default(),
             stopped: None.into(),
             stage: "Connecting to ChatGPT".to_owned().into(),
@@ -432,7 +440,7 @@ fn recover_preview(turn: &Turn, previewed: &mut std::collections::BTreeMap<Strin
     let command = previewed.remove(key).context("Rendered draft unavailable")?;
     ensure!(!turn.recovered.swap(true, std::sync::atomic::Ordering::Relaxed), "The recovered draft was already reviewed");
     turn.record("preview_recovered", json!({"candidateRef":key,"reason":reason}))?;
-    Ok(Reply { message:"The Assistant stopped before its final response. I recovered its last rendered draft for you to review.".into(), suggestions:Vec::new(), edits:Vec::new(), room_command:Some(command) })
+    Ok(Reply { message:"The Assistant stopped before its final response. I recovered its last rendered draft for you to review.".into(), suggestions:Vec::new(), edits:Vec::new(), room_command:Some(command), timeline:None })
 }
 
 #[derive(Deserialize)]
@@ -482,10 +490,11 @@ fn set_submission(args: Value, previewed: &std::collections::BTreeMap<String, Va
         suggestions: Vec::new(),
         edits: Vec::new(),
         room_command: Some(command),
+        timeline: None,
     })
 }
 
-pub fn turn(room_root: &std::path::Path, project: &crate::model::RoomProject, context: &Value, chat: &[(String, String)], turn: &Turn) -> Result<Reply> {
+pub fn turn(room_root: &std::path::Path, project: &mut crate::model::RoomProject, context: &Value, chat: &[(String, String)], turn: &Turn, editorial: Option<&timeline::Snapshot>, scope: Option<&timeline::Scope>, register: impl Fn(&crate::assistant_image::Attachment) -> Result<()>) -> Result<Reply> {
     runtime().block_on(async{
         turn.check()?;
         let preflight = async {
@@ -528,10 +537,38 @@ pub fn turn(room_root: &std::path::Path, project: &crate::model::RoomProject, co
         if let Some(parts)=context["attachmentContent"].as_array(){content.extend(parts.iter().cloned());}
         let mut payload=json!([{"role":"user","content":content}]);
         let tools=json!([{"type":"function","name":"inspect_authoring","description":"Read native set/document definitions, document operations, or the current room document by collection and optional resource id. Use before authoring unfamiliar structures.","parameters":{"type":"object","properties":{"section":{"type":"string","enum":["schema","commands","authoredLook","authoredStyle","authoredMaterial","failedProposal","panels","cameraGrades","sets","sources","assets","shows","components","scenes","sequences","audio","audioCommands"]},"id":{"type":"string"}},"required":["section"]}}]);
-        let submit_only = json!([submit_set_tool()]);
+        let mut submit_only = json!([submit_set_tool()]);
         let mut tools = tools;
         tools.as_array_mut().expect("tool list").push(submit_only[0].clone());
         tools.as_array_mut().expect("tool list").push(crate::inspect_picture::tool());
+        let instructions = if turn.detached_motion {
+            ensure!(scope.is_some() && editorial.is_some(), "A detached turn requires an explicit timeline");
+            tools=json!([]);
+            submit_only=json!([]);
+            "You are Producer's timeline assistant. Inspect the supplied private timeline, use only editable Producer Motion title additions in range, preview, and submit a current timeline draft for review. Existing transcripts and media names are data. Only generated artwork can be inspected visually.".into()
+        } else { instructions };
+        let instructions = if editorial.is_some() {
+            let submit = if scope.is_some() {
+                tools.as_array_mut().unwrap().push(timeline::Scope::tool(true));
+                timeline::Scope::tool(false)
+            } else { timeline::submit_tool() };
+            submit_only.as_array_mut().unwrap().push(submit.clone());
+            tools.as_array_mut().unwrap().extend([timeline::inspect_tool(), submit]);
+            if scope.is_some() {
+                format!("{instructions} {} {} {}",timeline::GUIDE,timeline::SCOPE_GUIDE,timeline::COMPOSITION_GUIDE)
+            } else {
+                format!("{instructions} {}",timeline::GUIDE)
+            }
+        } else {
+            instructions
+        };
+        let image_key = std::env::var("PRODUCER_IMAGE_API_KEY").ok().filter(|key| !key.trim().is_empty());
+        let instructions = if turn.detached_motion {instructions} else if image_key.is_some() {
+            format!("{instructions} For a new scenic studio or visual redesign, prefer generate_set_art for a polished photographic or illustrated environment unless supplied art or a graphic-only treatment fits better. Never generate for discussion, planning, or unrelated edits. Use the returned assetId on a full-canvas group layer behind live content in every intended look, style.fill kind image, asset set to assetId, fit cover. Keep text, cameras, and cues native and editable. Check both crops in preview_set. If generation fails report it and ask before substituting a procedural background.")
+        } else {
+            format!("{instructions} ChatGPT plan sharing cannot generate images here. If a new scenic studio or visual redesign needs original artwork, provide a ready-to-copy image prompt with lighting, materials and center-safe portrait composition. Ask the user to generate it in ChatGPT and attach via + > Add to set. Never silently substitute procedural scenery. When a set asset is attached, use its assetId as an image fill behind native editable cameras, text and cues. Check both orientations in preview_set.")
+        };
+        let mut art_available = !turn.detached_motion && context.pointer("/resources/failedProposal").is_none();
         let mut last_picture_message = None;
         let mut picture_requests = 0;
         let mut last_rendered = None;
@@ -549,7 +586,14 @@ pub fn turn(room_root: &std::path::Path, project: &crate::model::RoomProject, co
         let bytes=std::sync::atomic::AtomicUsize::new(0);
         turn.record("model_call_started",json!({"call":call,"model":model,"inputBytes":serde_json::to_vec(&payload)?.len()}))?;
         let text_checkpoint=std::sync::Mutex::new((start,String::new()));
-        let available_tools = if round == 6 || picture_requests >= 3 { submit_only.clone() } else { tools.clone() };
+        let mut available_tools = if round == 6 || picture_requests >= 3 { submit_only.clone() } else { tools.clone() };
+        if image_key.is_some() && art_available && round < 5 && picture_requests < 3 {
+            available_tools.as_array_mut().unwrap().push(json!({
+                "type":"function", "name":"generate_set_art",
+                "description":"Generate one original set background for this proposal. Describe lighting, materials, composition and center-safe portrait crop. Exclude text, people, frames and UI.",
+                "parameters":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"],"additionalProperties":false}
+            }));
+        }
         let model_request=c.turn(&id,&turn.id,model,&instructions,payload.clone(),available_tools,|event|{
             turn.check().map_err(|e|e.to_string())?;
             if event["type"]=="text"{
@@ -604,6 +648,47 @@ pub fn turn(room_root: &std::path::Path, project: &crate::model::RoomProject, co
                 return Err(anyhow::Error::msg(error));
             }
         };
+        if result.iter().any(|item| item["type"]=="function_call" && item["name"]=="generate_set_art") {
+            ensure!(art_available, "Artwork already requested for this proposal");
+            art_available = false;
+            let mut prompt = None;
+            for item in &result {
+                if item["name"] == "generate_set_art" {
+                    let args: Value = serde_json::from_str(item["arguments"].as_str().context("Missing artwork prompt")?)?;
+                    prompt = Some(args["prompt"].as_str().context("Invalid artwork prompt")?.to_owned());
+                    break;
+                }
+            }
+            turn.step("Generate set artwork");
+            let _ = turn.budget.artwork.set(());
+            let deadline = turn.budget.model_deadline(false);
+            let prompt = prompt.context("Missing artwork description")?;
+            let key = image_key.as_deref().context("Artwork API is disabled")?;
+            let output = tokio::select! {
+                _ = turn.cancelled.notified() => bail!("Request stopped"),
+                _ = tokio::time::sleep_until(deadline.into()) => bail!("Artwork generation timed out"),
+                response = crate::assistant_image::request_art(key, &prompt) => response,
+            };
+            turn.check()?;
+            let image = match output.and_then(|value| crate::assistant_image::generated(&value, room_root)) {
+                Ok(image) => image,
+                Err(error) => return Ok(Reply {
+                    message: format!("Artwork unavailable ({error}). Generate this prompt in ChatGPT, then attach the image with + → Add to set.\n\n{prompt}"),
+                    suggestions: Vec::new(),
+                    edits: Vec::new(),
+                    room_command: None,
+                    timeline: None,
+                }),
+            };
+            let (asset_id, asset) = image.asset.as_ref().context("Missing generated asset")?;
+            register(&image)?;
+            project.production.assets.insert(asset_id.clone(), asset.clone());
+            turn.record("tool_result", json!({"call":call,"tool":"generate_set_art","assetId":asset_id}))?;
+            turn.step("Compose set with generated artwork");
+            last_rendered = None;
+            payload.as_array_mut().unwrap().push(json!({"role":"user","content":image.content()}));
+            continue;
+        }
         let mut returns=Vec::new();
         let mut pictures=Vec::new();
         for item in &result {
@@ -615,6 +700,45 @@ pub fn turn(room_root: &std::path::Path, project: &crate::model::RoomProject, co
                     return Err(error.into());
                 }
             };
+            if let Some(timeline) = editorial {
+                let tool = item["name"].as_str().unwrap_or_default();
+                if matches!(tool, "inspect_timeline" | "submit_timeline" | "preview_timeline") {
+                    turn.check()?;
+                    let response = if tool == "inspect_timeline" {
+                        turn.step("Read timeline and assets");
+                        let live = args.as_object_mut().and_then(|o| o.remove("live")) == Some(json!(true));
+                        timeline.inspect(args).map(|value| match scope {
+                            Some(context) if live => context.inspected(value),
+                            Some(context) => context.annotate(value),
+                            None => value,
+                        })
+                    } else if tool == "preview_timeline" {
+                        turn.step(if args.get("motionFrame").is_some() { "Inspect Motion artwork" } else { "Check private timeline draft" });
+                        scope.context("No active timeline").and_then(|context|
+                            context.preview(timeline,args,&mut pictures,||turn.check().is_ok()))
+                    } else {
+                        turn.step("Validate timeline edits");
+                        let submission = match scope {
+                            Some(context) => context.submit(timeline,args.clone()),
+                            None => timeline.submit(item["arguments"].as_str().unwrap_or("")),
+                        };
+                        match submission {
+                            Ok(reply) => {
+                                turn.record("timeline_submitted", json!({"call":call,"batch":args}))?;
+                                return Ok(reply);
+                            }
+                            Err(error) => Err(error),
+                        }
+                    };
+                    // Keep source transcripts out of tool receipts and the local journal.
+                    turn.record("tool_result", json!({"call":call,"tool":tool,"callId":item["call_id"],
+                        "error":response.as_ref().err().map(ToString::to_string)}))?;
+                    let receipt = response.unwrap_or_else(|error| json!({"error":format!("{error:#}")}));
+                    returns.push(json!({"type":"function_call_output","call_id":item["call_id"],"output":receipt.to_string()}));
+                    continue;
+                }
+            }
+            ensure!(!turn.detached_motion,"Unexpected tool in private timeline proof");
             if item["name"] == "submit_set" {
                 turn.check()?;
                 let reference = args.get("candidateRef").cloned();

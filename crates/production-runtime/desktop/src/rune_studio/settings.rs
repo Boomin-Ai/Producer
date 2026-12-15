@@ -311,6 +311,16 @@ fn output(s: &Studio, compact: bool) -> El {
     let detail = |label: &str, value: &str| detail(label, value, compact);
     let mut body = col().key("output-settings").gap(if compact { 6. } else { 10. });
     if let Some(live) = &s.live {
+        body = body.child(title("Monitor source", 13., 600., TEXT))
+            .child(row().gap(4.)
+            .child(button("view-program", "Live program", !s.nle.private(), |s| {
+                s.nle.monitor(false);
+                s.send(RoomCommand::Monitor { preview: false });
+            }))
+            .child(button("view-timeline", "Timeline preview", s.nle.private(), |s| {
+                s.nle.monitor(true);
+                s.send(RoomCommand::Workspace { command: WorkspaceCommand::Activate { panel: PanelId::Timeline } });
+            })));
         let current = live.snapshot.project.canvas.view;
         let choices = controls::monitor_orientations("monitor", "Studio monitors", current);
         body = body.child(title("Studio monitors", if compact { 12. } else { 14. }, 600., TEXT)).child(choices.self_start());

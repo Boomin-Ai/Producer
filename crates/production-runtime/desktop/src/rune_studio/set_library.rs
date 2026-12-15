@@ -5,11 +5,14 @@ use producer_production_contract::{Content, Layout, Node, Role, Set, Source};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod studios;
+
 const LINE: u32 = 0x263747;
 
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Collection {
     #[default]
+    All,
     Installed,
     Shows,
     Producer,
@@ -18,6 +21,7 @@ enum Collection {
 
 #[derive(Default)]
 pub(super) struct Library {
+    other: studios::OtherStudios,
     collection: Collection,
     filter: TextEdit,
     publisher: TextEdit,
@@ -58,6 +62,8 @@ const POSTERS: &[(&str, &[u8])] = &[
     poster!("atmosphere"),
     poster!("atmosphere-aerie"),
     poster!("meridian-avenue"),
+    #[cfg(debug_assertions)]
+    poster!("astrarium"),
     poster!("classic"),
     poster!("classic-host"), poster!("classic-landscape"), poster!("classic-opening"), poster!("classic-screen-share"),
     poster!("useful-information-landscape"), poster!("useful-information-focus-host"), poster!("useful-information-focus-cohost"), poster!("useful-information-interview"), poster!("useful-information-screen-share"), poster!("useful-information-follow"), poster!("useful-information-opening"),
@@ -107,7 +113,17 @@ const STARTER_LAYOUTS: &[(&str, &[u8])] = &[
     layout!("game-show-studio", "vertical"),
 ];
 
+pub(super) fn browse(s: &mut Studio) {
+    s.set_library.collection = Collection::All;
+    s.set_library.filter = TextEdit::default();
+    studios::refresh(s);
+}
+
 impl Library {
+    pub(super) fn switch_error(&mut self, error: String) {
+        self.other.notice = error;
+    }
+
     pub fn setup(&mut self, wake: Waker) {
         self.posters.get_mut().wake = Some(wake.clone());
         let images = rune::ImageCache::new(wake);
@@ -173,7 +189,7 @@ impl Library {
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut changed = self.posters.get_mut().poll();
+        let mut changed = self.posters.get_mut().poll() | self.other.poll();
         while let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Ok(Ok(Update::Catalog(handle, entries))) => {
@@ -467,6 +483,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
     let project = &s.live.as_ref().unwrap().snapshot.project;
     let mut tabs = row().gap(5.).flex_wrap();
     for (label, key, choice) in [
+        ("All sets", "all", Collection::All),
         ("In this studio", "installed", Collection::Installed),
         ("Shows", "shows", Collection::Shows),
         ("Producer", "producer", Collection::Producer),
@@ -594,16 +611,20 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             .collect();
         sets.sort_by_key(|(id, _)| (id.as_str() != current, crate::model::set_label(id)));
         for (id, set) in sets {
-            let bundled = library.local.contains_key(id.as_str()) || id == "useful-information";
+            let poster = library.local.get(id.as_str());
+            // An existing custom Set may share the Dev starter's name.
+            #[cfg(debug_assertions)]
+            let poster = poster.filter(|_| id != "astrarium" || set == crate::starter_sets::astrarium());
+            let bundled = poster.is_some() || id == "useful-information";
             let label = crate::model::set_label(id);
             if (library.collection == Collection::Producer && !bundled)
-                || !label.to_lowercase().contains(&filter)
+                || !studios::matches(&label, &filter)
             {
                 continue;
             }
             let pair = project.default_set_selection(id);
             let height = card_width * 9. / 16.;
-            let image = if let Some(image) = library.local.get(id.as_str()).filter(|image| image.size().is_some()) {
+            let image = if let Some(image) = poster.filter(|image| image.size().is_some()) {
                 artwork(card_width, Some(image), el())
             } else {
                 library.shot_image(s.live.as_ref().unwrap(), id, set, None, &pair.landscape, card_width, height)
@@ -666,6 +687,16 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
         .w_full()
         .padding(20.)
         .gap(12.);
+    if library.collection == Collection::All {
+        if let Some(links) = studios::links(s, card_width) {
+            list = list.child(links);
+            if cards.is_empty() {
+                status.clear();
+            } else {
+                list = list.child(title("In this studio", 13., 600., MUTED));
+            }
+        }
+    }
     if !status.is_empty() {
         list = list.child(title(status, 13., 500., MUTED));
     }

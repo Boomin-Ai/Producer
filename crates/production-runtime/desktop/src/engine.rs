@@ -1,5 +1,8 @@
 #[cfg(debug_assertions)]
 pub(crate) mod motion_rehearsal;
+mod edit_output;
+pub(crate) mod monitor_taps;
+pub(crate) mod motion_output;
 use crate::{
     assets,
     model::{self, CanvasView, RoomProject, SetLayoutPair},
@@ -29,6 +32,9 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RoomCommand {
+    // Only a locally prepared and verified decoder pair may enter this path.
+    #[serde(skip)]
+    EditOutput(edit_output::Request),
     GlobalCue { set: String, cue: String, visible: bool },
     RenameStudio { title: String },
     P0StartCall,
@@ -64,7 +70,7 @@ pub enum RoomCommand {
     OperationOutcome { #[serde(rename="operationId")] operation_id:String },
     RevokePermission { permission:String, #[serde(rename="permissionEpoch")] permission_epoch:u64, #[serde(default,rename="operationId")] operation_id:Option<String> },
     GrantPermission { permission:String, #[serde(rename="permissionEpoch")] permission_epoch:u64 },
-    RunSegment { show: String, segment: String, #[serde(default)] paused: bool, #[serde(default)] restart: bool },
+    RunSegment { show: String, segment: String, #[serde(default)] paused: bool, #[serde(default)] restart: bool, #[serde(default, skip_serializing_if="Option::is_none")] layout: Option<SetLayoutPair> },
     SegmentTiming { show: String, segment: String, timed: bool },
     MfmDirection { show: String, segment: String, enabled: bool, settings: crate::model::HostDirection },
     ShowPlayback { show: String, segment: String, playing: bool },
@@ -73,6 +79,8 @@ pub enum RoomCommand {
     SceneRemove {
         id: String,
     },
+    #[serde(skip)]
+    LiveSource(crate::live_sources::Change),
     CameraZoom { set: String, layout: SetLayoutPair, role: String, percent: u16 },
     ControllerValue { set: String, field: String, value: producer_production_contract::Value },
     #[serde(skip)]
@@ -295,6 +303,7 @@ pub struct Snapshot {
     pub set_motion_position: f64,
     pub program_kind: String,
     pub program_revision: u64,
+    pub edit_on_output: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authored_pair_receipt: Option<serde_json::Value>,
     pub preview_output_frames: [u64; 2],
@@ -339,6 +348,10 @@ impl Snapshot {
 }
 pub struct Handle {
     pub monkey: Arc<crate::monkey::Session>,
+    /// UI subscribers only. Never gates recording, broadcast or the virtual camera.
+    pub monitor_outputs: std::sync::atomic::AtomicU8,
+    pub(crate) monitor_taps: monitor_taps::Taps,
+    pub live_sources: crate::live_sources::Controls,
     grades: crate::platform::GradeSlots,
     framing: std::sync::RwLock<Arc<crate::model::MfmFraming>>,
     camera_framing: std::sync::RwLock<Arc<crate::model::CameraFraming>>,
@@ -356,6 +369,7 @@ pub struct Handle {
     pub rtc_feed:Mutex<Option<crate::p0_call::Guest>>,
     pub pending_rtc_link:Mutex<Option<String>>,
     pub journal: crate::take_control::Journal,
+    pub(crate) motion: motion_output::Bus,
     pub tx: SyncSender<Envelope>,
     pub snapshot: Arc<Mutex<Snapshot>>,
     pub media: Arc<Mutex<Option<Arc<Shared>>>>,
@@ -435,6 +449,8 @@ struct MovieAudioRequest {
     at: f64,
     generation: u64,
     start: i64,
+    // Only a pending editorial take needs a receipt, never the live mix.
+    primed: Option<SyncSender<bool>>,
 }
 struct MovieWorker {
     tx: SyncSender<MovieRequest>,
@@ -641,12 +657,16 @@ impl MovieWorker {
                                 movie_fence(req.generation),
                                 req.start,
                             );
-                            if let Err(e) = reader.read(req.at, req.generation, &mut block.samples)
-                            {
+                            let decoded = reader.read(req.at, req.generation, &mut block.samples);
+                            let valid = decoded.is_ok();
+                            if let Err(e) = decoded {
                                 *worker_error.lock().unwrap() = Some(e.to_string());
                             }
                             if req.generation == g.load(Ordering::Acquire) {
-                                let _ = q.push(&block);
+                                let queued = q.push(&block).is_ok();
+                                if let Some(primed) = req.primed {
+                                    let _ = primed.try_send(valid && queued);
+                                }
                             }
                         }
                     }
@@ -683,12 +703,15 @@ impl MovieWorker {
         self.generation.store(generation, Ordering::Release);
         self.tx.try_send(MovieRequest { at, generation }).is_ok()
     }
-    fn request_audio(&self, at: f64, generation: u64, start: i64) -> bool {
+    fn request_audio(
+        &self, at: f64, generation: u64, start: i64, primed: Option<SyncSender<bool>>,
+    ) -> bool {
         self.audio_tx
             .try_send(MovieAudioRequest {
                 at,
                 generation,
                 start,
+                primed,
             })
             .is_ok()
     }
@@ -739,6 +762,7 @@ struct RenderStats {
     cue_media_status: Option<(String, crate::global_cues::Visibility)>,
     active_host_shot: Option<usize>,
     clock_revision: u64,
+    edit_on_output: bool,
     finished_show_revision: Option<u64>,
     set_motion_playing: bool,
     set_motion_position: f64,
@@ -768,6 +792,9 @@ struct RenderStats {
 }
 impl RenderStats {
     fn merge(&self, s: &mut Snapshot) {
+        if self.clock_revision == s.program_revision {
+            s.edit_on_output = self.edit_on_output;
+        }
         s.cue_media_status.clone_from(&self.cue_media_status);
         s.input_status = self.input_status.clone();
         // The control lane can acknowledge a cut before the next telemetry
@@ -908,6 +935,7 @@ impl ReversibleLayout {
 }
 
 enum RenderOp {
+    EditOutput { playback: Option<Box<edit_output::Playback>>, next: u64, deadline: Instant },
     GlobalCue { set: String, cue: String, visible: bool },
     MicSync(crate::mic_sync::Routes),
     SetMotion(bool),
@@ -1065,7 +1093,6 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         RoomProject::demo()
     };
     project.upgrade_legacy_camera_framing();
-    project.workspace.apply_launch_visibility();
     let plan = project.compile()?;
     let program = Arc::new(project.live_set()?);
     let camera_border_wave = camera_border_wave(&root)?;
@@ -1102,6 +1129,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         set_motion_position: 0.,
         program_kind: "set".into(),
         program_revision: 1,
+        edit_on_output: false,
         authored_pair_receipt: None,
         preview_output_frames: [0; 2],
         preview_cpu_p99_ms: 0.,
@@ -1129,8 +1157,12 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         native_status: std::array::from_fn(|_| String::new()),
     };
     let (tx, rx) = mpsc::sync_channel(16);
+    let journal = crate::take_control::Journal::open(&root)?;
     let handle = Arc::new(Handle {
         monkey: Arc::default(),
+        monitor_outputs: std::sync::atomic::AtomicU8::new(3),
+        monitor_taps: Default::default(),
+        live_sources: crate::live_sources::Controls::new(snapshot.project.live_sources.clone()),
         framing: std::sync::RwLock::new(Arc::new(snapshot.project.mfm_framing.clone())),
         camera_framing: std::sync::RwLock::new(Arc::new(snapshot.project.camera_framing.clone())),
         grades: Arc::new(std::sync::RwLock::new(snapshot.project.grade_slots())),
@@ -1147,7 +1179,8 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         camera_border_wave: AtomicBool::new(camera_border_wave),
         rtc_feed:Mutex::default(),
         pending_rtc_link:Mutex::default(),
-        journal:crate::take_control::Journal::open(&root)?,
+        motion: motion_output::Bus::new(journal.live.clone()),
+        journal,
         tx,
         snapshot: Arc::new(Mutex::new(snapshot)),
         media: Arc::new(Mutex::new(None)),
@@ -1200,6 +1233,7 @@ fn apply(
 ) -> Result<bool> {
     let mut changed = false;
     match command {
+        RoomCommand::EditOutput(_) => unreachable!("Handled by Program control"),
         RoomCommand::RenameStudio { title } => {
             let name = title.trim();
             anyhow::ensure!(!name.is_empty() && name.chars().count() <= 80, "Enter a studio name (up to 80 characters)");
@@ -1298,6 +1332,7 @@ fn apply(
             if kind == "camera" { state.cameras = devices; } else { state.microphones = devices; }
             changed = true;
         }
+        RoomCommand::LiveSource(_) => unreachable!("Handled by Program control"),
         RoomCommand::CameraZoom { set, layout, role, percent } => {
             changed = state.project.set_camera_zoom(&set, &layout, &role, percent)?;
         }
@@ -2209,7 +2244,7 @@ fn control(
             state.project.segment_duration(show, segment)?;
             handled_show_end = Some(rev);
             Some(match segments.next() {
-                Some(next) => RoomCommand::RunSegment { show: show.clone(), segment: next.id.clone(), paused: false, restart: false },
+                Some(next) => RoomCommand::RunSegment { show: show.clone(), segment: next.id.clone(), paused: false, restart: false, layout: None },
                 None => RoomCommand::ShowPlayback { show: show.clone(), segment: current.clone(), playing: false },
             })
         });
@@ -2229,12 +2264,34 @@ fn control(
             warmed_set = Some(live.scene.clone());
         }
         if let Ok(envelope) = incoming {
+            if let RoomCommand::EditOutput(request) = &envelope.command {
+                let result = request.run(&handle, &render, &mut state);
+                *handle.snapshot.lock().unwrap() = state.clone();
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(match result {
+                        Ok(()) => serde_json::json!({"ok":true}),
+                        Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                    });
+                }
+                continue;
+            }
             match &envelope.command {
                 RoomCommand::StopCamera => state.primary_camera_stopped = true,
                 RoomCommand::Capture { camera: true, .. } => state.primary_camera_stopped = false,
                 RoomCommand::SetBindSource { source, .. } | RoomCommand::ConfigureInput { source, .. }
                     if source == "camera" => state.primary_camera_stopped = false,
                 _ => {}
+            }
+            if let RoomCommand::LiveSource(change) = &envelope.command {
+                // A source gesture does not recompile the Set, restart playback
+                // or switch to the private timeline. Only release writes disk.
+                let result = handle.live_sources.save(change, &mut state, &root);
+                handle.live_sources.finish(change.token, result.as_ref().ok().map(|_| state.project.live_sources.clone()));
+                state.error = result.err().map(|e| e.to_string());
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(serde_json::json!({"ok":state.error.is_none(), "error":state.error}));
+                }
+                continue;
             }
             if let RoomCommand::GlobalCue { set, cue, visible } = &envelope.command {
                 let result = (|| -> Result<()> {
@@ -2682,9 +2739,9 @@ fn control(
                         | RoomCommand::SceneRemove { .. } => {
                             let mut next = state.project.clone();
                             let restored = match &envelope.command {
-                                RoomCommand::SetMount { id: Some(id), .. } => {
+                                RoomCommand::SetMount { id: Some(id), layout } => {
                                     next.entry_show_for_set(id).map(|(show, segment)| RoomCommand::RunSegment {
-                                        show: show.to_owned(), segment: segment.id.clone(), paused: true, restart: true,
+                                        show: show.to_owned(), segment: segment.id.clone(), paused: true, restart: true, layout: layout.clone(),
                                     })
                                 }
                                 _ => None,
@@ -2698,7 +2755,7 @@ fn control(
                                     let set=next.production.sets.get_mut(id).context("Missing set")?;
                                     crate::marquee::apply(set,text)?;
                                 }
-                                RoomCommand::RunSegment { show, segment, .. } => next.enter_segment(show, segment)?,
+                                RoomCommand::RunSegment { show, segment, layout, .. } => next.enter_segment_with_layout(show, segment, layout.as_ref())?,
                                 RoomCommand::MountedLayout { id, layout } => {
                                     anyhow::ensure!(state.program_kind == "set" && next.mounted_set.as_ref() == Some(id),
                                         "The selected set is no longer on output");
@@ -2812,6 +2869,9 @@ fn control(
                     }
                     Ok(())
                 })();
+                if matches!(envelope.command, RoomCommand::SceneAdd | RoomCommand::SceneRemove { .. }) {
+                    handle.live_sources.finish(0, Some(state.project.live_sources.clone()));
+                }
                 if matches!(envelope.command, RoomCommand::ControllerScrub { .. }) {
                     handle.snapshot.lock().unwrap().program_revision = state.program_revision;
                     if let Some(tx) = envelope.reply {
@@ -3183,6 +3243,9 @@ fn control(
             let result=result.and_then(|()|{
                 if grade_only || input_or_size {
                     *handle.grades.write().unwrap() = state.project.grade_slots();
+                    if removing_source.is_some() {
+                        handle.live_sources.finish(0, Some(state.project.live_sources.clone()));
+                    }
                 }
                 if let (Some(enabled),Some(session))=(rtc_mic,peer.as_ref()){
                     if state.producer_rtc["role"]=="host"{session.set_media(Some(enabled),None)?;}
@@ -3296,6 +3359,9 @@ fn render_loop(
     let mut guest: Option<crate::p0_call::Guest> = None;
     let mut native = NativeRoom::new()?;
     native.target.set_grades(handle.grades.clone());
+    // Only the Program target (including its guest-clock clones) owns
+    // transient Motion. Private preview and Set Editor stay independent.
+    if !preview { native.target.set_motion(handle.motion.clone()); }
     if let Some(output) = preview_output {
         *output.lock().unwrap() = Some(native.shared.clone());
     } else {
@@ -3339,6 +3405,7 @@ fn render_loop(
             }
         })?;
     let mut movie: Option<MovieWorker> = None;
+    let mut edit_output: Option<Box<edit_output::Playback>> = None;
     let mut take: Option<MovieWorker> = None;
     let mut presentations = [
         crate::presentation::Presentation::default(),
@@ -3348,6 +3415,7 @@ fn render_loop(
     let mut take_frame_ready = false;
     let mut take_draws = [0; 2];
     let mut samples = vec![None; plan.sequences["main"].tracks.len()];
+    let mut transforms = crate::live_sources::FrameEdits::default();
     let mut draws = [
         Vec::with_capacity(crate::visuals::MAX_DRAWS),
         Vec::with_capacity(crate::visuals::MAX_DRAWS),
@@ -3381,6 +3449,14 @@ fn render_loop(
             };
             let result = (|| -> Result<()> {
                 match envelope.op {
+                    RenderOp::EditOutput { mut playback, next, deadline } => {
+                        anyhow::ensure!(!preview && Instant::now() <= deadline, "Program edit request expired");
+                        if let Some(item) = &mut playback {
+                            item.start(next, platform::host_time() - origin);
+                        }
+                        edit_output = playback;
+                        revision = next;
+                    }
                     RenderOp::MicSync(routes) => mic_delays.configure(routes),
                     RenderOp::SetMotion(playing) => {
                         set_motion.set_playing(playing, platform::host_time(), state.set_motion_position, state.playing);
@@ -3622,6 +3698,12 @@ fn render_loop(
         }
         let host = platform::host_time();
         let position = transport.position(now(origin))?;
+        if !preview { handle.motion.retire(revision, host); }
+        // Any subsequent Program cut supersedes the temporary paired edit.
+        if edit_output.as_mut().is_some_and(|p| !p.tick(revision, host - origin, audio_cursor)) {
+            edit_output = None;
+        }
+        state.edit_on_output = edit_output.is_some();
         state.position = position.as_f64();
         state.clock_revision = revision;
         state.finished_show_revision = (!preview && project.rendering_show && state.playing
@@ -3667,7 +3749,7 @@ fn render_loop(
                     ));
                     if let Ok(content) = transport.position(at_host) {
                         if let Some(t) = active_source_time(seq, source, content)? {
-                            if !worker.request_audio(t, generation, media_audio_cursor[i]) {
+                            if !worker.request_audio(t, generation, media_audio_cursor[i], None) {
                                 break;
                             }
                         }
@@ -3833,6 +3915,9 @@ fn render_loop(
                 speaker_focus.observe(host_level, guest_level);
             }
             if review_overlay { crate::aic_layout::mix_review(&mut pcm, audio_at); }
+            if let Some(item) = &edit_output {
+                item.audio(audio_cursor, &mut pcm);
+            }
             native.audio(&pcm, &raw_mic, audio_at);
             audio_cursor += BLOCK_FRAMES as i64;
         }
@@ -3939,6 +4024,7 @@ fn render_loop(
                     active[slot] = true;
                 }
             }
+            if !preview && !editor { handle.monitor_taps.sample(&project, &frames); }
             (state.set_motion_position, state.set_motion_playing) =
                 set_motion.sample(host, position.as_f64(), state.playing);
             let chart_target = if handle.ipo_line_chart.load(Ordering::Relaxed) { 1. } else { 0. };
@@ -3994,6 +4080,9 @@ fn render_loop(
             let graph_progress = reversible_layout.as_ref().map(|blend| blend.graph_progress(host));
             let resting_layouts = project.production.sets.get(&project.scene)
                 .map(|set| &set.reversible_layout_transitions);
+            if !preview { transforms.begin(&handle.live_sources, &project.active_scene, revision); }
+            let live_layers = !preview && edit_output.is_none();
+            let input_grades = live_layers.then(|| transforms.input_grades(&project));
             for (i, (layout, size)) in frame_visuals.pair.ids().into_iter().zip([project.canvas.landscape, project.canvas.vertical])
                 .enumerate()
             {
@@ -4013,7 +4102,7 @@ fn render_loop(
                     graph_progress,
                     speaker_share,
                     if mfm { framing.get(layout).copied().unwrap_or([100; 3]) } else { [100; 3] },
-                    camera_zoom, cue_visibility.get(&project.scene),
+                    camera_zoom, cue_visibility.get(&project.scene), live_layers.then_some(&mut transforms),
                 );
                 for draw in draws[i].iter_mut().filter(|d| d.kind == 5) {
                     draw.opacity = headline_opacity * headline_opacity * (3. - 2. * headline_opacity);
@@ -4034,6 +4123,13 @@ fn render_loop(
                     draw.kind = 1;
                     draw.reserved = 1; // Fit the decoded guest inside this program slot.
                     draw.source = slot as u32;
+                    if let Some(frame) = frames[slot].as_ref().filter(|_| live_layers) {
+                        // The normal fallback is fit in Metal. Resolve the same
+                        // box here so a guest can also be cropped or stretched.
+                        draw.reserved = 0;
+                        crate::visuals::fit_source(&mut draw, Some(producer_production_contract::Fit::Contain), frame.width, frame.height, size);
+                        transforms.apply(i, size, &frame_visuals.guest_path[i], frame.width as f32 / frame.height.max(1) as f32, &mut draw);
+                    }
                     draws[i].push(draw);
                 }
                 for (slot, source) in [(2, "movie"), (3, "take")] {
@@ -4063,6 +4159,10 @@ fn render_loop(
                         draws[i].push(overlay);
                     }
                 }
+                if let Some(item) = &edit_output {
+                    item.picture(i, size, &mut frames, &mut draws[i]);
+                    dj_title = None;
+                }
                 if program_clock.is_some() { continue; }
                 if native.target.render_with_dj(
                     i,
@@ -4072,6 +4172,7 @@ fn render_loop(
                     &frames,
                     &frame_visuals.text,
                     dj_title.as_deref(),
+                    input_grades.as_ref(),
                     host,
                     revision,
                 ) {
@@ -4080,10 +4181,11 @@ fn render_loop(
                     state.refused_frames += 1;
                 }
             }
+            if !preview { transforms.publish(&handle.live_sources); }
             if let Some(clock) = &program_clock {
                 let (sent,refused) = clock.publish(crate::program_clock::Scene {
-                    frames, draws: draws.clone(), dj_title, sizes:[project.canvas.landscape,project.canvas.vertical],
-                    visuals:frame_visuals.clone(), revision, guest_slot,
+                    frames, draws: draws.clone(), dj_title, input_grades, sizes:[project.canvas.landscape,project.canvas.vertical],
+                    visuals:frame_visuals.clone(), revision, guest_slot:guest_slot.filter(|_| edit_output.is_none()),
                 });
                 state.render_frames += sent;
                 state.refused_frames += refused;

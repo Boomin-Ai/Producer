@@ -7,6 +7,7 @@ use producer_production_contract::Set;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 enum Proposal {
+    Timeline(assistant::timeline::Proposal),
     Set {
         id: String,
         old: Set,
@@ -29,6 +30,30 @@ fn request(handle: &Handle, c: RoomCommand) -> Result<()> {
     }
     Ok(())
 }
+fn register_image(handle: &Handle, image: &Attachment) -> Result<()> {
+    if let Some((id, asset)) = &image.asset {
+        use producer_production_core::commands::{Command, Operation};
+        if handle.snapshot().project.production.assets.get(id) != Some(asset) {
+            let result = request(
+                handle,
+                RoomCommand::Document {
+                    command: Command::Transaction {
+                        operations: vec![Operation::AddAsset {
+                            id: id.clone(),
+                            value: asset.clone(),
+                        }],
+                    },
+                },
+            );
+            if result.is_err()
+                && handle.snapshot().project.production.assets.get(id) != Some(asset)
+            {
+                result?;
+            }
+        }
+    }
+    Ok(())
+}
 fn prepare(
     room_root: &std::path::Path,
     s: &Snapshot,
@@ -39,6 +64,9 @@ fn prepare(
     base: &Value,
     turn: &assistant::Turn,
 ) -> Result<Option<Proposal>> {
+    if let Some(timeline) = &reply.timeline {
+        return Ok(Some(Proposal::Timeline(timeline.clone())));
+    }
     if let Some(v) = &reply.room_command {
         *candidate = Some(v.clone());
         let mut previews = Vec::new();
@@ -187,6 +215,7 @@ pub(super) struct Chat {
     attachment_job: Option<mpsc::Receiver<Result<Attachment>>>,
     attachments: Vec<Attachment>,
     attachment_menu: bool,
+    frame_approval: Option<crate::nle::review::Approval>,
     picking_image: bool,
     requested_review: bool,
     applying: Option<mpsc::Receiver<Result<Option<String>>>>,
@@ -224,7 +253,12 @@ impl Chat {
             let _ = tx.send(operation().and_then(|_| assistant::account_status()));
         });
     }
-    fn start(&mut self, live: &Live, selected: Option<(String, SetLayoutPair)>) {
+    fn start(
+        &mut self,
+        live: &Live,
+        selected: Option<(String, SetLayoutPair)>,
+        nle: &mut crate::nle::Session,
+    ) {
         if self.busy() || self.picking_image || self.attachment_job.is_some() {
             return;
         }
@@ -258,7 +292,23 @@ impl Chat {
                 })
             })
             .unwrap_or_default();
-        self.room_reviewed = false;
+        // Approval belongs to this send only, tied to the exact frame and tab.
+        let permission = self.frame_approval.take()
+            .filter(|p| *p == crate::nle::review::Approval::capture(nle));
+        let editorial = (nle.visible || permission.is_some() || assistant::timeline::relevant(&prompt)
+            || matches!(self.proposal, Some(Proposal::Timeline(_))))
+            .then(|| assistant::timeline::Snapshot {
+                edit: nle.edit.clone(),
+                playhead: nle.timeline_position(),
+                selected: nle.selected.clone().or_else(|| {
+                    nle.ui.selected_title_id()
+                        .filter(|id| nle.edit.titles.iter().any(|title| title.id == *id))
+                        .map(str::to_owned)
+                }),
+            });
+        let permission_label = permission.as_ref().map(|p|p.label());
+        let scope = editorial.as_ref().map(|_| assistant::timeline::Scope::new(nle,permission)
+            .with_set_overlays(&snapshot.project,&id,&pair));
         self.generation += 1;
         let mut turn = Turn::new(self.generation);
         match crate::assistant_log::Journal::start(
@@ -276,6 +326,7 @@ impl Chat {
                 return;
             }
         }
+        self.dismiss_review(nle);
         let attachments = std::mem::take(&mut self.attachments);
         turn.attachment_labels = attachments
             .iter()
@@ -291,6 +342,9 @@ impl Chat {
                 )
             })
             .collect();
+        if let Some(label) = permission_label {
+            turn.attachment_labels.push(format!("Approved this request · {label}"));
+        }
         self.attachment_menu = false;
         self.history.push(("user".into(), prompt.to_owned()));
         self.input = TextEdit::new("");
@@ -303,7 +357,7 @@ impl Chat {
         self.chips.clear();
         self.status.clear();
         self.progress = "Connecting to ChatGPT".into();
-        let snap = snapshot;
+        let mut snap = snapshot;
         let handle = live.handle.clone();
         let history = self.history[self.history.len().saturating_sub(24)..].to_vec();
         let (tx, rx) = mpsc::channel();
@@ -312,6 +366,9 @@ impl Chat {
             let result = (|| -> Result<Answer> {
                 let mut ctx = assistant::context(&snap, &id);
                 ctx["layout"] = json!(pair);
+                if let Some(timeline) = &editorial {
+                    ctx["timeline"] = scope.as_ref().map_or_else(||timeline.summary(),|context|context.annotate(timeline.summary()));
+                }
                 ctx["attachmentContent"] =
                     Value::Array(attachments.iter().flat_map(Attachment::content).collect());
                 let desk = &handle.studio_audio;
@@ -326,10 +383,12 @@ impl Chat {
                 for attempt in 1..=2 {
                     turn.check()?;
                     turn.record("authoring_attempt", json!({"attempt":attempt}))?;
-                    let reply = assistant::turn(&handle.root, &snap.project, &ctx, &history, &turn)?;
+                    let reply = assistant::turn(&handle.root, &mut snap.project, &ctx, &history, &turn, editorial.as_ref(), scope.as_ref(), |image| register_image(&handle, image))?;
                     turn.check()?;
                     turn.record("proposal", json!({"attempt":attempt,"reply":reply}))?;
-                    turn.step(if reply.room_command.is_some() {
+                    turn.step(if reply.timeline.is_some() {
+                        "Prepare timeline draft"
+                    } else if reply.room_command.is_some() {
                         "Validate studio change"
                     } else if reply.edits.is_empty() {
                         "Read reply"
@@ -412,11 +471,27 @@ impl Chat {
         self.progress.clear();
         self.status = status.into();
     }
-    fn review(&mut self) -> bool {
+    fn dismiss_review(&mut self, nle: &mut crate::nle::Session) {
+        if matches!(self.proposal, Some(Proposal::Timeline(_))) && self.room_reviewed {
+            nle.review(None);
+        }
+        self.room_reviewed = false;
+    }
+    fn review(&mut self, nle: &mut crate::nle::Session) -> bool {
         if self.busy() {
             return false;
         }
-        match &self.proposal {
+        match &mut self.proposal {
+            Some(Proposal::Timeline(edit)) => {
+                if !edit.prepare_review(nle) {
+                    self.status = "Timeline changed. Ask for a fresh draft.".into();
+                    return false;
+                }
+                nle.review_live(edit.review_media());
+                nle.review(Some(edit.draft.clone()));
+                self.room_reviewed = true;
+                true
+            }
             Some(Proposal::Set { .. }) => {
                 self.requested_review = true;
                 true
@@ -534,27 +609,7 @@ impl Chat {
         std::thread::spawn(move || {
             let result = (|| -> Result<Attachment> {
                 let image = crate::assistant_image::load(path, production, &handle.root)?;
-                if let Some((id, asset)) = &image.asset {
-                    use producer_production_core::commands::{Command, Operation};
-                    if handle.snapshot().project.production.assets.get(id) != Some(asset) {
-                        let result = request(
-                            &handle,
-                            RoomCommand::Document {
-                                command: Command::Transaction {
-                                    operations: vec![Operation::AddAsset {
-                                        id: id.clone(),
-                                        value: asset.clone(),
-                                    }],
-                                },
-                            },
-                        );
-                        if result.is_err()
-                            && handle.snapshot().project.production.assets.get(id) != Some(asset)
-                        {
-                            result?;
-                        }
-                    }
-                }
+                register_image(&handle, &image)?;
                 Ok(image)
             })();
             let _ = tx.send(result);
@@ -566,8 +621,15 @@ impl Chat {
         editor: Option<&super::editor::Editor>,
         visible: bool,
         selected: Option<(String, SetLayoutPair)>,
+        nle: &mut crate::nle::Session,
     ) -> bool {
         let mut changed = false;
+        if self.room_reviewed && matches!(&self.proposal, Some(Proposal::Timeline(p))
+            if nle.reviewed().is_none() || !p.matches_session(nle))
+        {
+            self.dismiss_review(nle);
+            changed = true;
+        }
         if visible
             && !rune::is_headless()
             && (self.account == Account::Unchecked
@@ -680,13 +742,21 @@ impl Chat {
             let reply = match cmd {
                 AssistantStatus => {
                     let editor = editor.and_then(super::editor::Editor::assistant_review_state);
-                    json!({"ok":true,"generation":self.generation,"busy":busy,"status":if self.progress.is_empty(){&self.status}else{&self.progress},"account":self.account.label(),"reviewReady":self.proposal.is_some(),"editor":editor,
+                    let timeline = match &self.proposal {
+                        Some(Proposal::Timeline(edit)) => Some(json!({
+                            "expected": edit.batch.expected, "operations": edit.batch.operations,
+                            "duration": edit.draft.duration(), "fps": edit.draft.fps,
+                            "previewing": self.room_reviewed,
+                        })),
+                        _ => None,
+                    };
+                    json!({"ok":true,"generation":self.generation,"busy":busy,"status":if self.progress.is_empty(){&self.status}else{&self.progress},"account":self.account.label(),"reviewReady":self.proposal.is_some(),"editor":editor,"timelineReview":timeline,
                         "steps":self.latest().map(|t|t.receipt()),"logTurnId":self.latest().and_then(|t|t.journal.as_ref()).map(|j|&j.id),
                         "voiceActive":self.voice.listening(),"voiceStatus":self.voice.status,"modelCalls":self.latest().map(|t|t.calls.load(Ordering::Relaxed)),
                         "reply":self.history.last().filter(|(role,_)|role=="assistant").map(|(_,msg)|msg)})
                 }
                 AssistantReview { generation }
-                    if generation == self.generation && !busy && self.review() =>
+                    if generation == self.generation && !busy && self.review(nle) =>
                 {
                     changed = true;
                     json!({"ok":true,"status":self.status})
@@ -702,7 +772,7 @@ impl Chat {
                     if !busy && !prompt.trim().is_empty() && prompt.len() <= 4096 =>
                 {
                     self.input = TextEdit::new(prompt);
-                    self.start(live, selected.clone());
+                    self.start(live, selected.clone(), nle);
                     changed = true;
                     json!({"ok":self.turn.is_some(),"generation":self.generation})
                 }
@@ -736,7 +806,7 @@ pub(super) fn target(s: &Studio, p: &crate::model::RoomProject) -> Option<(Strin
 pub(super) fn submit(s: &mut Studio, compact: bool) {
     if let Some(live) = &s.live {
         let selected = target(s, &live.snapshot.project);
-        s.chat.start(live, selected);
+        s.chat.start(live, selected, &mut s.nle);
         if compact && s.chat.turn.is_some() {
             s.show_chat = true;
         }
@@ -784,6 +854,7 @@ fn composer(s: &Studio, compact: bool) -> El {
         &chat.input,
         |s| &mut s.chat.input,
     )
+    .single_line()
     .on_submit(move |s: &mut Studio, _| submit(s, compact))
     .w(0.)
     .grow(1.)
@@ -1011,6 +1082,7 @@ fn proposal_card(s: &Studio) -> Option<El> {
     let chat = &s.chat;
     let proposal = chat.proposal.as_ref()?;
     let (heading, detail) = match proposal {
+        Proposal::Timeline(edit) => ("Timeline draft", edit.summary()),
         Proposal::Set { id, layout, .. } => (
             "Set draft",
             format!(
@@ -1038,7 +1110,9 @@ fn proposal_card(s: &Studio) -> Option<El> {
         }
     };
     let reviewed = chat.room_reviewed;
-    let review_label = if matches!(proposal, Proposal::Set { .. }) {
+    let review_label = if matches!(proposal, Proposal::Timeline(_)) {
+        "Preview timeline"
+    } else if matches!(proposal, Proposal::Set { .. }) {
         "Preview set edits"
     } else {
         "Review change"
@@ -1072,20 +1146,44 @@ fn proposal_card(s: &Studio) -> Option<El> {
             );
         }
     }
+    if let Proposal::Timeline(edit) = proposal {
+        if !edit.matches_session(&s.nle) {
+            return Some(card.child(paragraph("Timeline changed. Ask for a fresh draft.", 11., MUTED)));
+        }
+        if reviewed {
+            card = card.child(paragraph("Private preview · Program unchanged", 11., MINT));
+            for line in edit.changes.iter() {
+                card = card.child(paragraph(line, 11., TEXT));
+            }
+            let after = s.nle.reviewed().is_some_and(|draft| std::ptr::eq(draft, edit.draft.as_ref()));
+            card = card.child(row().gap(4.)
+                .child(action("timeline-review-before", "Before", !after, |s| {
+                    let current = s.nle.edit.clone();
+                    s.nle.review(Some(current));
+                }))
+                .child(action("timeline-review-after", "After", after, |s| {
+                    s.chat.review(&mut s.nle);
+                })));
+            return Some(card.child(action("apply-proposal", edit.label(), true, apply).disabled(!after))
+                .child(action("assistant-close-review", "Cancel preview", false, |s| {
+                    s.chat.dismiss_review(&mut s.nle);
+                })));
+        }
+    }
     let controls = if reviewed {
         row()
             .gap(6.)
             .child(action("apply-proposal", "Apply to studio", true, apply).disabled(chat.busy()))
             .child(
                 action("assistant-close-review", "Done reviewing", false, |s| {
-                    s.chat.room_reviewed = false;
+                    s.chat.dismiss_review(&mut s.nle);
                 })
                 .disabled(chat.busy()),
             )
     } else {
         row().gap(6.).child(
             action("review-edits", review_label, false, |s| {
-                s.chat.review();
+                s.chat.review(&mut s.nle);
             })
             .disabled(chat.busy()),
         )
@@ -1094,7 +1192,27 @@ fn proposal_card(s: &Studio) -> Option<El> {
 }
 
 fn apply(s: &mut Studio) {
-    if let Some(live) = &s.live {
+    if let Some(Proposal::Timeline(edit)) = &s.chat.proposal {
+        if s.chat.busy() || !s.chat.room_reviewed ||
+            !s.nle.reviewed().is_some_and(|draft| std::ptr::eq(draft, edit.draft.as_ref()))
+        {
+            return;
+        }
+        let edit = edit.clone();
+        s.chat.dismiss_review(&mut s.nle);
+        if !edit.matches_session(&s.nle) {
+            s.chat.status = "Timeline changed. Ask for a fresh draft.".into();
+            return;
+        }
+        if edit.commit(&mut s.nle) {
+            s.chat.proposal = None;
+            s.chat.status = if edit.selecting() { "Timeline selected." } else {
+                "Applied to timeline. Use Undo to revert the batch."
+            }.into();
+        } else {
+            s.chat.status = "Timeline changes could not be saved.".into();
+        }
+    } else if let Some(live) = &s.live {
         s.chat.apply(live);
     }
 }
@@ -1190,6 +1308,8 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
         .map(|(id, _)| id);
     let target = match &chat.proposal {
         Some(Proposal::Set { id, .. }) => Some(id.as_str()),
+        Some(Proposal::Timeline(_)) => Some("timeline"),
+        None if s.nle.visible => Some("timeline"),
         _ => active_set.as_deref(),
     };
     let mut top = col().min_w(0.).px(9.).py(6.).gap(4.);
@@ -1291,7 +1411,19 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
     if let Some(call) = model_call(chat) {
         footer = footer.child(call);
     }
-    let initial = if target.is_some() {
+    let initial = if s.nle.visible && s.nle.capture.ready() > 0 {
+        [
+            ("Cut highlight", "Inspect the live recording. Cut the selected range or the last 15 available seconds into a new private highlight timeline."),
+            ("Find a quote", "Inspect the live recording transcript and cut the strongest complete quote into a new private timeline with timed captions."),
+            ("Edit selection", "Suggest improvements to the selected timeline clip."),
+        ]
+    } else if s.nle.visible {
+        [
+            ("Make a rough cut", "Build a rough cut on the timeline from my imported assets."),
+            ("Edit selection", "Suggest improvements to the selected timeline clip."),
+            ("Find a sound bite", "Inspect the timeline transcripts and suggest a strong opening quote."),
+        ]
+    } else if target.is_some() {
         [
             ("Refine this Set", "Help me refine this set for my show."),
             ("Add a layout", "Design another layout for this set."),
@@ -1370,13 +1502,30 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
                 .scroll_x(),
         );
     }
+    if chat.attachment_menu && s.nle.visible && s.nle.reviewed().is_none() {
+        let permission = crate::nle::review::Approval::capture(&s.nle);
+        footer = footer
+            .child(paragraph(&format!("Share with ChatGPT for this request only? {}. No audio.", permission.label()), 11., MUTED))
+            .child(action("assistant-approve-frames", "Share review frames once", false, move |s| {
+                s.chat.frame_approval = Some(permission.clone());
+                s.chat.attachment_menu = false;
+            }).disabled(chat.busy()));
+    }
+    if let Some(approved) = &chat.frame_approval {
+        let fresh = *approved == crate::nle::review::Approval::capture(&s.nle);
+        footer = footer.child(row().items_center().gap(4.).child(title(
+            if fresh { "ChatGPT · Frames approved once" } else { "Frame changed · Sharing off" },
+            11., 500., if fresh {MINT} else {MUTED}).grow(1.))
+            .child(action("assistant-remove-frames", "×", false, |s| s.chat.frame_approval = None)
+                .label("Remove frame sharing")));
+    }
     if chat.picking_image || chat.attachment_job.is_some() {
         footer = footer.child(title("Adding image…", 11., 500., MUTED));
     }
     let attach = super::panels::tool(
         "assistant-attach",
         "plus",
-        "Attach image",
+        "Attach image or approve timeline frames",
         chat.attachment_menu,
         |s| {
             s.chat.attachment_menu = !s.chat.attachment_menu;
@@ -1422,6 +1571,9 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             ),
         )
 }
+
+#[cfg(test)]
+mod timeline_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1520,9 +1672,36 @@ mod tests {
         assert!(rt.find("assistant-proposal").is_some());
         assert!(rt.find("review-edits").is_some());
         assert!(rt.find("apply-proposal").is_none());
-        rt.update(|studio, _| assert!(studio.chat.review()));
+        rt.update(|studio, _| assert!(studio.chat.review(&mut studio.nle)));
         rt.frame(0.);
         assert!(rt.find("apply-proposal").is_some());
         assert!(rt.find("review-edits").is_none());
+    }
+
+    #[test]
+    fn assistant_timeline_preview_is_private_and_cancelable() {
+        let mut rt = runtime();
+        rt.update(|s, _| {
+            let snapshot = assistant::timeline::Snapshot {
+                edit: s.nle.edit.clone(),
+                selected: None,
+                playhead: 0,
+            };
+            let args = json!({"expected": snapshot.edit.revision, "operations": [
+                {"op":"rename", "name":"Preview only"}
+            ]});
+            let proposal = snapshot.submit(&args.to_string()).unwrap().timeline.unwrap();
+            s.chat.proposal = Some(Proposal::Timeline(proposal));
+            apply(s);
+            assert_eq!(s.nle.edit, snapshot.edit);
+            assert!(s.chat.review(&mut s.nle));
+            assert_eq!(s.nle.edit, snapshot.edit);
+        });
+        rt.frame(0.);
+        assert!(rt.find("apply-proposal").is_some());
+        rt.update(|s, _| s.chat.dismiss_review(&mut s.nle));
+        rt.frame(0.);
+        assert!(rt.find("apply-proposal").is_none());
+        assert!(rt.find("review-edits").is_some());
     }
 }
