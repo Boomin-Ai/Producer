@@ -37,6 +37,15 @@ const LIBRARY_RECEIPT: &str = "starter-sets-v12.installed";
 const RECEIPT: &str = "starter-sets-v13.installed";
 const DISCUSSION_PREVIEW_RECEIPT: &str = "classic-discussion.installed";
 const DISCUSSION_RECEIPT: &str = "classic-discussion-v2.installed";
+#[cfg(debug_assertions)]
+const ASTRARIUM_RECEIPT: &str = "astrarium-v1.installed";
+#[cfg(debug_assertions)]
+pub(crate) fn astrarium() -> &'static Set {
+    static STOCK: std::sync::OnceLock<Set> = std::sync::OnceLock::new();
+    STOCK.get_or_init(|| serde_json::from_slice(include_bytes!("../starter-sets/astrarium.json"))
+        .expect("valid bundled Astrarium"))
+}
+
 const RETIRED: [&str; 4] = ["studio", "waves", "podcast", "podcast-studio"];
 const CLASSIC_SKYLINE_HASH: &str = "ab06936944a63d57755ab8f1cc3ee96abaa2ee7a7902efc4d64ae8bc329f4c46";
 const CLASSIC_SKYLINE: &[u8] = include_bytes!("../starter-sets/classic-skyline.png");
@@ -369,7 +378,12 @@ fn repair_missing_show_inputs(room: &mut RoomProject) -> Result<()> {
 pub(crate) fn install(root: &Path) -> Result<()> {
     let install_discussion = !root.join(DISCUSSION_RECEIPT).is_file();
     let upgrade_discussion_preview = install_discussion && root.join(DISCUSSION_PREVIEW_RECEIPT).is_file();
-    if root.join(RECEIPT).is_file() && root.join(LIBRARY_RECEIPT).is_file() && !install_discussion {
+    #[cfg(debug_assertions)]
+    let add_astrarium = !root.join(ASTRARIUM_RECEIPT).is_file();
+    #[cfg(not(debug_assertions))]
+    let add_astrarium = false;
+    let library_current = root.join(RECEIPT).is_file() && root.join(LIBRARY_RECEIPT).is_file() && !install_discussion;
+    if library_current && !add_astrarium {
         return Ok(());
     }
     let catalog = (!root.join(LEGACY_RECEIPT).is_file())
@@ -384,6 +398,17 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         }
         Err(err) => return Err(err.into()),
     };
+    // A separate Dev receipt keeps the release catalog intact. Never mount a
+    // starter, revive a removed device, or replace a same-named user Set.
+    #[cfg(debug_assertions)]
+    if add_astrarium {
+        if room.production.sets.contains_key("astrarium") || room.production.shows.contains_key("astrarium") {
+            if library_current { return write_missing(&root.join(ASTRARIUM_RECEIPT), b"1\n"); }
+        } else {
+            room.production.sources.entry("camera".into()).or_insert(Source::Live { role: Role::HostCamera });
+            room.production.sets.insert("astrarium".into(), astrarium().clone());
+        }
+    }
     let episode: crate::studio_presets::AuthoredStudio = serde_json::from_slice(crate::studio_presets::RELEASE_EPISODE)?;
     let id = episode.show.set.clone();
     if !root.join(RECEIPT).is_file() && !room.production.sets.contains_key(&id) && !room.production.shows.contains_key(&id) {
@@ -394,6 +419,8 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         if install_discussion { crate::studio_presets::install_discussion(&mut room, upgrade_discussion_preview); }
         room.compile()?;
         crate::engine::persist(root, &room)?;
+        #[cfg(debug_assertions)]
+        if add_astrarium { write_missing(&root.join(ASTRARIUM_RECEIPT), b"1\n")?; }
         write_missing(&root.join(DISCUSSION_RECEIPT), b"1\n")?;
         return write_missing(&root.join(RECEIPT), b"13\n");
     }
@@ -476,6 +503,8 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         )?;
     }
     crate::engine::persist(root, &room)?;
+    #[cfg(debug_assertions)]
+    if add_astrarium { write_missing(&root.join(ASTRARIUM_RECEIPT), b"1\n")?; }
     write_missing(&root.join(LEGACY_RECEIPT), b"1\n")?;
     write_missing(&root.join(SPEAKER_RECEIPT), b"2\n")?;
     write_missing(&root.join(CLASSIC_RECEIPT), b"4\n")?;
@@ -488,6 +517,44 @@ pub(crate) fn install(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(debug_assertions)]
+    #[test]
+    fn astrarium_installs_once_with_two_reversible_looks_and_keeps_custom_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let read = || -> Result<RoomProject> { Ok(serde_json::from_slice(&fs::read(root.join("room.json"))?)?) };
+        install(root)?;
+        let mut room = read()?;
+        let mounted = (room.mounted_set.clone(), room.mounted_layout.clone());
+        assert_eq!(&room.production.sets["astrarium"], astrarium());
+        assert_eq!(crate::render_graph::inspect(astrarium())?.as_object().unwrap().len(), 2);
+        let looks = room.set_layout_choices("astrarium");
+        assert_eq!(looks.len(), 2);
+        for look in looks {
+            let mut test = room.clone();
+            test.mount_set(Some("astrarium".into()), Some(look.pair))?;
+            test.live_set()?.compile()?;
+        }
+        let receipt = root.join(ASTRARIUM_RECEIPT);
+        let save = |room: &RoomProject| -> Result<()> {
+            fs::remove_file(&receipt)?;
+            crate::engine::persist(root, room)?;
+            install(root)
+        };
+        room.production.sets.remove("astrarium");
+        save(&room)?;
+        let mut upgraded = read()?;
+        assert_eq!(&upgraded.production.sets["astrarium"], astrarium());
+        assert_eq!((upgraded.mounted_set.clone(), upgraded.mounted_layout.clone()), mounted);
+        upgraded.production.sets.get_mut("astrarium").unwrap().theme.insert("accent".into(), "#008888".into());
+        save(&upgraded)?;
+        assert_eq!(read()?.production.sets["astrarium"], upgraded.production.sets["astrarium"]);
+        crate::engine::persist(root, &room)?;
+        install(root)?;
+        assert!(!read()?.production.sets.contains_key("astrarium"));
+        Ok(())
+    }
+
     #[test]
     fn issues_with_producer_segments_compile_in_an_existing_studio() {
         let dir = tempfile::tempdir().unwrap();
@@ -619,7 +686,10 @@ mod tests {
         assert!(!saved.production.sets.contains_key("waves"));
         assert_eq!(saved.mounted_set.as_deref(), Some("classic"));
         let installed: Vec<_> = saved.production.sets.keys().map(String::as_str).collect();
-        assert_eq!(installed, ["atmosphere", "atmosphere-aerie", "classic", "issues-with-producer", "meridian-avenue",
+        assert_eq!(installed, [
+            #[cfg(debug_assertions)]
+            "astrarium",
+            "atmosphere", "atmosphere-aerie", "classic", "issues-with-producer", "meridian-avenue",
             "my-first-million", "speaker-split", "useful-information"]);
         assert_eq!(saved.set_layout_choices("useful-information").len(), 7);
         assert!(saved.production.shows.values().all(|show| show.set != "useful-information"));

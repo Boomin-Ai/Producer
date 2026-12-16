@@ -689,7 +689,7 @@ fn shortcut_tiles(s: &Studio, live: &Live, pins: &[QuickControl], columns: usize
             }
             grid = grid.child(tiles);
         } else {
-            grid = grid.child(action(s, live, &controls[0], false));
+            grid = grid.child(action(s, live, &controls[0], s.compact_view(PanelId::QuickControls)));
         }
         if let Some(control) = s.quick_controls.expanded.as_ref().filter(|control| controls.contains(control)) {
             grid = grid.child(expanded_editor(s, live, control, columns));

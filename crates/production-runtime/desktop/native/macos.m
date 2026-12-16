@@ -1,5 +1,6 @@
 // Narrow macOS device/GPU/encoder adapter. Rust owns layout, state, time and commands.
 #import "room.h"
+#import "gpu_scheduler.h"
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
@@ -12,6 +13,54 @@
 #import <QuartzCore/QuartzCore.h>
 #import <stdatomic.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+// Route perimeter drags before Rune dispatches input to a dock or modal.
+void nr_install_window_resize(void) {
+    static id monitor;
+    if (monitor) return;
+    __block __weak NSWindow *target;
+    __block NSPoint start;
+    __block NSRect original;
+    __block int x, y;
+    NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
+        if (event.type == NSEventTypeLeftMouseDown) {
+            target = nil;
+            NSWindow *window = event.window;
+            if (![window.title isEqualToString:@"Producer"] ||
+                !(window.styleMask & NSWindowStyleMaskResizable) ||
+                (window.styleMask & NSWindowStyleMaskFullScreen)) return event;
+            original = window.frame;
+            start = [window convertPointToScreen:event.locationInWindow];
+            if (!NSPointInRect(start, original)) return event;
+            CGFloat left = start.x - NSMinX(original), right = NSMaxX(original) - start.x;
+            CGFloat bottom = start.y - NSMinY(original), top = NSMaxY(original) - start.y;
+            CGFloat margin = (MIN(left,right) < 10 && MIN(top,bottom) < 10) ? 10 : 6;
+            x = left < margin ? -1 : right < margin ? 1 : 0;
+            y = bottom < margin ? -1 : top < margin ? 1 : 0;
+            if (!x && !y) return event;
+            target = window;
+            return nil;
+        }
+        NSWindow *window = target;
+        if (!window) return event;
+        if (event.type == NSEventTypeLeftMouseUp) target = nil;
+        NSPoint point = event.window ? [event.window convertPointToScreen:event.locationInWindow] : NSEvent.mouseLocation;
+        NSRect frame = original;
+        NSSize min = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMinSize}].size;
+        NSSize max = [window frameRectForContentRect:(NSRect){NSZeroPoint, window.contentMaxSize}].size;
+        if (x) {
+            frame.size.width = MIN(max.width, MAX(min.width, original.size.width + x * (point.x - start.x)));
+            if (x < 0) frame.origin.x = NSMaxX(original) - frame.size.width;
+        }
+        if (y) {
+            frame.size.height = MIN(max.height, MAX(min.height, original.size.height + y * (point.y - start.y)));
+            if (y < 0) frame.origin.y = NSMaxY(original) - frame.size.height;
+        }
+        if (!NSEqualRects(frame, window.frame)) [window setFrame:frame display:YES animate:NO];
+        return nil;
+    }];
+}
 
 int nr_opaque_controls_preferred(void) {
     if (![NSThread isMainThread]) return 1;
@@ -94,13 +143,27 @@ static NSString *const shader = @
 "  float line=1.-smoothstep(halfWidth-.5,halfWidth+.5,pixels);\n"
 "  return float4(d.color.rgb,d.color.a*line*(.22+.78*uv.x)); }\n"
 "fragment float4 fs(V v [[stage_in]], constant D& d [[buffer(0)]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear,address::clamp_to_edge); float2 sz=max(d.metrics.yz,float2(1)); float radius=clamp(d.metrics.x,0.,min(sz.x,sz.y)*.5); float2 q=abs((v.uv-.5)*sz)-sz*.5+radius; float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-radius; if(d.material.x==2.) sd=camera_edge_distance(sd,(v.uv-.5)*sz,d.material.w); float aa=max(fwidth(sd),.7); float mask=1-smoothstep(-aa*.5,aa*.5,sd); float2 dir=float2(cos(d.surface.x),sin(d.surface.x)); float ramp=clamp(dot((v.uv-.5)*sz,dir)/max(dot(abs(dir),sz),1.)+.5,0.,1.); float4 c=mix(d.color,d.color_to,ramp); if(d.material.x==1.){float phase=d.material.w*d.material.z*.08; float field=.5+.28*sin(v.uv.x*8.+v.uv.y*5.+phase)+.16*sin(v.uv.x*17.-v.uv.y*11.-phase*.7); float blend=clamp(.5+.5*sin(v.uv.x*4.+v.uv.y*3.+field*2.),0.,1.); c=mix(d.color,d.color_to,blend); c=mix(c,d.accent,smoothstep(.15,.95,v.uv.y)*.85); float2 cell=fract(v.uv*sz/max(d.material.y,2.))-.5; float dots=1.-smoothstep(.15,.27,length(cell)); c.rgb=clamp(c.rgb+float3((dots-.22)*.13),0.,1.); c.a*=clamp(.42+field*.65,0.,1.); } if(d.material.x==3.) c=contour_ink(v.uv,d); if(d.kind==1||d.kind==3){c=t.sample(s,d.uv.xy+v.uv*d.uv.zw); if(any(d.clip_grade!=0.)){float y=dot(c.rgb,float3(.2126,.7152,.0722));c.rgb=clamp(mix(float3(y),c.rgb,1.+d.clip_grade.w)*(1.+d.clip_grade.xyz),0.,1.);}} if(d.kind==2)c=float4(d.color.rgb,d.color.a*t.sample(s,v.uv).a); if(d.surface.y>0.){float2 pixel=floor(v.uv*sz); float noise=fract(sin(dot(pixel,float2(12.9898,78.233)))*43758.5453)-.5; c.rgb=clamp(c.rgb+noise*d.surface.y,0.,1.);} float stroke=d.metrics.w>0.?smoothstep(-d.metrics.w-aa*.5,-d.metrics.w+aa*.5,sd)*d.border.a:0.; float alpha=stroke+c.a*(1-stroke); float3 rgb=alpha>0.?(d.border.rgb*stroke+c.rgb*c.a*(1-stroke))/alpha:float3(0);return float4(rgb,alpha*mask*d.opacity); }\n"
+// The common camera blit uses the same coverage and source sampling as fs.
+// Avoid carrying graph materials, gradient, stroke and clip-grade operations
+// through this pass. Per-input grading is already applied to the texture.
+"fragment float4 fs_camera(V v [[stage_in]], constant D& d [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n"
+"    constexpr sampler s(filter::linear,address::clamp_to_edge);\n"
+"    float2 sz=max(d.metrics.yz,float2(1));\n"
+"    float radius=clamp(d.metrics.x,0.,min(sz.x,sz.y)*.5);\n"
+"    float2 q=abs((v.uv-.5)*sz)-sz*.5+radius;\n"
+"    float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-radius;\n"
+"    float aa=max(fwidth(sd),.7);\n"
+"    float mask=1-smoothstep(-aa*.5,aa*.5,sd);\n"
+"    float4 c=t.sample(s,d.uv.xy+v.uv*d.uv.zw);\n"
+"    return float4(c.rgb,c.a*mask*d.opacity);\n"
+"}\n"
 // Match GPUI's full-range BT.601 surface shader. Explicit metadata follows it.
-"kernel void camera_grade(texture2d<float,access::read> src [[texture(0)]], texture2d<float,access::write> dst [[texture(1)]], constant float4& g [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
-"  if(p.x>=src.get_width() || p.y>=src.get_height())return; float4 c=src.read(p);\n"
-"  float3 rgb=c.rgb*exp2(g.x/2.2)*float3(1.+.2*g.w,1.,1.-.2*g.w);\n"
-"  rgb=(rgb-.5)*(1.+g.y)+.5; float luma=dot(rgb,float3(.2126,.7152,.0722));\n"
-"  dst.write(float4(clamp(mix(float3(luma),rgb,1.+g.z),0.,1.),c.a),p); }\n"
-"kernel void to_yuv(texture2d<float,access::read> c [[texture(0)]], texture2d<float,access::write> y [[texture(1)]], texture2d<float,access::write> uv [[texture(2)]], uint2 q [[thread_position_in_grid]]) { if(q.x>=uv.get_width()||q.y>=uv.get_height())return; uint2 p=q*2; float3 a=c.read(p).rgb,b=c.read(p+uint2(1,0)).rgb,d=c.read(p+uint2(0,1)).rgb,e=c.read(p+uint2(1,1)).rgb; float3 l=float3(.299,.587,.114); y.write(float4(dot(a,l)),p); y.write(float4(dot(b,l)),p+uint2(1,0)); y.write(float4(dot(d,l)),p+uint2(0,1)); y.write(float4(dot(e,l)),p+uint2(1,1)); float3 mean=(a+b+d+e)*.25; uv.write(float4(dot(mean,float3(-.168736,-.331264,.5))+.5,dot(mean,float3(.5,-.418688,-.081312))+.5,0,1),q); }\n";
+#include "slog3.inc"
+#include "live_grade.inc"
+"kernel void to_yuv(texture2d<float,access::read> c [[texture(0)]], texture2d<float,access::write> y [[texture(1)]], texture2d<float,access::write> uv [[texture(2)]], texture2d<float,access::read> outgoing [[texture(3)]], constant float &weight [[buffer(0)]], uint2 q [[thread_position_in_grid]]) { if(q.x>=uv.get_width()||q.y>=uv.get_height())return; uint2 p=q*2; float3 a=c.read(p).rgb,b=c.read(p+uint2(1,0)).rgb,d=c.read(p+uint2(0,1)).rgb,e=c.read(p+uint2(1,1)).rgb; \n"
+"    if(weight>0.) { a=mix(a,outgoing.read(p).rgb,weight); b=mix(b,outgoing.read(p+uint2(1,0)).rgb,weight); "
+"        d=mix(d,outgoing.read(p+uint2(0,1)).rgb,weight); e=mix(e,outgoing.read(p+uint2(1,1)).rgb,weight); } "
+"    float3 l=float3(.299,.587,.114); y.write(float4(dot(a,l)),p); y.write(float4(dot(b,l)),p+uint2(1,0)); y.write(float4(dot(d,l)),p+uint2(0,1)); y.write(float4(dot(e,l)),p+uint2(1,1)); float3 mean=(a+b+d+e)*.25; uv.write(float4(dot(mean,float3(-.168736,-.331264,.5))+.5,dot(mean,float3(.5,-.418688,-.081312))+.5,0,1),q); }\n";
 
 @class NRRoom;
 @interface NRFeed : NSObject<AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate>
@@ -129,10 +192,12 @@ typedef enum {
     uint64_t _screenRequestGeneration;
     dispatch_queue_t _captureQueue, _screenQueue, _writerQueue;
     id<MTLDevice> _device; id<MTLCommandQueue> _gpuQueue;
-    id<MTLRenderPipelineState> _pipeline; id<MTLComputePipelineState> _convert, _cameraGrade;
-    id<MTLTexture> _graded[2][8];
+    id<MTLRenderPipelineState> _pipeline, _cameraBlit; id<MTLComputePipelineState> _convert, _cameraGrade;
     CVMetalTextureCacheRef _cache; id<MTLTexture> _white;
     BOOL _pressure; atomic_bool _pressureArmed, _pressurePinned; dispatch_queue_t _pressureLog;
+    // Bounded scratch on the same ordered queue as Program. Repaint on every
+    // mix tick and reuse across transitions until the output size changes.
+    id<MTLTexture> _mixRGB[2];
     NSObject *_commitGate[2]; double _lastCommittedPTS[2];
     CVPixelBufferPoolRef _pool[2]; uint32_t _width[2],_height[2]; id<MTLTexture> _rgb[2];
     atomic_int _inflight, _outputInFlight[2], _retainedAfterCompletion; atomic_bool _closing, _screenRequested; atomic_int _writerPending,_audioWriterPending; atomic_bool _pairedHDWriter; atomic_bool _recordEnabled;
@@ -320,6 +385,7 @@ static id<MTLTexture> cvtexture(NRRoom *r,CVPixelBufferRef b,MTLPixelFormat fmt,
 
 #include "rehearsal_timing.inc"
 #include "render_graph.inc"
+#include "brand_review_render.inc"
 
 uint64_t nr_device_registry_id(void *room) {
     NRRoom *r = (__bridge NRRoom *)room;
@@ -359,6 +425,8 @@ void *nr_create(void *ctx,NRFrameCallback frame,NRAudioCallback audio,NRStatusCa
         p.colorAttachments[0].sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;p.colorAttachments[0].destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
         p.colorAttachments[0].sourceAlphaBlendFactor=MTLBlendFactorOne;p.colorAttachments[0].destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
         r->_pipeline=[r->_device newRenderPipelineStateWithDescriptor:p error:&e];
+        p.fragmentFunction=[lib newFunctionWithName:@"fs_camera"];
+        if(p.fragmentFunction) r->_cameraBlit=[r->_device newRenderPipelineStateWithDescriptor:p error:NULL];
         r->_convert=[r->_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"to_yuv"] error:&e];
         r->_cameraGrade=[r->_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"camera_grade"] error:&e];
         if(!r->_pipeline||!r->_convert||!r->_cameraGrade||CVMetalTextureCacheCreate(NULL,NULL,r->_device,NULL,&r->_cache)!=kCVReturnSuccess)return NULL;
@@ -841,8 +909,10 @@ double nr_headline_width(const char *value, double size) {
 void *nr_text_cache(const NRText *specs,size_t count,const NRGraphSpec *graphs,size_t graphCount,char *error,size_t capacity) {
     if(count>128 || graphCount>64)return NULL;
     @autoreleasepool {
-        id<MTLDevice> device=MTLCreateSystemDefaultDevice();
-        if(!device){snprintf(error,capacity,"Metal device unavailable to this process");return NULL;}
+        // A camera-only layout has no text textures or shader passes to prepare.
+        // Keep source layout and hit testing independent from the GPU device.
+        id<MTLDevice> device=(count || graphCount) ? MTLCreateSystemDefaultDevice() : nil;
+        if((count || graphCount) && !device){snprintf(error,capacity,"Metal device unavailable to this process");return NULL;}
         NSMutableArray *textures=[NSMutableArray arrayWithCapacity:count];uint64_t pixelsTotal=0;
         for(size_t i=0;i<count;i++) {
             NRText t=specs[i];size_t w=t.width,h=t.height;
@@ -905,10 +975,107 @@ int nr_prepare(void *handle,uint32_t w0,uint32_t h0,uint32_t w1,uint32_t h1) {
         textures[i]=[r->_device newTextureWithDescriptor:d];ok=ok&&textures[i]!=nil;
         CVPixelBufferRef probe=NULL;if(ok)ok=CVPixelBufferPoolCreatePixelBuffer(NULL,pools[i],&probe)==kCVReturnSuccess;if(probe)CVPixelBufferRelease(probe);
     }
-    if(ok)for(int i=0;i<2;i++)if(pools[i]){if(r->_pool[i])CFRelease(r->_pool[i]);r->_pool[i]=pools[i];pools[i]=NULL;r->_rgb[i]=textures[i];r->_width[i]=w[i];r->_height[i]=h[i];}
+    if(ok)for(int i=0;i<2;i++)if(pools[i]){if(r->_pool[i])CFRelease(r->_pool[i]);r->_pool[i]=pools[i];pools[i]=NULL;r->_rgb[i]=textures[i];r->_mixRGB[i]=nil;r->_width[i]=w[i];r->_height[i]=h[i];}
     for(int i=0;i<2;i++)if(pools[i])CFRelease(pools[i]);return ok?1:0;
 }
+// Landscape and portrait are submitted sequentially by a render worker.
+// Keep its scratch private so a relief worker can never overwrite an image
+// between these submissions. All accesses use the room's one tracked queue.
+@interface NRGradeBatch : NSObject {
+@public
+    __weak NRRoom *owner;
+    __weak id<MTLCommandBuffer> writer;
+    double pts;
+    uint64_t generation;
+    unsigned written;
+    id<MTLTexture> target[8];
+    uintptr_t source[8];
+    float correction[8][4];
+    NRInputGrade grade[8];
+}
+@end
+@implementation NRGradeBatch
+@end
+
+static void gradeInputs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,double pts,uint64_t generation,
+                        void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,
+                        id<MTLTexture> __strong *textures) {
+    unsigned active=0;
+    for(int i=0;i<8;i++)
+        if(textures[i] && ((inputs && inputs[i]) || grades[i][0] || grades[i][1] || grades[i][2] || grades[i][3]))
+            active |= 1u<<i;
+    if(!active)return;
+    NSMutableDictionary *worker=NSThread.currentThread.threadDictionary;
+    NRGradeBatch *batch=worker[@"Producer.Live.Grades"];
+    if(!batch || batch->owner!=r){
+        batch=[NRGradeBatch new];
+        batch->owner=r;
+        worker[@"Producer.Live.Grades"]=batch;
+    }
+    unsigned paired=0;
+    if(output==1 && batch->pts==pts && batch->generation==generation){
+        // A failed or rejected submission cannot supply the second view.
+        // Only compare buffer identities while the prior command still owns
+        // the source. Completed buffers might have returned to the CV pool.
+        id<MTLCommandBuffer> writer=batch->writer;
+        MTLCommandBufferStatus status=writer.status;
+        if((status==MTLCommandBufferStatusCommitted || status==MTLCommandBufferStatusScheduled)
+           && writer.commandQueue==command.commandQueue)paired=batch->written;
+    }
+    batch->writer=output==0 ? command : nil;
+    batch->pts=pts;
+    batch->generation=generation;
+    batch->written=0;
+    static const NRInputGrade neutral={0};
+    id<MTLComputeCommandEncoder> pass=nil;
+    for(int i=0;i<8;i++){
+        if(!(active & (1u<<i)))continue;
+        const NRInputGrade *grade=inputs && inputs[i] ? inputs[i] : &neutral;
+        id<MTLTexture> src=textures[i], dst=batch->target[i];
+        if(!dst || dst.width!=src.width || dst.height!=src.height){
+            MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:src.width height:src.height mipmapped:NO];
+            desc.storageMode=MTLStorageModePrivate;
+            desc.usage=MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            dst=batch->target[i]=[r->_device newTextureWithDescriptor:desc];
+        } else if((paired & (1u<<i)) && batch->source[i]==(uintptr_t)sources[i] &&
+                  !memcmp(batch->correction[i],grades[i],sizeof(grades[i])) &&
+                  !memcmp(&batch->grade[i],grade,sizeof(*grade))){
+            textures[i]=dst;
+            continue;
+        }
+        if(!dst)continue;
+        if(!pass){
+            pass=[command computeCommandEncoder];
+            if(!pass)return;
+            [pass setComputePipelineState:r->_cameraGrade];
+        }
+        [pass setTexture:src atIndex:0]; [pass setTexture:dst atIndex:1];
+        [pass setBytes:grades[i] length:sizeof(grades[i]) atIndex:0];
+        [pass setBytes:grade length:sizeof(*grade) atIndex:1];
+        [pass dispatchThreads:MTLSizeMake(src.width,src.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+        textures[i]=dst;
+        if(output==0){
+            batch->source[i]=(uintptr_t)sources[i];
+            memcpy(batch->correction[i],grades[i],sizeof(grades[i]));
+            batch->grade[i]=*grade;
+            batch->written |= 1u<<i;
+        }
+    }
+    [pass endEncoding];
+}
 int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],void *textCache,void *djCache,double pts,uint64_t generation) {
+    return nr_render_motion(handle,output,w,h,draws,count,sources,grades,textCache,djCache,NULL,pts,generation);
+}
+extern void producer_motion_encode_live(id<MTLCommandBuffer>, id<MTLTexture>, uint32_t, float, const float *, uint32_t);
+int nr_render_motion(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation) {
+    return nr_render_graded(handle,output,w,h,draws,count,sources,grades,NULL,textCache,djCache,motion,pts,generation);
+}
+int nr_render_graded(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation) {
+    return nr_render_scene(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,NULL);
+}
+int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix) {
+    if(mix && (!isfinite(mix->weight) || mix->weight<0 || mix->weight>1 ||
+               mix->count>1024 || (mix->count && !mix->draws)))return 0;
     NRRoom *r=(__bridge NRRoom*)handle;
     if(output>1||count>1024||w<64||h<64||w>4096||h>4096||w%2||h%2||atomic_load(&r->_closing))return 0;
     if(output==0 && atomic_load(&r->_recordEnabled))p0Stall(r,1,pts);
@@ -940,42 +1107,69 @@ int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *d
         CVBufferSetAttachment(result,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_601_4,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
+        if (output == 0) producer_gpu_begin_program();
         id<MTLCommandBuffer> command=[r->_gpuQueue commandBuffer];
         CVMetalTextureRef keep[8]={0};id<MTLTexture> textures[8]={nil};
         CVPixelBufferRef held[8]={0};
-        for(int i=0;i<8;i++)if(sources[i]){held[i]=CVPixelBufferRetain((CVPixelBufferRef)sources[i]);textures[i]=cvtexture(r,held[i],MTLPixelFormatBGRA8Unorm,CVPixelBufferGetWidth(held[i]),CVPixelBufferGetHeight(held[i]),0,&keep[i]);}
-        for(int i=0;i<8;i++){
-            id<MTLTexture> src=textures[i];
-            if(!src || !(grades[i][0] || grades[i][1] || grades[i][2] || grades[i][3])) continue;
-            id<MTLTexture> dst;
-            @synchronized(r->_commitGate[output]){
-                dst=r->_graded[output][i];
-                if(!dst || dst.width!=src.width || dst.height!=src.height){
-                    MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:src.width height:src.height mipmapped:NO];
-                    desc.storageMode=MTLStorageModePrivate;
-                    desc.usage=MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-                    dst=r->_graded[output][i]=[r->_device newTextureWithDescriptor:desc];
-                }
-            }
-            if(!dst) continue;
-            id<MTLComputeCommandEncoder> pass=[command computeCommandEncoder];
-            [pass setComputePipelineState:r->_cameraGrade];
-            [pass setTexture:src atIndex:0]; [pass setTexture:dst atIndex:1];
-            [pass setBytes:grades[i] length:sizeof(grades[i]) atIndex:0];
-            [pass dispatchThreads:MTLSizeMake(src.width,src.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
-            [pass endEncoding]; textures[i]=dst;
-        }
         NRVisualResources *resourcesForFrame=(__bridge NRVisualResources*)textCache;
+        unsigned used=liveInputMask(draws,count,resourcesForFrame);
+        NRVisualResources *prior = nil;
+        id<MTLTexture> outgoing = nil;
+        if (mix && mix->weight>0) {
+            prior = (__bridge NRVisualResources*)mix->text;
+            used |= liveInputMask(mix->draws,mix->count,prior);
+            @synchronized(r->_commitGate[output]) {
+                if (!r->_mixRGB[output]) {
+                    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+                    desc.storageMode = MTLStorageModePrivate;
+                    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+                    r->_mixRGB[output] = [r->_device newTextureWithDescriptor:desc];
+                }
+                outgoing = r->_mixRGB[output];
+            }
+        }
+        for(int i=0;i<8;i++){
+            if(!(used & (1u<<i)) || !sources[i])continue;
+            // One raw binding per distinct pixel buffer. Grades still resolve
+            // per slot and never write into the shared source.
+            for(int j=0;j<i;j++)if(held[j]==sources[i] && textures[j]){textures[i]=textures[j];break;}
+            if(textures[i])continue;
+            held[i]=CVPixelBufferRetain((CVPixelBufferRef)sources[i]);
+            textures[i]=cvtexture(r,held[i],MTLPixelFormatBGRA8Unorm,CVPixelBufferGetWidth(held[i]),CVPixelBufferGetHeight(held[i]),0,&keep[i]);
+        }
+        gradeInputs(r,command,output,pts,generation,sources,grades,inputs,textures);
         NRVisualResources *djResources=(__bridge NRVisualResources*)djCache;
         NRRehearsalTiming *profile=r->_profileRehearsal ? [[NRRehearsalTiming alloc] initWithDevice:r->_device] : nil;
         id<MTLTexture> graphOutputs[64]={nil};
-        if(!encodeGraphs(r,command,output,draws,count,resourcesForFrame,textures,graphOutputs,djResources.images.firstObject,profile)){
+        // Encode the two graphs consecutively. Intermediate surfaces can be
+        // reused because each graph finishes sampling before the next writes.
+        if (outgoing) {
+            NRVisualResources *priorDJ = (__bridge NRVisualResources*)mix->dj;
+            id<MTLTexture> previousResults[64] = {nil};
+            if (!encodeGraphs(r,command,output,outgoing,mix->draws,mix->count,prior,
+                              textures,previousResults,priorDJ.images.firstObject,nil)) {
+                // A missing old layer must never block the new Program output.
+                outgoing = nil;
+            } else if (mix->count && mix->draws[mix->count-1].kind == 6) {
+                encodeReviewPost(r,command,outgoing,mix->draws[mix->count-1],pts,output);
+            }
+        }
+        if(!encodeGraphs(r,command,output,r->_rgb[output],draws,count,resourcesForFrame,textures,graphOutputs,djResources.images.firstObject,profile)){
             for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}
             CVPixelBufferRelease(result);finishCommand(r,output);return 0;
         }
+        if (count && draws[count-1].kind == 6)
+            encodeReviewPost(r, command, r->_rgb[output], draws[count-1], pts, output);
+        if (motion)
+            producer_motion_encode_live(command, r->_rgb[output], motion->seed, motion->seconds, &motion->layers[0][0], motion->count);
         CVMetalTextureRef y=NULL,uv=NULL;id<MTLTexture> yt=cvtexture(r,result,MTLPixelFormatR8Unorm,w,h,0,&y),uvt=cvtexture(r,result,MTLPixelFormatRG8Unorm,w/2,h/2,1,&uv);
         if(!yt||!uvt){if(y)CFRelease(y);if(uv)CFRelease(uv);for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}CVPixelBufferRelease(result);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         id<MTLComputeCommandEncoder> convert=[command computeCommandEncoder];[convert setComputePipelineState:r->_convert];[convert setTexture:r->_rgb[output] atIndex:0];[convert setTexture:yt atIndex:1];[convert setTexture:uvt atIndex:2];
+        // Fuse the dissolve with RGB -> NV12. No extra full-screen overlay,
+        // pixel-buffer retention, GPU readback or second conversion.
+        float weight = outgoing ? mix->weight : 0;
+        [convert setTexture:(outgoing ?: r->_rgb[output]) atIndex:3];
+        [convert setBytes:&weight length:sizeof(weight) atIndex:0];
         [convert dispatchThreads:MTLSizeMake(w/2,h/2,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];[convert endEncoding];
         struct {CVMetalTextureRef k[8];CVPixelBufferRef b[8];} resources;
         memcpy(resources.k,keep,sizeof(keep));memcpy(resources.b,held,sizeof(held));
@@ -1034,7 +1228,10 @@ int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *d
                 CVPixelBufferRelease(result);
             }
             finishCommand(r,output);
-        }}];[command commit];timing(r,2,output,pts);
+        }}];
+        BOOL writer = atomic_load(&r->_recordEnabled) || (encodedOutputs & (1u << output));
+        producer_gpu_commit(command, writer ? ProducerGPUWriter : ProducerGPUProgram);
+        timing(r,2,output,pts);
         }
         return 1;
     }
@@ -1169,7 +1366,7 @@ void nr_audio_close(void *handle){NRAudioReader *m=(__bridge_transfer NRAudioRea
 
 // Copy a completed monitor into Rune-owned storage. Its upload queue cannot retain
 // buffers from the small, latency-bounded production/encoder pool.
-int nr_monitor_planes(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *y, uint8_t *uv) {
+static int copyMonitorPlanes(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *y, uint8_t *uv, size_t ys, size_t uvs) {
     if (CVPixelBufferGetWidth(pixel) != w || CVPixelBufferGetHeight(pixel) != h ||
         !w || !h || (w | h) % 2 || CVPixelBufferGetPlaneCount(pixel) != 2) return -1;
     OSType fmt = CVPixelBufferGetPixelFormatType(pixel);
@@ -1183,11 +1380,76 @@ int nr_monitor_planes(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *y, ui
         const size_t rows = p ? h/2 : h;
         if (!src || stride < w || CVPixelBufferGetHeightOfPlane(pixel, p) < rows) { result = -1; break; }
         uint8_t *dst = p ? uv : y;
-        if (stride == w) memcpy(dst, src, rows * w);
-        else for (size_t row = 0; row < rows; row++) memcpy(dst + row*w, src + row*stride, w);
+        size_t pitch = p ? uvs : ys;
+        if (!dst || pitch < w) { result = -1; break; }
+        if (stride == w && pitch == w) memcpy(dst, src, rows * w);
+        else for (size_t row = 0; row < rows; row++) memcpy(dst + row*pitch, src + row*stride, w);
     }
     CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
     return result;
+}
+
+// Some camera and file decoders deliver packed BGRA without an importable
+// IOSurface. Copy only those monitor frames, respecting CoreVideo row padding.
+bool nr_monitor_bgra(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *out) {
+    if (!pixel || !out || !w || !h || w > 16384 || h > 16384 ||
+        CVPixelBufferGetPixelFormatType(pixel) != kCVPixelFormatType_32BGRA ||
+        CVPixelBufferGetWidth(pixel) != w || CVPixelBufferGetHeight(pixel) != h ||
+        CVPixelBufferLockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
+        return false;
+    const uint8_t *src = CVPixelBufferGetBaseAddress(pixel);
+    size_t stride = CVPixelBufferGetBytesPerRow(pixel), width = w * 4;
+    bool ok = src && stride >= width;
+    if (ok) {
+        for (size_t y = 0; y < h; ++y) memcpy(out + y * width, src + y * stride, width);
+    }
+    CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
+    return ok;
+}
+
+int nr_monitor_planes(CVPixelBufferRef pixel, size_t w, size_t h, uint8_t *y, uint8_t *uv) {
+    return copyMonitorPlanes(pixel, w, h, y, uv, w, w);
+}
+
+// Give display bindings their own IOSurfaces. This preserves one copy out
+// of Program while avoiding a second upload on Rune's presentation thread.
+// Each monitor worker keeps just one current pool per orientation. Pool
+// exhaustion or larger canvases use the original packed-frame fallback.
+CVPixelBufferRef nr_monitor_mirror(CVPixelBufferRef src, size_t w, size_t h) {
+    @autoreleasepool {
+        if (!src || !w || !h || w > 4096 || h > 4096 || w*h > 1920*1080 ||
+            CVPixelBufferGetPixelFormatType(src) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+            return NULL;
+        NSMutableDictionary *local = NSThread.currentThread.threadDictionary;
+        NSString *key = w >= h ? @"Producer.LandscapeMirror" : @"Producer.PortraitMirror";
+        CVPixelBufferPoolRef pool = (__bridge CVPixelBufferPoolRef)local[key];
+        NSDictionary *attrs = pool ? (__bridge NSDictionary *)CVPixelBufferPoolGetPixelBufferAttributes(pool) : nil;
+        if (!pool || [attrs[(id)kCVPixelBufferWidthKey] unsignedIntegerValue] != w ||
+                     [attrs[(id)kCVPixelBufferHeightKey] unsignedIntegerValue] != h) {
+            attrs = @{ (id)kCVPixelBufferWidthKey:@(w), (id)kCVPixelBufferHeightKey:@(h),
+                       (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+                       (id)kCVPixelBufferIOSurfacePropertiesKey:@{}, (id)kCVPixelBufferMetalCompatibilityKey:@YES };
+            if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool) != kCVReturnSuccess)
+                return NULL;
+            local[key] = CFBridgingRelease(pool);
+        }
+        CVPixelBufferRef dst = NULL;
+        NSDictionary *limit = @{ (id)kCVPixelBufferPoolAllocationThresholdKey:@14 };
+        if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL, pool,
+                (__bridge CFDictionaryRef)limit, &dst) != kCVReturnSuccess) return NULL;
+        if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) {
+            CVPixelBufferRelease(dst);
+            return NULL;
+        }
+        int copied = copyMonitorPlanes(src, w, h,
+            CVPixelBufferGetBaseAddressOfPlane(dst, 0), CVPixelBufferGetBaseAddressOfPlane(dst, 1),
+            CVPixelBufferGetBytesPerRowOfPlane(dst, 0), CVPixelBufferGetBytesPerRowOfPlane(dst, 1));
+        CVPixelBufferUnlockBaseAddress(dst, 0);
+        if (copied != 1) { CVPixelBufferRelease(dst); return NULL; }
+        CVBufferRemoveAllAttachments(dst);
+        CVBufferPropagateAttachments(src, dst);
+        return dst;
+    }
 }
 
 CVPixelBufferRef nr_stage_surface(const uint8_t *nv12,size_t w,size_t h) {

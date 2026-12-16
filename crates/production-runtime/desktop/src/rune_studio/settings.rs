@@ -2,6 +2,8 @@ use super::*;
 use crate::boomin_account::{self, Account, Action, Login, Outcome};
 pub(super) struct Settings {
     account_open: bool,
+    activity_open: bool,
+    notice_details_open: bool,
     profile_name: TextEdit,
     username: TextEdit,
     saving_profile: bool,
@@ -14,7 +16,7 @@ pub(super) struct Settings {
     email: TextEdit,
     code: TextEdit,
     code_sent: bool,
-    auth_error: String,
+    pub(super) auth_error: String,
     workspace_name: TextEdit,
     pub(super) login_panel: PanelId,
     choosing_workspace: bool,
@@ -29,6 +31,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             account_open: false,
+            activity_open: false,
+            notice_details_open: false,
             profile_name: TextEdit::new(""),
             username: TextEdit::new(""),
             saving_profile: false,
@@ -105,6 +109,11 @@ impl Settings {
         });
         match result {
             Ok(Outcome::Created(..)) => unreachable!(),
+            Ok(Outcome::DeletedStudio(brand, id)) => {
+                if let Some(account) = self.account.as_mut().filter(|a| a.login.brand == brand) {
+                    account.rooms.retain(|room| room.id != id);
+                }
+            }
             Ok(Outcome::Authenticated(a)) => {
                 self.avatar = a.avatar.as_ref().map(|img| {
                     let p = rune::Pixels::new();
@@ -259,6 +268,7 @@ struct CameraAvailability {
     pending: Option<mpsc::Receiver<(String, bool)>>,
     checked: Option<Instant>,
     current: Option<(String, bool)>,
+    sender_state: (bool, String),
 }
 
 // The system-extension probe can enumerate devices and dispatch to AppKit. Keep it out of layout.
@@ -267,17 +277,23 @@ pub(super) fn poll_camera(s: &mut Studio) -> bool {
     let visible = s.settings.section == Section::Output && (s.page == Page::Settings ||
         (s.page == Page::Studio && s.studio_settings == Some(StudioSheet::Preferences)));
     let probe = &mut s.settings.virtual_camera;
+    let sender_changed = if visible {
+        let next = (s.camera.active(), s.camera.status());
+        let changed = next != probe.sender_state;
+        probe.sender_state = next;
+        changed
+    } else { false };
     if let Some(rx) = &probe.pending {
         let result = match rx.try_recv() {
             Ok(status) => status,
-            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Empty) => return sender_changed,
             Err(mpsc::TryRecvError::Disconnected) => ("Virtual camera status unavailable".into(), false),
         };
         probe.pending = None;
         probe.checked = Some(Instant::now());
         let changed = probe.current.as_ref() != Some(&result);
         probe.current = Some(result);
-        return visible && changed;
+        return sender_changed || (visible && changed);
     }
     if visible && probe.checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
         let (tx, rx) = mpsc::channel();
@@ -288,13 +304,23 @@ pub(super) fn poll_camera(s: &mut Studio) -> bool {
             if let Some(wake) = wake { wake(); }
         });
     }
-    false
+    sender_changed
 }
 
 fn output(s: &Studio, compact: bool) -> El {
     let detail = |label: &str, value: &str| detail(label, value, compact);
     let mut body = col().key("output-settings").gap(if compact { 6. } else { 10. });
     if let Some(live) = &s.live {
+        body = body.child(title("Monitor source", 13., 600., TEXT))
+            .child(row().gap(4.)
+            .child(button("view-program", "Live program", !s.nle.private(), |s| {
+                s.nle.monitor(false);
+                s.send(RoomCommand::Monitor { preview: false });
+            }))
+            .child(button("view-timeline", "Timeline preview", s.nle.private(), |s| {
+                s.nle.monitor(true);
+                s.send(RoomCommand::Workspace { command: WorkspaceCommand::Activate { panel: PanelId::Timeline } });
+            })));
         let current = live.snapshot.project.canvas.view;
         let choices = controls::monitor_orientations("monitor", "Studio monitors", current);
         body = body.child(title("Studio monitors", if compact { 12. } else { 14. }, 600., TEXT)).child(choices.self_start());
@@ -313,9 +339,11 @@ fn output(s: &Studio, compact: bool) -> El {
     {
         let (status, can_install) = s.settings.virtual_camera.current.as_ref()
             .map_or(("Checking virtual camera…", false), |(status, install)| (status.as_str(), *install));
+        let sender = s.camera.status();
+        let message = if sender.is_empty() { status } else { &sender };
         body = body
             .child(title("Virtual camera", 18., 650., TEXT))
-            .child(title(status, 13., 450., MUTED));
+            .child(text(message.to_owned()).font(TextStyle::new(13., 450.)).color(color(TEXT)).w_full());
         if can_install {
             body = body.child(button(
                 "install-camera",
@@ -349,7 +377,7 @@ fn output(s: &Studio, compact: bool) -> El {
                     }));
                 }
             }
-            body = body.child(title(s.camera.status(), 12., 450., MUTED));
+
         }
     }
     body
@@ -596,14 +624,20 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
             s.settings.account_open = !s.settings.account_open;
         }));
     }
-    rail = rail
-        .child(rail_button(
-            "studios",
-            "Studios",
-            icon("live", !settings),
-            !settings,
-            |s| s.page = Page::Studios,
-        ))
+    if !settings {
+        rail = rail.child(rail_button(
+            "studios", "Studios", icon("live", true), true, |s| s.page = Page::Studios,
+        ));
+    }
+    let has_notice = !s.error.is_empty() || s.switch_notice.is_some();
+    let activity_label = if has_notice { "Activity · new notice" } else { "Activity" };
+    rail = rail.child(rail_button(
+        "catalog-activity", activity_label, icon("activity", has_notice), s.settings.activity_open,
+        |s| {
+            s.settings.activity_open = !s.settings.activity_open;
+            s.settings.notice_details_open = false;
+        },
+    ).has_popup(rune::HasPopup::Dialog).expanded(s.settings.activity_open).controls("catalog-activity-sheet"))
         .child(el().grow(1.));
     if super::updates::available(s) {
         rail = rail.child(rail_button(
@@ -664,17 +698,9 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         .clip_corners([CONTENT_RADIUS, 0., 0., CONTENT_RADIUS])
         .fill(color(PANEL))
         .child(el().h(28.).w_full().window_drag());
-    if let Some(reason) = s.switch_notice {
-        content = content.child(button("studio-switch-notice", reason, false, |s| s.switch_notice = None));
-    }
-    if !s.error.is_empty() {
-        content = content.child(button("notice", s.error.clone(), false, |s| {
-            s.error.clear()
-        }));
-    }
     if settings {
         if narrow {
-            content = content.child(sections);
+            content = content.child(title("Settings", 20., 650., TEXT).px(12.)).child(sections);
         } else {
             navigation = navigation.child(
                 col()
@@ -682,18 +708,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
                     .padding(16.)
                     .gap(16.)
                     .child(el().h(24.).w_full().window_drag())
-                    .child(title(
-                        format!("›  Studios    Settings · {name}"),
-                        13.,
-                        650.,
-                        TEXT,
-                    ))
-                    .child(title(
-                        concat!("Producer    ", env!("CARGO_PKG_VERSION")),
-                        13.,
-                        550.,
-                        TEXT,
-                    ))
+                    .child(title("Settings", 22., 650., TEXT))
                     .child(
                         sections
                             .border(1., Color::WHITE.alpha(0.16))
@@ -704,7 +719,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         }
         content = content.child(preferences(s, name, narrow).scroll(Default::default()));
     } else if s.page == Page::Starters {
-        content = content.child(catalog::starters(s, width - 72.));
+        content = content.child(super::onboarding::picker(s, width - 72.));
     } else {
         content = content.child(catalog::studios(s, width - 72.));
     }
@@ -715,6 +730,46 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         .child(backdrop)
         .child(navigation)
         .child(content);
+    if s.settings.activity_open {
+        let close = |s: &mut Studio| s.settings.activity_open = false;
+        let mut messages = col().w_full().gap(8.);
+        if let Some(reason) = s.switch_notice {
+            messages = messages.child(text(reason).color(color(TEXT)).wrap());
+        }
+        if !s.error.is_empty() {
+            let (summary, details) = s.error.split_once('\n').unwrap_or((&s.error, ""));
+            messages = messages.child(text(summary.to_owned()).color(color(TEXT)).wrap().key("catalog-notice-detail"));
+            if !details.is_empty() {
+                let expanded = s.settings.notice_details_open;
+                messages = messages.child(button("catalog-technical-details",
+                    if expanded { "Hide details" } else { "Show details" }, false,
+                    |s| s.settings.notice_details_open = !s.settings.notice_details_open)
+                    .expanded(expanded).controls("catalog-technical-text"));
+                if expanded {
+                    messages = messages.child(text(details.to_owned()).key("catalog-technical-text").color(color(MUTED)).wrap());
+                }
+            }
+        }
+        if !has_notice {
+            messages = messages.child(title("No current notices", 12., 450., MUTED));
+        }
+        let mut sheet = theme::overlay_surface(col()).key("catalog-activity-sheet")
+            .anchored_fit("catalog-activity", rune::Side::Right, rune::Align::Start, 8.)
+            .w((width - 90.).clamp(100., 360.)).max_h((height - 48.).max(100.))
+            .padding(12.).gap(10.).radius(12.).role("dialog").label("Activity")
+            .focus_return("catalog-activity").modal(true, close)
+            .child(row().items_center().child(title("Activity", 15., 650., TEXT).grow(1.))
+                .child(button("close-catalog-activity", "Close", false, close)))
+            .child(messages.min_h(0.).max_h((height - 180.).max(52.)).scroll(Default::default()));
+        if has_notice {
+            sheet = sheet.child(button("clear-catalog-notices", "Clear notices", false, |s| {
+                s.error.clear();
+                s.switch_notice = None;
+                s.settings.notice_details_open = false;
+            }));
+        }
+        return root.child(sheet);
+    }
     if !s.settings.account_open || settings {
         return root;
     }
@@ -733,6 +788,49 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_card_opens_from_its_padding_and_menu_click_stays_in_catalog() {
+        let scratch = tempfile::tempdir().unwrap();
+        let studio = Studio::new(scratch.path().into());
+        let mut rt = rune::Runtime::new(studio, |s, _| shell(s, 980., 640.),
+            (980., 640.), rune::Env::default());
+        rt.frame(0.);
+        let (x, y) = rt.find("manage-studio-0").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.04);
+        assert!(rt.state.card_menu.is_some() && rt.state.room_transition.is_none());
+        let (x, y) = rt.find("dismiss-studio-actions").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.04);
+        let ([left, top, _, height], _) = rt.presented("room-0").unwrap();
+        rt.pointer_down(left + 8., top + height - 8.);
+        rt.pointer_up(left + 8., top + height - 8.);
+        rt.frame(0.1);
+        assert!(rt.state.room_transition.is_some());
+    }
+
+    #[test]
+    fn catalog_notices_stay_collapsed_and_settings_has_one_return_control() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(scratch.path().into());
+        studio.error = "Diagnostic detail".into();
+        let mut rt = rune::Runtime::new(studio, |s, _| shell(s, 980., 640.),
+            (980., 640.), rune::Env::default());
+        rt.frame(0.);
+        for (index, key) in ["settings", "catalog-activity", "close-catalog-activity",
+                             "catalog-activity", "clear-catalog-notices"].into_iter().enumerate() {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame((index + 1) as f64 * 0.1);
+            assert!(rt.find("back").is_some() && rt.find("studios").is_none());
+            assert_eq!(rt.find("catalog-notice-detail").is_some(), index == 1 || index == 3);
+        }
+        assert!(rt.state.error.is_empty());
+    }
 
     #[test]
     fn avatar_opens_account_in_place_and_gear_opens_settings() {

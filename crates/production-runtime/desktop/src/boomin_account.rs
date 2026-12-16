@@ -79,6 +79,7 @@ pub enum Action {
     DeleteStudio(Login, Uuid),
 }
 pub enum Outcome {
+    DeletedStudio(String, Uuid),
     Local,
     CodeSent,
     Authenticated(Account),
@@ -499,15 +500,20 @@ pub fn run(base: &Path, action: Action) -> Result<Outcome> {
                 let token = login.token()?;
                 let client = http()?;
                 let url = format!("{API}/v1/app/live/rooms/{id}");
+                let deleting = title.is_none();
                 let request = match title {
                     Some(name) => client.patch(url).json(&json!({"title":name})),
                     None => client.delete(url),
                 };
                 let response = request.bearer_auth(&token).query(&[("brandSlug", &login.brand)]).send().await?;
                 if !response.status().is_success() {
+                    let status = response.status();
                     let body = response.json::<Value>().await.unwrap_or_default();
-                    anyhow::bail!("{}", body["message"].as_str().unwrap_or("Boomin could not update this studio."));
+                    let message = body.pointer("/error/message").and_then(Value::as_str)
+                        .or_else(|| body["message"].as_str()).unwrap_or("Boomin could not update this studio");
+                    anyhow::bail!("{message} (HTTP {})", status.as_u16());
                 }
+                if deleting { return Ok(Outcome::DeletedStudio(login.brand, id)); }
                 resolve(base, login, &token, None).await
             }
             Action::Create(l, title, reference) => {
@@ -527,7 +533,7 @@ pub fn room_path(base: &Path, brand: &str, id: Uuid) -> PathBuf {
         .join(id.to_string())
 }
 pub fn prepare_room(
-    base: &Path, storage_brand: &str, brand: &str, room: &RemoteRoom, starter: Option<crate::studio_presets::Starter>,
+    base: &Path, storage_brand: &str, brand: &str, room: &RemoteRoom, setup: Option<crate::studio_presets::Setup>,
 ) -> Result<PathBuf> {
     let path = room_path(base, storage_brand, room.id);
     if path.join("room.json").is_file() {
@@ -549,7 +555,10 @@ pub fn prepare_room(
         .filter(|t| !t.is_empty())
         .unwrap_or("Studio")
         .into();
-    starter.unwrap_or(crate::studio_presets::Starter::Classic).apply(&mut project)?;
+    match setup {
+        Some(setup) => setup.apply(&mut project)?,
+        None => crate::studio_presets::Starter::Classic.apply(&mut project)?,
+    }
     project.compile()?;
     save_json(&tmp.path().join("room.json"), &project)?;
     save_json(

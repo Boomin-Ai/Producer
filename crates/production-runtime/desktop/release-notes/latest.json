@@ -1,17 +1,17 @@
 [
   {
-    "icon": "browser",
-    "title": "Studio Browser",
-    "description": "Open a website from the globe in the studio toolbar. Use the Monkey tab to sign in and manage matches from People."
+    "icon": "studio",
+    "title": "Start with a layout",
+    "description": "Choose Live show, Interview, Highlights or Editor for a new studio. Pair any layout with a starting set."
   },
   {
     "icon": "camera",
-    "title": "Camera connections",
-    "description": "Plug in a camera to see it in Sources. Your on-air camera stays selected, and the set controller shows when it needs to reconnect."
+    "title": "Make room for the picture",
+    "description": "Press ⌘E and open a panel’s ⋯ menu. Try Compact for a list of saved clips or Review for one preview."
   },
   {
-    "icon": "studio",
-    "title": "Studio cards and shots",
-    "description": "Rename or stop a studio from its card, see the last set you used, and pick shots from illustrated previews."
+    "icon": "timeline",
+    "title": "Take a studio tour",
+    "description": "Follow a short guide to the controls on your desk. Open the active workspace tab to replay the tour."
   }
 ]

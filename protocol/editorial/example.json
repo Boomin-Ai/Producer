@@ -1,0 +1,12 @@
+{
+    "expected": 0,
+    "operations": [
+        {"op":"rename","name":"Interview highlights"},
+        {"op":"insert","id":"opening","asset":"interview","lane":1,"start":0,"sourceIn":90,"duration":120},
+        {"op":"insert","id":"answer","asset":"interview","lane":1,"start":120,"sourceIn":660,"duration":180},
+        {"op":"transition","id":"answer","value":{"kind":"dissolve","frames":12}},
+        {"op":"crop","id":"answer","portrait":true,"value":{"x":0.2,"y":0.0,"w":0.6,"h":1.0}},
+        {"op":"fades","id":"answer","fadeIn":2,"fadeOut":3,"videoIn":0,"videoOut":12},
+        {"op":"grade","id":"answer","value":{"exposure":0.25,"warmth":0.15}}
+    ]
+}

@@ -118,7 +118,7 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, set.canvas_fit, crate::headline::visible(set)), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, &set.camera_roles, set.canvas_fit, crate::headline::visible(set), project.rendering_show), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
             let entry = self.entries.remove(index).unwrap();
@@ -215,11 +215,15 @@ impl PodcastPair {
 }
 
 struct Element {
+    source_path: Option<Arc<str>>,
+    cue: Option<String>,
     solo_headline: Option<(u32, u32)>,
     podcast_panel: Option<PodcastPanel>,
     key: String,
     wave_border: bool,
     framing_subject: Option<crate::model::MfmSubject>,
+    zoom_role: Option<(String, u16)>,
+    live_host_camera: bool,
     speaker_region: Option<Region>,
     depth: usize,
     tracks: Vec<(usize, Property)>,
@@ -228,6 +232,8 @@ struct Element {
     content: Option<Draw>,
 }
 pub struct Visuals {
+    pub guest_path: [Arc<str>; 2],
+    cue_inputs: std::collections::BTreeMap<String, u16>,
     podcast_pair: [Option<PodcastPair>; 2],
     pub host_shots: [Option<Arc<Visuals>>; 2],
     pub pair: crate::model::SetLayoutPair,
@@ -300,7 +306,7 @@ fn image_slot(
 
 /// An authored camera can exist before a device is connected. Leave its surface
 /// empty until that input owns a slot, including when the guest is already live.
-fn live_slot(project: &RoomProject, source: &str) -> Result<Option<u32>> {
+pub(crate) fn live_slot(project: &RoomProject, source: &str) -> Result<Option<u32>> {
     use producer_production_contract::{Role, Source};
     Ok(match source {
         "camera" => Some(0),
@@ -329,6 +335,7 @@ impl Visuals {
     fn prepare(root: &std::path::Path, project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool, profile_labels: bool) -> Result<Self> {
         let weather_desk = project.production.sets.get(&project.scene)
             .is_some_and(|set| set.theme.contains_key("weather-desk"));
+        let mut cue_inputs = std::collections::BTreeMap::<String, u16>::new();
         let mut programs = std::collections::HashMap::new();
         let mut graph_specs = Vec::<crate::platform::GraphSpec>::new();
         let mut pass_labels = Vec::new();
@@ -336,6 +343,7 @@ impl Visuals {
         let mut viewport = [CanvasTransform::IDENTITY; 2];
         let mut guest_slots = [[false; 2]; 2];
         let mut speaker_split = false;
+        let output_pair = project.output_layout_pair();
         let mut outputs: [Vec<Element>; 2] = std::array::from_fn(|_| Vec::new());
         let mut strings = Vec::<CString>::new();
         let mut specs = Vec::<TextSpec>::new();
@@ -473,6 +481,12 @@ impl Visuals {
                             bail!("Native text cache budget exceeded; working output retained");
                         }
                         let value = name.and_then(|k| fields.get(k)).unwrap_or(text);
+                        // A saved Brand Review tile can contain a wide count such as
+                        // "👁️ 146.2K". Fit its footer as one line in the existing frame.
+                        let grid_stat = n.path.rsplit_once("/tiktok-review-grid/review-grid-")
+                            .or_else(|| n.path.rsplit_once("/aic-brand-review-profile/review-grid-"))
+                            .is_some_and(|(_, field)| field.starts_with("views-")
+                                || field.starts_with("reactions-") || field.starts_with("actions-"));
                         strings.push(CString::new(value.as_str())?);
                         d.source = specs.len() as u32;
                         specs.push(TextSpec {
@@ -483,7 +497,8 @@ impl Visuals {
                             font_size: style.map_or(48., |s| s.font_size as f32),
                             weight: style.map_or(600, |s| s.weight as u32),
                             // Field-bound titles use the authored height for multiline copy.
-                            single_line: u32::from(style.is_some_and(|s| name.is_some() && (h as f64) < 2. * s.font_size)),
+                            single_line: u32::from(grid_stat || style.is_some_and(|s|
+                                name.is_some() && (h as f64) < 2. * s.font_size)),
                             align: style.map_or(0, |s| match s.align {
                                 TextAlign::Left => 0,
                                 TextAlign::Center => 1,
@@ -538,9 +553,30 @@ impl Visuals {
                         }
                     })
                 } else { None };
+                let camera_role = set.camera_role_for_path(key);
+                let mut parts = key.split('/').skip(1);
+                let cue = if parts.next() == Some("show-cues") {
+                    parts.next().and_then(|id| {
+                        if n.source.is_some() {
+                            let bit = content.as_ref().filter(|d| d.kind == 1 && d.source < 8)
+                                .map_or(1 << 8, |d| 1u16 << d.source);
+                            *cue_inputs.entry(id.to_owned()).or_default() |= bit;
+                        }
+                        parts.next().is_none().then(|| id.to_owned())
+                    })
+                } else { None };
                 outputs[out].push(Element {
+                    source_path: n.source.as_ref().map(|source| format!("{out}/{}/{source}", n.path).into()),
+                    cue,
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
                     framing_subject,
+                    live_host_camera: camera_role.map_or_else(
+                        || project.rendering_show && matches!(key.rsplit('/').next(), Some("host" | "host-camera")),
+                        |(_, role)| role.follow_camera,
+                    )
+                        && n.source.as_ref().is_some_and(|id| id == "camera"
+                            || project.inputs.get(id).is_some_and(|binding| binding.kind == "camera")),
+                    zoom_role: camera_role.filter(|(_, role)| role.adjustable_zoom).map(|(id, role)| (id.clone(), role.default_zoom(&output_pair.vertical))),
                     key: key.to_owned(), wave_border, speaker_region, node: index, depth, tracks,
                     fill,
                     content,
@@ -686,6 +722,14 @@ impl Visuals {
                 base.reserved = first as u32;
                 if element.is_none() {
                     marker.opacity = f32::from(crate::headline::visible(set));
+                    // An explicit graph may predate the global cue branch. Composite it
+                    // over the result only when the graph does not already sample it.
+                    if let Some(&slot) = groups.get("show-cues") {
+                        let bit = 1u64.checked_shl(slot).ok_or_else(|| anyhow::anyhow!("cue layer exceeds graph mask"))?;
+                        if !layers.keys().any(|mask| mask & bit != 0) {
+                            marker.group = slot;
+                        }
+                    }
                     terminal[out] = Some(marker);
                 }
             }
@@ -701,6 +745,8 @@ impl Visuals {
         });
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
+            guest_path: pair.ids().map(|id| format!("fallback/{}/{id}/rtc-guest",project.scene).into()),
+            cue_inputs,
             pair: project.output_layout_pair(),
             schedule: Vec::new(),
             podcast_pair,
@@ -715,6 +761,18 @@ impl Visuals {
             pass_labels,
         })
     }
+    pub fn update_cue_readiness(&self, set: &str, frames: &[Option<Arc<Frame>>; 8], active: [bool; 8],
+        status: &mut Option<(String, crate::global_cues::Visibility)>) {
+        if self.cue_inputs.is_empty() { *status = None; return; }
+        if status.as_ref().is_none_or(|(id, _)| id != set) { *status = Some((set.into(), Default::default())); }
+        let ready = &mut status.as_mut().unwrap().1;
+        ready.retain(|cue, _| self.cue_inputs.contains_key(cue));
+        let available = (0..8).fold(0u16, |mask, i| mask | (u16::from(active[i] && frames[i].is_some()) << i));
+        for (cue, required) in &self.cue_inputs {
+            let value = required & !available == 0;
+            if let Some(old) = ready.get_mut(cue) { *old = value; } else { ready.insert(cue.clone(), value); }
+        }
+    }
     pub fn draws(
         &self,
         plan: &Plan,
@@ -727,7 +785,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3])
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None,None,None)
     }
     pub fn draw_transition(
         &self,
@@ -746,6 +804,9 @@ impl Visuals {
         graph_progress: Option<f32>,
         speaker_share: f32,
         framing: [u16; 3],
+        camera_zoom: Option<&std::collections::BTreeMap<String, u16>>,
+        cue_visibility: Option<&crate::global_cues::Visibility>,
+        mut live: Option<&mut crate::live_sources::FrameEdits>,
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -793,6 +854,7 @@ impl Visuals {
             for &(slot, prop) in &e.tracks {
                 if let Some(Some(sample)) = samples.get(slot) { property(prop,sample.value); }
             }
+            if let Some(value) = e.cue.as_ref().and_then(|id| cue_visibility?.get(id)) { visible = *value; }
             let fit = self.viewport[output];
             let frame = fit.rect(node.frame);
             let pivot = [(frame.x + node.pivot.x * frame.width) as f32,
@@ -803,6 +865,7 @@ impl Visuals {
             if !pose.visible || opacity <= 0. {
                 continue;
             }
+            let first_draw = out.len();
             for mut d in [e.fill, e.content].into_iter().flatten() {
                 if let (Some((pair, side)), Some(panel)) = (solo, e.podcast_panel) {
                     if panel.side != side { continue; }
@@ -845,7 +908,7 @@ impl Visuals {
                 }
                 if d.kind == 1 {
                     let i = d.source as usize;
-                    if !active[i] {
+                    if !active[i] && !e.live_host_camera {
                         continue;
                     }
                     let Some(frame) = frames[i].as_ref() else {
@@ -853,16 +916,17 @@ impl Visuals {
                     };
                     fit_source(&mut d, node.fit, frame.width, frame.height, size);
                 }
-                if let Some(subject) = e.framing_subject {
-                    if matches!(d.kind, 1 | 3) {
-                        let percent = framing[subject as usize];
-                        if percent > 100 {
-                            let factor = 100. / f32::from(percent.min(300));
-                            let [x, y, width, height] = d.uv;
-                            d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
-                                width * factor, height * factor];
-                        }
-                    }
+                let percent = if let Some((role, default)) = e.zoom_role.as_ref().filter(|_| d.kind == 1) {
+                    camera_zoom.and_then(|values| values.get(role)).copied().unwrap_or(*default)
+                } else {
+                    e.framing_subject.filter(|_| matches!(d.kind, 1 | 3))
+                        .map_or(100, |subject| framing[subject as usize])
+                };
+                if percent > 100 {
+                    let factor = 100. / f32::from(percent.min(300));
+                    let [x, y, width, height] = d.uv;
+                    d.uv = [x + width * (1. - factor) * 0.5, y + height * (1. - factor) * 0.5,
+                        width * factor, height * factor];
                 }
                 let center = pose.point([(d.rect[0]+0.5*d.rect[2])*w,(d.rect[1]+0.5*d.rect[3])*h]);
                 d.rect[2] *= pose.scale;
@@ -882,6 +946,25 @@ impl Visuals {
                 if d.kind == 4 { set_graph_clock(&mut d, active, production_seconds, timeline_seconds, transition.map_or(1.,|(_,p)|p)); }
                 if camera_wave && e.wave_border {
                     d.material = [2., 0., 0., production_seconds.rem_euclid(4.) as f32];
+                }
+                if d.kind == 1 {
+                    if let (Some(edits), Some(path), Some(frame)) = (live.as_deref_mut(), &e.source_path, &frames[d.source as usize]) {
+                        let aspect = frame.width as f32 / frame.height.max(1) as f32;
+                        if edits.apply(output, size, path, aspect, &mut d) {
+                            // A fill on this exact node is its backing plate.
+                            // Siblings and the authored set stay untouched.
+                            if self.terminal[output].is_some() {
+                                // A terminal shader may crop its input to a
+                                // fixed window. Lift edited video above that
+                                // shader, before the global cue overlay.
+                                d.group = u32::MAX;
+                            } else if let Some(plate) = out.get_mut(first_draw) {
+                                plate.rect = d.rect;
+                                plate.metrics = d.metrics;
+                                plate.surface[2] = d.surface[2];
+                            }
+                        }
+                    }
                 }
                 out.push(d);
             }
@@ -949,7 +1032,7 @@ impl Pose {
         child
     }
 }
-fn fit_source(d: &mut Draw, fit: Option<Fit>, width: usize, height: usize, size: OutputSize) {
+pub(crate) fn fit_source(d: &mut Draw, fit: Option<Fit>, width: usize, height: usize, size: OutputSize) {
     let aspect = width as f32 / height.max(1) as f32;
     let dest = d.rect[2] * size.width as f32 / (d.rect[3] * size.height as f32);
     if fit == Some(Fit::Contain) {
@@ -1077,7 +1160,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3],
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None, None, None,
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

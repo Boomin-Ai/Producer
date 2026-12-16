@@ -1,6 +1,6 @@
 [package]
 name = "producer-native-room"
-version = "0.5.55"
+version = "0.6.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 publish = false
@@ -76,6 +76,35 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.sha2]
+opt-level = 2
+
+# The Edit desk redraws alongside two 1080p surfaces. Keep layout, text
+# and GPU submission optimized even during a fast debug build.
+[profile.dev.package.rune]
+opt-level = 2
+[profile.dev.package.rune-core]
+opt-level = 2
+[profile.dev.package.rune-media]
+opt-level = 2
+[profile.dev.package.rune-taffy]
+opt-level = 2
+[profile.dev.package.rune-text]
+opt-level = 2
+[profile.dev.package.rune-gpu]
+opt-level = 2
+[profile.dev.package.rune-image]
+opt-level = 2
+[profile.dev.package.rune-staging]
+opt-level = 2
+[profile.dev.package.rune-motion]
+opt-level = 2
+[profile.dev.package.taffy]
+opt-level = 2
+[profile.dev.package.wgpu]
+opt-level = 2
+[profile.dev.package.wgpu-core]
+opt-level = 2
+[profile.dev.package.wgpu-hal]
 opt-level = 2
 
 [profile.release]

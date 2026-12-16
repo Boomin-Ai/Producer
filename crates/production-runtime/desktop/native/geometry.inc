@@ -34,7 +34,9 @@ static NRGeometry *prepareGeometry(id<MTLDevice> device,const NRGraphSpec *spec,
     static NSMutableDictionary *resources;
     static dispatch_once_t once;
     dispatch_once(&once,^{ resources=[NSMutableDictionary new]; });
-    @synchronized(resources) {
+    // The offline renderer also uses these immutable camera keys and material
+    // values for software draws on machines without a Metal device.
+    if(device) @synchronized(resources) {
         NSNumber *key=@(device.registryID);
         NRGeometry *shared=resources[key];
         if(!shared){
@@ -80,6 +82,7 @@ static NRGeometry *prepareGeometry(id<MTLDevice> device,const NRGraphSpec *spec,
         NRInstance obj={0};
         obj.position=xyz4(vector3(o[@"position"]));obj.size=xyz4(vector3(o[@"scale"]));
         obj.rotation=xyz4(vector3(o[@"rotation"])*(float)(M_PI/180));
+        obj.rotation.w=[scene[@"cinematic"] boolValue]?1.f:0.f;
         obj.color=xyz4(vector3(o[@"color"]));
         if([o[@"textureAspect"] isKindOfClass:NSNumber.class])obj.color.w=[o[@"textureAspect"] floatValue];
         obj.surface=(simd_float4){[o[@"roughness"] floatValue],[o[@"metallic"] floatValue],[o[@"emission"] floatValue],[o[@"tube"] floatValue]};

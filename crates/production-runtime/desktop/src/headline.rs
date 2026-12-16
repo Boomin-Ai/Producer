@@ -78,11 +78,11 @@ pub fn text(set: &Set) -> Option<&str> {
 }
 
 #[cfg(windows)]
-fn text_width(text: &str, size: f64) -> Result<f64> {
+pub(crate) fn text_width(text: &str, size: f64) -> Result<f64> {
     crate::platform::text_width(text, size as f32).map(f64::from)
 }
 #[cfg(target_os = "macos")]
-fn text_width(text: &str, size: f64) -> Result<f64> {
+pub(crate) fn text_width(text: &str, size: f64) -> Result<f64> {
     unsafe extern "C" {
         fn nr_headline_width(value: *const c_char, size: f64) -> f64;
     }

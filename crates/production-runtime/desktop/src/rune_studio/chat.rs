@@ -1,4 +1,7 @@
+mod desk;
 use super::*;
+use super::panel_frame as frame;
+use super::rehearsal;
 use crate::assistant::{self, Reply, Turn};
 use crate::assistant_image::Attachment;
 use crate::model::SetLayoutPair;
@@ -7,6 +10,7 @@ use producer_production_contract::Set;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 enum Proposal {
+    Timeline(assistant::timeline::Proposal),
     Set {
         id: String,
         old: Set,
@@ -29,6 +33,30 @@ fn request(handle: &Handle, c: RoomCommand) -> Result<()> {
     }
     Ok(())
 }
+fn register_image(handle: &Handle, image: &Attachment) -> Result<()> {
+    if let Some((id, asset)) = &image.asset {
+        use producer_production_core::commands::{Command, Operation};
+        if handle.snapshot().project.production.assets.get(id) != Some(asset) {
+            let result = request(
+                handle,
+                RoomCommand::Document {
+                    command: Command::Transaction {
+                        operations: vec![Operation::AddAsset {
+                            id: id.clone(),
+                            value: asset.clone(),
+                        }],
+                    },
+                },
+            );
+            if result.is_err()
+                && handle.snapshot().project.production.assets.get(id) != Some(asset)
+            {
+                result?;
+            }
+        }
+    }
+    Ok(())
+}
 fn prepare(
     room_root: &std::path::Path,
     s: &Snapshot,
@@ -39,6 +67,9 @@ fn prepare(
     base: &Value,
     turn: &assistant::Turn,
 ) -> Result<Option<Proposal>> {
+    if let Some(timeline) = &reply.timeline {
+        return Ok(Some(Proposal::Timeline(timeline.clone())));
+    }
     if let Some(v) = &reply.room_command {
         *candidate = Some(v.clone());
         let mut previews = Vec::new();
@@ -187,6 +218,7 @@ pub(super) struct Chat {
     attachment_job: Option<mpsc::Receiver<Result<Attachment>>>,
     attachments: Vec<Attachment>,
     attachment_menu: bool,
+    frame_approval: Option<crate::nle::review::Approval>,
     picking_image: bool,
     requested_review: bool,
     applying: Option<mpsc::Receiver<Result<Option<String>>>>,
@@ -224,7 +256,12 @@ impl Chat {
             let _ = tx.send(operation().and_then(|_| assistant::account_status()));
         });
     }
-    fn start(&mut self, live: &Live, selected: Option<(String, SetLayoutPair)>) {
+    fn start(
+        &mut self,
+        live: &Live,
+        selected: Option<(String, SetLayoutPair)>,
+        nle: &mut crate::nle::Session,
+    ) {
         if self.busy() || self.picking_image || self.attachment_job.is_some() {
             return;
         }
@@ -239,6 +276,10 @@ impl Chat {
                 "Suggest a set design inspired by the attached image."
             }
             .into();
+        }
+        if matches!(self.account, Account::Waiting | Account::Disconnected | Account::Unavailable) {
+            self.status = "Connect ChatGPT, then send your message. Your draft is still here.".into();
+            return;
         }
         if prompt.len() > 4096 {
             self.status = "Shorten the prompt to 4,096 bytes and try again.".into();
@@ -258,7 +299,23 @@ impl Chat {
                 })
             })
             .unwrap_or_default();
-        self.room_reviewed = false;
+        // Approval belongs to this send only, tied to the exact frame and tab.
+        let permission = self.frame_approval.take()
+            .filter(|p| *p == crate::nle::review::Approval::capture(nle));
+        let editorial = (nle.visible || permission.is_some() || assistant::timeline::relevant(&prompt)
+            || matches!(self.proposal, Some(Proposal::Timeline(_))))
+            .then(|| assistant::timeline::Snapshot {
+                edit: nle.edit.clone(),
+                playhead: nle.timeline_position(),
+                selected: nle.selected.clone().or_else(|| {
+                    nle.ui.selected_title_id()
+                        .filter(|id| nle.edit.titles.iter().any(|title| title.id == *id))
+                        .map(str::to_owned)
+                }),
+            });
+        let permission_label = permission.as_ref().map(|p|p.label());
+        let scope = editorial.as_ref().map(|_| assistant::timeline::Scope::new(nle,permission)
+            .with_set_overlays(&snapshot.project,&id,&pair));
         self.generation += 1;
         let mut turn = Turn::new(self.generation);
         match crate::assistant_log::Journal::start(
@@ -276,6 +333,7 @@ impl Chat {
                 return;
             }
         }
+        self.dismiss_review(nle);
         let attachments = std::mem::take(&mut self.attachments);
         turn.attachment_labels = attachments
             .iter()
@@ -291,6 +349,9 @@ impl Chat {
                 )
             })
             .collect();
+        if let Some(label) = permission_label {
+            turn.attachment_labels.push(format!("Approved this request · {label}"));
+        }
         self.attachment_menu = false;
         self.history.push(("user".into(), prompt.to_owned()));
         self.input = TextEdit::new("");
@@ -303,7 +364,7 @@ impl Chat {
         self.chips.clear();
         self.status.clear();
         self.progress = "Connecting to ChatGPT".into();
-        let snap = snapshot;
+        let mut snap = snapshot;
         let handle = live.handle.clone();
         let history = self.history[self.history.len().saturating_sub(24)..].to_vec();
         let (tx, rx) = mpsc::channel();
@@ -312,6 +373,9 @@ impl Chat {
             let result = (|| -> Result<Answer> {
                 let mut ctx = assistant::context(&snap, &id);
                 ctx["layout"] = json!(pair);
+                if let Some(timeline) = &editorial {
+                    ctx["timeline"] = scope.as_ref().map_or_else(||timeline.summary(),|context|context.annotate(timeline.summary()));
+                }
                 ctx["attachmentContent"] =
                     Value::Array(attachments.iter().flat_map(Attachment::content).collect());
                 let desk = &handle.studio_audio;
@@ -326,10 +390,12 @@ impl Chat {
                 for attempt in 1..=2 {
                     turn.check()?;
                     turn.record("authoring_attempt", json!({"attempt":attempt}))?;
-                    let reply = assistant::turn(&handle.root, &snap.project, &ctx, &history, &turn)?;
+                    let reply = assistant::turn(&handle.root, &mut snap.project, &ctx, &history, &turn, editorial.as_ref(), scope.as_ref(), |image| register_image(&handle, image))?;
                     turn.check()?;
                     turn.record("proposal", json!({"attempt":attempt,"reply":reply}))?;
-                    turn.step(if reply.room_command.is_some() {
+                    turn.step(if reply.timeline.is_some() {
+                        "Prepare timeline draft"
+                    } else if reply.room_command.is_some() {
                         "Validate studio change"
                     } else if reply.edits.is_empty() {
                         "Read reply"
@@ -412,11 +478,27 @@ impl Chat {
         self.progress.clear();
         self.status = status.into();
     }
-    fn review(&mut self) -> bool {
+    fn dismiss_review(&mut self, nle: &mut crate::nle::Session) {
+        if matches!(self.proposal, Some(Proposal::Timeline(_))) && self.room_reviewed {
+            nle.review(None);
+        }
+        self.room_reviewed = false;
+    }
+    fn review(&mut self, nle: &mut crate::nle::Session) -> bool {
         if self.busy() {
             return false;
         }
-        match &self.proposal {
+        match &mut self.proposal {
+            Some(Proposal::Timeline(edit)) => {
+                if !edit.prepare_review(nle) {
+                    self.status = "Timeline changed. Ask for a fresh draft.".into();
+                    return false;
+                }
+                nle.review_live(edit.review_media());
+                nle.review(Some(edit.draft.clone()));
+                self.room_reviewed = true;
+                true
+            }
             Some(Proposal::Set { .. }) => {
                 self.requested_review = true;
                 true
@@ -531,27 +613,7 @@ impl Chat {
         std::thread::spawn(move || {
             let result = (|| -> Result<Attachment> {
                 let image = crate::assistant_image::load(path, production, &handle.root)?;
-                if let Some((id, asset)) = &image.asset {
-                    use producer_production_core::commands::{Command, Operation};
-                    if handle.snapshot().project.production.assets.get(id) != Some(asset) {
-                        let result = request(
-                            &handle,
-                            RoomCommand::Document {
-                                command: Command::Transaction {
-                                    operations: vec![Operation::AddAsset {
-                                        id: id.clone(),
-                                        value: asset.clone(),
-                                    }],
-                                },
-                            },
-                        );
-                        if result.is_err()
-                            && handle.snapshot().project.production.assets.get(id) != Some(asset)
-                        {
-                            result?;
-                        }
-                    }
-                }
+                register_image(&handle, &image)?;
                 Ok(image)
             })();
             let _ = tx.send(result);
@@ -563,9 +625,20 @@ impl Chat {
         editor: Option<&super::editor::Editor>,
         visible: bool,
         selected: Option<(String, SetLayoutPair)>,
+        nle: &mut crate::nle::Session,
     ) -> bool {
         let mut changed = false;
+        if self.room_reviewed && matches!(&self.proposal, Some(Proposal::Timeline(p))
+            if nle.reviewed().is_none() || !p.matches_session(nle))
+        {
+            self.dismiss_review(nle);
+            changed = true;
+        }
         if visible
+            // Browsing a local demo should never trigger a Keychain prompt.
+            // A typed message, explicit connection, or sign-in retry opts in.
+            && (!rehearsal::active_live(live) || !self.input.text.is_empty()
+                || self.account != Account::Unchecked)
             && !rune::is_headless()
             && (self.account == Account::Unchecked
                 || self
@@ -577,7 +650,12 @@ impl Chat {
         }
         if let Some(result) = receive(&mut self.account_job, "Assistant account check ended") {
             self.account = match result {
-                Ok((true, _, _)) => Account::Connected,
+                Ok((true, _, _)) => {
+                    if self.status.contains("Connect ChatGPT") {
+                        self.status.clear();
+                    }
+                    Account::Connected
+                },
                 Ok((false, true, _)) => {
                     self.account_retry = Some(Instant::now() + Duration::from_secs(1));
                     Account::Waiting
@@ -655,6 +733,13 @@ impl Chat {
                     }
                     if error.contains("Connect ChatGPT") {
                         self.account = Account::Disconnected;
+                        // The first submit can race a sign-in check. Allow a retry
+                        // without entering the message twice or overwriting new typing.
+                        if self.input.text.is_empty() && self.history.last().is_some_and(|(role, _)| role == "user") {
+                            let (_, draft) = self.history.pop().unwrap();
+                            self.receipts.remove(&self.history.len());
+                            self.input = TextEdit::new(draft);
+                        }
                     }
                     self.status = error;
                 }
@@ -677,13 +762,21 @@ impl Chat {
             let reply = match cmd {
                 AssistantStatus => {
                     let editor = editor.and_then(super::editor::Editor::assistant_review_state);
-                    json!({"ok":true,"generation":self.generation,"busy":busy,"status":if self.progress.is_empty(){&self.status}else{&self.progress},"account":self.account.label(),"reviewReady":self.proposal.is_some(),"editor":editor,
+                    let timeline = match &self.proposal {
+                        Some(Proposal::Timeline(edit)) => Some(json!({
+                            "expected": edit.batch.expected, "operations": edit.batch.operations,
+                            "duration": edit.draft.duration(), "fps": edit.draft.fps,
+                            "previewing": self.room_reviewed,
+                        })),
+                        _ => None,
+                    };
+                    json!({"ok":true,"generation":self.generation,"busy":busy,"status":if self.progress.is_empty(){&self.status}else{&self.progress},"account":self.account.label(),"reviewReady":self.proposal.is_some(),"editor":editor,"timelineReview":timeline,
                         "steps":self.latest().map(|t|t.receipt()),"logTurnId":self.latest().and_then(|t|t.journal.as_ref()).map(|j|&j.id),
                         "voiceActive":self.voice.listening(),"voiceStatus":self.voice.status,"modelCalls":self.latest().map(|t|t.calls.load(Ordering::Relaxed)),
                         "reply":self.history.last().filter(|(role,_)|role=="assistant").map(|(_,msg)|msg)})
                 }
                 AssistantReview { generation }
-                    if generation == self.generation && !busy && self.review() =>
+                    if generation == self.generation && !busy && self.review(nle) =>
                 {
                     changed = true;
                     json!({"ok":true,"status":self.status})
@@ -699,7 +792,7 @@ impl Chat {
                     if !busy && !prompt.trim().is_empty() && prompt.len() <= 4096 =>
                 {
                     self.input = TextEdit::new(prompt);
-                    self.start(live, selected.clone());
+                    self.start(live, selected.clone(), nle);
                     changed = true;
                     json!({"ok":self.turn.is_some(),"generation":self.generation})
                 }
@@ -733,8 +826,8 @@ pub(super) fn target(s: &Studio, p: &crate::model::RoomProject) -> Option<(Strin
 pub(super) fn submit(s: &mut Studio, compact: bool) {
     if let Some(live) = &s.live {
         let selected = target(s, &live.snapshot.project);
-        s.chat.start(live, selected);
-        if compact && s.chat.turn.is_some() {
+        s.chat.start(live, selected, &mut s.nle);
+        if compact && (s.chat.turn.is_some() || !s.chat.status.is_empty()) {
             s.show_chat = true;
         }
     }
@@ -745,7 +838,7 @@ pub(super) fn close_popout(s: &mut Studio) {
     s.chat.attachment_menu = false;
 }
 
-const LINE: u32 = 0x273746;
+const LINE: u32 = theme::SEAM;
 
 fn paragraph(value: &str, size: f32, ink: u32) -> El {
     text(value.to_owned())
@@ -763,7 +856,7 @@ fn action(
 ) -> El {
     button(key, label, active, press)
         .h(24.)
-        .hover_fill(color(if active { 0x245047 } else { 0x223542 }))
+        .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
 }
 
 fn composer(s: &Studio, compact: bool) -> El {
@@ -781,6 +874,7 @@ fn composer(s: &Studio, compact: bool) -> El {
         &chat.input,
         |s| &mut s.chat.input,
     )
+    .single_line()
     .on_submit(move |s: &mut Studio, _| submit(s, compact))
     .w(0.)
     .grow(1.)
@@ -847,35 +941,25 @@ pub(super) fn compact(s: &Studio) -> El {
     }
 }
 
-pub(super) fn popout(s: &Studio, workspace: &crate::workspace::Workspace) -> Option<El> {
-    let assistant = &workspace.panels[&PanelId::Assistant];
-    let dock = &workspace.docks[&assistant.edge];
-    if !s.show_chat
-        || s.editing_docks
-        || !assistant.visible
-        || assistant.edge.side()
-        || !dock.collapsed
-        || dock.hidden
-    {
+pub(super) fn popout(s: &Studio, from_bottom: bool, w: f32, h: f32) -> Option<El> {
+    if !s.show_chat || s.editing_docks {
         return None;
     }
-    let side = if assistant.edge == Edge::Bottom {
-        rune::Side::Top
-    } else {
-        rune::Side::Bottom
-    };
+    let side = if from_bottom { rune::Side::Top } else { rune::Side::Bottom };
+    let width = (w - 20.).clamp(180., 390.);
+    let height = (h - 128.).clamp(110., 580.);
     Some(
         super::theme::overlay_surface(col())
             .key("assistant-popout")
             .role("dialog")
             .label("Studio Assistant")
             .anchored_fit("assistant-open", side, rune::Align::Start, 7.)
-            .size(390., 580.)
+            .size(width, height)
             .radius(10.)
             .clip_rounded(10.)
             .modal(true, close_popout)
             .focus_return("assistant-open")
-            .child(panel(s, true)),
+            .child(conversation(s, true, width, height)),
     )
 }
 
@@ -1004,10 +1088,16 @@ fn receipt(chat: &Chat, index: usize, turn: &Turn) -> El {
     stack
 }
 
-fn proposal_card(s: &Studio) -> Option<El> {
+fn proposal_card(s: &Studio, w: f32, h: f32) -> Option<El> {
     let chat = &s.chat;
     let proposal = chat.proposal.as_ref()?;
+    if let Proposal::Room { command: RoomCommand::SceneTake { id, from, .. }, revision, .. } = proposal {
+        if rehearsal::active(s) {
+            return Some(desk::shot_review(s, id, from, *revision, w, h));
+        }
+    }
     let (heading, detail) = match proposal {
+        Proposal::Timeline(edit) => ("Timeline draft", edit.summary()),
         Proposal::Set { id, layout, .. } => (
             "Set draft",
             format!(
@@ -1035,7 +1125,9 @@ fn proposal_card(s: &Studio) -> Option<El> {
         }
     };
     let reviewed = chat.room_reviewed;
-    let review_label = if matches!(proposal, Proposal::Set { .. }) {
+    let review_label = if matches!(proposal, Proposal::Timeline(_)) {
+        "Preview timeline"
+    } else if matches!(proposal, Proposal::Set { .. }) {
         "Preview set edits"
     } else {
         "Review change"
@@ -1043,8 +1135,8 @@ fn proposal_card(s: &Studio) -> Option<El> {
     let mut card = col()
         .key("assistant-proposal")
         .border(1., color(LINE))
-        .radius(8.)
-        .fill(color(0x11212a))
+        .radius(frame::RADIUS)
+        .fill(color(theme::ROW))
         .padding(9.)
         .gap(6.)
         .min_w(0.)
@@ -1069,20 +1161,44 @@ fn proposal_card(s: &Studio) -> Option<El> {
             );
         }
     }
+    if let Proposal::Timeline(edit) = proposal {
+        if !edit.matches_session(&s.nle) {
+            return Some(card.child(paragraph("Timeline changed. Ask for a fresh draft.", 11., MUTED)));
+        }
+        if reviewed {
+            card = card.child(paragraph("Private preview · Program unchanged", 11., MINT));
+            for line in edit.changes.iter() {
+                card = card.child(paragraph(line, 11., TEXT));
+            }
+            let after = s.nle.reviewed().is_some_and(|draft| std::ptr::eq(draft, edit.draft.as_ref()));
+            card = card.child(row().gap(4.)
+                .child(action("timeline-review-before", "Before", !after, |s| {
+                    let current = s.nle.edit.clone();
+                    s.nle.review(Some(current));
+                }))
+                .child(action("timeline-review-after", "After", after, |s| {
+                    s.chat.review(&mut s.nle);
+                })));
+            return Some(card.child(action("apply-proposal", edit.label(), true, apply).disabled(!after))
+                .child(action("assistant-close-review", "Cancel preview", false, |s| {
+                    s.chat.dismiss_review(&mut s.nle);
+                })));
+        }
+    }
     let controls = if reviewed {
         row()
             .gap(6.)
             .child(action("apply-proposal", "Apply to studio", true, apply).disabled(chat.busy()))
             .child(
                 action("assistant-close-review", "Done reviewing", false, |s| {
-                    s.chat.room_reviewed = false;
+                    s.chat.dismiss_review(&mut s.nle);
                 })
                 .disabled(chat.busy()),
             )
     } else {
         row().gap(6.).child(
             action("review-edits", review_label, false, |s| {
-                s.chat.review();
+                s.chat.review(&mut s.nle);
             })
             .disabled(chat.busy()),
         )
@@ -1091,7 +1207,27 @@ fn proposal_card(s: &Studio) -> Option<El> {
 }
 
 fn apply(s: &mut Studio) {
-    if let Some(live) = &s.live {
+    if let Some(Proposal::Timeline(edit)) = &s.chat.proposal {
+        if s.chat.busy() || !s.chat.room_reviewed ||
+            !s.nle.reviewed().is_some_and(|draft| std::ptr::eq(draft, edit.draft.as_ref()))
+        {
+            return;
+        }
+        let edit = edit.clone();
+        s.chat.dismiss_review(&mut s.nle);
+        if !edit.matches_session(&s.nle) {
+            s.chat.status = "Timeline changed. Ask for a fresh draft.".into();
+            return;
+        }
+        if edit.commit(&mut s.nle) {
+            s.chat.proposal = None;
+            s.chat.status = if edit.selecting() { "Timeline selected." } else {
+                "Applied to timeline. Use Undo to revert the batch."
+            }.into();
+        } else {
+            s.chat.status = "Timeline changes could not be saved.".into();
+        }
+    } else if let Some(live) = &s.live {
         s.chat.apply(live);
     }
 }
@@ -1127,33 +1263,29 @@ fn model_call(chat: &Chat) -> Option<El> {
 }
 
 pub(super) fn logs_button() -> El {
-            action("assistant-logs", "Logs", false, |s| {
-                if let Some(live) = &s.live {
-                    s.chat.open_logs(live, None);
-                }
-            })
-            .help("Open local assistant logs")
+    action("assistant-logs", "Logs", false, |s| {
+        if let Some(live) = &s.live {
+            s.chat.open_logs(live, None);
+        }
+    })
+    .help("Open local assistant logs")
 }
+
+pub(super) fn desk(s: &Studio, w: f32, h: f32) -> El {
+    if s.show_chat { compact(s) } else { desk::layout(s, w, h) }
+}
+
+#[cfg(test)]
 pub(super) fn panel(s: &Studio, popout: bool) -> El {
+    conversation(s, popout, 390., 580.)
+}
+
+fn conversation(s: &Studio, popout: bool, w: f32, h: f32) -> El {
     let chat = &s.chat;
-    let mut header = row()
-        .key("assistant-header")
-        .items_center()
-        .gap(5.)
-        .h(27.)
-        .min_w(0.)
-        .child(if popout { title("Studio Assistant", 13., 680., TEXT).grow(1.) } else { el().grow(1.) })
-        .child(
-            logs_button(),
-        );
-    if popout {
-        header = header.child(
-            action("close-chat", "×", false, close_popout)
-                .label("Close Assistant conversation")
-                .help("Close Assistant conversation"),
-        );
-    }
+    let local = rehearsal::active(s);
     let account = match chat.account {
+        Account::Unchecked if local => action("assistant-account-action", "Connect ChatGPT", false,
+            |s| s.chat.check_account(true)).help("Use ChatGPT for this private rehearsal"),
         Account::Disconnected | Account::Unavailable => {
             let connect = chat.account == Account::Disconnected;
             action(
@@ -1165,7 +1297,7 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             .self_start()
         }
         Account::Connected => row().gap(5.).items_center()
-            .child(title("ChatGPT connected", 11., 500., MINT))
+            .child(frame::status(if w < 285. { "ChatGPT" } else { "ChatGPT connected" }, true))
             .child(action("assistant-sign-out", "Sign out", false, |s| {
                 s.chat.account_action(assistant::sign_out);
             }).disabled(chat.busy())),
@@ -1187,35 +1319,37 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
         .map(|(id, _)| id);
     let target = match &chat.proposal {
         Some(Proposal::Set { id, .. }) => Some(id.as_str()),
+        Some(Proposal::Timeline(_)) => Some("timeline"),
+        None if s.nle.visible => Some("timeline"),
         _ => active_set.as_deref(),
     };
-    let mut top = col().min_w(0.).px(9.).py(6.).gap(4.);
-    if !chat.voice.status.is_empty() { top = top.child(paragraph(&chat.voice.status, 11., MINT)); }
-    if popout { top = top.child(header); }
-    top = top.child(
-        row()
-            .items_center()
-            .gap(6.)
-            .min_w(0.)
-            .child(account)
-            .child(el().grow(1.))
-            .child(title(
-                target.map_or_else(|| "Studio".into(), crate::model::set_label),
-                11.,
-                500.,
-                MUTED,
-            )),
-    );
-    if !chat.account_error.is_empty() && chat.account_error != chat.status {
-        top = top.child(paragraph(&chat.account_error, 11., MUTED));
+    let mut header = row().key("assistant-header").items_center().min_w(0.)
+        .gap(frame::GAP).px(frame::INSET).h(if h < 180. { 29. } else { frame::BAR });
+    if (popout || s.header_label(PanelId::Assistant) || local) && w >= 278. {
+        header = header.child(super::panels::glyph("assistant-bubble", 16., MINT));
+        if w >= 370. {
+            header = header.child(title("Assistant", 13., 650., TEXT));
+        }
     }
-    let mut transcript = col().gap(8.).padding(9.).min_w(0.);
-    if chat.history.is_empty() {
-        transcript = transcript.child(paragraph(
-            "What would you like to change in this studio?",
-            12.,
-            MUTED,
-        ));
+    header = header.child(account);
+    if w >= 415. {
+        header = header.child(title(target.map_or_else(|| "Studio".into(), crate::model::set_label),
+            11., 500., MUTED).grow(1.));
+    }
+    header = header.child(el().grow(1.)).child(logs_button());
+    if popout {
+        header = header.child(action("close-chat", "×", false, close_popout)
+            .label("Close Assistant conversation").help("Close Assistant conversation"));
+    }
+    let mut transcript = col().gap(frame::INSET).padding(frame::INSET).min_w(0.);
+    if local && chat.proposal.is_none() && !chat.busy() && !chat.attachment_menu {
+        transcript = transcript.child(desk::shots(s, w, h));
+    }
+    if !chat.voice.status.is_empty() {
+        transcript = transcript.child(paragraph(&chat.voice.status, 11., MINT));
+    }
+    if !chat.account_error.is_empty() && chat.account_error != chat.status {
+        transcript = transcript.child(paragraph(&chat.account_error, 11., MUTED));
     }
     for (index, (role, message)) in chat.history.iter().enumerate() {
         let from_user = role == "user";
@@ -1224,8 +1358,8 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             .gap(4.)
             .padding(8.)
             .min_w(0.)
-            .radius(6.)
-            .fill(color(if from_user { 0x192b38 } else { 0x101c27 }))
+            .radius(frame::RADIUS)
+            .fill(color(if from_user { SURFACE } else { theme::ROW }))
             .child(title(
                 if from_user { "You" } else { "Assistant" },
                 10.,
@@ -1276,19 +1410,31 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
                 .role("status"),
         );
     }
-    if let Some(card) = proposal_card(s) {
+    if let Some(card) = proposal_card(s, w, h) {
         transcript = transcript.child(card);
     }
     let mut footer = col()
         .key("assistant-footer")
         .min_w(0.)
-        .px(9.)
-        .py(7.)
-        .gap(5.);
+        .padding(if h < 180. { 4. } else { frame::INSET })
+        .gap(frame::GAP);
     if let Some(call) = model_call(chat) {
-        footer = footer.child(call);
+        if h < 180. { transcript = transcript.child(call); }
+        else { footer = footer.child(call); }
     }
-    let initial = if target.is_some() {
+    let initial = if s.nle.visible && s.nle.capture.ready() > 0 {
+        [
+            ("Cut highlight", "Inspect the live recording. Cut the selected range or the last 15 available seconds into a new private highlight timeline."),
+            ("Find a quote", "Inspect the live recording transcript and cut the strongest complete quote into a new private timeline with timed captions."),
+            ("Edit selection", "Suggest improvements to the selected timeline clip."),
+        ]
+    } else if s.nle.visible {
+        [
+            ("Make a rough cut", "Build a rough cut on the timeline from my imported assets."),
+            ("Edit selection", "Suggest improvements to the selected timeline clip."),
+            ("Find a sound bite", "Inspect the timeline transcripts and suggest a strong opening quote."),
+        ]
+    } else if target.is_some() {
         [
             ("Refine this Set", "Help me refine this set for my show."),
             ("Add a layout", "Design another layout for this set."),
@@ -1304,7 +1450,6 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             ("Help me get started", "What can I do in this studio?"),
         ]
     };
-    let mut chips = row().key("assistant-suggestions").gap(5.).min_w(0.);
     let suggestions: Vec<_> = if chat.history.is_empty() {
         initial.to_vec()
     } else {
@@ -1313,22 +1458,38 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             .map(|chip| (chip.label.as_str(), chip.prompt.as_str()))
             .collect()
     };
-    if !suggestions.is_empty() {
-        for (i, (label, prompt)) in suggestions.into_iter().enumerate() {
-            let prompt = prompt.to_owned();
-            chips = chips.child(action(format!("suggest-{i}"), label, false, move |s| {
-                s.chat.input = TextEdit::new(prompt.clone())
-            }));
+    if (!local || !chat.history.is_empty()) && !suggestions.is_empty() && chat.proposal.is_none() && !chat.busy()
+        && !chat.attachment_menu && chat.attachments.is_empty() && chat.frame_approval.is_none()
+    {
+        if !s.compact_view(PanelId::Assistant) && chat.history.is_empty() && h >= 310. {
+            transcript = transcript
+                .child(title(if s.nle.visible { "Work on this timeline" } else if target.is_some() {
+                    "Work on this set"
+                } else { "Plan a production" }, 15., 650., TEXT))
+                .child(desk::prompts(&suggestions, true));
+        } else if h < 155. {
+            transcript = transcript.child(desk::prompts(&suggestions, false));
+        } else {
+            footer = footer.child(desk::prompts(&suggestions, false));
         }
-        footer = footer.child(chips.scroll_x());
     }
+    // Keep the composer and pending frame approval visible. Long messages
+    // and attachment menus can scroll independently in a shallow dock.
+    let mut conversation = col()
+        .key("assistant-conversation").w_full().h(0.).grow(1.).min_h(0.).min_w(0.)
+        .child(header).child(el().w_full().h(1.).fill(color(LINE)));
+    let messages = |transcript: El, follow: bool| {
+        col().key("assistant-transcript").role("log").label("Assistant messages")
+            .w_full().h(0.).grow(1.).min_h(0.).child(transcript)
+            .scroll(if follow { rune::ScrollSpec::stick_bottom() } else { Default::default() })
+    };
     for (index, image) in chat.attachments.iter().enumerate() {
         let purpose = if image.asset.is_some() {
             "Set asset"
         } else {
             "Inspiration"
         };
-        footer = footer.child(
+        transcript = transcript.child(
             row()
                 .gap(5.)
                 .items_center()
@@ -1350,7 +1511,7 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
         );
     }
     if chat.attachment_menu {
-        footer = footer.child(
+        transcript = transcript.child(
             row()
                 .gap(5.)
                 .min_w(0.)
@@ -1367,14 +1528,31 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
                 .scroll_x(),
         );
     }
+    if chat.attachment_menu && s.nle.visible && s.nle.reviewed().is_none() {
+        let permission = crate::nle::review::Approval::capture(&s.nle);
+        transcript = transcript
+            .child(paragraph(&format!("Share with ChatGPT for this request only? {}. No audio.", permission.label()), 11., MUTED))
+            .child(action("assistant-approve-frames", "Share review frames once", false, move |s| {
+                s.chat.frame_approval = Some(permission.clone());
+                s.chat.attachment_menu = false;
+            }).disabled(chat.busy()));
+    }
+    if let Some(approved) = &chat.frame_approval {
+        let fresh = *approved == crate::nle::review::Approval::capture(&s.nle);
+        footer = footer.child(row().items_center().gap(4.).child(title(
+            if fresh { "ChatGPT · Frames approved once" } else { "Frame changed · Sharing off" },
+            11., 500., if fresh {MINT} else {MUTED}).grow(1.))
+            .child(action("assistant-remove-frames", "×", false, |s| s.chat.frame_approval = None)
+                .label("Remove frame sharing")));
+    }
     if chat.picking_image || chat.attachment_job.is_some() {
-        footer = footer.child(title("Adding image…", 11., 500., MUTED));
+        transcript = transcript.child(title("Adding image…", 11., 500., MUTED));
     }
     let attach = super::panels::tool(
         "assistant-attach",
         "plus",
-        "Attach image",
-        chat.attachment_menu,
+        "Attach image or approve timeline frames",
+        chat.attachment_menu || !chat.attachments.is_empty(),
         |s| {
             s.chat.attachment_menu = !s.chat.attachment_menu;
         },
@@ -1386,39 +1564,16 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             || chat.attachment_job.is_some()
             || chat.attachments.len() >= 3,
     );
-    col()
-        .key("assistant-conversation")
-        .w_full()
-        .h(0.)
-        .grow(1.)
-        .min_h(0.)
-        .min_w(0.)
-        .child(top)
+    conversation = conversation.child(messages(transcript, !chat.history.is_empty() || !chat.status.is_empty() || chat.attachment_menu
+        || chat.proposal.is_some() || !chat.attachments.is_empty() || chat.frame_approval.is_some()));
+    conversation
         .child(el().w_full().h(1.).fill(color(LINE)))
-        .child(
-            col()
-                .key("assistant-transcript")
-                .role("log")
-                .label("Assistant messages")
-                .w_full()
-                .h(0.)
-                .grow(1.)
-                .min_h(0.)
-                .child(transcript)
-                .scroll(rune::ScrollSpec::stick_bottom()),
-        )
-        .child(el().w_full().h(1.).fill(color(LINE)))
-        .child(
-            footer.child(
-                row()
-                    .gap(5.)
-                    .items_center()
-                    .min_w(0.)
-                    .child(attach)
-                    .child(composer(s, false)),
-            ),
-        )
+        .child(footer.child(row().gap(frame::GAP).items_center().min_w(0.)
+            .child(attach).child(composer(s, false))))
 }
+
+#[cfg(test)]
+mod timeline_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1517,9 +1672,36 @@ mod tests {
         assert!(rt.find("assistant-proposal").is_some());
         assert!(rt.find("review-edits").is_some());
         assert!(rt.find("apply-proposal").is_none());
-        rt.update(|studio, _| assert!(studio.chat.review()));
+        rt.update(|studio, _| assert!(studio.chat.review(&mut studio.nle)));
         rt.frame(0.);
         assert!(rt.find("apply-proposal").is_some());
         assert!(rt.find("review-edits").is_none());
+    }
+
+    #[test]
+    fn assistant_timeline_preview_is_private_and_cancelable() {
+        let mut rt = runtime();
+        rt.update(|s, _| {
+            let snapshot = assistant::timeline::Snapshot {
+                edit: s.nle.edit.clone(),
+                selected: None,
+                playhead: 0,
+            };
+            let args = json!({"expected": snapshot.edit.revision, "operations": [
+                {"op":"rename", "name":"Preview only"}
+            ]});
+            let proposal = snapshot.submit(&args.to_string()).unwrap().timeline.unwrap();
+            s.chat.proposal = Some(Proposal::Timeline(proposal));
+            apply(s);
+            assert_eq!(s.nle.edit, snapshot.edit);
+            assert!(s.chat.review(&mut s.nle));
+            assert_eq!(s.nle.edit, snapshot.edit);
+        });
+        rt.frame(0.);
+        assert!(rt.find("apply-proposal").is_some());
+        rt.update(|s, _| s.chat.dismiss_review(&mut s.nle));
+        rt.frame(0.);
+        assert!(rt.find("apply-proposal").is_none());
+        assert!(rt.find("review-edits").is_some());
     }
 }

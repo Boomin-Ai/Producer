@@ -12,7 +12,7 @@ make check
 make dev
 ```
 
-Setup downloads the engine selected by `engine/obs.lock` and verifies its checksum, architecture, browser helpers, camera components and muxer. The development commands test and run the Rust desktop target. Use the bundled candidate below to exercise the Chromium Studio Browser with its shipping helpers. Keep development and production profiles separate when testing capture ownership.
+Setup downloads the engine selected by `engine/obs.lock` and verifies its checksum, architecture, browser helpers, camera components and muxer. On a Mac with a bundled dev candidate in `$HOME/Documents/Codex/Producer Dev/Producer Dev.app`, `make dev` opens that bundle or brings its running instance forward. Set `PRODUCER_DEV_HOME` to choose another candidate directory. Use `make dev-compat` for an intentional second instance with a fresh studio under `Compatibility/`. Use `make dev-source` to compile and run the current Rust checkout. On machines without a configured bundle, `make dev` runs the checkout. Use the bundled candidate below to exercise the Chromium Studio Browser with its shipping helpers. Keep development and production profiles separate when testing capture ownership.
 
 ## Publication and concurrent work
 
@@ -41,6 +41,15 @@ both system extensions from that lock's OBS revision, and stages the CEF
 framework and recording muxer from the engine. The Studio Browser helpers
 build against the matching pinned CEF SDK. RTC is built against the pinned
 WebRTC SDK. The FFmpeg and GitHub CLI downloads are checksum-verified.
+
+The candidate stages Producer Motion during bundle assembly. The script verifies
+the Apple Silicon Node distribution by SHA-256 and installs the locked Canvas
+modules with lifecycle scripts disabled. For a cached build, point
+`PRODUCER_MOTION_NODE_ARCHIVE` to the same official Darwin arm64 tarball.
+The worker runs without a JIT. Both native components are signed before the
+host application. The candidate tests Wind, Orbit and Spoken in both frame
+orientations and runs a pixel check after signing and after the isolated upgrade.
+Run `bash scripts/producer-motion.sh check /path/to/Producer.app` to check a bundle.
 
 On a clean Mac runner with Rust, Xcode CLI tools, GitHub CLI, npm, simde,
 minisign, and access to the engine artifact, set `RUNNER_TEMP` to a scratch

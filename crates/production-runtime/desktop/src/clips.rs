@@ -88,13 +88,14 @@ pub struct Saved {
     pub files: Vec<File>,
     pub error: Option<String>,
 }
+#[derive(Clone)]
 struct Fragment {
     start: f64,
     end: f64,
     bytes: Arc<[u8]>,
 }
 #[derive(Default)]
-struct Track {
+pub(crate) struct Track {
     init: Option<Arc<[u8]>>,
     fragments: VecDeque<Fragment>,
     last_progress: Option<Instant>,
@@ -121,7 +122,7 @@ struct State {
     retrying: bool,
     tracks: Vec<Track>,
     bytes: usize,
-    evicted_save_bytes: usize,
+    pinned: Vec<std::sync::Weak<[u8]>>,
 }
 impl State {
     fn start_buffer(&mut self) {
@@ -130,7 +131,7 @@ impl State {
             .map(|_| Track::default())
             .collect();
         self.bytes = 0;
-        self.evicted_save_bytes = 0;
+        self.pinned.clear();
         self.started = Some(Instant::now());
         self.status.enabled = true;
         self.status.ready = false;
@@ -150,9 +151,9 @@ impl State {
 
     fn stalled(&self) -> bool {
         self.started.is_some_and(|started| {
-            self.tracks.iter().any(|track| {
-                track.last_progress.unwrap_or(started).elapsed() >= FRAGMENT_TIMEOUT
-            })
+            self.tracks
+                .iter()
+                .any(|track| track.last_progress.unwrap_or(started).elapsed() >= FRAGMENT_TIMEOUT)
         })
     }
 
@@ -182,7 +183,7 @@ impl State {
         if let Err(error) = store(&self.root, "clip-library.json", &self.status.recent) {
             self.status.error = Some(error.to_string());
         }
-        self.evicted_save_bytes = 0;
+        self.pinned.retain(|p| p.strong_count() > 0);
         self.status.saving = false;
     }
 
@@ -190,7 +191,7 @@ impl State {
         let old = self.tracks[track].fragments.pop_front().unwrap();
         self.bytes -= old.bytes.len();
         if Arc::strong_count(&old.bytes) > 1 {
-            self.evicted_save_bytes += old.bytes.len();
+            self.pinned.push(Arc::downgrade(&old.bytes));
         }
     }
 }
@@ -201,7 +202,93 @@ pub enum CaptureRecovery {
 
 #[derive(Clone, Default)]
 pub struct Clips(Arc<Mutex<State>>);
+// A read-only view over the same init and sealed fragments used by Save Clip.
+// Never copy payloads or perform I/O while holding a capture lock.
+pub(crate) struct Buffer {
+    pub since: Instant,
+    pub fragments: Vec<Segment>,
+}
+#[derive(Clone)]
+pub(crate) struct Segment {
+    pub init: Arc<[u8]>,
+    pub bytes: Arc<[u8]>,
+    pub start: f64,
+    pub end: f64,
+}
+impl Track {
+    pub(crate) fn recent(&self, since: Instant) -> Buffer {
+        let fragments = self
+            .init
+            .iter()
+            .flat_map(|init| {
+                self.fragments
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .rev()
+                    .map(move |f| Segment {
+                        init: init.clone(),
+                        bytes: f.bytes.clone(),
+                        start: f.start,
+                        end: f.end,
+                    })
+            })
+            .collect();
+        Buffer { since, fragments }
+    }
+
+    // The broadcast encoder has its own lifecycle. Hold just a few completed
+    // program fragments for the editorial worker, without enabling replay.
+    pub(crate) fn broadcast(
+        &mut self,
+        kind: u32,
+        bytes: Arc<[u8]>,
+        spans: &[crate::recording::NativeSpan],
+    ) {
+        match kind {
+            0 => {
+                *self = Self {
+                    init: Some(bytes),
+                    ..Default::default()
+                }
+            }
+            1 => {
+                if let Some(f) = Fragment::new(bytes, spans) {
+                    if self.fragments.back().is_none_or(|last| f.end > last.end) {
+                        self.fragments.push_back(f);
+                        while self.fragments.len() > 3 {
+                            self.fragments.pop_front();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Fragment {
+    fn new(bytes: Arc<[u8]>, spans: &[crate::recording::NativeSpan]) -> Option<Self> {
+        let video = spans.iter().find(|s| s.media == 0)?;
+        if video.rate <= 0 || video.duration_rate <= 0 || video.duration <= 0 {
+            return None;
+        }
+        let start = video.start as f64 / f64::from(video.rate);
+        let end = start + video.duration as f64 / f64::from(video.duration_rate);
+        Some(Self { start, end, bytes })
+    }
+}
+
 impl Clips {
+    pub(crate) fn editorial(&self) -> Option<Option<Buffer>> {
+        let s = self.0.try_lock().ok()?;
+        Some(
+            s.started
+                .zip(s.tracks.first())
+                .map(|(since, t)| t.recent(since)),
+        )
+    }
+
     pub fn load(&self, root: &Path) {
         let mut state = self.0.lock().unwrap();
         state.root = root.to_path_buf();
@@ -316,13 +403,17 @@ impl Clips {
         }
         if s.retrying {
             s.stop_buffer(Some(
-                "Rolling capture stopped after losing audio or video. Turn Clips on to retry.".into(),
+                "Rolling capture stopped after losing audio or video. Turn Clips on to retry."
+                    .into(),
             ));
             return Some(CaptureRecovery::Stop);
         }
         s.retrying = true;
         s.start_buffer();
-        Some(CaptureRecovery::Restart(s.session, s.status.settings.clone()))
+        Some(CaptureRecovery::Restart(
+            s.session,
+            s.status.settings.clone(),
+        ))
     }
     pub fn enabled(&self) -> bool {
         self.0.lock().unwrap().status.enabled
@@ -372,21 +463,20 @@ impl Clips {
                 s.tracks[track].init = Some(bytes);
             }
             1 => {
-                let Some(video) = spans.iter().find(|span| span.media == 0) else {
+                if !spans.iter().any(|s| s.media == 0) {
                     return true;
-                };
-                if video.rate <= 0 || video.duration_rate <= 0 || video.duration <= 0 {
-                    return false;
                 }
-                let start = video.start as f64 / f64::from(video.rate);
-                let end = start + video.duration as f64 / f64::from(video.duration_rate);
+                let Some(fragment) = Fragment::new(bytes, spans) else {
+                    return false;
+                };
+                let end = fragment.end;
                 let buffer = &mut s.tracks[track];
                 if buffer.fragments.back().is_some_and(|last| end <= last.end) {
                     return true;
                 }
                 buffer.last_progress = Some(Instant::now());
-                let size = bytes.len();
-                buffer.fragments.push_back(Fragment { start, end, bytes });
+                let size = fragment.bytes.len();
+                buffer.fragments.push_back(fragment);
                 s.bytes += size;
                 let cutoff = end - f64::from(s.status.settings.seconds);
                 while s.tracks[track]
@@ -400,7 +490,17 @@ impl Clips {
             2 => return true,
             _ => return false,
         }
-        while s.bytes + s.evicted_save_bytes > s.status.settings.memory_mb as usize * 1024 * 1024 {
+        // Exports and editorial can finish independently. Count a retained
+        // fragment once, only until its last reader releases it.
+        s.pinned.retain(|p| p.strong_count() > 0);
+        while s.bytes
+            + s.pinned
+                .iter()
+                .filter_map(|p| p.upgrade())
+                .map(|b| b.len())
+                .sum::<usize>()
+            > s.status.settings.memory_mb as usize * 1024 * 1024
+        {
             let Some(index) = s
                 .tracks
                 .iter()
@@ -422,6 +522,80 @@ impl Clips {
         }
         true
     }
+    /// Render a marked program range into the same local library as Save Clip.
+    /// Local highlights are private, even with automatic replay queuing enabled.
+    pub(crate) fn save_highlight(
+        &self,
+        output: Output,
+        render: impl FnOnce(&Path) -> Result<()> + Send + 'static,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<()> {
+        let (folder, default_folder) = {
+            let mut state = self
+                .0
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Clips is busy"))?;
+            ensure!(!state.status.saving, "A clip is already being saved");
+            state.status.saving = true;
+            state.status.error = None;
+            (
+                state.status.settings.directory(&state.root),
+                state.status.settings.folder.is_none(),
+            )
+        };
+        let clips = self.clone();
+        let spawn = std::thread::Builder::new()
+            .name("program-highlight".into())
+            .spawn(move || {
+                let id = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis();
+                let mut saved = Saved {
+                    id,
+                    name: format!("Highlight · {}", chrono_label(id)),
+                    files: vec![],
+                    error: None,
+                };
+                let result = (|| -> Result<File> {
+                    if default_folder {
+                        fs::create_dir_all(&folder)?;
+                    }
+                    let scratch = tempfile::tempdir_in(&folder)?;
+                    let temp = scratch.path().join("highlight.mp4");
+                    render(&temp)?;
+                    let duration_ms =
+                        crate::clips_media::duration_ms(&temp).map_err(anyhow::Error::msg)?;
+                    ensure!(duration_ms > 0, "Empty program highlight");
+                    let path = folder.join(format!(
+                        "highlight-{id}-{}.mp4",
+                        output.label().to_lowercase()
+                    ));
+                    ensure!(!path.exists(), "Clip filename already exists");
+                    fs::rename(temp, &path)?;
+                    Ok(File {
+                        path,
+                        output,
+                        duration_ms,
+                    })
+                })();
+                match result {
+                    Ok(file) => saved.files.push(file),
+                    Err(e) => saved.error = Some(e.to_string()),
+                }
+                let mut s = clips.0.lock().unwrap();
+                s.finish_save(saved, false);
+                let error = s.status.error.clone();
+                drop(s);
+                done(error);
+            });
+        if let Err(e) = spawn {
+            self.0.lock().unwrap().status.saving = false;
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
     pub fn save(&self) -> Result<()> {
         let (folder, output, tracks, seconds, queue_for_publish) = {
             let mut s = self.0.lock().unwrap();
@@ -511,7 +685,7 @@ fn store(root: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     file.persist(root.join(name))?;
     Ok(())
 }
-fn chrono_label(ms: u128) -> String {
+pub(crate) fn chrono_label(ms: u128) -> String {
     let secs = (ms / 1000) % 86400;
     format!(
         "{:02}:{:02}:{:02} UTC",
@@ -652,9 +826,20 @@ mod tests {
         let room = tempfile::tempdir().unwrap();
         let clips = Clips::default();
         clips.load(room.path());
-        clips.configure(Settings { output: Output::Both, ..Default::default() }).unwrap();
+        clips
+            .configure(Settings {
+                output: Output::Both,
+                ..Default::default()
+            })
+            .unwrap();
         let (session, _) = clips.begin().unwrap();
-        let spans = [NativeSpan { start: 0, rate: 1, duration: 2, duration_rate: 1, media: 0 }];
+        let spans = [NativeSpan {
+            start: 0,
+            rate: 1,
+            duration: 2,
+            duration_rate: 1,
+            media: 0,
+        }];
         for track in 0..2 {
             assert!(clips.event(session, track, 0, b"init", &[]));
             assert!(clips.event(session, track, 1, b"fragment", &spans));
@@ -665,15 +850,25 @@ mod tests {
         assert!(!clips.status().ready);
         assert!(clips.save().is_err());
 
-        let Some(CaptureRecovery::Restart(restarted, settings)) = clips.recover_stalled_capture() else {
+        let Some(CaptureRecovery::Restart(restarted, settings)) = clips.recover_stalled_capture()
+        else {
             panic!("Expected a new rolling capture session");
         };
         assert_ne!(restarted, session);
         assert_eq!(settings.output, Output::Both);
         assert!(clips.event(session, 1, 1, b"late fragment", &spans));
-        assert!(clips.0.lock().unwrap().tracks.iter().all(|track| track.fragments.is_empty()));
+        assert!(clips
+            .0
+            .lock()
+            .unwrap()
+            .tracks
+            .iter()
+            .all(|track| track.fragments.is_empty()));
         clips.0.lock().unwrap().started = Some(Instant::now() - FRAGMENT_TIMEOUT);
-        assert!(matches!(clips.recover_stalled_capture(), Some(CaptureRecovery::Stop)));
+        assert!(matches!(
+            clips.recover_stalled_capture(),
+            Some(CaptureRecovery::Stop)
+        ));
         assert!(!clips.status().enabled);
         assert!(clips.status().error.is_some());
     }

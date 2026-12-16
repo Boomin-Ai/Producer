@@ -116,11 +116,24 @@ impl Picker {
 pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) -> El {
     let snap = &s.live.as_ref().unwrap().snapshot;
     let guests = people::stage_guests(s);
-    let mut bindings: Vec<_> = slots.iter().cloned().map(Binding::Picture).collect();
+    let mut pictures = slots.to_vec();
+    if let Some(document) = snap.project.production.sets.get(set) {
+        let mut shown = std::collections::BTreeSet::new();
+        pictures.retain_mut(|slot| {
+            if !slot.component {
+                if let Some((id, role)) = slot.key.strip_prefix("node/").and_then(|path| document.camera_role_for_path(path)) {
+                    slot.name.clone_from(&role.label);
+                    return shown.insert(id);
+                }
+            }
+            true
+        });
+    }
+    let mut bindings: Vec<_> = pictures.into_iter().map(Binding::Picture).collect();
     if set == "my-first-million" {
         bindings.extend([Binding::Microphone(0), Binding::Microphone(1)]);
     }
-    let mut list = col().gap(4.).min_w(0.);
+    let mut list = col().gap(panel_frame::GAP).min_w(0.);
     if bindings.is_empty() {
         return list;
     }
@@ -138,7 +151,9 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             anchor: anchor.clone(),
         };
         let source = pick.source(&snap.project);
-        let ready = match &pick.binding {
+        let preview = monitor::surface(s.live.as_ref().unwrap(),
+            &crate::workspace::MonitorTarget::Source(source.to_owned()),0);
+        let ready = preview.is_some() || match &pick.binding {
             Binding::Microphone(_) if source == "rtc-guest" => snap.guest_audio_received,
             _ => panels::slot_ready(snap, source),
         };
@@ -158,10 +173,17 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             .focusable(true)
             .items_center()
             .gap(6.)
-            .h(29.)
-            .px(5.)
+            .h(40.)
+            .px(6.)
             .min_w(0.)
-            .radius(5.)
+            .radius(panel_frame::RADIUS)
+            .fill(color(if expanded {theme::TRACK_SELECTED} else {theme::TRACK}))
+            .border(1., color(if expanded {MINT} else {theme::SEAM}))
+            .child(if let Some(surface)=&preview {
+                el().size(40.,24.).clip_rounded(panel_frame::CONTROL).native_surface(surface,SurfaceFit::Fill)
+            } else {
+                panels::glyph(if matches!(pick.binding, Binding::Microphone(_)) {"mic"} else {"camera"},14.,MUTED)
+            })
             .hover_fill(color(SURFACE))
             .child(title(label, 11., 580., TEXT).grow(1.).min_w(0.))
             .child(
@@ -189,7 +211,7 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
                     Some(row_key.clone())
                 }
             });
-        if let Some((_, locked)) = panels::camera_reconnect(snap, source) {
+        if let Some((_, locked)) = panels::camera_reconnect(snap, source).filter(|_| !ready) {
             let source_id = source.to_owned();
             let verb = if source == "camera" && snap.primary_camera_stopped { "Turn on" } else { "Reconnect" };
             let retry = button(format!("reconnect-{}", pick.anchor), verb, false, move |s| {

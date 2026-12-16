@@ -180,7 +180,7 @@ pub(super) struct Editor {
     fields: Vec<Field>,
     opened: Instant,
     draft_version: u64,
-    picker: bool,
+    pub(super) picker: bool,
     inspector: InspectorPage,
     layout_search: TextEdit,
     source_picker: Option<Vec<usize>>,
@@ -392,7 +392,10 @@ impl ControllerSelection {
 
 pub(super) fn controller_show<'a>(s: &'a Studio, snap: &'a Snapshot, set: &str) -> Option<&'a str> {
     let project = &snap.project;
-    let selected = s.set_selection.as_ref().filter(|sel| sel.scene == project.active_scene && sel.set == set);
+    let selected = s.set_selection.as_ref().filter(|sel| {
+        sel.scene == project.active_scene && sel.set == set
+            && !(project.entry_show_for_set(set).is_some() && snap.program_kind == "show" && sel.show.is_none())
+    });
     let id = match selected {
         Some(sel) => sel.show.as_deref()?,
         None if snap.program_kind == "show" => snap.program_segment.as_ref()?.0.as_str(),
@@ -412,7 +415,9 @@ pub(super) fn selection(
             return Some((sel.set.clone(), sel.layout.clone()));
         }
     }
-    let id = p.mounted_set.as_ref().or_else(|| {
+    let id = p.mounted_set.as_ref()
+        .or_else(|| p.last_output_set.as_ref().filter(|id| p.production.sets.contains_key(*id) && id.as_str() != "room-scene"))
+        .or_else(|| {
         p.production
             .sets
             .keys()
@@ -459,12 +464,6 @@ pub(super) fn close(s: &mut Studio) {
             layout: None,
         });
     }
-    if let (Some(l), Some(e)) = (&s.live, &s.editor) {
-        let show = controller_show(s, &l.snapshot, &e.id).map(str::to_owned);
-        s.set_selection = Some(ControllerSelection::new(
-            l.snapshot.project.active_scene.clone(), e.id.clone(), e.pair.clone(), show,
-        ));
-    }
     s.editor = None;
 }
 pub(super) fn back_to_editor(s: &mut Studio) {
@@ -504,6 +503,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             let e = s.editor.as_mut().unwrap();
             if e.saved == e.draft && !e.saving {
                 e.picker = true;
+                super::set_library::browse(s);
             }
         }).disabled(dirty || e.saving))
         .child(el().grow(1.));
@@ -548,17 +548,22 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     ));
     if !mounted {
         let action = if let Some((id, segment)) = running_segment {
-            Some(("Take shot", RoomCommand::ShowLayout {
+            Some(RoomCommand::ShowLayout {
                 show: id.clone(), segment: segment.clone(), layout: Some(e.pair.clone()),
-            }))
+            })
         } else if let Some(id) = selected_show {
-            p.production.shows.get(id).and_then(|show| show.segments.first()).map(|first|
-                ("Take show", RoomCommand::RunSegment { show: id.into(), segment: first.id.clone(), paused: true, restart: true }))
+            p.show_entry_segment(id).map(|segment| RoomCommand::RunSegment {
+                show: id.into(), segment: segment.id.clone(), paused: true, restart: true,
+                layout: Some(e.pair.clone()),
+            })
         } else {
-            Some(("Show on output", RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) }))
+            Some(RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) })
         };
-        if let Some((label, cmd)) = action {
-            header = header.child(command("show-set", label, true, cmd).disabled(!e.ready || dirty || e.saving));
+        if let Some(cmd) = action {
+            header = header.child(button("show-set", "Show on output", true, move |s| {
+                s.set_selection = None;
+                s.send(cmd.clone());
+            }).disabled(!e.ready || dirty || e.saving));
         }
     }
     header = header.child(button("close-editor", "Close", false, close));
@@ -978,14 +983,14 @@ mod workbench_tests {
     use producer_production_contract::{Role, Set, Source};
 
     #[test]
-    fn layout_selection_is_private_in_wide_and_narrow_editors() {
-        use super::{view, Editor, Live, NativeSurface, RoomCommand, Studio, StudioPerformance};
+    fn layout_selection_and_browsing_preserve_the_running_show() {
+        use super::{el, view, Editor, Live, NativeSurface, RoomCommand, Studio, StudioPerformance};
         use std::time::{Duration, Instant};
 
         type View = fn(&Studio, &mut rune::Cx<Studio>) -> rune::El;
         let sizes: [(f32, f32, View); 2] = [
-            (1330., 800., |s, _| view(s, 1330., 800.)),
-            (600., 570., |s, _| view(s, 600., 570.)),
+            (1330., 800., |s, _| if s.editor.is_some() { view(s, 1330., 800.) } else { el() }),
+            (600., 570., |s, _| if s.editor.is_some() { view(s, 600., 570.) } else { el() }),
         ];
         for (width, height, view) in sizes {
             let root = tempfile::tempdir().unwrap();
@@ -995,6 +1000,13 @@ mod workbench_tests {
                 serde_json::from_str(include_str!("../../starter-sets/classic.json")).unwrap();
             let set: Set = serde_json::from_value(fixture["set"].clone()).unwrap();
             snapshot.project.production.sets.insert("classic".into(), set.clone());
+            snapshot.project.production.shows.insert(
+                "classic".into(), serde_json::from_value(fixture["show"].clone()).unwrap(),
+            );
+            snapshot.project.mount_set(Some("classic".into()), None).unwrap();
+            snapshot.program_kind = "show".into();
+            snapshot.program_segment = Some(("classic".into(), "interview".into()));
+            snapshot.program_layout = Some(SetLayoutPair::default());
             let mut studio = Studio::new(root.path().into());
             studio.live = Some(Live {
                 handle, snapshot, performance: StudioPerformance::new(0),
@@ -1029,6 +1041,25 @@ mod workbench_tests {
             assert!(matches!(editor.preview(), RoomCommand::SetEditPreview { layout: Some(pair), .. }
                 if pair == editor.pair));
             assert!(commands.try_recv().is_err(), "A private selection sent a command to the room");
+
+            let mut click = |id| {
+                let (x, y) = rt.find(id).unwrap();
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.05);
+            };
+            click("set-picker");
+            click("select-classic");
+            click("close-editor");
+            assert!(rt.state.editor.is_none());
+            let saved = &rt.state.live.as_ref().unwrap().snapshot;
+            let target = super::panels::set_control_target(&rt.state, saved).unwrap();
+            assert_eq!(target.show_id, Some("classic"));
+            assert!(target.running);
+            assert_eq!(target.pair, SetLayoutPair::default());
+            assert!(matches!(commands.try_recv().unwrap().command,
+                RoomCommand::SetEditPreview { id: None, draft: None, layout: None }));
+            assert!(commands.try_recv().is_err(), "The editor changed Program while closing");
         }
     }
 

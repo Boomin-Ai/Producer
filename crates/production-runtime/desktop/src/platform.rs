@@ -143,7 +143,13 @@ pub fn opaque_controls_preferred() -> bool {
 }
 
 #[cfg(target_os = "macos")]
+pub fn install_window_resize() {
+    unsafe { nr_install_window_resize() }
+}
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn nr_install_window_resize();
     fn nr_opaque_controls_preferred() -> i32;
     fn nr_device_registry_id(room: *mut c_void) -> u64;
     fn nr_create(
@@ -180,7 +186,7 @@ unsafe extern "C" {
     fn CVPixelBufferGetHeight(buffer: *mut c_void) -> usize;
     fn nr_set_rehearsal_timing(handle: *mut c_void, active: bool);
     fn nr_rehearsal_timing(handle: *mut c_void, output: u32, generation: u64) -> *mut c_char;
-    fn nr_render(
+    fn nr_render_scene(
         room: *mut c_void,
         output: u32,
         w: u32,
@@ -189,10 +195,13 @@ unsafe extern "C" {
         count: usize,
         sources: *mut *mut c_void,
         grades: *const [f32; 4],
+        inputs: *const *const crate::live_sources::Uniform,
         text: *mut c_void,
         dj_title: *mut c_void,
+        motion: *const crate::render_graph::composition::Frame,
         pts: f64,
         generation: u64,
+        mix: *const NativeSceneMix,
     ) -> i32;
     fn nr_record_start(
         room: *mut c_void,
@@ -425,6 +434,9 @@ impl PosterFrames {
 }
 
 pub struct Shared {
+    // A single Studio reader observes the completed output pair. The token
+    // coalesces automatically if the reader is already processing the last one.
+    pub(crate) monitor_reader: OnceLock<std::thread::Thread>,
     pub extra_frames: [Mutex<Option<Arc<Frame>>>; 4],
     pub recorder: crate::recording::Recorder,
     pub broadcast:crate::broadcast::Broadcast,
@@ -470,6 +482,7 @@ impl Shared {
                 frames: std::array::from_fn(|_| Mutex::new(None)),
                 #[cfg(windows)]
                 output_ready: Default::default(),
+                monitor_reader: OnceLock::new(),
                 poster_frames: OnceLock::new(),
                 statuses: std::array::from_fn(|_| Mutex::new(String::new())),
                 first_revision_at: Default::default(),
@@ -599,7 +612,10 @@ extern "C" fn live_segment_callback(ctx:*mut c_void,session:u64,track:u32,kind:u
     if len>producer_native_media::recording::MAX_SEGMENT_BYTES || (len>0 && data.is_null()){return 0}
     let shared=unsafe{&*(ctx as *const Shared)};
     let bytes=if len==0{&[]}else{unsafe{std::slice::from_raw_parts(data,len)}};
-    shared.broadcast.event(session,track as usize,kind,bytes);
+    // Malformed optional timing must never interrupt the on-air send.
+    let spans = if _count == 0 || _count > 2 || _spans.is_null() { &[] }
+        else { unsafe { std::slice::from_raw_parts(_spans, _count) } };
+    shared.broadcast.segment(session,track as usize,kind,bytes,spans);
     1
 }
 #[cfg(target_os = "macos")]
@@ -638,6 +654,11 @@ extern "C" fn frame_callback(
         let previous = slot.replace(frame);
         shared.counts[index].fetch_add(1, Ordering::Relaxed);
         drop(slot);
+        if index == 4 {
+            if let Some(reader) = shared.monitor_reader.get() {
+                reader.unpark();
+            }
+        }
         drop(previous);
     }
 }
@@ -949,10 +970,38 @@ unsafe impl Sync for RenderHandle {}
 pub type GradeSlots = Arc<std::sync::RwLock<[[f32; 4]; 8]>>;
 #[derive(Clone)]
 #[cfg(target_os = "macos")]
-pub struct RenderTarget(Arc<std::sync::RwLock<Option<RenderHandle>>>, GradeSlots);
+pub struct RenderTarget(Arc<std::sync::RwLock<Option<RenderHandle>>>, GradeSlots, Option<crate::engine::motion_output::Bus>);
+#[repr(C)]
+struct NativeSceneMix {
+    draws: *const Draw,
+    count: usize,
+    text: *mut c_void,
+    dj: *mut c_void,
+    weight: f32,
+}
+
+/// Compiled outgoing layers for this tick. No captured program frame or extra
+/// camera sessions. Guest-clock workers sample their own deadline and inputs.
+#[derive(Clone)]
+pub(crate) struct OutgoingScene {
+    pub draws: [Vec<Draw>; 2],
+    pub visuals: Arc<crate::visuals::Visuals>,
+    pub dj_title: Option<Arc<TextCache>>,
+    pub started: f64,
+    pub duration: f64,
+}
+
+impl OutgoingScene {
+    pub fn weight(&self, at: f64) -> f32 {
+        let t = ((at - self.started) / self.duration).clamp(0., 1.) as f32;
+        1. - t * t * (3. - 2. * t)
+    }
+}
+
 #[cfg(target_os = "macos")]
 impl RenderTarget {
     pub fn set_grades(&mut self, grades: GradeSlots) { self.1 = grades; }
+    pub(crate) fn set_motion(&mut self, bus: crate::engine::motion_output::Bus) { self.2=Some(bus); }
     pub fn render(
         &self,
         output: usize,
@@ -964,7 +1013,7 @@ impl RenderTarget {
         at: f64,
         revision: u64,
     ) -> bool {
-        self.render_with_dj(output,w,h,draws,frames,text,None,at,revision)
+        self.render_with_dj(output,w,h,draws,frames,text,None,None,at,revision)
     }
     pub fn render_with_dj(
         &self,
@@ -975,8 +1024,26 @@ impl RenderTarget {
         frames: &[Option<Arc<Frame>>; 8],
         text: &TextCache,
         dj_title: Option<&TextCache>,
+        input_grades: Option<&crate::live_sources::GradeTable>,
         at: f64,
         revision: u64,
+    ) -> bool {
+        self.render_scene(output, w, h, draws, frames, text, dj_title, input_grades, at, revision, None)
+    }
+
+    pub(crate) fn render_scene(
+        &self,
+        output: usize,
+        w: u32,
+        h: u32,
+        draws: &[Draw],
+        frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache,
+        dj_title: Option<&TextCache>,
+        input_grades: Option<&crate::live_sources::GradeTable>,
+        at: f64,
+        revision: u64,
+        outgoing: Option<&OutgoingScene>,
     ) -> bool {
         let target = self.0.read().unwrap();
         let Some(handle) = target.as_ref() else { return false };
@@ -984,8 +1051,25 @@ impl RenderTarget {
             .each_ref()
             .map(|f| f.as_ref().map_or(std::ptr::null_mut(), |f| f.ptr.as_ptr()));
         let grades = *self.1.read().unwrap();
+        let motion = self.2.as_ref().and_then(|bus| bus.frame(revision, at, w, h));
+        // The native call copies the table into command-owned memory before returning.
+        let input_ptrs = input_grades.map(|table| table.each_ref()
+            .map(|v|v.as_ref().map_or(std::ptr::null(), Arc::as_ptr)));
+        // All borrows end with encoding. Metal retains resources needed by
+        // the command buffer, including those belonging to the old graph.
+        let mix = outgoing.and_then(|old| {
+            let layers = old.draws.get(output)?;
+            let weight = old.weight(at);
+            (weight > 0.).then(|| NativeSceneMix {
+                draws: layers.as_ptr(),
+                count: layers.len(),
+                text: old.visuals.text.0.as_ptr(),
+                dj: old.dj_title.as_ref().map_or(std::ptr::null_mut(), |t| t.0.as_ptr()),
+                weight,
+            })
+        });
         unsafe {
-            nr_render(
+            nr_render_scene(
                 handle.0.as_ptr(),
                 output as u32,
                 w,
@@ -994,10 +1078,13 @@ impl RenderTarget {
                 draws.len(),
                 ptrs.as_mut_ptr(),
                 grades.as_ptr(),
+                input_ptrs.as_ref().map_or(std::ptr::null(),|t|t.as_ptr()),
                 text.0.as_ptr(),
                 dj_title.map_or(std::ptr::null_mut(),|t|t.0.as_ptr()),
+                motion.as_ref().map_or(std::ptr::null(), |frame| frame as *const _),
                 at,
                 revision,
+                mix.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
             ) != 0
         }
     }
@@ -1052,7 +1139,7 @@ impl NativeRoom {
             bail!("Native Metal renderer could not start");
         };
         Ok(Self {
-            target: RenderTarget(Arc::new(std::sync::RwLock::new(Some(RenderHandle(ptr)))), Default::default()),
+            target: RenderTarget(Arc::new(std::sync::RwLock::new(Some(RenderHandle(ptr)))), Default::default(), None),
             ptr,
             context,
             shared,
@@ -1384,6 +1471,69 @@ mod tests {
                 CVPixelBufferUnlockBaseAddress(pixel, 1);
                 assert!(left > 40, "Source missing");
                 if ev == 0. { assert_eq!(left, right); } else { assert!(right > left + 12); }
+            }
+        }
+    }
+
+    #[test]
+    fn live_input_grade_changes_only_the_selected_source_pixels() {
+        use super::{Draw, NativeRoom, TextCache};
+        use producer_native_media::boundary::OutputSize;
+        use crate::live_sources::{GradeTable, Uniform};
+        use producer_production_contract::editorial::Grade;
+        let room = NativeRoom::new().unwrap();
+        let sizes = [OutputSize { width: 128, height: 64 }, OutputSize { width: 64, height: 128 }];
+        room.prepare(sizes).unwrap();
+        let cache = TextCache::with_graphs(&[], &[]).unwrap();
+        let source = Arc::new(Frame::guest(&[65, 65, 65, 255].repeat(64), 8, 8).unwrap());
+        let mut frames = std::array::from_fn(|_| None);
+        frames[0] = Some(source.clone());
+        frames[4] = Some(source);
+        let mut draws = [Draw::solid([0., 0., 0.5, 1.], [1.; 4]); 2];
+        for (i, draw) in draws.iter_mut().enumerate() {
+            draw.kind = 1;
+            draw.source = (i * 4) as u32;
+            draw.rect[0] = i as f32 * 0.5;
+            draw.metrics = [0., 64., 64., 0.];
+        }
+        // Exercise the actual pre-graph Metal pass on a synthetic gray card.
+        // Rebind the same texture on both input slots to catch in-place writes.
+        for generation in 1..=6 {
+            let mut grade = Grade::default();
+            let mut table = GradeTable::default();
+            match generation {
+                2 => grade.exposure = 1.,
+                3 => grade.curves.luma = vec![[0., 0.5], [1., 1.]],
+                4 => grade.curves.red = vec![[0., 1.], [1., 1.]],
+                _ => (),
+            }
+            if (2..=5).contains(&generation) {
+                table[4] = Some(Arc::new(Uniform::new(&grade, generation == 5)));
+            }
+            for (output, size) in sizes.into_iter().enumerate() {
+                assert!(room.target.render_with_dj(
+                    output, size.width, size.height, &draws, &frames, &cache,
+                    None, Some(&table), super::host_time(), generation,
+                ));
+                let start = std::time::Instant::now();
+                let frame = loop {
+                    if let Some(f) = room.shared.frame(3 + output).filter(|f| f.generation == generation) {
+                        break f;
+                    }
+                    assert!(start.elapsed() < Duration::from_secs(5), "Grade failed to draw");
+                    thread::sleep(Duration::from_millis(5));
+                };
+                let (w, h) = (size.width as usize, size.height as usize);
+                let mut packet = Vec::new();
+                assert!(frame.write_stage_packet(&mut packet));
+                let y = &packet[4..4+w*h];
+                let (left, right) = (y[w*h/2 + w/4], y[w*h/2 + 3*w/4]);
+                assert!(left.abs_diff(65) <= 2, "ungraded input changed to {left}");
+                let expected = match generation {
+                    2 => 130, 3 => 160, 4 => 122, 5 => 47, _ => 65,
+                };
+                assert!(right.abs_diff(expected) <= 3,
+                    "output {output}, sample {generation}: got {right}, expected {expected}");
             }
         }
     }

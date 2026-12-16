@@ -1,5 +1,8 @@
 //! Producer render/1 fragment ABI. Resource allocation and platform handles
 //! belong to the backend. Authored programs see two read-only input textures.
+pub(crate) mod overlay;
+pub(crate) mod composition;
+
 use anyhow::{anyhow, ensure, Context, Result};
 use naga::{back::msl, valid, ShaderStage, Statement};
 use std::ffi::CString;

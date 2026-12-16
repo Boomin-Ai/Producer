@@ -25,7 +25,29 @@ typedef struct { const char *geometry,*source,*entry; uint32_t width,height; int
 void *nr_text_cache(const NRText*,size_t,const NRGraphSpec*,size_t,char*,size_t);
 void nr_text_cache_release(void*);
 void nr_stop(void*);
+int nr_prepare(void*, uint32_t, uint32_t, uint32_t, uint32_t);
 int nr_render(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], void*, void*, double, uint64_t);
+// Borrowed through nr_render_motion. Metal copies the uniforms before this returns.
+typedef struct { uint32_t seed; float seconds; uint32_t count; float layers[16][16]; } NRMotionFrame;
+_Static_assert(sizeof(NRMotionFrame)==1036, "NRMotionFrame stride");
+int nr_render_motion(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], void*, void*, const NRMotionFrame*, double, uint64_t);
+// Eight optional immutable source grades, resolved once for both outputs.
+typedef struct {
+    uint32_t flags[4];
+    float eq[4], shadows[4], midtones[4], highlights[4];
+    uint16_t curves[256][4];
+} NRInputGrade;
+_Static_assert(sizeof(NRInputGrade)==2128, "NRInputGrade stride");
+int nr_render_graded(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t);
+// The outgoing composition borrows the current frame's input textures.
+// Draws and caches remain valid until command encoding returns.
+typedef struct {
+    const NRDraw *draws;
+    size_t count;
+    void *text, *dj;
+    float weight;
+} NRSceneMix;
+int nr_render_scene(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t, const NRSceneMix*);
 int nr_record_start(void*, uint64_t, double, const NRRecordTrack*, size_t, NRSegmentCallback);
 void nr_record_stop(void*);
 void nr_record_audio(void*, const float*, const float*, uint32_t, double);

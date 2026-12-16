@@ -1,5 +1,12 @@
+#[cfg(all(test, target_os = "macos", debug_assertions))]
+mod scene_bench;
+mod scene_mix;
 #[cfg(debug_assertions)]
 pub(crate) mod motion_rehearsal;
+mod edit_output;
+pub(crate) mod mix;
+pub(crate) mod monitor_taps;
+pub(crate) mod motion_output;
 use crate::{
     assets,
     model::{self, CanvasView, RoomProject, SetLayoutPair},
@@ -29,6 +36,10 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RoomCommand {
+    // Only a locally prepared and verified decoder pair may enter this path.
+    #[serde(skip)]
+    EditOutput(edit_output::Request),
+    GlobalCue { set: String, cue: String, visible: bool },
     RenameStudio { title: String },
     P0StartCall,
     ForecastCity { slot: crate::weather::CitySlot, location: crate::weather::Connection },
@@ -63,16 +74,28 @@ pub enum RoomCommand {
     OperationOutcome { #[serde(rename="operationId")] operation_id:String },
     RevokePermission { permission:String, #[serde(rename="permissionEpoch")] permission_epoch:u64, #[serde(default,rename="operationId")] operation_id:Option<String> },
     GrantPermission { permission:String, #[serde(rename="permissionEpoch")] permission_epoch:u64 },
-    RunSegment { show: String, segment: String, #[serde(default)] paused: bool, #[serde(default)] restart: bool },
+    RunSegment { show: String, segment: String, #[serde(default)] paused: bool, #[serde(default)] restart: bool, #[serde(default, skip_serializing_if="Option::is_none")] layout: Option<SetLayoutPair> },
     SegmentTiming { show: String, segment: String, timed: bool },
     MfmDirection { show: String, segment: String, enabled: bool, settings: crate::model::HostDirection },
     ShowPlayback { show: String, segment: String, playing: bool },
     ShowLayout { show: String, segment: String, layout: Option<SetLayoutPair> },
     SceneAdd,
+    SceneMove { before: Vec<String>, from: usize, to: usize },
+    #[serde(skip)]
+    SceneTake { id: String, from: String, mix_ms: u16 },
     SceneRemove {
         id: String,
     },
+    #[serde(skip)]
+    LiveSource(crate::live_sources::Change),
+    SourceOrder { scene: String, before: Vec<String>, after: Vec<String> },
+    CameraZoom { set: String, layout: SetLayoutPair, role: String, percent: u16 },
+    ControllerValue { set: String, field: String, value: producer_production_contract::Value },
+    #[serde(skip)]
+    ControllerScrub { set: String, field: String, value: producer_production_contract::Value },
+    AicQuestion { layout: String, lines: [String; 2] },
     MfmZoom { layout: SetLayoutPair, subject: crate::model::MfmSubject, percent: u16 },
+    MicSync { source: String, microphone: String, camera: String, ms: u16 },
     CameraGrade { source: String, grade: crate::model::CameraGrade },
     SourceRemove {
         source: String,
@@ -220,6 +243,7 @@ pub enum RoomCommand {
     Record {
         enabled: bool,
     },
+    ChannelFx { source: String, fx: mix::Fx },
     Gain {
         source: String,
         gain: f32,
@@ -250,6 +274,8 @@ pub struct Envelope {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub global_cues: crate::global_cues::BySet,
+    pub cue_media_status: Option<(String, crate::global_cues::Visibility)>,
     pub primary_camera_stopped: bool,
     pub camera_border_wave: bool,
     pub forecast_cities: [Option<String>; 2],
@@ -286,6 +312,7 @@ pub struct Snapshot {
     pub set_motion_position: f64,
     pub program_kind: String,
     pub program_revision: u64,
+    pub edit_on_output: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authored_pair_receipt: Option<serde_json::Value>,
     pub preview_output_frames: [u64; 2],
@@ -308,6 +335,7 @@ pub struct Snapshot {
     pub microphone_peak: f32,
     #[serde(skip)]
     pub(crate) microphone_ready: bool,
+    pub program_peak: [f32;2],
     pub mixer_peaks: std::collections::BTreeMap<String, f32>,
     pub audio_frames: u64,
     pub audio_dropped: u64,
@@ -330,8 +358,15 @@ impl Snapshot {
 }
 pub struct Handle {
     pub monkey: Arc<crate::monkey::Session>,
+    /// UI subscribers only. Never gates recording, broadcast or the virtual camera.
+    pub monitor_outputs: std::sync::atomic::AtomicU8,
+    pub(crate) monitor_taps: monitor_taps::Taps,
+    pub live_sources: crate::live_sources::Controls,
     grades: crate::platform::GradeSlots,
     framing: std::sync::RwLock<Arc<crate::model::MfmFraming>>,
+    camera_framing: std::sync::RwLock<Arc<crate::model::CameraFraming>>,
+    /// Private cue, never serialized into the room and never sent to Program.
+    pub listen: Mutex<Option<Arc<str>>>,
     pub studio_audio: crate::studio_audio::Desk,
     pub waiting_guests: Mutex<Vec<crate::room_share::WaitingGuest>>,
     pub root:PathBuf,
@@ -348,6 +383,7 @@ pub struct Handle {
     pub rtc_feed:Mutex<Option<crate::p0_call::Guest>>,
     pub pending_rtc_link:Mutex<Option<String>>,
     pub journal: crate::take_control::Journal,
+    pub(crate) motion: motion_output::Bus,
     pub tx: SyncSender<Envelope>,
     pub snapshot: Arc<Mutex<Snapshot>>,
     pub media: Arc<Mutex<Option<Arc<Shared>>>>,
@@ -428,6 +464,8 @@ struct MovieAudioRequest {
     at: f64,
     generation: u64,
     start: i64,
+    // Only a pending editorial take needs a receipt, never the live mix.
+    primed: Option<SyncSender<bool>>,
 }
 struct MovieWorker {
     tx: SyncSender<MovieRequest>,
@@ -638,12 +676,16 @@ impl MovieWorker {
                                 movie_fence(req.generation),
                                 req.start,
                             );
-                            if let Err(e) = reader.read(req.at, req.generation, &mut block.samples)
-                            {
+                            let decoded = reader.read(req.at, req.generation, &mut block.samples);
+                            let valid = decoded.is_ok();
+                            if let Err(e) = decoded {
                                 *worker_error.lock().unwrap() = Some(e.to_string());
                             }
                             if req.generation == g.load(Ordering::Acquire) {
-                                let _ = q.push(&block);
+                                let queued = q.push(&block).is_ok();
+                                if let Some(primed) = req.primed {
+                                    let _ = primed.try_send(valid && queued);
+                                }
                             }
                         }
                     }
@@ -680,12 +722,15 @@ impl MovieWorker {
         self.generation.store(generation, Ordering::Release);
         self.tx.try_send(MovieRequest { at, generation }).is_ok()
     }
-    fn request_audio(&self, at: f64, generation: u64, start: i64) -> bool {
+    fn request_audio(
+        &self, at: f64, generation: u64, start: i64, primed: Option<SyncSender<bool>>,
+    ) -> bool {
         self.audio_tx
             .try_send(MovieAudioRequest {
                 at,
                 generation,
                 start,
+                primed,
             })
             .is_ok()
     }
@@ -733,8 +778,10 @@ struct VideoDiagnostics {
 }
 #[derive(Clone, Default)]
 struct RenderStats {
+    cue_media_status: Option<(String, crate::global_cues::Visibility)>,
     active_host_shot: Option<usize>,
     clock_revision: u64,
+    edit_on_output: bool,
     finished_show_revision: Option<u64>,
     set_motion_playing: bool,
     set_motion_position: f64,
@@ -752,6 +799,7 @@ struct RenderStats {
     frame_age_ms: [f64; 3],
     microphone_peak: f32,
     microphone_ready: bool,
+    program_peak: [f32;2],
     mixer_peaks: std::collections::BTreeMap<String, f32>,
     audio_frames: u64,
     audio_dropped: u64,
@@ -764,6 +812,10 @@ struct RenderStats {
 }
 impl RenderStats {
     fn merge(&self, s: &mut Snapshot) {
+        if self.clock_revision == s.program_revision {
+            s.edit_on_output = self.edit_on_output;
+        }
+        s.cue_media_status.clone_from(&self.cue_media_status);
         s.input_status = self.input_status.clone();
         // The control lane can acknowledge a cut before the next telemetry
         // sample. A timestamp from the outgoing segment cannot describe the new one.
@@ -791,6 +843,7 @@ impl RenderStats {
         s.frame_age_ms = self.frame_age_ms;
         s.microphone_peak = self.microphone_peak;
         s.microphone_ready = self.microphone_ready;
+        s.program_peak = self.program_peak;
         s.mixer_peaks.clone_from(&self.mixer_peaks);
         s.audio_frames = self.audio_frames;
         s.audio_dropped = self.audio_dropped;
@@ -903,6 +956,9 @@ impl ReversibleLayout {
 }
 
 enum RenderOp {
+    EditOutput { playback: Option<Box<edit_output::Playback>>, next: u64, deadline: Instant },
+    GlobalCue { set: String, cue: String, visible: bool },
+    MicSync(crate::mic_sync::Routes),
     SetMotion(bool),
     ReplaceVisuals(Arc<crate::visuals::Visuals>),
     P0Guest(crate::p0_call::Guest),
@@ -911,6 +967,8 @@ enum RenderOp {
     P0StallProgram,
     Monitor(bool),
     Publish {
+        dissolve_ms: u16,
+        continue_inputs: bool,
         project: Arc<RoomProject>,
         plan: Arc<Plan>,
         visuals: Arc<crate::visuals::Visuals>,
@@ -926,6 +984,7 @@ enum RenderOp {
         visuals: Arc<crate::visuals::Visuals>,
         revision: u64,
     },
+    Stack(crate::live_sources::Stack),
     Mix {
         project: Arc<RoomProject>,
     },
@@ -1094,11 +1153,12 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
     } else {
         RoomProject::demo()
     };
-    project.workspace.apply_launch_visibility();
+    project.upgrade_legacy_camera_framing();
     let plan = project.compile()?;
     let program = Arc::new(project.live_set()?);
     let camera_border_wave = camera_border_wave(&root)?;
     let snapshot = Snapshot {
+        global_cues: Default::default(), cue_media_status: None,
         primary_camera_stopped: false,
         camera_border_wave,
         forecast_cities: [crate::weather::CitySlot::Primary,crate::weather::CitySlot::Comparison].map(|slot|slot.location(&root).map(|c|c.city)),
@@ -1130,6 +1190,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         set_motion_position: 0.,
         program_kind: "set".into(),
         program_revision: 1,
+        edit_on_output: false,
         authored_pair_receipt: None,
         preview_output_frames: [0; 2],
         preview_cpu_p99_ms: 0.,
@@ -1150,6 +1211,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         video_draw_slot_masks: [0; 2],
         microphone_peak: 0.,
         microphone_ready: false,
+        program_peak: [0.;2],
         mixer_peaks: Default::default(),
         audio_frames: 0,
         audio_dropped: 0,
@@ -1157,10 +1219,16 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         native_status: std::array::from_fn(|_| String::new()),
     };
     let (tx, rx) = mpsc::sync_channel(16);
+    let journal = crate::take_control::Journal::open(&root)?;
     let handle = Arc::new(Handle {
         monkey: Arc::default(),
+        monitor_outputs: std::sync::atomic::AtomicU8::new(3),
+        monitor_taps: Default::default(),
+        live_sources: crate::live_sources::Controls::new(snapshot.project.live_sources.clone()),
         framing: std::sync::RwLock::new(Arc::new(snapshot.project.mfm_framing.clone())),
+        camera_framing: std::sync::RwLock::new(Arc::new(snapshot.project.camera_framing.clone())),
         grades: Arc::new(std::sync::RwLock::new(snapshot.project.grade_slots())),
+        listen: Mutex::default(),
         studio_audio: crate::studio_audio::Desk::open(root)?,
         waiting_guests: Mutex::default(),
         root:root.to_path_buf(),
@@ -1176,7 +1244,8 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         rtc_program_audio:Mutex::default(),
         rtc_feed:Mutex::default(),
         pending_rtc_link:Mutex::default(),
-        journal:crate::take_control::Journal::open(&root)?,
+        motion: motion_output::Bus::new(journal.live.clone()),
+        journal,
         tx,
         snapshot: Arc::new(Mutex::new(snapshot)),
         media: Arc::new(Mutex::new(None)),
@@ -1230,6 +1299,7 @@ fn apply(
 ) -> Result<bool> {
     let mut changed = false;
     match command {
+        RoomCommand::EditOutput(_) => unreachable!("Handled by Program control"),
         RoomCommand::RenameStudio { title } => {
             let name = title.trim();
             anyhow::ensure!(!name.is_empty() && name.chars().count() <= 80, "Enter a studio name (up to 80 characters)");
@@ -1328,8 +1398,30 @@ fn apply(
             if kind == "camera" { state.cameras = devices; } else { state.microphones = devices; }
             changed = true;
         }
+        RoomCommand::SourceOrder { scene, before, after } => {
+            anyhow::ensure!(state.can_stack_sources(), "Return to the unmounted Studio to reorder sources");
+            changed = state.project.reorder_sources(&scene, before, after)?;
+        }
+        RoomCommand::LiveSource(_) => unreachable!("Handled by Program control"),
+        RoomCommand::CameraZoom { set, layout, role, percent } => {
+            changed = state.project.set_camera_zoom(&set, &layout, &role, percent)?;
+        }
         RoomCommand::MfmZoom { layout, subject, percent } => {
             changed = state.project.set_mfm_zoom(&layout, subject, percent)?;
+        }
+        RoomCommand::MicSync { source, microphone, camera, ms } => {
+            anyhow::ensure!(ms <= crate::mic_sync::MAX_MS, "Mic delay must be 0–1000 ms");
+            anyhow::ensure!(state.input_device(&source, "microphone") == Some(&microphone)
+                && state.sync_camera() == Some(&camera) && state.project.lanes.iter().any(|l| l.source == source),
+                "The microphone or camera changed. Reopen Audio sync.");
+            let profiles = &mut state.project.mic_sync;
+            changed = profiles.get(&microphone).and_then(|p| p.get(&camera)).copied().unwrap_or(0) != ms;
+            if ms > 0 {
+                profiles.entry(microphone).or_default().insert(camera, ms);
+            } else if let Some(cameras) = profiles.get_mut(&microphone) {
+                cameras.remove(&camera);
+                if cameras.is_empty() { profiles.remove(&microphone); }
+            }
         }
         RoomCommand::CameraGrade { source, grade } => {
             state.project.validate_grade(&source, grade)?;
@@ -1373,6 +1465,7 @@ fn apply(
             crate::weather::select(root, view)?;
             state.forecast_view = Some(view);
         }
+        RoomCommand::GlobalCue { .. } => unreachable!("handled on the live cue lane"),
         RoomCommand::State => {}
         #[cfg(debug_assertions)]
         RoomCommand::P0StallProgram => { render.request(RenderOp::P0StallProgram)?; }
@@ -1381,12 +1474,13 @@ fn apply(
         }
         RoomCommand::Monitor { .. }
         | RoomCommand::ApplyAuthoredDesign { .. }
-        | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. }
+        | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. } | RoomCommand::AicQuestion { .. } | RoomCommand::ControllerValue { .. } | RoomCommand::ControllerScrub { .. }
         | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. } | RoomCommand::SetBindSource { .. }
         | RoomCommand::OperationOutcome { .. } | RoomCommand::RevokePermission { .. } | RoomCommand::GrantPermission { .. }
         | RoomCommand::SendToOutput { .. }
         | RoomCommand::SceneRemove { .. }
         | RoomCommand::SceneAdd
+        | RoomCommand::SceneTake { .. } | RoomCommand::SceneMove { .. }
         | RoomCommand::SceneSelect { .. }
         | RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }
         | RoomCommand::RunSegment { .. } | RoomCommand::ShowLayout { .. } | RoomCommand::ShowPlayback { .. } | RoomCommand::SegmentTiming { .. } | RoomCommand::MfmDirection { .. }
@@ -1694,6 +1788,14 @@ fn apply(
                 state.take = media.recorder.snapshot();
             }
         }
+        RoomCommand::ChannelFx { source, fx } => {
+            anyhow::ensure!(state.project.lanes.iter().any(|l| l.source == source &&
+                (l.kind == "audio" || matches!(source.as_str(), "movie" | "take"))), "Unknown mixer channel");
+            if fx == mix::Fx::default() {
+                state.project.channel_fx.remove(&source);
+            } else { state.project.channel_fx.insert(source, fx); }
+            changed = true;
+        }
         RoomCommand::Gain {
             source,
             gain,
@@ -1800,9 +1902,17 @@ fn publish(
 }
 fn prepare_publish(root:&Path,project:RoomProject,position:f64,playing:bool,revision:u64,cache:&mut crate::visuals::VisualCache)->Result<RenderOp>{
     // All fallible preparation precedes the single render adoption boundary.
+    prepare_switch(root, project, position, playing, revision, cache, None, 0)
+}
+
+fn prepare_switch(
+    root: &Path, project: RoomProject, position: f64, playing: bool, revision: u64,
+    cache: &mut crate::visuals::VisualCache, continuing: Option<&RoomProject>, dissolve_ms: u16,
+) -> Result<RenderOp> {
+    let continue_inputs = continuing.is_some_and(|old| scene_mix::same_inputs(old, &project));
     let plan = project.compile()?;
     let visuals = cache.prepare(&project, &plan)?;
-    let movie = if let Ok(bytes) = fs::read(root.join("movie.json")) {
+    let movie = if continue_inputs { None } else if let Ok(bytes) = fs::read(root.join("movie.json")) {
         let grant: assets::ImportedAsset = serde_json::from_slice(&bytes)?;
         let bound = project
             .production
@@ -1823,7 +1933,7 @@ fn prepare_publish(root:&Path,project:RoomProject,position:f64,playing:bool,revi
     } else {
         None
     };
-    let take = if let Some(hash) = take_asset_hash(&project) {
+    let take = if continue_inputs { None } else if let Some(hash) = take_asset_hash(&project) {
         let g = load_take_grant(root, &hash)?;
         let (worker, info) = MovieWorker::start_reader(ReaderInput::Take {
             root: root.into(),
@@ -1840,6 +1950,8 @@ fn prepare_publish(root:&Path,project:RoomProject,position:f64,playing:bool,revi
         bail!("Playhead outside timeline");
     }
     Ok(RenderOp::Publish {
+        dissolve_ms,
+        continue_inputs,
         project: Arc::new(project),
         plan,
         visuals,
@@ -2134,6 +2246,7 @@ fn control(
     let mut camera_revision = None;
     let mut camera_layout = None;
     let mut requested_cameras = std::collections::BTreeMap::new();
+    let mut mic_routes = crate::mic_sync::Routes::new();
     let mut media_poll = Instant::now();
     while !handle.closed.load(Ordering::Acquire) {
         let inventory_revision = platform::camera_inventory_revision();
@@ -2221,7 +2334,7 @@ fn control(
             state.project.segment_duration(show, segment)?;
             handled_show_end = Some(rev);
             Some(match segments.next() {
-                Some(next) => RoomCommand::RunSegment { show: show.clone(), segment: next.id.clone(), paused: false, restart: false },
+                Some(next) => RoomCommand::RunSegment { show: show.clone(), segment: next.id.clone(), paused: false, restart: false, layout: None },
                 None => RoomCommand::ShowPlayback { show: show.clone(), segment: current.clone(), playing: false },
             })
         });
@@ -2241,12 +2354,57 @@ fn control(
             warmed_set = Some(live.scene.clone());
         }
         if let Ok(envelope) = incoming {
+            if let RoomCommand::EditOutput(request) = &envelope.command {
+                let result = request.run(&handle, &render, &mut state);
+                *handle.snapshot.lock().unwrap() = state.clone();
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(match result {
+                        Ok(()) => serde_json::json!({"ok":true}),
+                        Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                    });
+                }
+                continue;
+            }
             match &envelope.command {
                 RoomCommand::StopCamera => state.primary_camera_stopped = true,
                 RoomCommand::Capture { camera: true, .. } => state.primary_camera_stopped = false,
                 RoomCommand::SetBindSource { source, .. } | RoomCommand::ConfigureInput { source, .. }
                     if source == "camera" => state.primary_camera_stopped = false,
                 _ => {}
+            }
+            if let RoomCommand::LiveSource(change) = &envelope.command {
+                // A source gesture does not recompile the Set, restart playback
+                // or switch to the private timeline. Only release writes disk.
+                let result = handle.live_sources.save(change, &mut state, &root);
+                handle.live_sources.finish(change.token, result.as_ref().ok().map(|_| state.project.live_sources.clone()));
+                state.error = result.err().map(|e| e.to_string());
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(serde_json::json!({"ok":state.error.is_none(), "error":state.error}));
+                }
+                continue;
+            }
+            if let RoomCommand::GlobalCue { set, cue, visible } = &envelope.command {
+                let result = (|| -> Result<()> {
+                    anyhow::ensure!(matches!(state.program_kind.as_str(), "show" | "set")
+                        && state.project.mounted_set.as_ref() == Some(set), "This set is no longer on output");
+                    let definition = state.project.production.sets.get(set).context("Unknown cue set")?;
+                    anyhow::ensure!(crate::global_cues::declares(definition, cue)
+                        && crate::global_cues::default_visibility(definition, cue).is_some(), "Unknown global cue");
+                    render.request(RenderOp::GlobalCue { set: set.clone(), cue: cue.clone(), visible: *visible })?;
+                    state.global_cues.entry(set.clone()).or_default().insert(cue.clone(), *visible);
+                    handle.snapshot.lock().unwrap().global_cues.clone_from(&state.global_cues);
+                    Ok(())
+                })();
+                if let Some(tx) = envelope.reply {
+                    let _ = tx.try_send(match result {
+                        Ok(()) => serde_json::json!({"ok":true}),
+                        Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                    });
+                } else if let Err(error) = result {
+                    state.error = Some(error.to_string());
+                    handle.snapshot.lock().unwrap().error.clone_from(&state.error);
+                }
+                continue;
             }
             if let RoomCommand::StageHistory{participant,before}=&envelope.command {
                 let reply=history.list(participant.as_deref(),before.as_deref()).unwrap_or_else(|e|serde_json::json!({"ok":false,"error":e.to_string()}));
@@ -2262,9 +2420,17 @@ fn control(
                         let room = &state.project;
                         let set = room.production.sets.get(id).context("Unknown set")?;
                         anyhow::ensure!(source == "rtc-guest" || crate::set_slots::visual_source(room, source), "Choose a visual source");
-                        anyhow::ensure!(crate::set_slots::for_pair(room, set, layout).iter().any(|slot| slot.key == *key && !slot.component), "Source slot is no longer available");
+                        let slot = crate::set_slots::for_pair(room, set, layout).into_iter()
+                            .find(|slot| slot.key == *key && !slot.component)
+                            .context("Source slot is no longer available")?;
                         let mut draft = set.clone();
-                        crate::set_slots::assign(&mut draft, key, source);
+                        let shared_role = slot.key.strip_prefix("node/")
+                            .and_then(|path| set.camera_role_for_path(path));
+                        if let Some((_, role)) = shared_role {
+                            for layout in draft.layouts.values_mut() { role.assign(&mut layout.root, source); }
+                        } else {
+                            crate::set_slots::assign(&mut draft, key, source);
+                        }
                         assignment = RoomCommand::SetEditSave { id: id.clone(), expected: set.clone(), draft, layout: Some(layout.clone()) };
                         &assignment
                     } else { &envelope.command };
@@ -2487,10 +2653,10 @@ fn control(
                     | RoomCommand::Seek { .. }
                     | RoomCommand::SendToOutput { .. }
                     | RoomCommand::SceneRemove { .. }
-                    | RoomCommand::SceneAdd
+                    | RoomCommand::SceneAdd | RoomCommand::SceneMove { .. } | RoomCommand::SceneTake { .. }
                     | RoomCommand::SceneSelect { .. }
                     | RoomCommand::MarqueeReveal { .. }
-                    | RoomCommand::Headline { .. }
+                    | RoomCommand::Headline { .. } | RoomCommand::AicQuestion { .. } | RoomCommand::ControllerValue { .. } | RoomCommand::ControllerScrub { .. }
                     | RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }
                     | RoomCommand::RunSegment { .. } | RoomCommand::ShowLayout { .. } | RoomCommand::ShowPlayback { .. } | RoomCommand::SegmentTiming { .. } | RoomCommand::MfmDirection { .. }
             ) {
@@ -2507,6 +2673,12 @@ fn control(
                             render.request(RenderOp::SetMotion(*playing))?;
                             state.set_motion_playing = *playing;
                         }
+                        RoomCommand::SceneMove { before, from, to } => {
+                            let mut next = state.project.clone();
+                            next.move_scene(before, *from, *to)?;
+                            persist(&root, &next)?;
+                            state.project = next;
+                        }
                         RoomCommand::SceneAdd => {
                             let mut next = state.project.clone();
                             next.add_scene()?;
@@ -2518,6 +2690,65 @@ fn control(
                             next.remove_scene(id)?;
                             persist(&root, &next)?;
                             state.project = next;
+                        }
+                        RoomCommand::ControllerValue { set, field, value } | RoomCommand::ControllerScrub { set, field, value } => {
+                            let spec = state.project.production.sets.get(set).and_then(|s| s.controller.fields.get(field))
+                                .context("Controller field no longer exists")?;
+                            anyhow::ensure!(spec.input.accepts(value), "Invalid value for {field}");
+                            let program = handle.program.lock().unwrap().clone();
+                            let active = program.scene == *set && program.production.sets.get(set)
+                                .and_then(|s| s.controller.fields.get(field)) == Some(spec);
+                            if active && program.controller_values.get(set).and_then(|v| v.get(field)) != Some(value) {
+                                let mut program = (*program).clone();
+                                program.controller_values.entry(set.clone()).or_default().insert(field.clone(), value.clone());
+                                let plan = program.compile()?;
+                                let visuals = visual_cache.prepare(&program, &plan)?;
+                                let revision = state.program_revision + 1;
+                                render.request(RenderOp::Layout { project: Arc::new(program), plan, visuals, revision })?;
+                                state.program_revision = revision;
+                            }
+                            if matches!(envelope.command, RoomCommand::ControllerValue { .. })
+                                && state.project.controller_values.get(set).and_then(|v| v.get(field)) != Some(value)
+                            {
+                                let mut next = state.project.clone();
+                                next.controller_values.entry(set.clone()).or_default().insert(field.clone(), value.clone());
+                                persist(&root, &next)?;
+                                state.project = next;
+                                state.revision += 1;
+                            }
+                        }
+                        RoomCommand::AicQuestion { layout, lines } => {
+                            let mut next = state.project.clone();
+                            let id = crate::aic_layout::SET;
+                            let segment = next.production.shows.get(id)
+                                .and_then(|show| show.segments.iter().find(|s| s.vertical == *layout || s.landscape == *layout));
+                            let mut layouts = vec![layout.clone()];
+                            if let Some(segment) = segment {
+                                let other = if segment.vertical == *layout { &segment.landscape } else { &segment.vertical };
+                                if other != layout && next.production.sets.get(id)
+                                    .and_then(|set| crate::aic_layout::question(set, other)).is_some() {
+                                    layouts.push(other.clone());
+                                }
+                            }
+                            let set = next.production.sets.get_mut(id).context("AIC is unavailable")?;
+                            for target in &layouts { crate::aic_layout::set_question(set, target, lines)?; }
+                            let program = handle.program.lock().unwrap().clone();
+                            let pair = state.program_layout.clone().unwrap_or_else(|| program.output_layout_pair());
+                            let on_program = matches!(state.program_kind.as_str(), "show" | "set")
+                                && program.scene == id && (layouts.contains(&pair.vertical) || layouts.contains(&pair.landscape));
+                            if on_program {
+                                let mut program = (*program).clone();
+                                let set = program.production.sets.get_mut(id).context("AIC is unavailable on Program")?;
+                                for target in &layouts { crate::aic_layout::set_question(set, target, lines)?; }
+                                let plan = program.compile()?;
+                                let visuals = visual_cache.prepare(&program, &plan)?;
+                                let revision = state.program_revision + 1;
+                                render.request(RenderOp::Layout { project: Arc::new(program), plan, visuals, revision })?;
+                                state.program_revision = revision;
+                            }
+                            persist(&root, &next)?;
+                            state.project = next;
+                            state.revision += 1;
                         }
                         RoomCommand::Headline { id, revision, text, size, wrap } => {
                             if *revision != state.program_revision || state.program_kind != "set"
@@ -2602,10 +2833,19 @@ fn control(
                         RoomCommand::RunSegment { .. }
                         | RoomCommand::MarqueeReveal { .. }
                         | RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }
-                        | RoomCommand::SceneSelect { .. }
+                        | RoomCommand::SceneSelect { .. } | RoomCommand::SceneTake { .. }
                         | RoomCommand::SceneRemove { .. } => {
                             let mut next = state.project.clone();
-                            match &envelope.command {
+                            let restored = match &envelope.command {
+                                RoomCommand::SetMount { id: Some(id), layout } => {
+                                    next.entry_show_for_set(id).map(|(show, segment)| RoomCommand::RunSegment {
+                                        show: show.to_owned(), segment: segment.id.clone(), paused: true, restart: true, layout: layout.clone(),
+                                    })
+                                }
+                                _ => None,
+                            };
+                            let command = restored.as_ref().unwrap_or(&envelope.command);
+                            match command {
                                 RoomCommand::MarqueeReveal {id, revision, text} => {
                                     if *revision != state.program_revision || state.program_kind!="set" || next.mounted_set.as_ref()!=Some(id) {
                                         bail!("The selected set is no longer on output");
@@ -2613,7 +2853,7 @@ fn control(
                                     let set=next.production.sets.get_mut(id).context("Missing set")?;
                                     crate::marquee::apply(set,text)?;
                                 }
-                                RoomCommand::RunSegment { show, segment, .. } => next.enter_segment(show, segment)?,
+                                RoomCommand::RunSegment { show, segment, layout, .. } => next.enter_segment_with_layout(show, segment, layout.as_ref())?,
                                 RoomCommand::MountedLayout { id, layout } => {
                                     anyhow::ensure!(state.program_kind == "set" && next.mounted_set.as_ref() == Some(id),
                                         "The selected set is no longer on output");
@@ -2626,6 +2866,11 @@ fn control(
                                     next.mount_set(id.clone(), layout.clone())?;
                                 }
                                 RoomCommand::SceneSelect { id } => next.select_scene(id)?,
+                                RoomCommand::SceneTake { id, from, mix_ms } => {
+                                    anyhow::ensure!(from == &next.active_scene && from != id && *mix_ms <= 2000,
+                                        "Program changed. Prepare the scene again.");
+                                    next.select_scene(id)?;
+                                }
                                 RoomCommand::SceneRemove { id } => next.remove_scene(id)?,
                                 _ => unreachable!(),
                             }
@@ -2645,31 +2890,38 @@ fn control(
                             let live = next.live_set()?;
                             let revision = state.program_revision + 1;
                             let switch = state.program_kind == "set" && has_set
-                                && matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. })
+                                && matches!(command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. })
                                 && state.project.mounted_set == next.mounted_set
                                 && state.project.mounted_layout != next.mounted_layout;
-                            let playing = !matches!(envelope.command, RoomCommand::RunSegment { paused: true, .. });
+                            let playing = !matches!(command, RoomCommand::RunSegment { paused: true, .. });
                             let prepared = if switch {
                                 render.prepare_layout(live, revision, &mut visual_cache, &root)?
+                            } else if let RoomCommand::SceneTake { mix_ms, .. } = command {
+                                let previous = render.prepared.lock().unwrap().0.clone();
+                                let keep = state.program_playing && !state.edit_on_output
+                                    && matches!(state.program_kind.as_str(), "room" | "set");
+                                prepare_switch(&root, live, 0., playing, revision, &mut visual_cache,
+                                    keep.then_some(previous.as_ref()), *mix_ms)?
                             } else {
                                 prepare_publish(&root, live, 0., playing, revision, &mut visual_cache)?
                             };
+                            let continues = matches!(&prepared, RenderOp::Publish { continue_inputs: true, .. });
                             let authored = next.mounted_set.as_deref().filter(|id|
-                                matches!(envelope.command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) && next.authored_designs.contains_key(*id));
+                                matches!(command, RoomCommand::MountedLayout { .. } | RoomCommand::SetMount { .. }) && next.authored_designs.contains_key(*id));
                             let confirmed = authored.is_some();
                             if let Some(id) = authored {
                                 activate_authored(&root, &handle, &mut state, &next, id, &render, &mut visual_cache, prepared)?;
                             } else {
                                 render.request(prepared)?;
                             }
-                            if !switch {
+                            if !switch && !continues {
                                 state.program_position = 0.;
                                 state.program_playing = playing;
                             }
                             state.project = next;
                             state.program_kind = if state.project.playing_segment.is_some() { "show" } else if has_set { "set" } else { "room" }.into();
                             state.program_revision += 1;
-                            if let RoomCommand::RunSegment { show, restart, paused, .. } = &envelope.command {
+                            if let RoomCommand::RunSegment { show, restart, paused, .. } = command {
                                 run_clock.enter(show, *restart, !paused, Instant::now());
                             } else { run_clock.leave(); }
                             state.program_segment = state.project.playing_segment.clone();
@@ -2727,6 +2979,20 @@ fn control(
                     }
                     Ok(())
                 })();
+                if matches!(envelope.command, RoomCommand::SceneAdd | RoomCommand::SceneRemove { .. }) {
+                    handle.live_sources.finish(0, Some(state.project.live_sources.clone()));
+                }
+                if matches!(envelope.command, RoomCommand::ControllerScrub { .. }) {
+                    handle.snapshot.lock().unwrap().program_revision = state.program_revision;
+                    if let Some(tx) = envelope.reply {
+                        let reply = match result {
+                            Ok(()) => serde_json::json!({"ok":true}),
+                            Err(error) => serde_json::json!({"ok":false,"error":error.to_string()}),
+                        };
+                        let _ = tx.try_send(reply);
+                    }
+                    continue;
+                }
                 state.assistant_context = state.project.assistant_context();
                 update_run_time(&run_clock, &mut state);
                 state.error = result.err().map(|err| err.to_string());
@@ -2953,10 +3219,18 @@ fn control(
                 RoomCommand::SourceRemove{source} if source=="microphone" => Some(false),
                 _ => None,
             };
-            let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. });
+            let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. } | RoomCommand::CameraZoom { .. });
             let grade_only = matches!(&envelope.command, RoomCommand::CameraGrade { .. });
-            let gain_only = matches!(&envelope.command, RoomCommand::Gain { .. });
+            let sync_only = matches!(&envelope.command, RoomCommand::MicSync { .. });
+            let stack_only = matches!(&envelope.command, RoomCommand::SourceOrder { .. });
+            let gain_only = matches!(&envelope.command, RoomCommand::Gain { .. } | RoomCommand::ChannelFx { .. });
             let workspace_only = envelope.command.changes_workspace_only();
+            let register_assets_only = matches!(
+                &envelope.command,
+                RoomCommand::Document { command: commands::Command::Transaction { operations } }
+                    if !operations.is_empty()
+                        && operations.iter().all(|operation| matches!(operation, commands::Operation::AddAsset { .. }))
+            );
             let removing_source = match &envelope.command {
                 RoomCommand::SourceRemove { source } => Some(source.clone()),
                 _ => None,
@@ -3009,8 +3283,16 @@ fn control(
                 if changed && framing_only {
                     persist(&root, &state.project)?;
                     *handle.framing.write().unwrap() = Arc::new(state.project.mfm_framing.clone());
-                } else if changed && grade_only {
+                    *handle.camera_framing.write().unwrap() = Arc::new(state.project.camera_framing.clone());
+                } else if changed && (grade_only || sync_only) {
                     persist(&root, &state.project)?;
+                } else if changed && stack_only {
+                    // No capture restart, scene take, clock reset or preview switch.
+                    persist(&root, &state.project)?;
+                    if let Err(error) = render.request(RenderOp::Stack(crate::live_sources::Stack::new(&state.project))) {
+                        persist(&root, &before)?;
+                        return Err(error);
+                    }
                 } else if changed && gain_only {
                     // Mixer changes do not alter layout, capture, transport or
                     // graphics resources. Keep them off the compilation path.
@@ -3018,6 +3300,12 @@ fn control(
                         project: Arc::new(state.project.clone()),
                     })?;
                     persist(&root, &state.project)?;
+                } else if changed && register_assets_only {
+                    // Asset registration does not change the active composition.
+                    // Keep Program in view while a graphic imports its images.
+                    persist(&root, &state.project)?;
+                    state.revision += 1;
+                    state.assistant_context = state.project.assistant_context();
                 } else if changed && workspace_only {
                     state.project.workspace.validate()?;
                     persist(&root, &state.project)?;
@@ -3073,6 +3361,9 @@ fn control(
             let result=result.and_then(|()|{
                 if grade_only || input_or_size {
                     *handle.grades.write().unwrap() = state.project.grade_slots();
+                    if removing_source.is_some() {
+                        handle.live_sources.finish(0, Some(state.project.live_sources.clone()));
+                    }
                 }
                 if let (Some(enabled),Some(session))=(rtc_mic,peer.as_ref()){
                     if state.producer_rtc["role"]=="host"{session.set_media(Some(enabled),None)?;}
@@ -3105,6 +3396,13 @@ fn control(
         }
         if let Some(p) = &preview {
             p.merge(&mut state);
+        }
+        let routes = state.mic_sync_routes();
+        if routes != mic_routes {
+            match render.request(RenderOp::MicSync(routes.clone())) {
+                Ok(()) => mic_routes = routes,
+                Err(error) => state.error = Some(format!("Could not apply microphone sync: {error}")),
+            }
         }
         state.producer_rtc=peer.as_mut().map(|p|p.status()).unwrap_or_else(crate::producer_rtc::idle);
         state.producer_rtc["onStage"]=serde_json::json!(rtc_staged);
@@ -3170,13 +3468,18 @@ fn render_loop(
     mut visuals: Arc<crate::visuals::Visuals>,
     preview_output: Option<Arc<Mutex<Option<Arc<Shared>>>>>,
 ) -> Result<()> {
+    let mut cue_visibility = crate::global_cues::BySet::new();
     let mut framing = handle.framing.read().unwrap().clone();
+    let mut camera_framing = handle.camera_framing.read().unwrap().clone();
     let preview = preview_output.is_some();
     let editor = preview_output.as_ref().is_some_and(|output| Arc::ptr_eq(output, &handle.set_edit_media));
     let mut program_clock: Option<crate::program_clock::Clock> = None;
     let mut guest: Option<crate::p0_call::Guest> = None;
     let mut native = NativeRoom::new()?;
     native.target.set_grades(handle.grades.clone());
+    // Only the Program target (including its guest-clock clones) owns
+    // transient Motion. Private preview and Set Editor stay independent.
+    if !preview { native.target.set_motion(handle.motion.clone()); }
     if let Some(output) = preview_output {
         *output.lock().unwrap() = Some(native.shared.clone());
     } else {
@@ -3220,6 +3523,7 @@ fn render_loop(
             }
         })?;
     let mut movie: Option<MovieWorker> = None;
+    let mut edit_output: Option<Box<edit_output::Playback>> = None;
     let mut take: Option<MovieWorker> = None;
     let mut presentations = [
         crate::presentation::Presentation::default(),
@@ -3229,6 +3533,20 @@ fn render_loop(
     let mut take_frame_ready = false;
     let mut take_draws = [0; 2];
     let mut samples = vec![None; plan.sequences["main"].tracks.len()];
+    let mut scene_mix: Option<scene_mix::SceneMix> = None;
+    let mut transforms = crate::live_sources::FrameEdits::default();
+    let mut stack = crate::live_sources::Stack::new(&project);
+    // Optional, local-only rehearsal inputs. Exercise the ordinary compositor,
+    // selection and monitor taps without opening a camera, capture or microphone.
+    #[cfg(debug_assertions)]
+    let rehearsal = if !preview && std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
+        && std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some() {
+        ["camera", "screen", "movie"].into_iter().enumerate().filter_map(|(slot, id)| {
+            let path = handle.root.join("Inputs").join(format!("{id}.mp4"));
+            let (worker, duration) = MovieWorker::start(path).ok()?;
+            Some((slot, worker, duration.max(0.1)))
+        }).collect::<Vec<_>>()
+    } else { Vec::new() };
     let mut draws = [
         Vec::with_capacity(crate::visuals::MAX_DRAWS),
         Vec::with_capacity(crate::visuals::MAX_DRAWS),
@@ -3244,6 +3562,12 @@ fn render_loop(
     let mut microphone_peak = 0.0_f32;
     let mut movie_peaks = [0.0_f32; 2];
     let mut input_peaks = std::collections::BTreeMap::<String, f32>::new();
+    let mut mic_delays = crate::mic_sync::Delays::default();
+    let mut rack = mix::Rack::default();
+    rack.configure(&project.channel_fx);
+    let mut program_peak = [0.;2];
+    #[cfg(debug_assertions)]
+    let stems = mix::Stems::load(&handle.root, !rehearsal.is_empty());
     let mut raw_mic = [0f32; BLOCK_SAMPLES];
     let mut browser_guest_pcm = [0f32; BLOCK_SAMPLES];
     let mut last_media_time = [-1.; 2];
@@ -3261,9 +3585,22 @@ fn render_loop(
             };
             let result = (|| -> Result<()> {
                 match envelope.op {
+                    RenderOp::EditOutput { mut playback, next, deadline } => {
+                        anyhow::ensure!(!preview && Instant::now() <= deadline, "Program edit request expired");
+                        if let Some(item) = &mut playback {
+                            item.start(next, platform::host_time() - origin);
+                        }
+                        edit_output = playback;
+                        revision = next;
+                    }
+                    RenderOp::MicSync(routes) => mic_delays.configure(routes),
                     RenderOp::SetMotion(playing) => {
                         set_motion.set_playing(playing, platform::host_time(), state.set_motion_position, state.playing);
                         state.set_motion_playing = playing;
+                    }
+                    RenderOp::GlobalCue { set, cue, visible } => {
+                        anyhow::ensure!(project.scene == set, "Cue set changed before playback");
+                        cue_visibility.entry(set).or_default().insert(cue, visible);
                     }
                     RenderOp::ReplaceVisuals(next) => visuals = next,
                     RenderOp::DetachGuest => {program_clock=None;guest=None;}
@@ -3280,6 +3617,8 @@ fn render_loop(
                     },
                     RenderOp::Monitor(enabled) => visible = enabled,
                     RenderOp::Publish {
+                        dissolve_ms,
+                        continue_inputs,
                         project: next,
                         plan: next_plan,
                         visuals: next_visuals,
@@ -3290,17 +3629,41 @@ fn render_loop(
                         take: next_take,
                     } => {
                         native.prepare([next.canvas.landscape, next.canvas.vertical])?;
-                        transport.duration = next_plan.sequences["main"].duration;
-                        transport.looping = !next.rendering_show || next.active_segment()?.is_some_and(|s| s.sequence.is_none());
-                        transport.seek(position, now(origin))?;
-                        if playing {
-                            transport.resume("operator", now(origin))?;
-                            transport.play(now(origin))?;
-                        } else {
-                            transport.pause("operator", now(origin))?;
+                        let started = platform::host_time();
+                        let old_clock = (!preview && dissolve_ms > 0 && edit_output.is_none()
+                            && project.canvas.landscape == next.canvas.landscape
+                            && project.canvas.vertical == next.canvas.vertical)
+                            .then(|| transport.clone());
+                        if !continue_inputs {
+                            transport.duration = next_plan.sequences["main"].duration;
+                            transport.looping = !next.rendering_show || next.active_segment()?.is_some_and(|s| s.sequence.is_none());
+                            transport.seek(position, now(origin))?;
+                            if playing {
+                                transport.resume("operator", now(origin))?;
+                                transport.play(now(origin))?;
+                            } else {
+                                transport.pause("operator", now(origin))?;
+                            }
                         }
+                        // Only the compositor branches. Both sides sample the same
+                        // capture, grade, player, and audio queues exactly once.
+                        scene_mix = old_clock.map(|clock| scene_mix::SceneMix {
+                            previous: revision, incoming: next_revision,
+                            project: project.clone(), plan: plan.clone(), visuals: visuals.clone(),
+                            directed: state.active_host_shot, transport: clock,
+                            motion: std::mem::take(&mut set_motion),
+                            layout: layout_blend.take(), reversible: reversible_layout.take(),
+                            opacity: headline_opacity, stack: crate::live_sources::Stack::new(&project),
+                            edits: std::mem::take(&mut transforms),
+                            samples: std::mem::take(&mut samples),
+                            output: platform::OutgoingScene {
+                                draws: std::mem::take(&mut draws), visuals: visuals.clone(), dj_title: None,
+                                started, duration: f64::from(dissolve_ms) / 1000.,
+                            },
+                        });
                         state.playing = playing;
-                        set_motion = SetMotionClock::Timeline;
+                        set_motion = if continue_inputs { SetMotionClock::Running { position: 0., started } }
+                            else { SetMotionClock::Timeline };
                         state.set_motion_position = position.as_f64();
                         state.set_motion_playing = playing;
                         if !preview {
@@ -3308,24 +3671,28 @@ fn render_loop(
                         }
                         reversible_layout = None;
                         let ms=next.production.sets.get(&next.scene).and_then(|s|s.layout_transition_ms).unwrap_or(0);
-                        layout_blend=if ms>0 && next.scene==project.scene && next.output_layout_pair()!=project.output_layout_pair() {
+                        layout_blend=if scene_mix.is_none() && ms>0 && next.scene==project.scene && next.output_layout_pair()!=project.output_layout_pair() {
                             Some(crate::visuals::LayoutBlend::begin(&visuals,&next_visuals,layout_blend.as_ref(),platform::host_time(),ms))
                         }else{None};
+                        rack.configure(&next.channel_fx);
                         project = next;
+                        stack = crate::live_sources::Stack::new(&project);
                         plan = next_plan;
                         visuals = next_visuals;
                         revision = next_revision;
-                        movie = next_movie;
-                        if let Some((worker, hash, info)) = next_take {
-                            take = Some(worker);
-                            take_hash = hash;
-                            state.take_playback = info;
-                        } else {
-                            take = None;
-                            take_hash.clear();
-                            state.take_playback = serde_json::Value::Null;
+                        if !continue_inputs {
+                            movie = next_movie;
+                            if let Some((worker, hash, info)) = next_take {
+                                take = Some(worker);
+                                take_hash = hash;
+                                state.take_playback = info;
+                            } else {
+                                take = None;
+                                take_hash.clear();
+                                state.take_playback = serde_json::Value::Null;
+                            }
+                            generation += 1;
                         }
-                        generation += 1;
                         samples.resize(plan.sequences["main"].tracks.len(), None);
                     }
                     RenderOp::Layout { project: next, plan: next_plan, visuals: next_visuals, revision: next_revision } => {
@@ -3340,14 +3707,19 @@ fn render_loop(
                             Some(crate::visuals::LayoutBlend::begin(&visuals, &next_visuals, layout_blend.as_ref(), now, ms))
                         } else { None };
                         if !preview { *handle.program.lock().unwrap() = next.clone(); }
+                        rack.configure(&next.channel_fx);
                         project = next;
+                        stack = crate::live_sources::Stack::new(&project);
                         visuals = next_visuals;
                         plan = next_plan;
                         revision = next_revision;
                     }
+                    RenderOp::Stack(next) => stack = next,
                     RenderOp::Mix { project: next } => {
                         let mut mixed = (*project).clone();
                         mixed.lanes = next.lanes.clone();
+                        mixed.channel_fx.clone_from(&next.channel_fx);
+                        rack.configure(&mixed.channel_fx);
                         project = Arc::new(mixed);
                     }
                     RenderOp::Adopt {
@@ -3363,7 +3735,9 @@ fn render_loop(
                         transport.duration = next_plan.sequences["main"].duration;
                         let sequence_changed = project.production.sequences.get("main")
                             != next.production.sequences.get("main");
+                        rack.configure(&next.channel_fx);
                         project = next;
+                        stack = crate::live_sources::Stack::new(&project);
                         plan = next_plan;
                         revision = next_revision;
                         samples.resize(plan.sequences["main"].tracks.len(), None);
@@ -3461,7 +3835,9 @@ fn render_loop(
                         take = Some(worker);
                         take_hash = hash;
                         state.take_playback = info;
+                        rack.configure(&next.channel_fx);
                         project = next;
+                        stack = crate::live_sources::Stack::new(&project);
                         plan = next_plan;
                         revision = next_revision;
                         transport.duration = plan.sequences["main"].duration;
@@ -3512,8 +3888,18 @@ fn render_loop(
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
+        // Decide before sampling the clocks. If audio work spans the next
+        // deadline, take a fresh sample on the next pass without sleeping.
+        let render_due = Instant::now() >= next_render;
         let host = platform::host_time();
-        let position = transport.position(now(origin))?;
+        let sample_time = now(origin);
+        let position = transport.position(sample_time)?;
+        if !preview { handle.motion.retire(revision, host); }
+        // Any subsequent Program cut supersedes the temporary paired edit.
+        if edit_output.as_mut().is_some_and(|p| !p.tick(revision, host - origin, audio_cursor)) {
+            edit_output = None;
+        }
+        state.edit_on_output = edit_output.is_some();
         state.position = position.as_f64();
         state.clock_revision = revision;
         state.finished_show_revision = (!preview && project.rendering_show && state.playing
@@ -3559,7 +3945,7 @@ fn render_loop(
                     ));
                     if let Ok(content) = transport.position(at_host) {
                         if let Some(t) = active_source_time(seq, source, content)? {
-                            if !worker.request_audio(t, generation, media_audio_cursor[i]) {
+                            if !worker.request_audio(t, generation, media_audio_cursor[i], None) {
                                 break;
                             }
                         }
@@ -3568,6 +3954,8 @@ fn render_loop(
                 }
             }
         }
+        let review_overlay = !preview && crate::aic_layout::review_on_pair(&project.scene, &visuals.at(position).pair)
+            && visuals.at(position).pair.ids().iter().any(|layout| crate::aic_layout::review_panel(&project, layout).is_some());
         let wanted = ((host - origin - 0.04).max(0.) * 48000.) as i64;
         let eligible = !preview && visuals.host_shots.iter().all(Option::is_some)
             && project.mfm_direction.microphones.iter().all(|id| id == "microphone" || (id == "rtc-guest" && guest.is_some()) || inputs.contains_key(id));
@@ -3587,6 +3975,7 @@ fn render_loop(
             }
         }
         if wanted - audio_cursor > 4800 {
+            mic_delays.clear();
             clock_skipped += (wanted - audio_cursor) as u64;
             audio_cursor = wanted / 480 * 480;
         }
@@ -3610,6 +3999,12 @@ fn render_loop(
             }
 
             if let Some(input)=&guest {input.host_mic(&mut pcm,origin+audio_cursor as f64/48000.);}
+            let cue = if preview { None } else {
+                handle.listen.try_lock().ok().and_then(|v| v.clone())
+            };
+            let mut headphones = [0.;BLOCK_SAMPLES];
+            #[cfg(debug_assertions)]
+            stems.fill(0,audio_cursor,&mut pcm);
             raw_mic.copy_from_slice(&pcm);
             let mut voices = [0.; 2];
             let microphones = &project.mfm_direction.microphones;
@@ -3618,6 +4013,8 @@ fn render_loop(
                     voices[i] = director.input(i, &raw_mic, gain);
                 }
             }
+            rack.channel(&project.channel_fx,"microphone",&mut pcm,cue.as_deref(),&mut headphones);
+            mic_delays.process("microphone", &mut pcm, gain == 0.);
             for sample in &mut pcm {
                 microphone_peak = microphone_peak.max(sample.abs());
                 *sample = (*sample * gain).clamp(-1., 1.);
@@ -3647,6 +4044,8 @@ fn render_loop(
                 if !input_peaks.contains_key(source) {
                     input_peaks.insert(source.clone(), 0.);
                 }
+                rack.channel(&project.channel_fx,source,&mut movie_pcm,cue.as_deref(),&mut headphones);
+                mic_delays.process(source, &mut movie_pcm, gain == 0.);
                 mix_metered_channel(&mut pcm, &movie_pcm, gain, input_peaks.get_mut(source).unwrap());
             }
             let host_level = if measure_speakers && guest.is_some() {
@@ -3659,21 +4058,20 @@ fn render_loop(
                     ("movie", movie.as_ref()),
                     ("take", take.as_ref().filter(|_| take_bound)),
                 ].into_iter().zip(&mut movie_peaks) {
-                    let Some(worker) = worker else {
-                        continue;
-                    };
                     movie_pcm.fill(0.);
+                    #[cfg(debug_assertions)]
+                    let stem = worker.is_none() && stems.fill(if source == "movie" {1} else {2}, audio_cursor, &mut movie_pcm);
+                    #[cfg(not(debug_assertions))]
+                    let stem = false;
+                    if !stem && worker.is_none() {continue;}
                     let gain = project
                         .lanes
                         .iter()
                         .find(|l| l.source == source)
                         .map_or(1., |l| if l.muted { 0. } else { l.gain });
-                    let _ = worker.audio.mix(
-                        movie_fence(generation),
-                        audio_cursor,
-                        &mut movie_pcm,
-                        1.,
-                    );
+                    if let Some(worker) = worker {
+                        let _ = worker.audio.mix(movie_fence(generation),audio_cursor,&mut movie_pcm,1.);
+                    }
                     if seq.players.iter().any(|p| p.source == source && p.envelopes.contains_key(&producer_production_contract::EnvelopeParameter::Gain)) {
                         let start = OutputInstant(Counter(audio_cursor.max(0) as u64 * 1_000_000_000 / 48000));
                         let content = transport.position(start)?;
@@ -3685,6 +4083,7 @@ fn render_loop(
                             frame[1] *= level;
                         }
                     }
+                    rack.channel(&project.channel_fx,source,&mut movie_pcm,cue.as_deref(),&mut headphones);
                     mix_metered_channel(&mut pcm, &movie_pcm, gain, peak);
                 }
             }
@@ -3697,7 +4096,7 @@ fn render_loop(
                 crate::discord::mix(&mut browser_guest_pcm, discord_slots.map(|slot| slot.is_some()), audio_at);
             }
             let browser_audio = (monkey_on_air || discord_on_air).then_some(&browser_guest_pcm);
-            handle.studio_audio.mix(&mut pcm, mic_peak);
+            handle.studio_audio.mix_program(&mut pcm, mic_peak, cue.is_some());
             #[cfg(windows)]
             if let Ok(sender) = handle.rtc_program_audio.try_lock() { crate::producer_rtc::Peer::send_program_audio(&sender, &pcm); }
             let guest_host = direct.then(|| microphones.iter().position(|id| id == "rtc-guest")).flatten();
@@ -3721,10 +4120,18 @@ fn render_loop(
             if measure_speakers {
                 speaker_focus.observe(host_level, guest_level);
             }
+            if review_overlay { crate::aic_layout::mix_review(&mut pcm, audio_at); }
+            if let Some(item) = &edit_output {
+                item.audio(audio_cursor, &mut pcm);
+            }
+            mix::peak(&mut program_peak,&pcm);
+            if let Some(id) = cue.as_deref() {
+                handle.studio_audio.listen(if id == "@program" {&pcm} else {&headphones});
+            }
             native.audio(&pcm, &raw_mic, audio_at);
             audio_cursor += BLOCK_FRAMES as i64;
         }
-        if Instant::now() >= next_render {
+        if render_due {
             let start = Instant::now();
             seq.evaluate_into(position, &mut samples)
                 .map_err(|_| anyhow!("Frame evaluation failed"))?;
@@ -3827,6 +4234,15 @@ fn render_loop(
                     active[slot] = true;
                 }
             }
+            #[cfg(debug_assertions)]
+            for (slot, worker, duration) in &rehearsal {
+                if frames[*slot].is_none() && active[*slot] {
+                    let elapsed = host - origin;
+                    worker.request(elapsed.rem_euclid(*duration), 1 + (elapsed / duration) as u64);
+                    frames[*slot] = worker.latest().map(|picture| picture.frame);
+                }
+            }
+            if !preview && !editor { handle.monitor_taps.sample(&project, &frames); }
             (state.set_motion_position, state.set_motion_playing) =
                 set_motion.sample(host, position.as_f64(), state.playing);
             let chart_target = if handle.ipo_line_chart.load(Ordering::Relaxed) { 1. } else { 0. };
@@ -3866,38 +4282,66 @@ fn render_loop(
             let directed_visuals = state.active_host_shot.and_then(|i| visuals.host_shots[i].as_ref());
             let frame_visuals = reversible_layout.as_ref().map(|blend| &blend.visuals)
                 .or(directed_visuals).unwrap_or_else(|| visuals.at(position));
+            frame_visuals.update_cue_readiness(&project.scene, &frames, active, &mut state.cue_media_status);
             let mfm = project.scene == "my-first-million";
             if mfm {
                 if let Ok(current) = handle.framing.try_read() {
                     if !Arc::ptr_eq(&framing, &current) { framing = current.clone(); }
                 }
             }
-            let music=handle.studio_audio.dj_visual.bands();
-            let mut dj_title=None;
-            let graph_progress = reversible_layout.as_ref().map(|blend| blend.graph_progress(host));
-            let resting_layouts = project.production.sets.get(&project.scene)
-                .map(|set| &set.reversible_layout_transitions);
-            for (i, (layout, size)) in frame_visuals.pair.ids().into_iter().zip([project.canvas.landscape, project.canvas.vertical])
-                .enumerate()
-            {
+            if let Ok(current) = handle.camera_framing.try_read() {
+                if !Arc::ptr_eq(&camera_framing, &current) { camera_framing = current.clone(); }
+            }
+            let music = handle.studio_audio.dj_visual.bands();
+            let mut dj_title = None;
+            if !preview { transforms.begin(&handle.live_sources, &project.active_scene, revision); }
+            let live_layers = !preview && edit_output.is_none();
+            let input_grades = live_layers.then(|| transforms.input_grades(&project));
+            let previous_position = scene_mix.as_mut()
+                .filter(|mix| live_layers && mix.active(host, revision))
+                .and_then(|mix| mix.evaluate(sample_time));
+            if previous_position.is_none() { scene_mix = None; }
+            if let Some(mix) = &mut scene_mix {
+                mix.edits.begin(&handle.live_sources, &mix.project.active_scene, mix.previous);
+                mix.output.dj_title = None;
+            }
+            // Keep all operator framing, fallback guests, envelopes, grades
+            // and terminal graph uniforms on the same path for both sides.
+            let paint = |i: usize, size: OutputSize, frames: &[Option<Arc<Frame>>; 8],
+                         project: &RoomProject, plan: &Plan, frame_visuals: &crate::visuals::Visuals,
+                         samples: &[Option<producer_production_core::compile::Sample>], position: Time,
+                         motion_position: f64, blend: Option<&crate::visuals::LayoutBlend>,
+                         graph_progress: Option<f32>, headline_opacity: f32,
+                         stack: &crate::live_sources::Stack, transforms: &mut crate::live_sources::FrameEdits,
+                         layers: &mut Vec<platform::Draw>, dj_title: &mut Option<Arc<platform::TextCache>>| {
+                let layout = frame_visuals.pair.ids()[i];
+                let seq = &plan.sequences["main"];
+                let mfm = project.scene == "my-first-million";
+                let camera_zoom = camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&frame_visuals.pair.vertical));
+                let resting_layouts = project.production.sets.get(&project.scene)
+                    .map(|set| &set.reversible_layout_transitions);
                 frame_visuals.draw_transition(
-                    &plan,
-                    &samples,
+                    plan,
+                    samples,
                     i,
                     size,
-                    &frames,
+                    frames,
                     active,
                     host - origin,
                     position.as_f64(),
-                    state.set_motion_position,
+                    motion_position,
                     camera_wave,
-                    &mut draws[i],
-                    layout_blend.as_ref().map(|b|(b,b.phase(host))),
+                    layers,
+                    blend.map(|b|(b,b.phase(host))),
                     graph_progress,
                     speaker_share,
                     if mfm { framing.get(layout).copied().unwrap_or([100; 3]) } else { [100; 3] },
+                    camera_zoom, cue_visibility.get(&project.scene), live_layers.then_some(&mut *transforms),
                 );
-                for draw in draws[i].iter_mut().filter(|d| d.kind == 5) {
+                if live_layers && project.scene == "room-scene" && project.mounted_set.is_none() && !project.rendering_show {
+                    stack.compose(i, size, frames, &active, transforms, layers);
+                }
+                for draw in layers.iter_mut().filter(|d| d.kind == 5) {
                     draw.opacity = headline_opacity * headline_opacity * (3. - 2. * headline_opacity);
                     draw.surface[0] = quiz_answer;
                     draw.surface[3] = host_zoom;
@@ -3916,27 +4360,60 @@ fn render_loop(
                     draw.kind = 1;
                     draw.reserved = 1; // Fit the decoded guest inside this program slot.
                     draw.source = slot as u32;
-                    draws[i].push(draw);
+                    if let Some(frame) = frames[slot].as_ref().filter(|_| live_layers) {
+                        // The normal fallback is fit in Metal. Resolve the same
+                        // box here so a guest can also be cropped or stretched.
+                        draw.reserved = 0;
+                        crate::visuals::fit_source(&mut draw, Some(producer_production_contract::Fit::Contain), frame.width, frame.height, size);
+                        transforms.apply(i, size, &frame_visuals.guest_path[i], frame.width as f32 / frame.height.max(1) as f32, &mut draw);
+                    }
+                    layers.push(draw);
                 }
                 for (slot, source) in [(2, "movie"), (3, "take")] {
                     if let Some(clip) = seq.players.iter().filter(|p| p.source == source && !p.envelopes.is_empty())
                         .find_map(|p| p.controls_at(position).ok().flatten()) {
-                        for draw in draws[i].iter_mut().filter(|d| d.kind == 1 && d.source == slot) {
+                        for draw in layers.iter_mut().filter(|d| d.kind == 1 && d.source == slot) {
                             draw.opacity *= clip.opacity as f32;
                             let [r, g, b] = clip.color_gain;
                             draw.clip_grade = [(r-1.) as f32, (g-1.) as f32, (b-1.) as f32, (clip.saturation-1.) as f32];
                         }
                     }
                 }
+                if dj_title.is_none() && layers.iter().any(|d|d.kind==2 && d.source==u32::MAX){
+                    *dj_title=handle.studio_audio.dj_visual.label();
+                }
+                if review_overlay {
+                    if let Some(panel) = crate::aic_layout::review_panel(project, layout) {
+                        let (w, h) = (size.width as f64, size.height as f64);
+                        let rect = [(panel.x/w) as f32, (panel.y/h) as f32, (panel.width/w) as f32, (panel.height/h) as f32];
+                        let mut overlay = platform::Draw::solid(rect, [0.02, 0.025, 0.03, 0.78]);
+                        overlay.kind = 6; // Transient post over the final composed grid.
+                        overlay.metrics = [8., panel.width as f32, panel.height as f32, 0.];
+                        layers.push(overlay);
+                    }
+                }
+            };
+            for (i, size) in [project.canvas.landscape, project.canvas.vertical].into_iter().enumerate() {
+                if let (Some(old), Some(at)) = (&mut scene_mix, previous_position) {
+                    let motion = old.motion.sample(host, at.as_f64(), !old.transport.is_paused()).0;
+                    paint(i, size, &frames, &old.project, &old.plan, &old.output.visuals, &old.samples,
+                        at, motion, old.layout.as_ref(), old.reversible.as_ref().map(|b| b.graph_progress(host)),
+                        old.opacity, &old.stack, &mut old.edits, &mut old.output.draws[i], &mut old.output.dj_title);
+                }
+                paint(i, size, &frames, &project, &plan, frame_visuals, &samples,
+                    position, state.set_motion_position, layout_blend.as_ref(),
+                    reversible_layout.as_ref().map(|b| b.graph_progress(host)), headline_opacity,
+                    &stack, &mut transforms, &mut draws[i], &mut dj_title);
                 take_draws[i] = draws[i]
                     .iter()
                     .filter(|d| d.kind == 1 && d.source == 3)
                     .count();
-                if dj_title.is_none() && draws[i].iter().any(|d|d.kind==2 && d.source==u32::MAX){
-                    dj_title=handle.studio_audio.dj_visual.label();
+                if let Some(item) = &edit_output {
+                    item.picture(i, size, &mut frames, &mut draws[i]);
+                    dj_title = None;
                 }
                 if program_clock.is_some() { continue; }
-                if native.target.render_with_dj(
+                if native.target.render_scene(
                     i,
                     size.width,
                     size.height,
@@ -3944,18 +4421,22 @@ fn render_loop(
                     &frames,
                     &frame_visuals.text,
                     dj_title.as_deref(),
+                    input_grades.as_ref(),
                     host,
                     revision,
+                    scene_mix.as_ref().map(|old| &old.output),
                 ) {
                     state.render_frames += 1;
                 } else {
                     state.refused_frames += 1;
                 }
             }
+            if !preview { transforms.publish(&handle.live_sources); }
             if let Some(clock) = &program_clock {
                 let (sent,refused) = clock.publish(crate::program_clock::Scene {
-                    frames, draws: draws.clone(), dj_title, sizes:[project.canvas.landscape,project.canvas.vertical],
-                    visuals:frame_visuals.clone(), revision, guest_slot,
+                    outgoing: scene_mix.as_ref().map(|old| old.output.clone()),
+                    frames, draws: draws.clone(), dj_title, input_grades, sizes:[project.canvas.landscape,project.canvas.vertical],
+                    visuals:frame_visuals.clone(), revision, guest_slot:guest_slot.filter(|_| edit_output.is_none()),
                 });
                 state.render_frames += sent;
                 state.refused_frames += refused;
@@ -3977,6 +4458,7 @@ fn render_loop(
         }
         if last_snapshot.elapsed() >= Duration::from_millis(100) {
             input_peaks.retain(|source, _| inputs.contains_key(source));
+            state.program_peak = std::mem::take(&mut program_peak);
             state.mixer_peaks.clone_from(&input_peaks);
             for peak in input_peaks.values_mut() {
                 *peak = 0.;
@@ -4066,7 +4548,13 @@ fn render_loop(
             }
             last_snapshot = Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(5).saturating_sub(tick.elapsed()));
+        // Wake for whichever comes first. A fixed audio poll alone can
+        // shift a 30 Hz video sample by almost five milliseconds.
+        let poll = Duration::from_millis(5).saturating_sub(tick.elapsed());
+        let wait = poll.min(next_render.saturating_duration_since(Instant::now()));
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
     }
     for (_, input) in inputs {
         let _ = retire_tx.send(input);

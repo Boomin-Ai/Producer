@@ -1,7 +1,39 @@
 fn main() {
+    println!("cargo:rerun-if-changed=native/motion_materialize.inc");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=native/motion_windows.c");
+        println!("cargo:rerun-if-changed=native/motion_compositor.metal");
+        println!("cargo:rerun-if-env-changed=ZIG");
+        let obj = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("motion.obj");
+        let zig = std::env::var_os("ZIG").unwrap_or_else(|| "zig".into());
+        let status = std::process::Command::new(zig)
+            .args(["cc", "-target", "x86_64-windows-gnu", "-O3", "-fno-stack-protector", "-c", "native/motion_windows.c", "-o"])
+            .arg(&obj).status().expect("Install Zig 0.14.1 or set ZIG to zig.exe");
+        assert!(status.success(), "Windows Motion compilation failed");
+        println!("cargo:rustc-link-arg={}", obj.display());
+    }
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/macos.m");
+        println!("cargo:rerun-if-changed=native/gpu_scheduler.h");
+        println!("cargo:rerun-if-changed=native/gpu_scheduler.m");
+        println!("cargo:rerun-if-changed=native/slog3.inc");
+        println!("cargo:rerun-if-changed=native/live_grade.inc");
+        println!("cargo:rerun-if-changed=native/motion_schedule.h");
+        println!("cargo:rerun-if-changed=native/motion_compositor.metal");
+        println!("cargo:rerun-if-changed=native/motion_compositor.m");
+        println!("cargo:rerun-if-changed=native/motion_world.inc");
+        println!("cargo:rerun-if-changed=native/motion_world.m");
+        println!("cargo:rerun-if-changed=native/motion_reader.m");
+        println!("cargo:rerun-if-changed=native/motion_source.inc");
+        println!("cargo:rerun-if-changed=native/source_index.inc");
+        println!("cargo:rerun-if-changed=native/interactive_mix.metal");
+        println!("cargo:rerun-if-changed=native/interactive_mix.inc");
+        println!("cargo:rerun-if-changed=native/fast_overlay.inc");
+        println!("cargo:rerun-if-changed=native/geometry.metal");
+        cc::Build::new().file("native/gpu_scheduler.m").file("native/motion_compositor.m").file("native/motion_world.m").file("native/motion_reader.m")
+            .flag("-fobjc-arc").flag("-fblocks").flag("-mmacosx-version-min=13.0")
+            .opt_level(3).compile("producer_motion_compositor");
         println!("cargo:rerun-if-changed=native/monkey.m");
         println!("cargo:rerun-if-changed=native/studio_browser.m");
         println!("cargo:rerun-if-changed=native/studio_browser.h");
@@ -34,6 +66,11 @@ fn main() {
         println!("cargo:rerun-if-changed=native/chromium_media_consent.inc");
         println!("cargo:rerun-if-changed=native/chromium_camera.h");
         println!("cargo:rerun-if-changed=native/chromium_camera.m");
+        println!("cargo:rerun-if-changed=native/brand_review_player.m");
+        println!("cargo:rerun-if-changed=native/brand_review_audio.inc");
+        println!("cargo:rerun-if-changed=native/brand_review_stats.inc");
+        println!("cargo:rerun-if-changed=native/brand_review_render.inc");
+        println!("cargo:rerun-if-changed=native/brand_review_metrics.h");
         let mut platform = cc::Build::new();
         if let Some(sdk) = std::env::var_os("PRODUCER_CEF_ROOT") {
             platform.include(sdk).define("PRODUCER_CEF", None).define("NR_CEF_DISCORD_BRIDGE", None);
@@ -46,6 +83,7 @@ fn main() {
         platform.file("native/chromium_tab.m").file("native/chromium_camera.m")
             .file("native/macos.m")
             .file("native/monkey.m")
+            .file("native/brand_review_player.m")
             .file("native/studio_browser.m")
             .file("native/assistant_voice.m")
             .flag("-fobjc-arc")
@@ -62,6 +100,7 @@ fn main() {
             "AVFoundation",
             "AVKit",
             "AudioToolbox",
+            "MediaToolbox",
             "ScreenCaptureKit",
             "CoreMedia",
             "CoreVideo",

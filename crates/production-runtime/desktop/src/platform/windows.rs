@@ -22,6 +22,7 @@ use encoder::{Destination,Encoder,Track};
 mod capture;
 #[path = "windows_graph.rs"]
 mod graph;
+pub(crate) use graph::motion_world;
 #[path = "movie.rs"]
 mod movie;
 pub(super) use capture::Input;
@@ -97,6 +98,26 @@ pub struct Frame {
 }
 
 impl Frame {
+    #[cfg(test)]
+    pub fn write_stage_packet(&self, packet: &mut Vec<u8>) -> bool {
+        let (w,h)=(self.width,self.height);
+        if !Self::valid_stage_size(w,h) {return false;}
+        packet.clear();
+        packet.extend_from_slice(&(w as u16).to_le_bytes());
+        packet.extend_from_slice(&(h as u16).to_le_bytes());
+        packet.resize(4+w*h*3/2,128);
+        let (y,uv)=packet[4..].split_at_mut(w*h);
+        for (i,c) in self.bgra.chunks_exact(4).enumerate(){
+            let l=0.299*c[2] as f32+0.587*c[1] as f32+0.114*c[0] as f32;
+            y[i]=l.round() as u8;
+            if i%2==0 && (i/w)%2==0 {
+                let j=i/w/2*w+i%w;
+                uv[j]=(128.+(c[0] as f32-l)/1.772).round() as u8;
+                uv[j+1]=(128.+(c[2] as f32-l)/1.402).round() as u8;
+            }
+        }
+        true
+    }
     pub fn valid_stage_size(w:usize,h:usize)->bool { (2..=4096).contains(&w) && (2..=4096).contains(&h) && (w|h)%2==0 && w*h<=8_847_360 }
     pub fn stage(nv12:&[u8],width:usize,height:usize)->Option<Self>{
         if !Self::valid_stage_size(width,height) || nv12.len()!=width*height*3/2 {return None;}
@@ -305,9 +326,11 @@ pub struct RenderTarget(
     Arc<[Mutex<Output>; 2]>,
     GradeSlots,
     Arc<AtomicBool>,
+    Option<crate::engine::motion_output::Bus>,
 );
 
 impl RenderTarget {
+    pub(crate) fn set_motion(&mut self, bus: crate::engine::motion_output::Bus) { self.4 = Some(bus); }
     pub fn set_grades(&mut self, grades: GradeSlots) {
         self.2 = grades;
     }
@@ -323,7 +346,7 @@ impl RenderTarget {
         at: f64,
         revision: u64,
     ) -> bool {
-        self.render_with_dj(output, w, h, draws, frames, text, None, at, revision)
+        self.render_with_dj(output, w, h, draws, frames, text, None, None, at, revision)
     }
 
     pub fn render_with_dj(
@@ -335,8 +358,26 @@ impl RenderTarget {
         frames: &[Option<Arc<Frame>>; 8],
         text: &TextCache,
         dj: Option<&TextCache>,
+        input_grades: Option<&crate::live_sources::GradeTable>,
         at: f64,
         revision: u64,
+    ) -> bool {
+        self.render_scene(output,w,h,draws,frames,text,dj,input_grades,at,revision,None)
+    }
+
+    pub(crate) fn render_scene(
+        &self,
+        output: usize,
+        w: u32,
+        h: u32,
+        draws: &[Draw],
+        frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache,
+        dj: Option<&TextCache>,
+        input_grades: Option<&crate::live_sources::GradeTable>,
+        at: f64,
+        revision: u64,
+        outgoing: Option<&super::OutgoingScene>,
     ) -> bool {
         if output >= 2 || !valid_size(w, h) || draws.len() > 1024 {
             return false;
@@ -352,12 +393,12 @@ impl RenderTarget {
         let title = dj.and_then(|t| t.0.first());
         let grades = *self.2.read().unwrap();
         let profile = self.3.load(Ordering::Relaxed);
-        let buffer = match state.graph.render(
+        let mut buffer = match state.graph.render(
             w,
             h,
             draws,
             frames,
-            &grades,
+            &grades, input_grades,
             &text.0,
             title,
             text.1.as_ref(),
@@ -380,6 +421,27 @@ impl RenderTarget {
                 software_frame(w as usize, h as usize, draws, frames, &grades, &text.0, title)
             }
         };
+        if let Some(old) = outgoing.filter(|scene| scene.weight(at) > 0.) {
+            let previous = &old.visuals.text;
+            let label = old.dj_title.as_ref().and_then(|t| t.0.first());
+            if let Ok((pixels, _)) = state.graph.render(w, h, &old.draws[output], frames,
+                    &grades, input_grades, &previous.0, label, previous.1.as_ref(), false) {
+                let weight = old.weight(at);
+                for (dst, src) in buffer.iter_mut().zip(pixels) {
+                    *dst = (*dst as f32 * (1. - weight) + src as f32 * weight).round() as u8;
+                }
+            }
+        }
+        if let Some(pass) = self.4.as_ref().and_then(|bus| bus.frame(revision, at, w, h)) {
+            if let Ok(layer) = pass.pixels(w, h) {
+                for (dst, src) in buffer.chunks_exact_mut(4).zip(layer.pixels()) {
+                    let alpha = src[3] as u32;
+                    for c in 0..3 {
+                        dst[c] = ((src[2-c] as u32 * alpha + dst[c] as u32 * (255-alpha) + 127)/255) as u8;
+                    }
+                }
+            }
+        }
         let (w, h) = (w as usize, h as usize);
         let frame = Arc::new(Frame::new(buffer, w, h, at, revision));
         if let Some(private) = self.0.poster_frames.get() {
@@ -576,6 +638,7 @@ impl NativeRoom {
                 Arc::new(Default::default()),
                 Default::default(),
                 Default::default(),
+                None,
             ),
             encoders:Default::default(),
             capture: Mutex::new(capture::Primary::new(shared.clone())),

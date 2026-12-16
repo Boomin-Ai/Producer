@@ -10,6 +10,11 @@ jobs:
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
+      - name: Install Windows Motion compiler
+        shell: pwsh
+        run: |
+          python -m pip install --target "$env:RUNNER_TEMP/zig" ziglang==0.14.1
+          "ZIG=$env:RUNNER_TEMP/zig/ziglang/zig.exe" >> $env:GITHUB_ENV
       - name: Install pinned Rust
         run: rustup toolchain install 1.99.1 --profile minimal
       - name: Install FFmpeg for DJ, soundboard, and playback tests

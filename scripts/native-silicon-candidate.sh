@@ -61,6 +61,7 @@ build)
   verify 3d6999b85fa1e63aadec49b65986280578e8094c394a3776c24c789f0cc73cef "$RUNNER_TEMP/gh_2.85.0_macOS_arm64.zip"
   unzip -p "$RUNNER_TEMP/gh_2.85.0_macOS_arm64.zip" '*/bin/gh' > "$bin/gh"
   chmod 755 "$bin/ffmpeg" "$bin/gh"
+  bash scripts/producer-motion.sh stage "$app"
   ;;
 test)
   # Separate compilation from execution so a stalled UI test yields a macOS thread sample.
@@ -77,6 +78,8 @@ test)
   ditto assets/starter-audio "$app/Contents/Resources/starter-audio"
   cp "$test_binary" "$bin/studio-tests"
   trap 'rm -f "$bin/studio-tests"' EXIT
+  PRODUCER_MOTION_HOST="$app/Contents/Resources/ProducerMotion" \
+    "$bin/studio-tests" --ignored packaged_motion_renders_both_orientations --nocapture
   "$bin/studio-tests" --test-threads=2 --nocapture &
   test_pid=$!
   for ((n=0; n<300; n++)); do
@@ -94,6 +97,7 @@ compile)
   cp "$release_dir/producer-core" "$bin/producer-core"
   mkdir -p "$app/Contents/Resources/protocol"
   ditto protocol/v1 "$app/Contents/Resources/protocol/v1"
+  ditto protocol/editorial "$app/Contents/Resources/protocol/editorial"
   cp "$release_dir/producer-native-room" "$bin/producer"
   ditto assets/starter-audio "$app/Contents/Resources/starter-audio"
   # Rune's release binary omits headless tooling. Test the signed application through
@@ -115,6 +119,7 @@ sign)
   rm "$RUNNER_TEMP/cert.p12"
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$kc" >/dev/null
   printf '%s' "$PROFILE_B64" | base64 -D > "$app/Contents/embedded.provisionprofile"
+  bash scripts/producer-motion.sh sign "$app"
   for exe in producer-core producer-rtc gh ffmpeg; do
     bash scripts/codesign-with-retry.sh --force --options runtime --timestamp --sign "$SIGN_IDENT" "$bin/$exe"
   done

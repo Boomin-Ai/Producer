@@ -255,15 +255,19 @@ const release={tag_name:'v0.4.88',draft:false,prerelease:false,assets:[
 ]};
 test('stable installer downloads and metadata keep precedence and their existing envelopes',async()=>{
  const siliconTag=`native-silicon-${appleSiliconUpdate.version}`;
+ const windowsTag='native-windows-0.5.55';
+ const windowsAsset={id:21,name:'Producer_0.5.55_x64-setup.exe',size:901,browser_download_url:`https://github.com/Boomin-Ai/producer/releases/download/${windowsTag}/Producer_0.5.55_x64-setup.exe`};
  const newAsset={id:20,name:`Producer_${appleSiliconUpdate.version}_aarch64.dmg`,size:789,browser_download_url:`https://github.com/Boomin-Ai/producer/releases/download/${siliconTag}/Producer_${appleSiliconUpdate.version}_aarch64.dmg`};
  const upstream=url=>String(url).endsWith('/releases/latest')?json(release):
+  String(url).endsWith(`/releases/tags/${windowsTag}`)?json({...release,tag_name:windowsTag,assets:[windowsAsset]}):
   String(url).endsWith(`/releases/tags/${siliconTag}`)?json({...release,tag_name:siliconTag,assets:[newAsset]}):new Response('INSTALLER');
- const meta=await request('/download/meta.json',{upstream});assert.equal(meta.response.status,200);assert.equal(JSON.parse(meta.text).version,'v0.4.88');assert.equal(meta.assets.length,0);assert.equal(meta.calls.length,2);
+ const meta=await request('/download/meta.json',{upstream});assert.equal(meta.response.status,200);assert.equal(JSON.parse(meta.text).version,'v0.4.88');assert.equal(meta.assets.length,0);assert.equal(meta.calls.length,3);
+ assert.deepEqual(JSON.parse(meta.text).platforms.windows,{name:windowsAsset.name,size:901,version:'0.5.55'});
  assert.deepEqual(JSON.parse(meta.text).platforms.macos,{name:newAsset.name,size:789,version:appleSiliconUpdate.version});
  const mac=await request('/download/macos',{upstream});assert.equal(mac.response.status,200);
  assert.ok(mac.calls[0].url.endsWith(`/releases/tags/${siliconTag}`));assert.match(mac.calls[1].url,/\?ck=20$/);
  const download=await request('/download/windows',{upstream});assert.equal(download.response.status,200);assert.equal(download.text,'INSTALLER');assert.equal(download.calls.length,2);assert.equal(download.assets.length,0);
- assert.match(download.calls[0].url,/api.github.com\/repos\/Boomin-Ai\/producer\/releases\/latest$/);assert.match(download.calls[1].url,/\?ck=11$/);
+ assert.ok(download.calls[0].url.endsWith(`/releases/tags/${windowsTag}`));assert.match(download.calls[1].url,/\?ck=21$/);
  assert.equal(download.response.headers.get('content-disposition'),'attachment; filename="Producer-Setup.exe"');assert.equal(download.response.headers.get('cache-control'),'no-store');
  const preview=await request('/download/meta.json',{upstream:()=>json({...release,prerelease:true})});assert.equal(preview.response.status,503);
 });

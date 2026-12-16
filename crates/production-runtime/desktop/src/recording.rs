@@ -35,6 +35,8 @@ pub struct NativeSpan {
 pub struct Progress {
     pub session: u64,
     pub phase: String,
+    #[serde(skip)]
+    pub started: Option<std::time::Instant>,
     pub path: Option<PathBuf>,
     pub head: Option<RecordingHead>,
     pub error: Option<String>,
@@ -99,7 +101,7 @@ impl Recorder {
                         let count=header.tracks.len();
                         let result:Result<()>=RecordingStore::create(&path,header).map_err(Into::into).map(|s| {
                             current=session; finished=vec![false;count];
-                            *p.lock().unwrap()=Progress { session,phase:"starting".into(),path:Some(path),head:Some(s.head().clone()),..Default::default() };
+                            *p.lock().unwrap()=Progress { session,phase:"starting".into(),started:Some(std::time::Instant::now()),path:Some(path),head:Some(s.head().clone()),..Default::default() };
                             store=Some(s);
                         });
                         match result {

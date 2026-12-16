@@ -1,0 +1,8 @@
+{
+  "name": "producer-motion",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80"
+  }
+}

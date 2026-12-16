@@ -3,6 +3,14 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
+mod room;
+mod center;
+pub use center::CenterGrid;
+mod desks;
+mod monitors;
+pub use monitors::{MonitorRoute, MonitorTarget};
+use desks::Desks;
+pub use room::{DockRect, RoomBounds, RoomLayout};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +24,12 @@ pub enum PanelId {
     QuickControls,
     Assistant,
     Timeline,
+    Assets,
+    Inspector,
+    Monitor,
+    Monitor2,
+    Monitor3,
+    Monitor4,
     Clips,
     Dj,
     Sound,
@@ -23,7 +37,7 @@ pub enum PanelId {
     Publish,
 }
 impl PanelId {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 19] = [
         Self::Sources,
         Self::Scenes,
         Self::Mixer,
@@ -37,11 +51,17 @@ impl PanelId {
         Self::Network,
         Self::Publish,
         Self::QuickControls,
+        Self::Assets,
+        Self::Inspector,
+        Self::Monitor,
+        Self::Monitor2,
+        Self::Monitor3,
+        Self::Monitor4,
     ];
     pub fn launch_panels() -> impl Iterator<Item = Self> {
         let boomin = crate::boomin_account::STUDIO_PANELS;
         Self::ALL.into_iter()
-            .filter(move |panel| *panel != Self::Timeline && !boomin.contains(panel))
+            .filter(move |panel| !boomin.contains(panel))
             .chain(boomin.iter().copied())
     }
     pub fn label(self) -> &'static str {
@@ -53,6 +73,12 @@ impl PanelId {
             Self::Controls => "Set Controls",
             Self::QuickControls => "Shortcuts",
             Self::Timeline => "Timeline",
+            Self::Assets => "Assets",
+            Self::Inspector => "Inspector",
+            Self::Monitor => "Monitor",
+            Self::Monitor2 => "Monitor 2",
+            Self::Monitor3 => "Monitor 3",
+            Self::Monitor4 => "Monitor 4",
             Self::Assistant => "Assistant",
             Self::Clips => "Clips",
             Self::Dj => "DJ",
@@ -70,6 +96,12 @@ impl PanelId {
             Self::Controls => "controls",
             Self::QuickControls => "quickControls",
             Self::Timeline => "timeline",
+            Self::Assets => "assets",
+            Self::Inspector => "inspector",
+            Self::Monitor => "monitor",
+            Self::Monitor2 => "monitor2",
+            Self::Monitor3 => "monitor3",
+            Self::Monitor4 => "monitor4",
             Self::Assistant => "assistant",
             Self::Clips => "clips",
             Self::Dj => "dj",
@@ -83,6 +115,13 @@ impl PanelId {
             .into_iter()
             .find(|p| p.key() == s)
             .ok_or_else(|| anyhow::anyhow!("Unknown panel"))
+    }
+    pub fn views(self) -> &'static [PanelView] {
+        use PanelView::*;
+        match self {
+            Self::Clips => &[Auto, Compact, Gallery],
+            _ => &[Auto, Compact],
+        }
     }
     pub fn accepts(self, edge: Edge) -> bool {
         self != Self::Timeline || !edge.side()
@@ -152,6 +191,18 @@ impl Edge {
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PanelView {
+    #[default]
+    Auto,
+    Compact,
+    Gallery,
+}
+impl PanelView {
+    fn is_default(&self) -> bool { *self == Self::Auto }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum HeaderMode {
     #[default]
     Standard,
@@ -166,8 +217,12 @@ impl HeaderMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Panel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<MonitorRoute>,
     #[serde(default, skip_serializing_if = "HeaderMode::is_default")]
     pub header: HeaderMode,
+    #[serde(default, skip_serializing_if = "PanelView::is_default")]
+    pub view: PanelView,
     pub edge: Edge,
     pub visible: bool,
     #[serde(default = "default_panel_weight")]
@@ -217,9 +272,25 @@ impl DockControl {
     }
 }
 
+// Only panel geometry switches with the desk. Studio controls, shortcuts,
+// theme, output and document selection are shared across both arrangements.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParkedDesk {
+    #[serde(default, skip_serializing_if = "RoomLayout::is_default")]
+    layout: RoomLayout,
+    editing: bool,
+    panels: BTreeMap<PanelId, Panel>,
+    docks: BTreeMap<Edge, Dock>,
+    order: Vec<PanelId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    #[serde(skip_serializing_if = "RoomLayout::is_default")]
+    pub layout: RoomLayout,
+    desks: Desks,
     pub theme: DeskTheme,
     pub panels: BTreeMap<PanelId, Panel>,
     pub docks: BTreeMap<Edge, Dock>,
@@ -246,7 +317,11 @@ impl<'de> Deserialize<'de> for Workspace {
         #[serde(deny_unknown_fields, rename_all = "camelCase")]
         struct Wire {
             #[serde(default)]
+            layout: RoomLayout,
+            #[serde(default)]
             theme: DeskTheme,
+            parked: Option<ParkedDesk>,
+            desks: Option<Desks>,
             panels: Option<BTreeMap<PanelId, Panel>>,
             docks: Option<BTreeMap<Edge, Dock>>,
             order: Option<Vec<PanelId>>,
@@ -266,6 +341,8 @@ impl<'de> Deserialize<'de> for Workspace {
         let w = Wire::deserialize(d)?;
         let mut out = Self::default();
         out.theme = w.theme;
+        out.layout = w.layout;
+        out.desks = Desks::migrate(w.desks,w.parked).map_err(serde::de::Error::custom)?;
         out.hidden_dock_controls = w.hidden_dock_controls;
         match (w.panels, w.docks, w.order) {
             (Some(p), Some(d), Some(o))
@@ -275,7 +352,7 @@ impl<'de> Deserialize<'de> for Workspace {
             {
                 let mut panels = p;
                 let mut order = o;
-                for id in [PanelId::Clips, PanelId::People, PanelId::Assistant, PanelId::Dj, PanelId::Sound, PanelId::Network, PanelId::Publish, PanelId::QuickControls] {
+                for id in [PanelId::Clips, PanelId::People, PanelId::Assistant, PanelId::Dj, PanelId::Sound, PanelId::Network, PanelId::Publish, PanelId::QuickControls, PanelId::Assets, PanelId::Inspector, PanelId::Monitor, PanelId::Monitor2, PanelId::Monitor3, PanelId::Monitor4] {
                     if !panels.contains_key(&id) && !order.contains(&id) {
                         panels.insert(id, out.panels[&id].clone());
                         order.push(id);
@@ -324,6 +401,8 @@ impl<'de> Deserialize<'de> for Workspace {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            desks: Desks::default(),
+            layout: RoomLayout::default(),
             theme: DeskTheme::Classic,
             panels: [
                 (PanelId::Sources, Edge::Left, true),
@@ -338,14 +417,22 @@ impl Default for Workspace {
                 (PanelId::Publish, Edge::Right, false),
                 (PanelId::Controls, Edge::Right, true),
                 (PanelId::QuickControls, Edge::Right, false),
-                (PanelId::Timeline, Edge::Bottom, true),
+                (PanelId::Timeline, Edge::Bottom, false),
+                (PanelId::Assets, Edge::Left, false),
+                (PanelId::Inspector, Edge::Right, false),
+                (PanelId::Monitor, Edge::Right, false),
+                (PanelId::Monitor2, Edge::Right, false),
+                (PanelId::Monitor3, Edge::Left, false),
+                (PanelId::Monitor4, Edge::Right, false),
             ]
             .into_iter()
             .map(|(p, edge, visible)| {
                 (
                     p,
                     Panel {
+                        route: p.default_monitor_route(),
                         header: HeaderMode::default(),
+                        view: PanelView::default(),
                         edge,
                         visible,
                         weight: 1.,
@@ -357,7 +444,7 @@ impl Default for Workspace {
                 (Edge::Left, 240., Some(PanelId::Sources)),
                 (Edge::Right, 288., Some(PanelId::Controls)),
                 (Edge::Top, 240., None),
-                (Edge::Bottom, 266., Some(PanelId::Timeline)),
+                (Edge::Bottom, 266., None),
             ]
             .into_iter()
             .map(|(e, size, active)| {
@@ -384,8 +471,19 @@ impl Default for Workspace {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum WorkspaceCommand {
+    SetLayout { layout: RoomLayout },
+    EditDesk { enabled: bool },
+    SelectDesk { id: u32 },
+    AddDesk,
+    RenameDesk { name: String },
+    ShiftDesk { left: bool },
+    DeleteDesk,
+    CenterMonitor,
+    RouteMonitor { panel: PanelId, route: MonitorRoute },
+    PlaceCenter { panel: PanelId, index: Option<usize> },
     SetTheme { theme: DeskTheme },
     SetHeader { panel: PanelId, mode: HeaderMode },
+    SetPanelView { panel: PanelId, view: PanelView },
     SetDockControl { set: String, control: DockControl, visible: bool },
     SetShortcutColumns { columns: ShortcutColumns },
     PinControl { control: QuickControl },
@@ -446,6 +544,9 @@ impl Workspace {
         collapsed: bool,
         opening_delta: f32,
     ) -> WorkspaceCommand {
+        Self::drag_with_min(edge, start, collapsed, opening_delta, 160.)
+    }
+    pub fn drag_with_min(edge: Edge, start: f32, collapsed: bool, opening_delta: f32, min: f32) -> WorkspaceCommand {
         if edge.side() {
             return WorkspaceCommand::Resize {
                 edge,
@@ -461,12 +562,12 @@ impl Workspace {
             }
             return WorkspaceCommand::ResizeDock {
                 edge,
-                size: (160. + opening_delta - 12.).clamp(160., 440.),
+                size: (min + opening_delta - 12.).clamp(min, 440.),
                 collapsed: false,
             };
         }
         let size = start + opening_delta;
-        if size < 100. {
+        if size < (40. + min) / 2. {
             // Keep the expanded size for a subsequent click-to-restore.
             WorkspaceCommand::Collapse {
                 edge,
@@ -475,21 +576,28 @@ impl Workspace {
         } else {
             WorkspaceCommand::ResizeDock {
                 edge,
-                size: size.clamp(160., 440.),
+                size: size.clamp(min, 440.),
                 collapsed: false,
             }
         }
     }
     pub fn descriptors(&self) -> BTreeMap<&'static str, serde_json::Value> {
-        PanelId::ALL.into_iter().filter(|id| *id != PanelId::Timeline).map(|id| {
-            let panel = &self.panels[&id];
+        PanelId::ALL.into_iter().map(|id| {
+            let mut panel = self.panels[&id].clone();
+            panel.visible = self.visible(id);
             let edges: Vec<_> = Edge::ALL.into_iter().filter(|edge| id.accepts(*edge)).collect();
-            (id.key(), serde_json::json!({
+            let mut descriptor = serde_json::json!({
                 "id": id.key(), "label": id.label(), "allowedEdges": edges,
+                "view": panel.view, "views": id.views(),
                 "headerMode": panel.header, "headerModes": HeaderMode::ALL,
-                "placement": panel, "dockCollapsed": self.docks[&panel.edge].collapsed,
-                "dockHidden": self.docks[&panel.edge].hidden, "scope": "workspace"
-            }))
+                "centered": self.centered(id), "centerIndex": self.center_grid().index(id),
+                "location": self.location(id), "placement": panel, "dockCollapsed": !self.centered(id) && self.docks[&panel.edge].collapsed,
+                "dockHidden": !self.centered(id) && self.docks[&panel.edge].hidden, "scope": "workspace"
+            });
+            if id == PanelId::Monitor {
+                descriptor["monitorRouting"] = Self::monitor_context();
+            }
+            (id.key(), descriptor)
         }).collect()
     }
 
@@ -507,6 +615,7 @@ impl Workspace {
     }
     pub fn validate(&self) -> Result<()> {
         self.validate_registry()?;
+        self.layout.validate()?;
         let mut controls = std::collections::HashSet::new();
         for control in self.shortcuts() {
             if !controls.insert(control) {
@@ -524,6 +633,8 @@ impl Workspace {
             }
         }
         for (p, s) in &self.panels {
+            p.validate_route(s.route.as_ref())?;
+            if !p.views().contains(&s.view) { bail!("Unsupported view for {}", p.label()); }
             if !s.weight.is_finite() || !(0.0001..=16.).contains(&s.weight) {
                 bail!("Invalid panel size weight");
             }
@@ -533,7 +644,8 @@ impl Workspace {
         }
         for (edge, d) in &self.docks {
             let max = if edge.side() { 520. } else { 440. };
-            if !d.size.is_finite() || !(160. ..=max).contains(&d.size) {
+            let min = if edge.side() { 160. } else { 96. };
+            if !d.size.is_finite() || !(min..=max).contains(&d.size) {
                 bail!("Dock size outside supported range");
             }
             let visible = self.at(*edge);
@@ -549,7 +661,7 @@ impl Workspace {
         self.order
             .iter()
             .copied()
-            .filter(|p| self.panels[p].visible && self.panels[p].edge == edge)
+            .filter(|p| self.panels[p].visible && self.panels[p].edge == edge && !self.centered(*p))
             .collect()
     }
     /// Same geometry drives painting, hit targets and timeline pointer mapping.
@@ -604,43 +716,14 @@ impl Workspace {
         count: usize,
     ) -> ([f32; 4], [f32; 4]) {
         let populated = !self.at(edge).is_empty();
+        let r = RoomBounds::new(width, height, extents, self.layout.side_corners, true).docks[edge as usize];
         let anchor = if edge.side() {
-            let extent = extents[if edge == Edge::Left { 0 } else { 1 }];
-            let body_top = 48. + extents[2];
-            let body_height = height - 74. - extents[2] - extents[3];
-            [
-                if edge == Edge::Left {
-                    2.
-                } else {
-                    width - extent + 2.
-                },
-                if populated {
-                    body_top + body_height - 30.
-                } else {
-                    body_top + (body_height - 28.) / 2.
-                },
-                (extent - 4.).max(0.),
-                28.,
-            ]
+            [r.x + 2., r.y + if populated { r.h - 30. } else { (r.h - 28.) / 2. }, (r.w - 4.).max(0.), 28.]
         } else {
-            let extent = extents[if edge == Edge::Top { 2 } else { 3 }];
-            [
-                if populated {
-                    width - 78.
-                } else {
-                    (width - 76.) / 2.
-                },
-                if edge == Edge::Top {
-                    50.
-                } else {
-                    height - 26. - extent + 2.
-                },
-                76.,
-                (extent - 4.).max(0.),
-            ]
+            [r.x + if populated { r.w - 78. } else { (r.w - 76.) / 2. }, r.y + 2., 76., (r.h - 4.).max(0.)]
         };
         let w = 228_f32.min((width - 16.).max(1.));
-        let h = (66. + count.max(1) as f32 * 44.).min((height - 90.).max(1.));
+        let h = (50. + count.max(1) as f32 * 34.).min((height - 90.).max(1.));
         let (x, y) = match edge {
             Edge::Left => (anchor[0] + anchor[2] + 8., anchor[1] + anchor[3] - h),
             Edge::Right => (anchor[0] - w - 8., anchor[1] + anchor[3] - h),
@@ -658,7 +741,7 @@ impl Workspace {
         )
     }
     pub fn visible(&self, p: PanelId) -> bool {
-        self.panels[&p].visible
+        self.centered(p) || self.panels[&p].visible
     }
 
     pub fn shortcuts(&self) -> impl Iterator<Item = &QuickControl> {
@@ -691,21 +774,12 @@ impl Workspace {
         !self.hidden_dock_controls.get(set).is_some_and(|hidden| hidden.contains(&control))
     }
     pub fn apply_studio(&mut self, command: WorkspaceCommand) -> Result<()> {
-        use WorkspaceCommand::*;
-        if matches!(command,
-            Place { panel: PanelId::Timeline, .. } | Move { panel: PanelId::Timeline, .. }
-            | Activate { panel: PanelId::Timeline } | Visibility { panel: PanelId::Timeline, visible: true }) {
-            bail!("Timeline is unavailable in this version of Studio");
-        }
-        self.apply(command)?;
-        self.apply_launch_visibility();
-        Ok(())
+        self.apply(command)
     }
-    pub fn apply_launch_visibility(&mut self) {
-        if self.visible(PanelId::Timeline) {
-            self.panels.get_mut(&PanelId::Timeline).unwrap().visible = false;
-            self.reconcile();
-        }
+    pub fn timeline_visible(&self) -> bool {
+        let panel = &self.panels[&PanelId::Timeline];
+        let dock = &self.docks[&panel.edge];
+        panel.visible && !dock.hidden && !dock.collapsed && (!self.layout.tabbed[panel.edge as usize] || dock.active==Some(PanelId::Timeline))
     }
     fn reconcile(&mut self) {
         for e in Edge::ALL {
@@ -719,7 +793,23 @@ impl Workspace {
     pub fn apply(&mut self, c: WorkspaceCommand) -> Result<()> {
         let mut next = self.clone();
         match c {
+            WorkspaceCommand::SetLayout { layout } => next.layout = layout,
+            WorkspaceCommand::EditDesk { enabled } => next.switch_desk(enabled),
+            WorkspaceCommand::SelectDesk { id } => next.select_desk(id)?,
+            WorkspaceCommand::AddDesk => next.create_desk()?,
+            WorkspaceCommand::RenameDesk { name } => next.rename_desk(&name)?,
+            WorkspaceCommand::ShiftDesk { left } => next.shift_desk(left),
+            WorkspaceCommand::DeleteDesk => next.delete_desk()?,
+            WorkspaceCommand::CenterMonitor => next.put_center(PanelId::Monitor, None)?,
+            WorkspaceCommand::RouteMonitor { panel, route } => {
+                panel.validate_route(Some(&route))?;
+                next.panels.get_mut(&panel).unwrap().route = Some(route);
+            }
+            WorkspaceCommand::PlaceCenter { panel, index } => next.put_center(panel, index)?,
             WorkspaceCommand::SetTheme { theme } => next.theme = theme,
+            WorkspaceCommand::SetPanelView { panel, view } => {
+                next.panels.get_mut(&panel).unwrap().view = view;
+            }
             WorkspaceCommand::SetHeader { panel, mode } => {
                 next.panels.get_mut(&panel).unwrap().header = mode;
             }
@@ -793,6 +883,7 @@ impl Workspace {
                 edge,
                 before,
             } => {
+                next.detach_center(panel);
                 if !panel.accepts(edge) {
                     bail!("Timeline supports top/bottom docks");
                 }
@@ -816,12 +907,13 @@ impl Workspace {
                 p.visible = true;
                 let d = next.docks.get_mut(&edge).unwrap();
                 d.active = Some(panel);
-                if edge.side() {
+                if edge.side() || panel == PanelId::Timeline || panel.is_monitor() {
                     d.collapsed = false;
                 }
                 d.hidden = false;
             }
             WorkspaceCommand::Move { panel, edge } => {
+                next.detach_center(panel);
                 if !panel.accepts(edge) {
                     bail!("Timeline supports top/bottom docks");
                 }
@@ -830,11 +922,12 @@ impl Workspace {
                 p.visible = true;
                 let d = next.docks.get_mut(&edge).unwrap();
                 d.active = Some(panel);
-                if edge.side() {
+                if edge.side() || panel == PanelId::Timeline || panel.is_monitor() {
                     d.collapsed = false;
                 }
                 d.hidden = false;
             }
+            WorkspaceCommand::Activate { panel } if next.centered(panel) => {},
             WorkspaceCommand::Activate { panel } => {
                 let p = next.panels.get_mut(&panel).unwrap();
                 p.visible = true;
@@ -843,12 +936,17 @@ impl Workspace {
                 d.collapsed = false;
                 d.hidden = false;
             }
+            WorkspaceCommand::Visibility { panel, visible: true } if next.centered(panel) => {},
             WorkspaceCommand::Visibility { panel, visible } => {
+                if !visible { next.detach_center(panel); }
                 next.panels.get_mut(&panel).unwrap().visible = visible;
                 if visible {
                     let e = next.panels[&panel].edge;
                     let dock = next.docks.get_mut(&e).unwrap();
                     dock.active = Some(panel);
+                    if panel.is_monitor() || matches!(panel, PanelId::Timeline | PanelId::Assets | PanelId::Inspector) {
+                        dock.collapsed = false;
+                    }
                     dock.hidden = false;
                 }
             }
@@ -895,13 +993,15 @@ impl Workspace {
                 next.panels.get_mut(&second).unwrap().weight = total * (1. - ratio);
             }
             WorkspaceCommand::Reset => {
-                let selected = next.selected.clone();
-                let theme = next.theme;
-                next = Self::default();
-                next.theme = theme;
-                next.selected = selected;
+                let mut fresh = Self::default();
+                fresh.switch_desk(next.editing());
+                next.layout = fresh.layout;
+                next.panels = fresh.panels;
+                next.order = fresh.order;
+                next.docks = fresh.docks;
             }
         }
+        if next.panels[&PanelId::Monitor].visible && !next.centered(PanelId::Monitor) { next.layout.monitor=None; }
         next.reconcile();
         for edge in Edge::ALL {
             let ids = next.at(edge);
@@ -948,11 +1048,20 @@ impl Workspace {
                 };
             }
         }
+        // In a short editor window reserve the compact prompt's hit area.
+        // Shrink the preview before squeezing the Assistant or time ruler.
+        let edit = self.editing() && !editing;
+        let preview_width = if edit { 232. } else { 320. };
+        let preview_height = if edit { 188. } else { 330. };
         for (a, b, budget) in [
-            (0, 1, (width - 320.).max(0.)),
-            (2, 3, (height - 330.).max(0.)),
+            (0, 1, (width - preview_width).max(0.)),
+            (2, 3, (height - preview_height).max(0.)),
         ] {
             let total = out[a] + out[b];
+            if edit && a == 2 && total > budget && budget >= 80. {
+                if out[a] == 40. { out[b] = budget - out[a]; continue; }
+                if out[b] == 40. { out[a] = budget - out[b]; continue; }
+            }
             if total > budget && total > 0. {
                 let scale = budget / total;
                 out[a] *= scale;
@@ -961,54 +1070,13 @@ impl Workspace {
         }
         out
     }
-    /// Small edge hit targets restore fully hidden docks without reserving a rail.
+    #[cfg(test)]
     pub fn restore_bounds(edge: Edge, width: f32, height: f32, extents: [f32; 4]) -> [f32; 4] {
-        let body_top = 48. + extents[2];
-        let body_bottom = (height - 26. - extents[3]).max(body_top);
-        if edge.side() {
-            [
-                if edge == Edge::Left {
-                    0.
-                } else {
-                    (width - 10.).max(0.)
-                },
-                ((body_top + body_bottom - 56.) / 2.).max(body_top),
-                10.,
-                56.,
-            ]
-        } else {
-            [
-                ((width - 56.) / 2.).max(0.),
-                if edge == Edge::Top {
-                    48.
-                } else {
-                    (height - 36.).max(48.)
-                },
-                56.,
-                10.,
-            ]
-        }
+        RoomBounds::new(width, height, extents, [false; 4], false).restore(edge)
     }
-    /// Only actual dock regions are destinations. Dropping over the canvas or
-    /// outside the room cancels instead of guessing a dock from half the window.
+    #[cfg(test)]
     pub fn drop_target(x: f32, y: f32, width: f32, height: f32, extents: [f32; 4]) -> Option<Edge> {
-        let [left, right, top, bottom] = extents;
-        if x < 0. || x > width || y < 48. || y > height - 26. {
-            return None;
-        }
-        if top > 0. && y < 48. + top {
-            return Some(Edge::Top);
-        }
-        if bottom > 0. && y > height - 26. - bottom {
-            return Some(Edge::Bottom);
-        }
-        if left > 0. && x < left {
-            return Some(Edge::Left);
-        }
-        if right > 0. && x > width - right {
-            return Some(Edge::Right);
-        }
-        None
+        RoomBounds::new(width, height, extents, [false; 4], true).target(x, y)
     }
 }
 #[cfg(test)]
@@ -1086,14 +1154,51 @@ mod tests {
 
 
     #[test]
-    fn launch_layout_hides_restored_timeline_and_reclaims_its_dock() {
+    fn edit_desk_preserves_both_layouts_and_horizontal_timeline() {
         let mut layout = Workspace::default();
-        layout.apply(WorkspaceCommand::Activate { panel: PanelId::Timeline }).unwrap();
-        layout.apply_launch_visibility();
-        assert!(!layout.visible(PanelId::Timeline));
-        assert!(!PanelId::launch_panels().any(|panel| panel == PanelId::Timeline));
-        assert_eq!(layout.extents(1440., 900.)[3], 0.);
-        layout.validate().unwrap();
+        assert!(!layout.timeline_visible());
+        assert!(PanelId::launch_panels().any(|panel| panel == PanelId::Timeline));
+        let original = layout.panels.clone();
+        layout.apply_studio(WorkspaceCommand::EditDesk { enabled:true }).unwrap();
+        assert!(layout.timeline_visible());
+        assert!(layout.visible(PanelId::Assets) && layout.visible(PanelId::Inspector));
+        assert!(layout.visible(PanelId::Assistant) && layout.docks[&Edge::Top].collapsed);
+        let [left,right,top,bottom] = layout.extents(580.,446.);
+        assert_eq!(top,40.);
+        assert!(bottom >= 160. && left+right <= 348.01);
+        assert!(layout.apply_studio(WorkspaceCommand::Move {panel: PanelId::Timeline,edge: Edge::Left}).is_err());
+        layout.apply_studio(WorkspaceCommand::Move { panel:PanelId::Timeline, edge:Edge::Top }).unwrap();
+        let mut restored: Workspace = serde_json::from_value(serde_json::to_value(layout).unwrap()).unwrap();
+        restored.apply_studio(WorkspaceCommand::EditDesk { enabled:false }).unwrap();
+        assert_eq!(original, restored.panels);
+        restored.apply_studio(WorkspaceCommand::EditDesk { enabled:true }).unwrap();
+        assert_eq!(restored.panels[&PanelId::Timeline].edge,Edge::Top);
+        assert!(restored.timeline_visible());
+    }
+
+    #[test]
+    fn panel_views_are_local_to_the_panel_and_desk() {
+        use PanelView::*;
+        let mut ws = Workspace::default();
+        let legacy = serde_json::to_value(&ws).unwrap();
+        assert!(legacy["panels"]["clips"].get("view").is_none());
+        ws = serde_json::from_value(legacy).unwrap();
+        for panel in PanelId::ALL {
+            assert_eq!(ws.panels[&panel].view, Auto);
+            ws.apply(WorkspaceCommand::SetPanelView { panel, view: Compact }).unwrap();
+            assert_eq!(ws.panels[&panel].header, HeaderMode::Standard);
+        }
+        let clips = PanelId::Clips;
+        ws.apply(WorkspaceCommand::Move { panel: clips, edge: Edge::Left }).unwrap();
+        ws.apply(WorkspaceCommand::SetHeader { panel: clips, mode: HeaderMode::Hidden }).unwrap();
+        ws.apply(WorkspaceCommand::EditDesk { enabled: true }).unwrap();
+        ws.apply(WorkspaceCommand::SetPanelView { panel: clips, view: Gallery }).unwrap();
+        assert!(ws.apply(WorkspaceCommand::SetPanelView { panel: PanelId::Sources, view: Gallery }).is_err());
+        ws = serde_json::from_value(serde_json::to_value(ws).unwrap()).unwrap();
+        assert_eq!(ws.panels[&clips].view, Gallery);
+        ws.apply(WorkspaceCommand::EditDesk { enabled: false }).unwrap();
+        assert_eq!(ws.panels[&clips].header, HeaderMode::Hidden);
+        assert!(ws.panels.values().all(|p| p.view == Compact));
     }
 
     #[test]
@@ -1311,6 +1416,7 @@ mod tests {
     #[test]
     fn split_resize_is_persistent_bounded_and_only_affects_adjacent_panels() {
         let mut w = Workspace::default();
+        w.apply(WorkspaceCommand::Activate { panel: PanelId::Timeline }).unwrap();
         w.apply(WorkspaceCommand::Move {
             panel: PanelId::Scenes,
             edge: Edge::Bottom,
@@ -1357,6 +1463,7 @@ mod tests {
     #[test]
     fn editing_exposes_all_members_without_changing_room_dock_state() {
         let mut w = Workspace::default();
+        w.apply(WorkspaceCommand::Activate { panel: PanelId::Timeline }).unwrap();
         for panel in [PanelId::Sources, PanelId::Mixer, PanelId::Controls] {
             w.apply(WorkspaceCommand::Move {
                 panel,
@@ -1388,7 +1495,8 @@ mod tests {
     }
     #[test]
     fn edit_mode_exposes_empty_docks_and_hit_tests_real_regions() {
-        let w = Workspace::default();
+        let mut w = Workspace::default();
+        w.apply(WorkspaceCommand::Activate { panel: PanelId::Timeline }).unwrap();
         let extents = w.layout_extents(1440., 900., true);
         assert_eq!(extents[2], 56.);
         assert_eq!(w.extents(1440., 900.)[2], 0.);
@@ -1606,6 +1714,7 @@ mod tests {
     #[test]
     fn collapsed_sides_leave_no_rail_and_reopen_at_saved_size() {
         let mut w = Workspace::default();
+        w.apply(WorkspaceCommand::Activate { panel: PanelId::Timeline }).unwrap();
         for edge in Edge::ALL {
             w.apply(WorkspaceCommand::Collapse {
                 edge,

@@ -484,7 +484,7 @@ fn connected_studio<'a>(rooms: &'a [Value], brand_id: &Value) -> Option<&'a Valu
         .or_else(|| rooms.iter().filter(visible).find(|r| r["status"] == "idle"))
 }
 
-fn connection_row(n: &Network, brand: &Value) -> El {
+fn connection_row(n: &Network, brand: &Value, compact: bool) -> El {
     let name = brand["name"].as_str().unwrap_or("Connected workspace");
     let initials: String = name.split_whitespace().take(2)
         .filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect();
@@ -512,12 +512,16 @@ fn connection_row(n: &Network, brand: &Value) -> El {
         "Offline"
     };
     let mut row = row().key(format!("connection-{}", brand["id"].as_str().unwrap_or(name)))
-        .w_full().min_w(0.).items_center().gap(8.).padding(7.)
-        .radius(7.).fill(color(theme::ROW))
-        .child(logo)
-        .child(col().min_w(0.).grow(1.).gap(2.)
+        .w_full().min_w(0.).items_center().gap(8.).padding(if compact {5.} else {7.})
+        .radius(7.).fill(color(theme::ROW));
+    if compact {
+        row = row.child(title(name, 12., 550., TEXT).min_w(0.).grow(1.).help(name.to_string()))
+            .child(title(detail, 11., 500., if live { MINT } else { MUTED }).shrink());
+    } else {
+        row = row.child(logo).child(col().min_w(0.).grow(1.).gap(2.)
             .child(title(name, 12., 550., TEXT))
             .child(title(detail, 11., if live { 500. } else { 400. }, if live { MINT } else { MUTED })));
+    }
     if live {
         row = row.child(el().size(6., 6.).radius(3.).fill(color(MINT)).help("Live"));
     }
@@ -683,7 +687,7 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
             ))
             .child(caption(&n.notice));
     }
-    b = b.gap(6.)
+    b = b.gap(if s.compact_view(PanelId::Network) { 3. } else { 6. })
         .key("network-section")
         .role("tabpanel")
         .label(SECTIONS[n.tab].0);
@@ -695,7 +699,7 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
                     continue;
                 }
                 empty = false;
-                b = b.child(connection_row(n, &c["counterparty"]));
+                b = b.child(connection_row(n, &c["counterparty"], s.compact_view(PanelId::Network)));
             }
             if empty {
                 b = b.child(caption("No active connections"))

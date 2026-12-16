@@ -549,6 +549,7 @@ fn capture_outputs(
     seq.evaluate_into(model::time(sample.timeline)?, &mut samples)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     std::fs::create_dir_all(out)?;
+    let camera_zoom = project.camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&visuals.pair.vertical));
     for (i, ((_, size), target)) in project.output_layouts().into_iter().zip(targets).enumerate() {
         let mut draws = Vec::new();
         visuals.draw_transition(
@@ -567,6 +568,7 @@ fn capture_outputs(
             sample.progress,
             crate::speaker_split::CENTER,
             [100; 3],
+            camera_zoom, None, None,
         );
         let completions = native.shared.poster_frames.get_or_init(Default::default);
         let submitted = platform::host_time();

@@ -19,7 +19,7 @@ fn emit(shared:&Shared,dest:Destination,id:u64,track:u32,kind:u32,bytes:&[u8],sp
     match dest {
         Destination::Take=>shared.recorder.event(id,track,kind,bytes,spans,count),
         Destination::Clips=>shared.clips.event(id,track,kind,bytes,&spans[..count]),
-        Destination::Stream=>{shared.broadcast.event(id,track as usize,kind,bytes);true}
+        Destination::Stream=>{shared.broadcast.segment(id,track as usize,kind,bytes,&spans[..count]);true}
     }
 }
 fn read_events(mut pipe:impl Read,shared:Weak<Shared>,dest:Destination,id:u64,track:u32, returned:&mpsc::Sender<usize>, initialized:mpsc::Sender<()>)->Result<()> {

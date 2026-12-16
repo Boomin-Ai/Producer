@@ -85,14 +85,23 @@ pub fn decode(path: &Path, limit: usize) -> Result<Box<[f32]>> {
     Ok(output.into_boxed_slice())
 }
 
-struct Speaker {
+pub(crate) struct Speaker {
     _stream: cpal::Stream,
     audio: rtrb::Producer<[f32; 2]>,
     failed: Arc<AtomicBool>,
 }
 
 impl Speaker {
-    fn open() -> Result<Self> {
+    pub(crate) fn queued(&self) -> Result<usize> {
+        ensure!(!self.failed.load(Relaxed), "Timeline speaker disconnected");
+        Ok(BLOCK_FRAMES * 6 - self.audio.slots())
+    }
+
+    pub(crate) fn submit(&mut self, sample: [f32;2]) -> bool {
+        self.audio.push(sample).is_ok()
+    }
+
+    pub(crate) fn open() -> Result<Self> {
         let device = cpal::default_host()
             .default_output_device()
             .context("No speaker available")?;

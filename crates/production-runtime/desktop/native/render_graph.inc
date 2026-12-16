@@ -22,6 +22,41 @@
 @implementation NRVisualResources
 @end
 
+// Resolve the same sources encodeGraphs can sample, before mapping any
+// CoreVideo planes. Include intermediate passes, masked layer captures, and
+// operator-positioned video drawn over a terminal graph.
+static unsigned liveInputMask(const NRDraw *draws,size_t count,NRVisualResources *resources) {
+    unsigned direct=0, graph=0;
+    uint64_t groups=0;
+    BOOL terminal=NO;
+    for(size_t i=0;i<count;i++) {
+        const NRDraw *d=draws+i;
+        if(d->kind==1 && d->source<8) direct |= 1u<<d->source;
+        if(d->kind!=4 && d->kind!=5)continue;
+        if(d->reserved>d->source || d->source>=resources.passes.count)return 0xffu;
+        if(d->kind==5){
+            terminal=YES;
+            if(d->group && d->group<64)groups |= 1ull<<d->group;
+        }
+        for(uint32_t slot=d->reserved;slot<=d->source;slot++) {
+            NRFragmentPass *pass=resources.passes[slot];
+            if(pass->groups){groups |= pass->groups;continue;}
+            for(int k=0;k<2;k++){
+                int idx=pass->inputs[k];
+                if(idx>=0 && idx<8)graph |= ((uint32_t)d->accent[1]) & (1u<<idx);
+            }
+        }
+    }
+    if(!terminal)return direct | graph;
+    for(size_t i=0;i<count;i++){
+        const NRDraw *d=draws+i;
+        if(d->kind==1 && d->source<8 &&
+           (d->group==UINT32_MAX || (d->group<64 && (groups & (1ull<<d->group)))))
+            graph |= 1u<<d->source;
+    }
+    return graph;
+}
+
 static id<MTLRenderPipelineState> fragmentPipeline(id<MTLDevice> device,NSString *source,
                                                     NSString *entry,NSError **error) {
     static NSCache *cache;
@@ -45,21 +80,26 @@ static id<MTLRenderPipelineState> fragmentPipeline(id<MTLDevice> device,NSString
 }
 
 static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> target,
-                         uint64_t groups,const NRDraw *draws,size_t count,NRVisualResources *resources,
+                         uint64_t groups,BOOL overlay,const NRDraw *draws,size_t count,NRVisualResources *resources,
                          id<MTLTexture> __strong *live,id<MTLTexture> __strong *graphOutputs,id<MTLTexture> djTitle, NRRehearsalTiming *profile, int profileSlot) {
     uint32_t w=(uint32_t)target.width,h=(uint32_t)target.height;
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=target;
-    pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+    pass.colorAttachments[0].loadAction=overlay?MTLLoadActionLoad:MTLLoadActionClear;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     pass.colorAttachments[0].clearColor=groups?MTLClearColorMake(0,0,0,0):MTLClearColorMake(.018,.027,.038,1);
         if(profile) [profile attach:pass kind:@"layers" slot:profileSlot];
         NSArray *text=resources.images;
-        id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];if(!encoder)return NO;[encoder setRenderPipelineState:r->_pipeline];
+        id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];if(!encoder)return NO;
+        id<MTLRenderPipelineState> bound = r->_pipeline;
+        [encoder setRenderPipelineState:bound];
         [encoder setFragmentTexture:r->_white atIndex:0];
         for(size_t i=0;i<count;i++) {
             NRDraw d=draws[i];
-            if(d.kind==5 || (groups && (d.group>=64 || !(groups & (1ull << d.group)))))continue;id<MTLTexture> texture=nil;
+            // Group UINT32_MAX is outside all authored layer masks. The
+            // unmasked overlay pass contains only operator-positioned video.
+            if(overlay && !groups && (d.kind!=1 || d.group!=UINT32_MAX))continue;
+            if(d.kind==6 || d.kind==5 || (groups && (d.group>=64 || !(groups & (1ull << d.group)))))continue;id<MTLTexture> texture=nil;
             if(d.kind==1){if(d.source>=8||!live[d.source])continue;texture=live[d.source];}
             if(d.kind==1 && d.reserved==1){
                 float boxW=d.rect[2]*w, boxH=d.rect[3]*h;
@@ -80,6 +120,14 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
                 if(d.source>=64 || !graphOutputs[d.source])continue;
                 texture=graphOutputs[d.source];d.kind=3;
             }
+            BOOL camera = d.kind == 1 && r->_cameraBlit && d.material[0] == 0 &&
+                d.surface[1] == 0 && d.metrics[3] == 0 && d.clip_grade[0] == 0 &&
+                d.clip_grade[1] == 0 && d.clip_grade[2] == 0 && d.clip_grade[3] == 0;
+            id<MTLRenderPipelineState> pipeline = camera ? r->_cameraBlit : r->_pipeline;
+            if (pipeline != bound) {
+                [encoder setRenderPipelineState:pipeline];
+                bound = pipeline;
+            }
             [encoder setVertexBytes:&d length:sizeof(d) atIndex:0];[encoder setFragmentBytes:&d length:sizeof(d) atIndex:0];
             if(texture)[encoder setFragmentTexture:texture atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
@@ -88,20 +136,22 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
     return YES;
 }
 
-static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
+static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,id<MTLTexture> destination,
                          const NRDraw *draws,size_t count,NRVisualResources *resources,
                          id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile) {
     @synchronized(r->_commitGate[output]) {
-        BOOL explicitOutput=NO;
+        BOOL explicitOutput=NO, movedVideo=NO;
+        uint32_t cueGroup=0;
         for(size_t i=0;i<count;i++){
             const NRDraw *draw=&draws[i];
+            if(draw->kind==1 && draw->group==UINT32_MAX)movedVideo=YES;
             if(draw->kind!=4 && draw->kind!=5)continue;
-            if(draw->kind==5)explicitOutput=YES;
+            if(draw->kind==5){explicitOutput=YES;cueGroup=draw->group;}
             if(draw->reserved>draw->source || draw->source>=resources.passes.count)return NO;
             for(uint32_t slot=draw->reserved;slot<=draw->source;slot++){
                 NRFragmentPass *p=resources.passes[slot];
                 BOOL final=draw->kind==5 && slot==draw->source;
-                id<MTLTexture> target=final?r->_rgb[output]:r->_graphSurfaces[output][slot];
+                id<MTLTexture> target=final?destination:r->_graphSurfaces[output][slot];
                 if(!target || target.width!=p->width || target.height!=p->height){
                     if(final)return NO;
                     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:p->width height:p->height mipmapped:NO];
@@ -111,7 +161,7 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                     r->_graphSurfaces[output][slot]=target;
                 }
                 if(p->groups) {
-                    if(!encodeLayers(r,command,target,p->groups,draws,count,resources,live,results,djTitle,profile,(int)slot))return NO;
+                    if(!encodeLayers(r,command,target,p->groups,NO,draws,count,resources,live,results,djTitle,profile,(int)slot))return NO;
                     results[slot]=target;
                     continue;
                 }
@@ -122,7 +172,15 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                     if(!depth || depth.width!=p->width || depth.height!=p->height){
                         MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:p->width height:p->height mipmapped:NO];
                         d.storageMode=MTLStorageModePrivate;d.usage=MTLTextureUsageRenderTarget;
-                        depth=[r->_device newTextureWithDescriptor:d];if(!depth)return NO;
+                        // This attachment is cleared and discarded in one pass.
+                        // Tile-local depth avoids a full-frame private allocation.
+                        if([r->_device supportsFamily:MTLGPUFamilyApple1])d.storageMode=MTLStorageModeMemoryless;
+                        depth=[r->_device newTextureWithDescriptor:d];
+                        if(!depth && d.storageMode==MTLStorageModeMemoryless){
+                            d.storageMode=MTLStorageModePrivate;
+                            depth=[r->_device newTextureWithDescriptor:d];
+                        }
+                        if(!depth)return NO;
                         r->_graphDepth[output]=depth;
                     }
                     pass.depthAttachment.texture=depth;
@@ -191,7 +249,16 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                 if(!final)results[slot]=target;
             }
         }
-        if(!explicitOutput && !encodeLayers(r,command,r->_rgb[output],0,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+        if(explicitOutput && movedVideo &&
+           !encodeLayers(r,command,destination,0,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+        if(cueGroup && cueGroup<64){
+            for(size_t i=0;i<count;i++){
+                if(draws[i].kind==5 || draws[i].group!=cueGroup)continue;
+                if(!encodeLayers(r,command,destination,1ull<<cueGroup,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+                break;
+            }
+        }
+        if(!explicitOutput && !encodeLayers(r,command,destination,0,NO,draws,count,resources,live,results,djTitle,profile,-1))return NO;
         for(size_t i=0;i<64;i++)if(!results[i])r->_graphSurfaces[output][i]=nil;
     }
     return YES;

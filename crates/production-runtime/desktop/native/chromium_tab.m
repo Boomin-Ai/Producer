@@ -524,12 +524,14 @@ static int beforePopup(cef_life_span_handler_t *self, cef_browser_t *browser, ce
     *client = clientFor(popup);
     return 0;
 }
+static NRChromiumTab *reviewGridTab;
 static void afterCreated(cef_life_span_handler_t *self, cef_browser_t *browser) {
     NRChromiumTab *tab = owner(self);
     tab.browser = browser; // Own the callback's CEF reference until on_before_close.
     if (tab.closed) { closeBrowser(browser); return; }
     installPageScript(tab);
     cef_browser_host_t *host = browser->get_host(browser);
+    if (tab == reviewGridTab) host->set_audio_muted(host, 1);
     NSView *child = (__bridge NSView *)host->get_window_handle(host);
     child.frame = tab.bounds;
     child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -788,3 +790,67 @@ void nr_chromium_set_guest_monitor(bool enabled) { (void)enabled; }
 - (void)close {}
 @end
 #endif
+
+// The review collector uses the studio's Chromium session, in a separate muted tab.
+#ifndef PRODUCER_CEF
+static NRChromiumTab *reviewGridTab;
+#endif
+static NSData *reviewGridSample;
+static BOOL reviewGridPending;
+void nr_review_grid_close(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ nr_review_grid_close(); });
+        return;
+    }
+    NRChromiumTab *tab = reviewGridTab;
+    reviewGridTab = nil;
+    reviewGridSample = nil;
+    reviewGridPending = NO;
+    [tab close];
+    [tab removeFromSuperview];
+}
+const char *nr_review_grid_start(const char *handle) {
+    if (!NSThread.isMainThread) {
+        __block const char *failure;
+        dispatch_sync(dispatch_get_main_queue(), ^{ failure = nr_review_grid_start(handle); });
+        return failure;
+    }
+    nr_review_grid_close();
+    NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow;
+    if (!window) for (NSWindow *candidate in NSApp.windows) {
+        if (candidate.isVisible && candidate.canBecomeMainWindow) { window = candidate; break; }
+    }
+    if (!window.contentView) return strdup("Studio window unavailable");
+    NSError *error = nil;
+    NRChromiumTab *tab = [NRChromiumTab tabWithError:&error];
+    if (!tab) return strdup(error.localizedDescription.UTF8String ?: "Chromium unavailable");
+    reviewGridTab = tab;
+    tab.wantsLayer = YES;
+    tab.frame = NSMakeRect(-1000, 0, 900, 800);
+    [tab present:NO keepMedia:YES];
+    [window.contentView addSubview:tab positioned:NSWindowBelow relativeTo:nil];
+    [tab loadURL:[NSURL URLWithString:[@"https://www.tiktok.com/@" stringByAppendingString:@(handle)]]];
+    return NULL;
+}
+// Caller owns the returned UTF-8 JSON. At most one browser evaluation is outstanding.
+char *nr_review_grid_read(const char *script) {
+    if (!NSThread.isMainThread) {
+        __block char *result;
+        dispatch_sync(dispatch_get_main_queue(), ^{ result = nr_review_grid_read(script); });
+        return result;
+    }
+    NRChromiumTab *tab = reviewGridTab;
+    if (!tab) return NULL;
+    NSData *sample = reviewGridSample;
+    reviewGridSample = nil;
+    if (!reviewGridPending) {
+        reviewGridPending = YES;
+        [tab evaluateJavaScript:@(script) completion:^(id result) {
+            if (tab != reviewGridTab) return;
+            reviewGridPending = NO;
+            if ([result isKindOfClass:NSDictionary.class])
+                reviewGridSample = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+        }];
+    }
+    return sample ? strndup(sample.bytes, sample.length) : NULL;
+}

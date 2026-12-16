@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $savedEnvironment = @{}
-foreach ($name in @('PATH', 'LIB', 'INCLUDE', 'CARGO_TARGET_DIR')) {
+foreach ($name in @('PATH', 'LIB', 'INCLUDE', 'LIVE_TEST_FFMPEG', 'CARGO_TARGET_DIR')) {
     $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $repo = Split-Path $PSScriptRoot -Parent
@@ -52,6 +52,9 @@ try {
         $gpuTest = 'posters::thumbnail_tests::output_graph_rasterizes_into_a_reduced_size_thumbnail'
         Write-Warning "CPU-only runner omits physical DX12 regression: $gpuTest"
         $testArgs = @('--', '--skip', $gpuTest)
+    }
+    if ($Action -eq 'Test' -and !$env:LIVE_TEST_FFMPEG) {
+        $env:LIVE_TEST_FFMPEG = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
     }
     & cargo +1.99.1 $command @profileArgs --locked -j 4 @testArgs
     if ($LASTEXITCODE -ne 0) { throw "Producer desktop $command failed ($LASTEXITCODE)." }

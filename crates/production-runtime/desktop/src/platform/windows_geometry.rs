@@ -272,7 +272,7 @@ impl Geometry {
             contents: &uniforms,
             usage: BufferUsages::UNIFORM,
         });
-        let mut pass = begin_with_depth(encoder, target, Color::TRANSPARENT, Some(depth));
+        let mut pass = begin_with_depth(encoder, target, Some(Color::TRANSPARENT), Some(depth));
         pass.set_pipeline(&resources.pipeline);
         pass.set_index_buffer(resources.indices.slice(..), IndexFormat::Uint16);
         let environment = self.probe.as_ref().unwrap_or(&gpu.empty.view);

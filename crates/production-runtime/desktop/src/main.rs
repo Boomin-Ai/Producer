@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod global_cues;
 mod marquee;
 mod credentials;
 mod desktop_os;
@@ -16,6 +17,7 @@ mod virtual_camera;
 mod authoring_bench;
 mod posters;
 mod inspect_picture;
+mod aic_layout;
 mod render_graph;
 mod weather;
 mod room_share;
@@ -64,6 +66,9 @@ mod ipc_protocol;
 #[cfg_attr(windows, path = "ipc_windows.rs")]
 mod ipc;
 mod model;
+mod live_sources;
+mod nle;
+mod mic_sync;
 mod native_update;
 mod set_slots;
 mod monkey;
@@ -116,6 +121,7 @@ fn workspace_root() -> PathBuf {
         })
 }
 fn main() -> Result<()> {
+    let _private_decoders = nle::DecoderShutdown;
     let args: Vec<String> = std::env::args().collect();
     #[cfg(windows)]
     if args.get(1).map(String::as_str)==Some("--screen-helper") { return screen_wgc::run(); }
@@ -129,7 +135,14 @@ fn main() -> Result<()> {
         });
         return Ok(camera_mf::run(device)?);
     }
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if let Ok(mode) = std::env::var("PRODUCER_DEV_MOTION_BENCH") {
+        if mode=="screen" || mode=="screen-hd" {rune_studio::check_monitor();return Ok(())}
+        return nle::motion_bench::run(&workspace_root(), mode == "prepared");
+    }
     match args.get(1).map(String::as_str) {
+        #[cfg(debug_assertions)]
+        Some("--assistant-motion-proof") => return assistant::timeline::assistant_motion_proof(std::path::Path::new(args.get(2).context("Choose detached proof directory")?)),
         #[cfg(debug_assertions)]
         Some("--assistant-sign-in") => return assistant::sign_in_check(),
         #[cfg(debug_assertions)]
@@ -163,7 +176,12 @@ fn main() -> Result<()> {
             let id=design["id"].as_str().context("Missing set ID")?.to_owned();
             authored_set::prepare(&room, design)?.install(&mut room)?;
             render_graph::inspect(&room.production.sets[&id])?;
-            posters::authored_pairs(&room,&id,std::path::Path::new(&args[3]), |_| Ok(()))?;
+            if args[3] != "-" {
+                posters::authored_pairs(&room,&id,std::path::Path::new(&args[3]), |_| Ok(()))?;
+            } else {
+                anyhow::ensure!(args.len() == 5, "Provide a new rehearsal studio directory when omitting posters");
+                room.compile()?;
+            }
             if let Some(dir) = args.get(4) {
                 use std::io::Write;
                 room.room.clone_from(&id);
@@ -278,7 +296,18 @@ fn main() -> Result<()> {
     #[cfg(target_os = "macos")]
     unsafe {
         unsafe extern "C" { fn nr_chromium_prepare_application(); }
-        nr_chromium_prepare_application();
+        // Dev-only media rehearsals can run independently of the embedded
+        // browser (including its startup prompts). Never change an existing
+        // browser profile or replace the system credential store. Consume
+        // the one-shot marker in macOS's per-user temporary directory.
+        // Writing to Documents here can block before AppKit can show UI.
+        #[cfg(debug_assertions)]
+        let offline_rehearsal = std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some()
+            && (std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
+                || std::fs::remove_file(std::env::temp_dir().join("producer-dev-editorial-once")).is_ok());
+        #[cfg(not(debug_assertions))]
+        let offline_rehearsal = false;
+        if !offline_rehearsal { nr_chromium_prepare_application(); }
     }
     rune_studio::run();
     Ok(())

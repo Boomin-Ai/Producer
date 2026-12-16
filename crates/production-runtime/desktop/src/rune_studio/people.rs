@@ -1,4 +1,7 @@
 use super::*;
+use super::panel_frame as frame;
+
+mod floor;
 
 const COMPACT_TRIGGER: &str = "compact-people-manage";
 
@@ -389,6 +392,7 @@ fn compact_stage_guest(s: &Studio, slot: usize, guest: &StageGuest) -> El {
 }
 
 pub(super) fn compact(s: &Studio) -> El {
+    if super::rehearsal::active(s) { return floor::strip(s); }
     let live = s.live.as_ref().unwrap();
     let rtc = &live.snapshot.producer_rtc;
     let guests = stage_guests(s);
@@ -438,7 +442,7 @@ pub(super) fn dismiss_compact_popout(s: &mut Studio) {
 pub(super) fn compact_popout(s: &Studio, workspace: &crate::workspace::Workspace, w: f32, h: f32) -> Option<El> {
     let people = &workspace.panels[&PanelId::People];
     let dock = &workspace.docks[&people.edge];
-    if !s.people.compact_open || s.editing_docks || !people.visible || people.edge.side()
+    if super::rehearsal::active(s) || !s.people.compact_open || s.editing_docks || !people.visible || people.edge.side()
         || !dock.collapsed || dock.hidden
     {
         return None;
@@ -461,7 +465,7 @@ pub(super) fn compact_popout(s: &Studio, workspace: &crate::workspace::Workspace
                 .child(button("close-people-popout", "×", false, dismiss_compact_popout)
                     .label("Close People")
                     .size(24., 24.)))
-            .child(panel(s, col().min_w(0.), true).min_h(0.).scroll(Default::default())),
+            .child(roster(s, col().min_w(0.), true, (w - 34.).clamp(1., 302.), 390.).min_h(0.).scroll(Default::default())),
     )
 }
 
@@ -550,7 +554,7 @@ fn monkey_card(
             l.handle.monkey.control(op, id);
         }
     };
-    let mut card = col().key("monkey-card").padding(8.).gap(6.).radius(8.).fill(color(SURFACE))
+    let mut card = floor::card().key("monkey-card")
         .child(row().items_center().gap(4.).child(title("Monkey", 12., 650., TEXT).grow(1.))
             .child(panels::tool("monkey-window", "browser", "Open Monkey tab", false, open_monkey).size(26., 26.))
             .child(panels::tool("monkey-disconnect", "door", "Disconnect Monkey", false, |s| {
@@ -625,7 +629,7 @@ fn discord_card(s: &Studio, live: &Live, staged: &[Option<StageGuest>; 2]) -> El
             s.send(command);
         }).h(24.).help("Use the Discussion shot for two guests"));
     }
-    let mut card = col().key("discord-cameras").gap(3.).padding(7.).radius(8.).fill(color(SURFACE))
+    let mut card = floor::card().key("discord-cameras")
         .child(header);
     if roster.cameras.is_empty() {
         return card.child(title("Join a voice channel with an active camera", 11., 500., MUTED).wrap());
@@ -671,7 +675,11 @@ fn discord_card(s: &Studio, live: &Live, staged: &[Option<StageGuest>; 2]) -> El
     card
 }
 
-pub(super) fn panel(s: &Studio, mut body: El, in_popout: bool) -> El {
+pub(super) fn panel(s: &Studio, w: f32, h: f32) -> El {
+    floor::panel(s, w, h)
+}
+
+fn roster(s: &Studio, mut body: El, in_popout: bool, w: f32, h: f32) -> El {
     let live = s.live.as_ref().unwrap();
     let rtc = &live.snapshot.producer_rtc;
     let phase = phase(rtc);
@@ -708,8 +716,8 @@ pub(super) fn panel(s: &Studio, mut body: El, in_popout: bool) -> El {
             }).size(28., 28.));
     }
     let audience_anchor = if in_popout { COMPACT_TRIGGER } else { "audience-link" };
-    body = body.gap(7.).child(audience_controls(s, actions, "audience-link", audience_anchor));
-    if discord.open || cfg!(windows) {
+    body = body.gap(frame::GAP).child(audience_controls(s, actions, "audience-link", audience_anchor));
+    if discord.open {
         body = body.child(discord_card(s, live, &staged));
     }
     if monkey.0 != crate::monkey::Phase::Closed {
@@ -717,7 +725,7 @@ pub(super) fn panel(s: &Studio, mut body: El, in_popout: bool) -> El {
     } else if !discord.open && phase == "idle" && awaiting.is_empty()
         && live.broadcast_view.0.audience_hands.is_empty()
     {
-        body = body.child(title("No guests yet", 11., 500., MUTED));
+        body = body.child(floor::empty(w, h));
     }
     if let Some(error) = &live.broadcast_view.0.guest_error {
         body = body.child(title(error, 12., 500., 0xe9b666));
@@ -765,7 +773,7 @@ pub(super) fn panel(s: &Studio, mut body: El, in_popout: bool) -> El {
         ));
     }
     if phase == "connected" && rtc["role"] == "host" {
-        body = guest_card(s, body);
+        body = guest_card(s, body, w, h);
     } else if phase != "idle" {
         body = body.child(guest_command(
             s,
@@ -1079,7 +1087,7 @@ pub(super) fn popover(s: &Studio, height: f32) -> El {
     menu.scroll(Default::default())
 }
 
-fn guest_card(s: &Studio, b: El) -> El {
+fn guest_card(s: &Studio, b: El, w: f32, h: f32) -> El {
     let live = s.live.as_ref().unwrap();
     let rtc = &live.snapshot.producer_rtc;
     let staged = rtc["onStage"] == true;
@@ -1089,39 +1097,56 @@ fn guest_card(s: &Studio, b: El) -> El {
     let remove_session = id.clone();
     let removing = s.people.remove_session.as_deref() == Some(id.as_str());
     let name = rtc_guest_name(rtc);
-    let tile = el()
-        .key("people-guest-card")
-        .size(46., 30.)
-        .radius(4.)
-        .center()
-        .fill(color(BG));
-    let tile = if live.snapshot.guest_video_received {
-        tile.native_surface(&live.guest_thumbnail, SurfaceFit::Fit)
-    } else {
-        tile.child(panels::glyph("camera", 15., MUTED)).help("Waiting for camera")
-    };
+    let stage_session = id.clone();
     let stage_label = if staged { "Take off stage" } else { "Bring on stage" };
-    let mut card = col().key("people-direct-guest").padding(7.).gap(4.).radius(8.).fill(color(SURFACE))
-        .child(row().items_center().gap(6.)
-            .child(tile)
-            .child(col().min_w(0.).grow(1.).gap(2.)
-                .child(title(name, 12., 600., TEXT).help_when_truncated(name))
-                .child(title(if staged { "On stage" } else { "Backstage" }, 10., 550.,
-                    if staged { MINT } else { MUTED })))
-            .child(guest_command(s, "rtc-stage", if staged { "Take off" } else { "Bring on" }, false,
-                RoomCommand::RtcStage { enabled: !staged }).label(stage_label).help(stage_label).w(66.).h(26.)))
-        .child(row().items_center().gap(4.)
-            .child(panels::tool("card-mute", if muted { "mic-off" } else { "mic" },
-                if muted { "Unmute guest" } else { "Mute guest" }, muted, move |s| {
-                    send_guest_command(s, RoomCommand::RtcGuestMute { session_id: mute_session.clone(), muted: !muted });
-                }).size(26., 26.).disabled(s.people.busy()))
-            .child(button("card-details", "Details", s.people.details, |s| {
-                s.people.details = !s.people.details;
-                s.people.remove_session = None;
-            }).h(26.))
-            .child(panels::tool("card-remove", "remove-guest", "Remove guest", removing, move |s| {
-                toggle_rtc_removal(s, &remove_session);
-            }).size(26., 26.).disabled(s.people.busy() || id.is_empty())));
+    let mut tile = floor::card().key("people-direct-guest");
+    let mut card = col().gap(frame::GAP).min_w(0.).grow(1.);
+    let mut head = row().items_center().gap(frame::GAP);
+    let feed = live.snapshot.guest_video_received.then_some(&live.guest_thumbnail);
+    let mut room = w - 2. * frame::GAP;
+    let video = !s.compact_view(PanelId::People);
+    let shelf = video && room >= 410. && (138. .. 285.).contains(&h);
+    if shelf {
+        let width = ((h - 54.) * 16. / 9.).min(room - 230.);
+        room -= width + frame::GAP;
+        tile = row().key("people-direct-guest").items_center().gap(frame::GAP)
+            .padding(frame::GAP).radius(frame::RADIUS).fill(color(SURFACE))
+            .child(floor::portrait("people-guest-card", feed, width, width * 9. / 16.));
+    } else if video && h >= 210. && room >= 145. {
+        let height = (room * 9. / 16.).min(h - 135.);
+        tile = tile.child(floor::portrait("people-guest-card", feed, room, height));
+    } else if video && room >= 208. {
+        head = head.child(floor::portrait("people-guest-card", feed, 50., 30.));
+    }
+    head = head.child(floor::identity(name, staged))
+        .child(button("rtc-stage", if staged { "Take off" } else { "Bring on" }, !staged, move |s| {
+            if rtc_session_matches(s, &stage_session) {
+                send_guest_command(s, RoomCommand::RtcStage { enabled: !staged });
+            }
+        }).label(stage_label).help(stage_label).w(66.).h(26.).disabled(s.people.busy() || id.is_empty()));
+    let mut tools = row().items_center().gap(4.).flex_wrap()
+        .child(panels::tool("card-mute", if muted { "mic-off" } else { "mic" },
+            if muted { "Unmute guest" } else { "Mute guest" }, muted, move |s| {
+                send_guest_command(s, RoomCommand::RtcGuestMute { session_id: mute_session.clone(), muted: !muted });
+            }).size(26., 26.).checked(muted).disabled(s.people.busy() || id.is_empty()))
+        .child(button("card-details", "Details", s.people.details, |s| {
+            s.people.details = !s.people.details;
+            s.people.remove_session = None;
+        }).h(26.));
+    if room >= 210. {
+        if let Some(rtt) = rtc["stats"]["currentRoundTripTime"].as_f64() {
+            tools = tools.child(title(format!("{:.0} ms", rtt * 1000.), 10., 550., MUTED)
+                .help("Round-trip time"));
+        }
+        if room >= 324. {
+            tools = tools.child(frame::status("Audio", live.snapshot.guest_audio_received))
+                .child(frame::status("Video", live.snapshot.guest_video_received));
+        }
+    }
+    card = card.child(head).child(tools.child(el().grow(1.))
+        .child(panels::tool("card-remove", "remove-guest", "Remove guest", removing, move |s| {
+            toggle_rtc_removal(s, &remove_session);
+        }).size(26., 26.).disabled(s.people.busy() || id.is_empty())));
     if s.people.details {
         let sec = rtc["stageTimeMs"].as_u64().unwrap_or(0) / 1000;
         card = card.child(title(
@@ -1168,7 +1193,7 @@ fn guest_card(s: &Studio, b: El) -> El {
             move |s| confirm_rtc_removal(s, &id),
         ).disabled(s.people.busy()));
     }
-    b.child(card)
+    b.child(tile.child(card))
 }
 
 #[cfg(test)]

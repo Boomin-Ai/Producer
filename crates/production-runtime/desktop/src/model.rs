@@ -162,6 +162,9 @@ pub fn set_label(id: &str) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomScene {
+    /// Front to back for unmounted Studio only. Set layouts own their paint order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_order: Vec<String>,
     pub name: String,
     pub composition: Set,
     pub mounted_set: Option<String>,
@@ -213,6 +216,20 @@ impl MfmSubject {
     }
 }
 
+/// Set, vertical layout in the output pair, then camera role.
+pub type CameraFraming = BTreeMap<String, BTreeMap<String, BTreeMap<String, u16>>>;
+
+// Earlier studios wrote program state into room.json. Accept those keys while
+// keeping transport state local to the running session.
+fn discard_saved_transport<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default,
+{
+    serde::de::IgnoredAny::deserialize(input)?;
+    Ok(T::default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomProject {
@@ -220,6 +237,20 @@ pub struct RoomProject {
     pub mfm_direction: HostDirection,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mfm_framing: MfmFraming,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub controller_values: BTreeMap<String, BTreeMap<String, producer_production_contract::Value>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aic_camera_zoom: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera_framing: CameraFraming,
+    #[serde(default, skip_serializing_if = "crate::live_sources::empty")]
+    pub live_sources: Arc<crate::live_sources::Book>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aic_last_segment: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_show_segments: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imported_show_entries: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_source_defaults: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -230,14 +261,16 @@ pub struct RoomProject {
     pub untimed_segments: BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Program selection belongs to this running harness. Reopening a studio
     /// never restarts an editorial segment merely because its set is mounted.
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub playing_segment: Option<(String, String)>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub shot_override: Option<SetLayoutPair>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing, deserialize_with = "discard_saved_transport")]
     pub rendering_show: bool,
     #[serde(default)]
     pub room_scenes: BTreeMap<String, RoomScene>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scene_order: Vec<String>,
     #[serde(default = "default_active_scene")]
     pub active_scene: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,6 +290,10 @@ pub struct RoomProject {
     pub inputs: BTreeMap<String, InputBinding>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub camera_grades: BTreeMap<String, CameraGrade>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mic_sync: crate::mic_sync::Profiles,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub channel_fx: BTreeMap<String, crate::engine::mix::Fx>,
 }
 /// Source-local software grade. Integer controls keep wire values and reset exact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +332,58 @@ impl RoomProject {
             changed = true;
         }
         Ok(changed)
+    }
+
+    pub fn set_camera_zoom(&mut self, set_id: &str, pair: &SetLayoutPair, role_id: &str, percent: u16) -> Result<bool> {
+        let set = self.production.sets.get(set_id).context("Set unavailable")?;
+        let role = set.camera_roles.get(role_id).context("Camera role unavailable")?;
+        anyhow::ensure!(pair.exists_in(set) && (100..=300).contains(&percent), "Invalid layout or zoom");
+        anyhow::ensure!(role.adjustable_zoom && pair.ids().iter().any(|id| role.source_in(&set.layouts[*id].root).is_some()), "No adjustable camera in this layout");
+        let default = role.default_zoom(&pair.vertical);
+        let old = self.camera_framing.get(set_id).and_then(|layouts| layouts.get(&pair.vertical))
+            .and_then(|roles| roles.get(role_id)).copied().unwrap_or(default);
+        if old == percent { return Ok(false); }
+        let layouts = self.camera_framing.entry(set_id.into()).or_default();
+        let roles = layouts.entry(pair.vertical.clone()).or_default();
+        if percent == default {
+            roles.remove(role_id);
+            if roles.is_empty() { layouts.remove(&pair.vertical); }
+            if layouts.is_empty() { self.camera_framing.remove(set_id); }
+        } else { roles.insert(role_id.into(), percent); }
+        Ok(true)
+    }
+
+    /// Bake the operator's current framing into the export-only set copy.
+    pub fn export_camera_framing(&self, set_id: &str, set: &mut Set) {
+        let mut write = |layout: &str, role: &str, percent: u16| {
+            if !set.layouts.get(layout).is_some_and(|l| l.orientation == Orientation::Vertical) { return; }
+            if let Some(role) = set.camera_roles.get_mut(role).filter(|r| r.adjustable_zoom) {
+                if percent == 100 { role.default_zoom_by_layout.remove(layout); }
+                else { role.default_zoom_by_layout.insert(layout.into(), percent); }
+            }
+        };
+        if set_id == crate::aic_layout::SET {
+            for (layout, percent) in &self.aic_camera_zoom { write(layout, "host", *percent); }
+        }
+        if let Some(layouts) = self.camera_framing.get(set_id) {
+            for (layout, roles) in layouts {
+                for (role, percent) in roles { write(layout, role, *percent); }
+            }
+        }
+    }
+
+    pub fn upgrade_legacy_camera_framing(&mut self) {
+        let pair = self.output_layout_pair();
+        if let Some(set) = self.production.sets.get_mut(crate::aic_layout::SET) {
+            if set.camera_roles.is_empty() {
+                crate::aic_layout::upgrade_camera_roles(set);
+                crate::aic_layout::restore_legacy_camera_bindings(set, &pair);
+            }
+            for (layout, percent) in std::mem::take(&mut self.aic_camera_zoom) {
+                self.camera_framing.entry(crate::aic_layout::SET.into()).or_default()
+                    .entry(layout).or_default().entry("host".into()).or_insert(percent);
+            }
+        }
     }
 
     pub fn validate_grade(&self, source: &str, grade: CameraGrade) -> Result<()> {
@@ -502,6 +591,9 @@ impl RoomProject {
             },
         );
         let set = Set {
+            controller: Default::default(),
+            camera_roles: Default::default(),
+            tiktok_review: None,
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
@@ -634,6 +726,13 @@ impl RoomProject {
         Self {
             mfm_direction: HostDirection::default(),
             mfm_framing: Default::default(),
+            controller_values: Default::default(),
+            aic_camera_zoom: Default::default(),
+            camera_framing: Default::default(),
+            live_sources: Default::default(),
+            aic_last_segment: None,
+            last_show_segments: BTreeMap::new(),
+            imported_show_entries: BTreeMap::new(),
             set_source_defaults: Default::default(),
             authored_designs: Default::default(),
             speaker_segments: BTreeMap::new(),
@@ -692,10 +791,13 @@ impl RoomProject {
                 },
             ],
             room_scenes: BTreeMap::new(),
+            scene_order: Vec::new(),
             active_scene: default_active_scene(),
             scene: "studio".into(),
             inputs: BTreeMap::new(),
             camera_grades: BTreeMap::new(),
+            mic_sync: Default::default(),
+            channel_fx: Default::default(),
         }
     }
     /// Capture identity is separate from source type. Each endpoint receives its
@@ -854,7 +956,7 @@ impl RoomProject {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        anyhow::ensure!(self.mfm_framing.values().flatten().all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
+        anyhow::ensure!(self.mfm_framing.values().flatten().chain(self.aic_camera_zoom.values()).chain(self.camera_framing.values().flat_map(|layouts| layouts.values()).flat_map(|roles| roles.values())).all(|v| (100..=300).contains(v)), "Shot zoom must be 100–300%");
         self.validate_room()?;
         validate_document(&self.production)?;
         Ok(())
@@ -863,6 +965,7 @@ impl RoomProject {
         if self.version != 1 || self.room.is_empty() || self.room.len() > 128 {
             bail!("Invalid room project");
         }
+        anyhow::ensure!(self.live_sources.values().flat_map(|m| m.values()).all(|v| v.valid()), "Invalid live source transform");
         if self.inputs.len() > 10 {
             bail!("Capture endpoint budget exceeded");
         }
@@ -904,7 +1007,13 @@ impl RoomProject {
     /// Room overrides adapt a prepared copy. The library Set/document stays unchanged.
     pub fn compile(&self) -> Result<Arc<compile::Plan>> {
         self.validate_room()?;
-        let set = &self.production.sets[&self.scene];
+        let mut projected;
+        let doc = if self.production.sets[&self.scene].controller.fields.is_empty() { &self.production } else {
+            projected = self.production.clone();
+            producer_production_contract::controller::apply_controller(projected.sets.get_mut(&self.scene).unwrap(), self.controller_values.get(&self.scene));
+            &projected
+        };
+        let set = &doc.sets[&self.scene];
         if set.canvas_fit == CanvasFit::Contain || set.layouts.values().all(|layout| {
             let size = match layout.orientation {
                 Orientation::Landscape => self.canvas.landscape,
@@ -914,10 +1023,10 @@ impl RoomProject {
                 && layout.root.frame.as_ref().is_none_or(|f| f.width == size.width as f64 && f.height == size.height as f64)
         }) {
             // The compiler validates this exact document before producing its plan.
-            return self.select_compiled_sequence(compile::compile(&self.production)?);
+            return self.select_compiled_sequence(compile::compile(doc)?);
         }
-        validate_document(&self.production)?;
-        let mut render = self.production.clone();
+        validate_document(doc)?;
+        let mut render = doc.clone();
         if let Some(set) = render.sets.get_mut(&self.scene) {
             for l in set.layouts.values_mut() {
                 let size = match l.orientation {
@@ -991,17 +1100,47 @@ impl RoomProject {
                 self.speaker_segments.get(show).is_some_and(|ids| ids.contains(segment)))
     }
 
+    pub fn entry_show_for_set(&self, set: &str) -> Option<(&str, &Segment)> {
+        let preferred = self.imported_show_entries.get(set).map(String::as_str).or_else(|| {
+            (set == crate::aic_layout::SET).then_some(crate::aic_layout::SET)
+        })?;
+        let (id, _) = self.production.shows.get_key_value(preferred).filter(|(_, show)| show.set == set)?;
+        Some((id, self.show_entry_segment(id)?))
+    }
+
+    pub fn show_entry_segment(&self, show_id: &str) -> Option<&Segment> {
+        let show = self.production.shows.get(show_id)?;
+        let remembered = self.last_show_segments.get(show_id).or_else(|| {
+            (show_id == crate::aic_layout::SET && show.set == show_id)
+                .then_some(self.aic_last_segment.as_ref()).flatten()
+        });
+        remembered.and_then(|id| show.segments.iter().find(|segment| segment.id == *id))
+            .or_else(|| show.segments.first())
+    }
+
     pub fn enter_segment(&mut self, show_id: &str, segment_id: &str) -> Result<()> {
+        self.enter_segment_with_layout(show_id, segment_id, None)
+    }
+
+    pub fn enter_segment_with_layout(&mut self, show_id: &str, segment_id: &str, layout: Option<&SetLayoutPair>) -> Result<()> {
         let show = self.production.shows.get(show_id).context("Show unavailable")?;
         let segment = show.segments.iter().find(|s| s.id == segment_id).context("Segment unavailable")?;
         let set = show.set.clone();
         let opening = SetLayoutPair { landscape: segment.landscape.clone(), vertical: segment.vertical.clone() };
+        if let Some(pair) = layout {
+            anyhow::ensure!(self.production.sets.get(&set).is_some_and(|s| pair.exists_in(s)), "Unknown layout for this set");
+        }
         self.mount_set(Some(set.clone()), Some(opening))?;
         self.scene = set;
         if let Some(scene) = self.room_scenes.get_mut(&self.active_scene) {
             scene.mounted_show = Some(show_id.to_owned());
         }
+        self.last_show_segments.insert(show_id.into(), segment_id.into());
         self.playing_segment = Some((show_id.into(), segment_id.into()));
+        // Keep automatic direction when the preview already matches the opening frame.
+        if layout.is_some() && self.show_layout_at(0.).as_ref() != layout {
+            self.shot_override = layout.cloned();
+        }
         Ok(())
     }
 
@@ -1276,6 +1415,7 @@ impl RoomProject {
             self.room_scenes.insert(
                 self.active_scene.clone(),
                 RoomScene {
+                    source_order: Vec::new(),
                     name: "Studio".into(),
                     mounted_show: None,
                     composition: Self::bare_composition(),
@@ -1288,6 +1428,24 @@ impl RoomProject {
             scene.mounted_set = self.mounted_set.clone();
             scene.mounted_layout = self.mounted_layout.clone();
         }
+    }
+    /// Legacy and externally updated rooms may have no order or stale entries.
+    pub fn ordered_scenes(&self) -> Vec<String> {
+        let mut ids = Vec::with_capacity(self.room_scenes.len());
+        for key in self.scene_order.iter().chain(self.room_scenes.keys()) {
+            if self.room_scenes.contains_key(key) && !ids.contains(key) { ids.push(key.clone()); }
+        }
+        ids
+    }
+    pub fn move_scene(&mut self, before: &[String], from: usize, to: usize) -> Result<()> {
+        let mut ids = self.ordered_scenes();
+        if ids != before || from >= ids.len() || to >= ids.len() {
+            bail!("The scenes changed. Drag again.");
+        }
+        let id = ids.remove(from);
+        ids.insert(to, id);
+        self.scene_order = ids;
+        Ok(())
     }
     pub fn add_scene(&mut self) -> Result<String> {
         if self.room_scenes.len() >= 32 {
@@ -1305,6 +1463,11 @@ impl RoomProject {
             .context("Unknown current scene")?
             .clone();
         scene.name = format!("Scene {number}");
+        if let Some(edits) = self.live_sources.get(&self.active_scene).cloned() {
+            Arc::make_mut(&mut self.live_sources).insert(id.clone(), edits);
+        }
+        self.scene_order = self.ordered_scenes();
+        self.scene_order.push(id.clone());
         self.room_scenes.insert(id.clone(), scene);
         Ok(id)
     }
@@ -1326,6 +1489,8 @@ impl RoomProject {
             self.select_scene(&fallback)?;
         }
         self.room_scenes.remove(id);
+        self.scene_order.retain(|key| key != id);
+        Arc::make_mut(&mut self.live_sources).remove(id);
         Ok(())
     }
     /// Remove a room instance, retaining reusable source definitions/assets in
@@ -1338,9 +1503,14 @@ impl RoomProject {
         {
             bail!("Unknown room source");
         }
+        for scene in self.room_scenes.values_mut() {
+            scene.source_order.retain(|id| id != source);
+        }
         self.lanes.retain(|l| l.source != source);
+        self.channel_fx.remove(source);
         self.inputs.remove(source);
         self.camera_grades.remove(source);
+        crate::live_sources::remove_grade(Arc::make_mut(&mut self.live_sources), source);
         // Disconnect a studio input without deleting authored cues from show timelines.
         if let Some(seq) = self.production.sequences.get_mut("main") {
             seq.placements.retain(|p| p.source != source);
@@ -1547,7 +1717,7 @@ impl RoomProject {
         Ok(next)
     }
     pub fn assistant_context(&self) -> serde_json::Value {
-        serde_json::json!({"renderGraph":{"profile":"producer.render/1","paint":"graph","pass":"fragment","language":"WGSL function body","inputs":["pass","source","image","layers"],"outputGraphs":"maps each layout ID to its terminal graph; layers are premultiplied RGBA","uniforms":["frame.info.xy = target pixels","frame.info.z = seconds","frame.info.w = layout progress","frame.params = four constants or numeric room fields"],"maxPasses":8,"commands":["setEditPreview","setEditSave"]},"room":self.room,"scenes":{"active":self.active_scene,"items":self.room_scenes.keys().collect::<Vec<_>>(),"commands":["sceneAdd","sceneSelect"],"addCopiesCurrentScene":true,"maximum":32},"activeView":self.canvas.view,"renderTargets":{"landscape":self.canvas.landscape,"vertical":self.canvas.vertical},"set":self.scene,"show":"native-show","authorAtRoomDimensions":true,"showLayoutsUseRoomDimensions":true,"responsiveLayout":true,"capabilities":["document.transaction","timeline.trim","canvas.size","panel.visibility","timeline.dock","workspace.move","workspace.place","source.addInput","source.configureInput","workspace.resize","workspace.collapse","workspace.activate","transport.seek","take.place","take.refresh","take.inspect","surface.style"],"workspace":{"layout":self.workspace,"panels":crate::workspace::PanelId::ALL,"edges":crate::workspace::Edge::ALL,"operation":"workspace","themes":["classic","orbitalGreen"],"actions":["setTheme","setHeader","move","place","activate","visibility","collapse","hideDock","resize","resizeSplit","reset"],"timelineEdges":["top","bottom"],"changesAffectOutput":false},"inputs":{"bindings":self.inputs,"commands":["addInput","configureInput"],"types":["camera","microphone"],"independentGainAndMute":true,"newMicrophonesMuted":true,"changesRequireIdleRecording":true},"visualRendering":{"surfaceStyle":["solid","linearGradient","veil","alpha","pixelRadius","innerBorder","grain","text"],"textFonts":["system-font"],"nativeTextTextureBudgetBytes":33554432,"maxTextElements":128,"writeOperation":"document.transaction.setSurface","resourcesPreparedOffRenderAudioLane":true}})
+        serde_json::json!({"renderGraph":{"profile":"producer.render/1","paint":"graph","pass":"fragment","language":"WGSL function body","inputs":["pass","source","image","layers"],"outputGraphs":"maps each layout ID to its terminal graph; layers are premultiplied RGBA","uniforms":["frame.info.xy = target pixels","frame.info.z = seconds","frame.info.w = layout progress","frame.params = four constants or numeric room fields"],"maxPasses":8,"commands":["setEditPreview","setEditSave"]},"room":self.room,"scenes":{"active":self.active_scene,"items":self.ordered_scenes(),"commands":["sceneAdd","sceneSelect"],"addCopiesCurrentScene":true,"maximum":32},"activeView":self.canvas.view,"renderTargets":{"landscape":self.canvas.landscape,"vertical":self.canvas.vertical},"set":self.scene,"show":"native-show","authorAtRoomDimensions":true,"showLayoutsUseRoomDimensions":true,"responsiveLayout":true,"capabilities":["document.transaction","timeline.trim","canvas.size","panel.visibility","timeline.dock","workspace.move","workspace.place","workspace.routeMonitor","source.addInput","source.configureInput","workspace.resize","workspace.collapse","workspace.activate","transport.seek","take.place","take.refresh","take.inspect","surface.style"],"workspace":{"layout":self.workspace,"panels":crate::workspace::PanelId::ALL,"edges":crate::workspace::Edge::ALL,"operation":"workspace","themes":["classic","orbitalGreen"],"monitorRouting":crate::workspace::Workspace::monitor_context(),"actions":["setTheme","setHeader","setPanelView","move","place","placeCenter","routeMonitor","activate","visibility","collapse","hideDock","resize","resizeSplit","reset"],"timelineEdges":["top","bottom"],"changesAffectOutput":false},"inputs":{"bindings":self.inputs,"commands":["addInput","configureInput"],"types":["camera","microphone"],"independentGainAndMute":true,"newMicrophonesMuted":true,"changesRequireIdleRecording":true},"visualRendering":{"surfaceStyle":["solid","linearGradient","veil","alpha","pixelRadius","innerBorder","grain","text"],"textFonts":["system-font"],"nativeTextTextureBudgetBytes":33554432,"maxTextElements":128,"writeOperation":"document.transaction.setSurface","resourcesPreparedOffRenderAudioLane":true}})
     }
 }
 pub fn time(seconds: f64) -> Result<Time> {
@@ -1559,6 +1729,65 @@ pub fn time(seconds: f64) -> Result<Time> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn legacy_studio_transport_loads_without_starting_output() {
+        let mut saved = serde_json::to_value(RoomProject::demo()).unwrap();
+        saved["playingSegment"] = serde_json::json!(["old-show", "old-segment"]);
+        saved["renderingShow"] = true.into();
+        saved["shotOverride"] = serde_json::json!({"landscape":"old-shot","vertical":"other-shot"});
+        let room: RoomProject = serde_json::from_value(saved.clone()).unwrap();
+        assert!(room.playing_segment.is_none() && room.shot_override.is_none() && !room.rendering_show);
+        let resaved = serde_json::to_value(room).unwrap();
+        for key in ["playingSegment", "shotOverride", "renderingShow"] {
+            assert!(resaved.get(key).is_none());
+        }
+        saved["unexpectedRoomProperty"] = 1.into();
+        assert!(serde_json::from_value::<RoomProject>(saved).is_err());
+    }
+
+
+    #[test]
+    fn preview_layout_survives_show_entry() {
+        let mut room = RoomProject::demo();
+        let pair = SetLayoutPair { landscape: "preview-wide".into(), vertical: "preview-tall".into() };
+        assert!(room.enter_segment_with_layout("native-show", "teaching", Some(&pair)).is_err());
+        let set = room.production.sets.get_mut("studio").unwrap();
+        for (id, base) in [(&pair.landscape, "landscape"), (&pair.vertical, "vertical")] {
+            set.layouts.insert(id.clone(), set.layouts[base].clone());
+        }
+        room.enter_segment_with_layout("native-show", "teaching", Some(&pair)).unwrap();
+        assert_eq!(room.show_layout_at(0.), Some(pair));
+        room.enter_segment("native-show", "teaching").unwrap();
+        let opening = room.show_layout_at(0.).unwrap();
+        room.enter_segment_with_layout("native-show", "teaching", Some(&opening)).unwrap();
+        assert!(room.shot_override.is_none());
+    }
+
+    #[test]
+    fn aic_remembers_its_segment_after_switching_sets() {
+        let id = crate::aic_layout::SET;
+        let mut room = RoomProject::demo();
+        let set = room.production.sets["studio"].clone();
+        let mut show = room.production.shows["native-show"].clone();
+        show.set = id.into();
+        let mut second = show.segments[0].clone();
+        second.id = "q-and-a".into();
+        show.segments.push(second);
+        room.production.sets.insert(id.into(), set);
+        room.production.shows.insert(id.into(), show);
+
+        assert_eq!(room.entry_show_for_set(id).unwrap().1.id, "teaching");
+        room.enter_segment(id, "q-and-a").unwrap();
+        room.mount_set(Some("studio".into()), None).unwrap();
+
+        let mut saved: RoomProject = serde_json::from_value(serde_json::to_value(room).unwrap()).unwrap();
+        let resume = saved.entry_show_for_set(id).unwrap().1.id.clone();
+        saved.enter_segment(id, &resume).unwrap();
+        assert_eq!(saved.playing_segment, Some((id.into(), "q-and-a".into())));
+        saved.production.shows.get_mut(id).unwrap().segments.pop();
+        assert_eq!(saved.entry_show_for_set(id).unwrap().1.id, "teaching");
+    }
 
     #[test]
     fn sets_offer_their_authored_layouts_without_a_show_or_conventional_names() {

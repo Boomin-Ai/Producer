@@ -25,16 +25,66 @@ const FULLSCREEN: &str = r#"
 // Matches the Metal camera grade. The first four floats are pass dimensions
 // and clocks, with exposure, contrast, saturation and warmth directly after.
 const CAMERA_GRADE: &str = r#"
-struct Uniforms { frame: vec4f, grade: vec4f }
+struct Uniforms {
+ frame: vec4f, grade: vec4f, flags: vec4u, eq: vec4f, shadows: vec4f,
+ midtones: vec4f, highlights: vec4f, curves: array<vec4u,128>
+}
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var camera: texture_2d<f32>;
+fn curve(i:u32, channel:u32) -> f32 {
+ let word = u.curves[i/2u][(i%2u)*2u+channel/2u];
+ return f32((word >> ((channel%2u)*16u)) & 65535u)/65535.;
+}
+fn yuv(c:vec3f)->vec3f {
+ let y=dot(c,vec3f(.299,.587,.114));
+ return vec3f(y,(c.b-y)/1.772,(c.r-y)/1.402);
+}
+fn to_rgb(v:vec3f)->vec3f {
+ return saturate(v.xxx+v.y*vec3f(0,-.344136,1.772)+v.z*vec3f(1.402,-.714136,0));
+}
+fn slog(c:vec3f)->vec3f {
+ let code=c*876.+64.;
+ let cine=select((code-95.)*(.01125/76.21029469),.19*pow(vec3f(10),(code-420.)/261.5)-.01,code>=vec3f(171.21029469));
+ let lin=max(vec3f(0),u.eq.x*vec3f(dot(cine,vec3f(1.62694741,-.54013854,-.08680887)),
+ dot(cine,vec3f(-.17851553,1.41794093,-.23942540)),dot(cine,vec3f(-.04443612,-.19591997,1.24035608))));
+ let shoulder=max(lin-.4,vec3f(0));
+ let x=min(lin,vec3f(.4))+.6*shoulder/(.6+shoulder);
+ return select(x*4.5,1.099*pow(x,vec3f(.45))-.099,x>=vec3f(.018));
+}
 @fragment fn render_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let src = textureLoad(camera, vec2i(position.xy), 0);
-    let g = u.grade;
-    var rgb = src.rgb * exp2(g.x / 2.2) * vec3f(1 + 0.2*g.w, 1, 1 - 0.2*g.w);
-    rgb = (rgb - 0.5) * (1 + g.y) + 0.5;
-    let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
-    return vec4f(clamp(mix(vec3f(luma), rgb, 1 + g.z), vec3f(0), vec3f(1)), src.a);
+ let src=textureLoad(camera,vec2i(position.xy),0);
+ var c=src.rgb;
+ if u.flags.x!=0u { c=slog(c); }
+ let g=u.grade;
+ c=c*exp2(g.x/2.2)*vec3f(1+.2*g.w,1,1-.2*g.w);
+ c=(c-.5)*(1+g.y)+.5;
+ c=saturate(mix(vec3f(dot(c,vec3f(.2126,.7152,.0722))),c,1+g.z));
+ if u.flags.w==0u {return vec4f(c,src.a);}
+ if u.flags.x==0u {c=saturate(c*u.eq.x);}
+ if u.eq.y!=1. || u.eq.z!=1. {
+  let v=yuv(c);
+  let gain=floor(u.eq.yzz*4096.)/4096.;
+  let scale=vec3f(219,224,224);
+  let bias=vec3f(16,128,128);
+  let eq=floor(round(v*scale+bias)*gain)-floor(128.*gain)+127.;
+  c=to_rgb(select((clamp(eq,vec3f(0),vec3f(255))-bias)/scale,v,u.eq.yzz==vec3f(1)));
+ }
+ if u.flags.y!=0u {
+  let lum=max(c.r,max(c.g,c.b))+min(c.r,min(c.g,c.b));
+  let lo=saturate((.333-lum)*4.+.5);
+  let hi=saturate((lum-.667)*4.+.5);
+  c=saturate(c+.7*(lo*u.shadows.xyz+(1.-lo)*(1.-hi)*u.midtones.xyz+hi*u.highlights.xyz));
+ }
+ if (u.flags.z&1u)!=0u {
+  var v=yuv(c);
+  v.x=curve(u32(round(saturate(v.x)*219.)),0u);
+  c=to_rgb(v);
+ }
+ let i=vec3u(round(saturate(c)*255.));
+ if (u.flags.z&2u)!=0u {c.r=curve(i.r,1u);}
+ if (u.flags.z&4u)!=0u {c.g=curve(i.g,2u);}
+ if (u.flags.z&8u)!=0u {c.b=curve(i.b,3u);}
+ return vec4f(c,src.a);
 }
 "#;
 
@@ -227,7 +277,7 @@ impl Gpu {
         let fragment_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("Producer render/1 bindings"),
             entries: &[
-                uniform_entry(80, ShaderStages::FRAGMENT, false),
+                uniform_entry(0, ShaderStages::FRAGMENT, false),
                 texture_entry(1),
                 texture_entry(2),
                 sampler_entry(3),
@@ -459,6 +509,7 @@ struct LiveTexture {
     origin: std::sync::Weak<Frame>,
     graded: Option<Surface>,
     grade: [f32; 4],
+    had_color: bool,
 }
 
 impl LiveTexture {
@@ -479,6 +530,7 @@ impl Scratch {
         draws: &[Draw],
         frames: &[Option<Arc<Frame>>; 8],
         grades: &[[f32; 4]; 8],
+        inputs_grade: Option<&crate::live_sources::GradeTable>,
         images: &[Texture],
         title: Option<&Texture>,
         bank: Option<&GraphBank>,
@@ -521,7 +573,7 @@ impl Scratch {
                     ),
                     origin: std::sync::Weak::new(),
                     graded: None,
-                    grade: [0.; 4],
+                    grade: [0.; 4], had_color: false,
                 });
             }
             let texture = self.live[index].as_mut().unwrap();
@@ -532,9 +584,10 @@ impl Scratch {
                 texture.origin = origin;
             }
             let grade = grades[index];
-            if grade == [0.; 4] {
+            let color = inputs_grade.and_then(|t| t[index].as_deref());
+            if grade == [0.; 4] && color.is_none() {
                 texture.graded = None;
-            } else if changed || grade != texture.grade {
+            } else if changed || grade != texture.grade || color.is_some() || texture.had_color {
                 let target = texture.graded.get_or_insert_with(|| {
                     Surface::new(
                         gpu,
@@ -550,10 +603,11 @@ impl Scratch {
                     &gpu.camera_grade,
                     [&texture.surface.view, &gpu.empty.view],
                     &Draw::solid([0., 0., 1., 1.], [1.; 4]),
-                    grade,
+                    grade, Some(color),
                 );
             }
             texture.grade = grade;
+            texture.had_color = color.is_some();
         }
 
         let mut active = [false; 64];
@@ -632,7 +686,7 @@ impl Scratch {
                         images,
                         title,
                         &ready,
-                        Color::TRANSPARENT,
+                        Some(Color::TRANSPARENT),
                     ),
                     PassKind::Fragment(program) => {
                         let inputs = graph_pass
@@ -645,7 +699,7 @@ impl Scratch {
                             program,
                             inputs,
                             draw,
-                            graph_pass.params,
+                            graph_pass.params, None,
                         );
                     }
                     PassKind::Geometry(geometry) => {
@@ -679,8 +733,13 @@ impl Scratch {
                 images,
                 title,
                 &ready,
-                clear,
+                Some(clear),
             );
+        } else if let Some(marker) = draws.iter().find(|d| d.kind == 5 && (1..64).contains(&d.group)) {
+            // The authored material doesn't sample show-cues. Preserve its
+            // result and blend only the missing cue group over the final pass.
+            self.layers(gpu, &mut encoder, output, 1u64 << marker.group, draws,
+                        images, title, &ready, None);
         }
         self.depth = depth;
         let row = width * 4;
@@ -758,8 +817,8 @@ impl Scratch {
         });
         drop(view);
         readback.unmap();
-        for px in pixels.chunks_exact_mut(4) {
-            px[3] = 255;
+        if !draws.iter().any(|draw| draw.kind == 5 && draw.accent[0] == 3.) {
+            for px in pixels.chunks_exact_mut(4) { px[3] = 255; }
         }
         Ok((pixels, timing))
     }
@@ -797,7 +856,7 @@ impl Scratch {
         images: &[Texture],
         title: Option<&TextureView>,
         ready: &[bool; 64],
-        clear: Color,
+        clear: Option<Color>,
     ) {
         let alignment = gpu.device.limits().min_uniform_buffer_offset_alignment as usize;
         let stride = 160_usize.div_ceil(alignment) * alignment;
@@ -848,7 +907,7 @@ impl Scratch {
                 .copy_from_slice(bytemuck::bytes_of(&LayerUniform::from(draw)));
             pictures.push(picture);
         }
-        let mut pass = begin(encoder, target, clear);
+        let mut pass = begin_with_depth(encoder, target, clear, None);
         if uniforms.is_empty() {
             return;
         }
@@ -932,13 +991,13 @@ fn depth_for<'a>(
 }
 
 fn begin<'a>(encoder: &'a mut CommandEncoder, target: &Surface, clear: Color) -> RenderPass<'a> {
-    begin_with_depth(encoder, target, clear, None)
+    begin_with_depth(encoder, target, Some(clear), None)
 }
 
 fn begin_with_depth<'a>(
     encoder: &'a mut CommandEncoder,
     target: &Surface,
-    clear: Color,
+    clear: Option<Color>,
     depth: Option<&TextureView>,
 ) -> RenderPass<'a> {
     encoder.begin_render_pass(&RenderPassDescriptor {
@@ -948,7 +1007,7 @@ fn begin_with_depth<'a>(
             resolve_target: None,
             depth_slice: None,
             ops: Operations {
-                load: LoadOp::Clear(clear),
+                load: clear.map_or(LoadOp::Load, LoadOp::Clear),
                 store: StoreOp::Store,
             },
         })],
@@ -972,6 +1031,7 @@ fn fragment(
     inputs: [&TextureView; 2],
     draw: &Draw,
     params: [f32; 4],
+    camera: Option<Option<&crate::live_sources::Uniform>>,
 ) {
     let mut uniforms = [0.0f32; 20];
     uniforms[..4].copy_from_slice(&[
@@ -990,9 +1050,18 @@ fn fragment(
         uniforms[11..15].copy_from_slice(&[draw.surface[0], draw.uv[0], draw.uv[1], draw.opacity]);
         uniforms[16..].copy_from_slice(&draw.material);
     }
+    let mut packed = [0u8; 2160];
+    let contents = if let Some(color) = camera {
+        packed[..32].copy_from_slice(bytemuck::cast_slice(&uniforms[..8]));
+        if let Some(color) = color {
+            // Uniform is repr(C), with no padding (size asserted in live_sources/color).
+            unsafe { std::ptr::copy_nonoverlapping(std::ptr::from_ref(color).cast::<u8>(), packed[32..].as_mut_ptr(), 2128); }
+        }
+        &packed[..]
+    } else { bytemuck::cast_slice(&uniforms) };
     let uniform = gpu.device.create_buffer_init(&util::BufferInitDescriptor {
         label: Some("Producer render/1 frame"),
-        contents: bytemuck::cast_slice(&uniforms),
+        contents,
         usage: BufferUsages::UNIFORM,
     });
     let group = gpu.device.create_bind_group(&BindGroupDescriptor {
@@ -1021,4 +1090,30 @@ fn fragment(
     pass.set_pipeline(program);
     pass.set_bind_group(0, &group, &[]);
     pass.draw(0..3, 0..1);
+}
+
+/// Render an editorial geometry layer with transparent background and up to two movie textures.
+pub(crate) fn motion_world(scene: &[u8], w: u32, h: u32, seconds: f32,
+                           sources: [Option<&image::RgbaImage>; 2]) -> Result<image::RgbaImage> {
+    let geometry = geometry::Geometry::prepare(gpu()?, scene, h > w)?;
+    let mut inputs = [-1; 2];
+    let mut images = Vec::new();
+    for (index, source) in sources.into_iter().enumerate() {
+        if let Some(source) = source {
+            inputs[index] = 8 + images.len() as i32;
+            let mut bgra = source.as_raw().clone();
+            for pixel in bgra.chunks_exact_mut(4) { pixel.swap(0, 2); }
+            images.push(Texture { width: source.width() as usize, height: source.height() as usize,
+                bgra: bgra.into_boxed_slice(), gpu: OnceLock::new() });
+        }
+    }
+    let bank = GraphBank { passes: vec![Pass { width:w, height:h, inputs, params:[0.;4],
+        kind:PassKind::Geometry(geometry) }] };
+    let mut draw = Draw::solid([0.,0.,1.,1.], [1.;4]);
+    draw.kind = 5;
+    draw.accent = [3.,0.,seconds,0.];
+    let (mut pixels, _) = Scratch::default().render(w,h,&[draw],&Default::default(),
+        &[[0.;4];8],None,&images,None,Some(&bank),false)?;
+    for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0,2); }
+    image::RgbaImage::from_raw(w,h,pixels).context("Invalid Motion surface")
 }

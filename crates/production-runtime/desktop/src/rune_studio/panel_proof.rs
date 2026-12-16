@@ -1,0 +1,131 @@
+//! Optional local Dev proof. Use the same handle, native surfaces and Rune
+//! workspace as the window. Never send a command or save the preview layouts.
+use super::*;
+use crate::workspace::MonitorTarget;
+use rune::render::{Gpu, Offscreen, Renderer, OFFSCREEN_FORMAT};
+
+pub(super) fn capture(live: Live) -> Live {
+    if std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_none()
+        || std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_none()
+    {
+        return live;
+    }
+    let Some(path) = std::env::var_os("PRODUCER_DEV_PANEL_PROOF").map(PathBuf::from)
+        else { return live };
+    if std::fs::remove_file(path.join("render.once")).is_err() {
+        return live;
+    }
+    let mut s = Studio::new(live.handle.root.clone());
+    s.page = Page::Studio;
+    s.set_library.setup(Arc::new(|| {}));
+    s.monitor_routes.sync_project(&live.snapshot.project, &live.handle.monitor_taps);
+    if rehearsal::active_live(&live) {
+        s.nle.attach(&live.handle.root);
+    }
+    s.live = Some(live);
+    let mut rt = rune::Runtime::new(s, view, (1480., 880.), rune::Env::new(true, 1.));
+    let result = render(&mut rt, &path);
+    let _ = std::fs::write(path.join("result.txt"), format!("{result:?}"));
+    let mut live = rt.state.live.take().unwrap();
+    live.snapshot = live.handle.snapshot();
+    live
+}
+
+fn render(rt: &mut rune::Runtime<Studio>, path: &std::path::Path) -> anyhow::Result<()> {
+    if std::fs::remove_file(path.join("monitor.once")).is_ok() {
+        let result = monitor::verify_monitor_history();
+        std::fs::write(path.join("Monitor.txt"), format!("{result:?}"))?;
+    }
+    let gpu = Gpu::headless();
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    let target = Offscreen::new(&gpu.device, 1480, 880);
+    let live = rt.state.live.as_ref().unwrap();
+    let ids = live.snapshot.project.source_stack();
+    let start = Instant::now();
+    let mut ready = Vec::new();
+    while start.elapsed() < Duration::from_secs(6) {
+        ready = ids.iter().map(|id| {
+            monitor::surface(live, &MonitorTarget::Source(id.clone()), 0).is_some()
+        }).collect();
+        if ready.iter().all(|&r| r) && live.surfaces[0].latest().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let mut routes = engine::monitor_taps::Routes::default();
+    live.handle.monitor_taps.read_into(&mut routes);
+    let feeds = routes.feeds.values().map(|t| (t.input.is_some(),t.surface.latest().is_some(),
+        t.thumbnail_only,t.surface.last_error())).collect::<Vec<_>>();
+    std::fs::write(path.join("feeds.txt"), format!("Input, picture, thumbnail only, error: {feeds:?}"))?;
+    let desks = live.snapshot.project.workspace.desk_tabs().map(|(id, _, _)| id).collect::<Vec<_>>();
+    for id in desks {
+        let l = rt.state.live.as_mut().unwrap();
+        l.snapshot = l.handle.snapshot();
+        l.snapshot.project.workspace.apply_studio(WorkspaceCommand::SelectDesk { id })?;
+        rt.state.monitor_routes.sync_project(&l.snapshot.project, &l.handle.monitor_taps);
+        let rehearsal = rehearsal::active_live(l);
+        if rehearsal {
+            l.clip_view = l.handle.media.lock().unwrap().as_ref().and_then(|m| m.clips.try_view());
+        }
+        if l.snapshot.project.workspace.panel_mounted(PanelId::Inspector) {
+            source_tools::inspect_source(&mut rt.state, "camera");
+        }
+        rt.frame(0.);
+        // Allow the same asynchronous poster decoder used by the window to finish.
+        for step in 0..120 {
+            std::thread::sleep(Duration::from_millis(45));
+            rt.state.set_library.poll();
+            if rehearsal {
+                let l = rt.state.live.as_ref().unwrap();
+                rt.state.nle.tick(l.handle.clone(), &l.snapshot);
+                panels::clips::poll(&mut rt.state);
+            }
+            rt.frame(0.045);
+            let ready = !rehearsal || (panels::clips::posters_ready(&rt.state)
+                && rt.state.nle.edit.assets.keys().all(|id| rt.state.nle.thumbnail(id, 0).is_some()));
+            if step >= 5 && ready {
+                break;
+            }
+        }
+        rt.settle_all();
+        rt.frame(0.04);
+        renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+        let pixels = target.read(&gpu.device);
+        rune::render::write_png(&path.join(format!("Studio-{id}.png")),1480,880,&pixels)?;
+        // Show where the replay display choices live. Edit only the proof snapshot.
+        if rehearsal && id == 0 {
+            let ws = &rt.state.live.as_ref().unwrap().snapshot.project.workspace;
+            if ws.visible(PanelId::Clips) {
+                let placement = if ws.centered(PanelId::Clips) { panels::PanelTarget::Center }
+                    else { panels::PanelTarget::Dock(ws.panels[&PanelId::Clips].edge) };
+                rt.state.editing_docks = true;
+                rt.state.moving_panel = Some(PanelId::Clips);
+                rt.state.panel_menu = Some(placement);
+                rt.invalidate();
+                rt.frame(0.);
+                rt.settle_all();
+                rt.frame(0.04);
+                anyhow::ensure!(rt.find("panel-view-gallery").is_some(), "Missing Clips view choices");
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+                rune::render::write_png(&path.join("Settings.png"),1480,880,&target.read(&gpu.device))?;
+                rt.state.editing_docks = false;
+                rt.state.moving_panel = None;
+                rt.state.panel_menu = None;
+            }
+        }
+        // Render the undocked variant against a snapshot. Never change the saved desk.
+        if rehearsal && id == 0 {
+            let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+            ws.apply(WorkspaceCommand::Visibility { panel: PanelId::Assistant, visible: false })?;
+            rt.invalidate();
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.04);
+            anyhow::ensure!(rt.find("assistant-quick").is_some(), "Missing studio chat");
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+            rune::render::write_png(&path.join("Quick-chat.png"),1480,880,&target.read(&gpu.device))?;
+        }
+    }
+    anyhow::ensure!(ready.iter().all(|&r| r), "Missing input pictures: {feeds:?}");
+    Ok(())
+}

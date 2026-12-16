@@ -1,3 +1,4 @@
+#ifndef NR_WORLD_SOFTWARE
 #include <metal_stdlib>
 using namespace metal;
 
@@ -75,6 +76,90 @@ float ruling(float coord,float count) {
     float w=max(fwidth(x),0.0001);
     return count>0 ? (1-smoothstep(0.35*w,1.4*w,d))*(1-smoothstep(0.22,0.65,w)):0;
 }
+#endif
+
+// Optional armillary finish, evaluated with the same bounded math in Metal and
+// the offline software renderer. No authored code, probes or extra textures.
+#ifdef NR_WORLD_SOFTWARE
+typedef simd_float3 float3;
+#define WR_DOT(a,b) simd_dot(a,b)
+#define WR_SINE(x) sinf(x)
+#define WR_ABS(x) fabsf(x)
+#define WR_FLOOR(x) floorf(x)
+#define WR_SAT(x) fminf(1.f,fmaxf(0.f,(x)))
+#else
+#define WR_DOT(a,b) dot(a,b)
+#define WR_SINE(x) sin(x)
+#define WR_ABS(x) abs(x)
+#define WR_FLOOR(x) floor(x)
+#define WR_SAT(x) saturate(x)
+#endif
+
+static inline float celestialHash(uint h) {
+    h^=h>>16; h*=0x7feb352du; h^=h>>15; h*=0x846ca68bu;
+    return (float)((h^(h>>16))>>8)*(1.f/16777216.f);
+}
+static inline float celestialNoise(float x,float y) {
+    float i=WR_FLOOR(x),j=WR_FLOOR(y);
+    uint h=(uint)(int)i*197411u+(uint)(int)j*794311u;
+    float a=x-i,b=y-j;
+    a=a*a*(3.f-2.f*a); b=b*b*(3.f-2.f*b);
+    return (celestialHash(h)*(1.f-a)+celestialHash(h+197411u)*a)*(1.f-b)
+          +(celestialHash(h+794311u)*(1.f-a)+celestialHash(h+991722u)*a)*b;
+}
+static inline float celestialStripe(float value,float radius){
+    float k=value/radius;
+    return 1.f/(1.f+k*k);
+}
+
+static inline float3 celestialFinish(float3 lit,float3 base,float3 n,float3 view,
+                                   float rough,float metal,float shine,float etch,
+                                   uint mesh,float seconds) {
+    float nv=WR_SAT(WR_DOT(n,view));
+    float fresnel=(1.f-nv)*(1.f-nv);
+    float3 cool={.32f,.65f,1.f},amber={1.f,.58f,.23f},ivory={1.f,.88f,.62f};
+    if(mesh==0u) {
+        if(rough>=.10f) {
+            // Fold a low-frequency flow field into alternating planetary bands.
+            float h=n.y-.29f*n.x+.15f*n.z;
+            float x=n.x+.42f*n.z+.028f*seconds;
+            float cloud=celestialNoise(x*5.f,h*9.f);
+            h+=.064f*(cloud-.5f)+.027f*WR_SINE(12.f*x+cloud*7.f);
+            float grain=celestialNoise(x*39.f,h*134.f);
+            float belt=celestialNoise(x*13.f+grain*.28f,h*50.f);
+            float fold=celestialNoise(x*3.f,h*23.f+belt*.68f);
+            float storm=.37f*fold+.31f*belt+.12f*grain+.2f*cloud;
+            float3 air=base.z>base.x ? cool : ivory;
+            float cloudbank=WR_SAT((storm-.48f)*3.68f);
+            lit=lit*(.40f+.66f*storm)+air*(cloudbank*cloudbank)*(.13f+.12f*nv);
+            lit+=air*fresnel*(.18f+.29f*fresnel);
+        } else {
+            // The silhouetted body of a solar eclipse picks up the corona.
+            lit=lit*(.84f+.05f*celestialNoise(n.x*180.f,n.y*180.f));
+            lit+=ivory*fresnel*fresnel*.37f+amber*fresnel*.14f;
+        }
+    } else if(mesh==1u && metal>.50f) {
+        float3 r=n*(2.f*WR_DOT(n,view))-view;
+        // Analytic reflection cards and a broad sunset horizon. Retain fine
+        // etched tick marks even when the brass catches a specular highlight.
+        float sky=r.y+.22f*r.x-.10f*r.z;
+        float band=.016f+rough*.17f;
+        float sun=celestialStripe(sky-.11f,band);
+        float bounce=celestialStripe(sky+.43f,band*1.9f);
+        float window=celestialStripe(r.x-.47f*r.z+.53f,band*.91f);
+        float blue=celestialStripe(sky-.59f,band*3.3f);
+        float3 studio=base*(.09f+.32f*(.5f+.5f*sky)) + cool*blue*.29f
+            + ivory*(sun*.68f+window*.41f)+amber*bounce*.42f;
+        float3 metalColor=lit*(.47f+shine*.10f)+studio*(base+.12f)*(.86f+.5f*fresnel);
+        lit=metalColor*(1.f-.37f*etch)+ivory*(etch*.36f+sun*sun*.16f+fresnel*.11f);
+    }
+    // Soft shoulder on sunlit metal so the filigree survives bright highlights.
+    float3 hot=(lit-.68f);
+    hot.x=WR_SAT(hot.x);hot.y=WR_SAT(hot.y);hot.z=WR_SAT(hot.z);
+    return lit-hot+hot/(1.f+2.5f*hot);
+}
+
+#ifndef NR_WORLD_SOFTWARE
 fragment float4 mesh_surface(Vertex in [[stage_in]],constant Shot &shot [[buffer(1)]],
              constant Instance &obj [[buffer(2)]],texture2d<float> first [[texture(0)]],
              texture2d<float> second [[texture(1)]],texture2d<float> environmentMap [[texture(2)]],sampler linear_sample [[sampler(0)]]) {
@@ -94,6 +179,8 @@ fragment float4 mesh_surface(Vertex in [[stage_in]],constant Shot &shot [[buffer
         +shot.sunlight.rgb*mix(float3(0.17),base,metallic)*spec
         +base*(obj.surface.z+rim*(0.35+metallic*0.60))
         +engraving*(base+float3(0.10))*0.62;
+    if(obj.rotation.w>0.5 && kind<=1)
+        rgb=celestialFinish(rgb,base,n,view,obj.surface.x,metallic,obj.surface.z,engraving,kind,shot.eye.w);
     if(kind==4 || kind==5) {
         float metal=in.albedoMetal.w, rough=clamp(in.emissionRough.w,0.04,1.);
         float3 reflection=reflect(-view,n);
@@ -121,3 +208,5 @@ fragment float4 mesh_surface(Vertex in [[stage_in]],constant Shot &shot [[buffer
     }
     return float4(rgb,1);
 }
+
+#endif

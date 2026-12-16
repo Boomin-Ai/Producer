@@ -22,17 +22,15 @@ pub(super) fn header(s: &Studio, id: PanelId, mode: HeaderMode, split: bool) -> 
             let p = &l.snapshot.project;
             p.mounted_set.is_some() || p.production.sets.keys().any(|id| id != "room-scene")
         }) => Some(panels::edit_set_button()),
-        PanelId::Sources | PanelId::Scenes => Some(panels::list_add(id)),
+        PanelId::Sources => Some(panels::list_add(id)),
         PanelId::Publish => publish::header_actions(s, split),
         PanelId::QuickControls if mode != HeaderMode::Hidden => Some(quick_controls::column_picker(s)),
-        PanelId::Assistant => Some(chat::logs_button()),
-        PanelId::Clips => panels::clip_actions(s),
-        PanelId::People => Some(people::trigger(s)),
         PanelId::Timeline => Some(command("close-timeline", "×", false, RoomCommand::Workspace {
             command: WorkspaceCommand::Visibility { panel: id, visible: false }
         }).label("Close Timeline").help("Close Timeline").size(24., 24.).padding(0.)),
         _ => None,
     };
+    let mode = if s.panel_labels() { mode } else { HeaderMode::Hidden };
     let detail = match id {
         PanelId::Mixer => Some("48 kHz"),
         PanelId::Sound if s.sound_library => Some("Add sounds"),
@@ -60,4 +58,30 @@ pub(super) fn header(s: &Studio, id: PanelId, mode: HeaderMode, split: bool) -> 
 pub(super) fn scroll_body(id: PanelId, content: El) -> El {
     col().key(format!("panel-scroll-{}", id.key())).h(0.).grow(1.).min_h(0.).w_full()
         .child(content).scroll(Default::default())
+}
+
+// Shared internal geometry across side docks, shelves and center cells.
+pub(super) const INSET: f32 = 8.;
+pub(super) const GAP: f32 = 6.;
+pub(super) const RADIUS: f32 = 7.;
+pub(super) const CONTROL: f32 = 5.;
+pub(super) const BAR: f32 = 38.;
+
+pub(super) fn drop_index(from: usize, count: usize, columns: usize, w: f32, h: f32, dx: f32, dy: f32) -> usize {
+    let shift = |i: usize, d: f32, span: f32, max: usize| {
+        (i as f32 + (d / (span + GAP)).round()).clamp(0., max as f32) as usize
+    };
+    let x = shift(from % columns, dx, w, columns - 1);
+    let y = shift(from / columns, dy, h, (count - 1) / columns);
+    (y * columns + x).min(count - 1)
+}
+
+pub(super) fn segments() -> El {
+    row().gap(2.).items_center().padding(2.).radius(RADIUS).fill(color(BG))
+}
+
+pub(super) fn status(label: &str, active: bool) -> El {
+    row().gap(5.).items_center()
+        .child(el().size(5., 5.).radius(2.5).fill(color(if active { MINT } else { theme::GRIP })))
+        .child(title(label, 10., 550., if active { MINT } else { MUTED }))
 }
