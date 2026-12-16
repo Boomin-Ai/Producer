@@ -63,6 +63,83 @@ pub(crate) fn install_discussion(project: &mut RoomProject, upgrade_preview: boo
     }
 }
 
+/// Sets and shows determine the picture. The starting desk only arranges controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum StudioLayout {
+    #[default]
+    Live,
+    Interview,
+    Highlights,
+    Editor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Setup {
+    pub starter: Starter,
+    pub layout: StudioLayout,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self { starter: Starter::Classic, layout: StudioLayout::Live }
+    }
+}
+
+impl Setup {
+    pub fn apply(self, project: &mut RoomProject) -> Result<()> {
+        self.starter.apply(project)?;
+        project.workspace = self.layout.workspace()?;
+        Ok(())
+    }
+}
+
+impl StudioLayout {
+    pub const ALL: [Self; 4] = [Self::Live, Self::Interview, Self::Highlights, Self::Editor];
+
+    pub fn workspace(self) -> Result<Workspace> {
+        use crate::workspace::{PanelView, WorkspaceCommand};
+        use Edge::{Bottom, Left, Right};
+        use PanelId::{Clips, Controls, Mixer, People, Scenes, Sources};
+        let mut ws = Workspace::default();
+        if self == Self::Editor {
+            ws.apply(WorkspaceCommand::EditDesk { enabled: true })?;
+            return Ok(ws);
+        }
+        // The same description drives both the miniature and the saved desk.
+        let groups: &[(Edge, f32, &[PanelId])] = match self {
+            Self::Live => &[(Left, 244., &[Sources, Scenes]), (Right, 290., &[Controls]), (Bottom, 172., &[Mixer])],
+            Self::Interview => &[(Left, 232., &[Sources]), (Right, 288., &[Controls]), (Bottom, 192., &[People])],
+            Self::Highlights => &[(Left, 244., &[Sources, Controls]), (Right, 308., &[Clips])],
+            Self::Editor => unreachable!(),
+        };
+        ws.layout.side_corners = match self {
+            Self::Live => [true; 4],
+            Self::Interview => [false, true, false, true],
+            _ => [false; 4],
+        };
+        for panel in ws.panels.values_mut() { panel.visible = false; }
+        for dock in ws.docks.values_mut() { dock.active = None; }
+        ws.order.clear();
+        for &(edge, size, ids) in groups {
+            let dock = ws.docks.get_mut(&edge).unwrap();
+            dock.size = size;
+            dock.active = ids.first().copied();
+            for &id in ids {
+                let p = ws.panels.get_mut(&id).unwrap();
+                p.edge = edge;
+                p.visible = true;
+                if matches!(id, Scenes | Mixer) || (id == Sources && self == Self::Highlights) {
+                    p.view = PanelView::Compact;
+                }
+                ws.order.push(id);
+            }
+        }
+        ws.order.extend(PanelId::ALL.into_iter().filter(|id| !ws.panels[id].visible));
+        ws.validate()?;
+        Ok(ws)
+    }
+}
+
 impl Starter {
     pub(crate) const ALL: [Self; 5] = [
         Self::Classic, Self::AtmosphereAerie, Self::Clips, Self::Pilot, Self::GameShow,

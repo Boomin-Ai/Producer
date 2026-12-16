@@ -272,7 +272,8 @@ fn main() -> Result<()> {
         // Writing to Documents here can block before AppKit can show UI.
         #[cfg(debug_assertions)]
         let offline_rehearsal = std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some()
-            && std::fs::remove_file(std::env::temp_dir().join("producer-dev-editorial-once")).is_ok();
+            && (std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
+                || std::fs::remove_file(std::env::temp_dir().join("producer-dev-editorial-once")).is_ok());
         #[cfg(not(debug_assertions))]
         let offline_rehearsal = false;
         if !offline_rehearsal { nr_chromium_prepare_application(); }

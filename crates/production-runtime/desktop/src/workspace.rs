@@ -116,6 +116,13 @@ impl PanelId {
             .find(|p| p.key() == s)
             .ok_or_else(|| anyhow::anyhow!("Unknown panel"))
     }
+    pub fn views(self) -> &'static [PanelView] {
+        use PanelView::*;
+        match self {
+            Self::Clips => &[Auto, Compact, Gallery],
+            _ => &[Auto, Compact],
+        }
+    }
     pub fn accepts(self, edge: Edge) -> bool {
         self != Self::Timeline || !edge.side()
     }
@@ -184,6 +191,18 @@ impl Edge {
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PanelView {
+    #[default]
+    Auto,
+    Compact,
+    Gallery,
+}
+impl PanelView {
+    fn is_default(&self) -> bool { *self == Self::Auto }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum HeaderMode {
     #[default]
     Standard,
@@ -202,6 +221,8 @@ pub struct Panel {
     pub route: Option<MonitorRoute>,
     #[serde(default, skip_serializing_if = "HeaderMode::is_default")]
     pub header: HeaderMode,
+    #[serde(default, skip_serializing_if = "PanelView::is_default")]
+    pub view: PanelView,
     pub edge: Edge,
     pub visible: bool,
     #[serde(default = "default_panel_weight")]
@@ -411,6 +432,7 @@ impl Default for Workspace {
                     Panel {
                         route: p.default_monitor_route(),
                         header: HeaderMode::default(),
+                        view: PanelView::default(),
                         edge,
                         visible,
                         weight: 1.,
@@ -461,6 +483,7 @@ pub enum WorkspaceCommand {
     PlaceCenter { panel: PanelId, index: Option<usize> },
     SetTheme { theme: DeskTheme },
     SetHeader { panel: PanelId, mode: HeaderMode },
+    SetPanelView { panel: PanelId, view: PanelView },
     SetDockControl { set: String, control: DockControl, visible: bool },
     SetShortcutColumns { columns: ShortcutColumns },
     PinControl { control: QuickControl },
@@ -565,6 +588,7 @@ impl Workspace {
             let edges: Vec<_> = Edge::ALL.into_iter().filter(|edge| id.accepts(*edge)).collect();
             let mut descriptor = serde_json::json!({
                 "id": id.key(), "label": id.label(), "allowedEdges": edges,
+                "view": panel.view, "views": id.views(),
                 "headerMode": panel.header, "headerModes": HeaderMode::ALL,
                 "centered": self.centered(id), "centerIndex": self.center_grid().index(id),
                 "location": self.location(id), "placement": panel, "dockCollapsed": !self.centered(id) && self.docks[&panel.edge].collapsed,
@@ -610,6 +634,7 @@ impl Workspace {
         }
         for (p, s) in &self.panels {
             p.validate_route(s.route.as_ref())?;
+            if !p.views().contains(&s.view) { bail!("Unsupported view for {}", p.label()); }
             if !s.weight.is_finite() || !(0.0001..=16.).contains(&s.weight) {
                 bail!("Invalid panel size weight");
             }
@@ -782,6 +807,9 @@ impl Workspace {
             }
             WorkspaceCommand::PlaceCenter { panel, index } => next.put_center(panel, index)?,
             WorkspaceCommand::SetTheme { theme } => next.theme = theme,
+            WorkspaceCommand::SetPanelView { panel, view } => {
+                next.panels.get_mut(&panel).unwrap().view = view;
+            }
             WorkspaceCommand::SetHeader { panel, mode } => {
                 next.panels.get_mut(&panel).unwrap().header = mode;
             }
@@ -1146,6 +1174,31 @@ mod tests {
         restored.apply_studio(WorkspaceCommand::EditDesk { enabled:true }).unwrap();
         assert_eq!(restored.panels[&PanelId::Timeline].edge,Edge::Top);
         assert!(restored.timeline_visible());
+    }
+
+    #[test]
+    fn panel_views_are_local_to_the_panel_and_desk() {
+        use PanelView::*;
+        let mut ws = Workspace::default();
+        let legacy = serde_json::to_value(&ws).unwrap();
+        assert!(legacy["panels"]["clips"].get("view").is_none());
+        ws = serde_json::from_value(legacy).unwrap();
+        for panel in PanelId::ALL {
+            assert_eq!(ws.panels[&panel].view, Auto);
+            ws.apply(WorkspaceCommand::SetPanelView { panel, view: Compact }).unwrap();
+            assert_eq!(ws.panels[&panel].header, HeaderMode::Standard);
+        }
+        let clips = PanelId::Clips;
+        ws.apply(WorkspaceCommand::Move { panel: clips, edge: Edge::Left }).unwrap();
+        ws.apply(WorkspaceCommand::SetHeader { panel: clips, mode: HeaderMode::Hidden }).unwrap();
+        ws.apply(WorkspaceCommand::EditDesk { enabled: true }).unwrap();
+        ws.apply(WorkspaceCommand::SetPanelView { panel: clips, view: Gallery }).unwrap();
+        assert!(ws.apply(WorkspaceCommand::SetPanelView { panel: PanelId::Sources, view: Gallery }).is_err());
+        ws = serde_json::from_value(serde_json::to_value(ws).unwrap()).unwrap();
+        assert_eq!(ws.panels[&clips].view, Gallery);
+        ws.apply(WorkspaceCommand::EditDesk { enabled: false }).unwrap();
+        assert_eq!(ws.panels[&clips].header, HeaderMode::Hidden);
+        assert!(ws.panels.values().all(|p| p.view == Compact));
     }
 
     #[test]

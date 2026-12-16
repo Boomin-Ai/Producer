@@ -1,6 +1,6 @@
 //! Main interactive viewer. Auxiliary viewers subscribe independently.
 //! Only explicit output actions may change what goes to the audience.
-use super::super::{controls, source_tools, timeline};
+use super::super::{controls, source_tools, timeline, panel_frame as frame};
 use super::*;
 use crate::workspace::RoomLayout;
 
@@ -22,8 +22,9 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         .clip_rounded(0.)
         .fill(color(BG));
     let view = p.canvas.view;
-    let header = 33.;
-    let footer = 36.;
+    let minimal = s.compact_view(PanelId::Monitor);
+    let header = if minimal || middle_height < 190. { 32. } else { frame::BAR };
+    let footer = header;
     let source_h = if source_preview && middle_height >= 150. {
         48.
     } else {
@@ -196,16 +197,15 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         .size(stage_width, header)
         .items_center()
         .gap(4.)
-        .px(5.)
-        .fill(color(PANEL))
-        .scroll_x();
-    if s.panel_labels() && available >= 610. {
+        .px(frame::GAP)
+        .fill(color(PANEL));
+    if s.header_label(PanelId::Monitor) && available >= 610. {
         bar = bar.child(title("Monitor", 12., 650., TEXT));
     }
     let program = !timeline_preview && !snap.previewing;
     let live = button(
         "monitor-program",
-        if available < 545. {
+        if minimal || available < 545. {
             "Live"
         } else {
             "Live program"
@@ -225,7 +225,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
     .help("View live program without changing output");
     let edit = button(
         "monitor-timeline",
-        if available < 545. {
+        if minimal || available < 545. {
             "Timeline"
         } else {
             "Timeline preview"
@@ -243,38 +243,41 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
     )
     .label("Private timeline preview")
     .help("Preview edits privately without changing output");
-    let toggle = row()
-        .key("monitor-switch")
-        .gap(2.)
-        .items_center()
-        .child(live)
-        .child(edit);
+    let segment = |button: El, active| button.h(25.).radius(frame::CONTROL)
+        .px(if available < 310. { 5. } else { 9. })
+        .fill(color(if active { theme::TOOL_SELECTED } else { BG }));
+    let toggle = frame::segments().key("monitor-switch")
+        .child(segment(live, program))
+        .child(segment(edit, timeline_preview && !source_preview));
 
-    bar = bar.child(toggle);
+    // Keep settings pinned when the desk becomes a narrow column.
+    let mut actions = row().items_center().gap(4.).min_w(0.).w(0.).grow(1.);
+
+    actions = actions.child(toggle);
     if let Some(action) = crate::rune_studio::motion_cue::monitor(s) {
-        bar = bar.child(action);
+        actions = actions.child(action);
     }
     if source_preview && available >= 265. {
-        bar = bar.child(
+        actions = actions.child(
             button("source-return", "Source  ×", true, |s| s.nle.end_source())
                 .help("Return to Timeline"),
         );
     }
     if timeline_preview && !snap.edit_on_output && available >= 405. && !source_preview {
-        bar = bar.child(title("Private", 11., 600., MINT).px(4.));
+        actions = actions.child(title("Private", 11., 600., MINT).px(4.));
     }
-    bar = bar.child(el().grow(1.));
+    actions = actions.child(el().grow(1.));
     if source_tools::available(s) {
-        bar = bar.child(source_tools::toolbar(s, &layers, available));
+        actions = actions.child(source_tools::toolbar(s, &layers, available));
     }
     if timeline_preview && s.nle.reviewed().is_none() {
         let name = s.nle.project_name().to_owned();
-        let text = if available >= 470. {
+        let text = if available >= 640. {
             format!("{}  ▾", name.chars().take(20).collect::<String>())
         } else {
             "File ▾".into()
         };
-        bar = bar.child(
+        actions = actions.child(
             button(
                 "edit-menu",
                 text,
@@ -285,14 +288,15 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
             .label("Project menu")
             .help(format!("{name} · Open, save, import and export")),
         );
-        if available >= 390. {
-            bar = bar.child(
+        if available >= 480. {
+            actions = actions.child(
                 button("edit-export", "Export", false, |s| s.nle.export())
                     .h(24.)
                     .disabled(s.nle.edit.duration() == 0),
             );
         }
     }
+    bar = bar.child(actions.scroll_x());
     bar = bar.child(
         tool(
             "monitor-settings",
@@ -319,7 +323,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         // adjacent quality control already identifies the requested tier.
         if available >= 310. {
             let reading = s.nle.monitor_readout();
-            let compact = available < 615.;
+            let compact = minimal || available < 615.;
             let display = if compact {
                 reading.split(" · ").next().unwrap_or_default()
             } else { reading.as_str() };
@@ -332,6 +336,17 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         }
         transport.child(timeline::quality(s))
     } else {
+        let mut bar = bar;
+        if !minimal && available >= 445. {
+            let size = match view {
+                CanvasView::Vertical => p.canvas.vertical,
+                _ => p.canvas.landscape,
+            };
+            let spec = if view == CanvasView::Both { "Dual output".to_owned() }
+                else { format!("{} × {}", size.width, size.height) };
+            bar = bar.child(title(spec, 11., 550., MUTED).key("program-format")
+                .help("Program canvas · Change orientation in Monitor settings"));
+        }
         bar.child(el().grow(1.))
             .child(send_tool(
                 "mic",
@@ -421,7 +436,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
     if available >= 575. {
         bar = bar.child(room::zoom(layout));
     }
-    if available >= 510. || layout.maximized {
+    if available >= 290. && !timeline_preview || available >= 510. || layout.maximized {
         bar = bar.child(room::maximize(layout));
     }
     body.child(bar)

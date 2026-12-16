@@ -39,6 +39,15 @@ typedef struct {
 } NRInputGrade;
 _Static_assert(sizeof(NRInputGrade)==2128, "NRInputGrade stride");
 int nr_render_graded(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t);
+// The outgoing composition borrows the current frame's input textures.
+// Draws and caches remain valid until command encoding returns.
+typedef struct {
+    const NRDraw *draws;
+    size_t count;
+    void *text, *dj;
+    float weight;
+} NRSceneMix;
+int nr_render_scene(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t, const NRSceneMix*);
 int nr_record_start(void*, uint64_t, double, const NRRecordTrack*, size_t, NRSegmentCallback);
 void nr_record_stop(void*);
 void nr_record_audio(void*, const float*, const float*, uint32_t, double);

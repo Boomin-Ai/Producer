@@ -103,10 +103,30 @@ extern "C" {
 }
 fn pack(f: &Frame) -> Option<ByteFrame> {
     let (w, h) = (f.width, f.height);
-    if w > 16384 || h > 16384 || w == 0 || h == 0 || (w | h) % 2 != 0 {
+    if w > 16384 || h > 16384 || w == 0 || h == 0 {
         return None;
     }
     let n = w.checked_mul(h)?;
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn CVPixelBufferGetPixelFormatType(pixel: *mut std::ffi::c_void) -> u32;
+            fn nr_monitor_bgra(pixel: *mut std::ffi::c_void, w: usize, h: usize, out: *mut u8) -> bool;
+        }
+        // Frame retains the pixel and the native reader verifies its exact size.
+        if unsafe { CVPixelBufferGetPixelFormatType(f.ptr.as_ptr()) } == u32::from_be_bytes(*b"BGRA") {
+            let mut pixels = vec![0; n.checked_mul(4)?];
+            return unsafe { nr_monitor_bgra(f.ptr.as_ptr(), w, h, pixels.as_mut_ptr()) }
+                .then_some(ByteFrame {
+                    width: w as u32,
+                    height: h as u32,
+                    format: Format::Bgra,
+                    color: ColorInfo { matrix: Matrix::Bt709, transfer: Transfer::Srgb },
+                    planes: [pixels, Vec::new()],
+                });
+        }
+    }
+    if (w | h) % 2 != 0 { return None; }
     let mut y = vec![0; n];
     let mut uv = vec![0; n / 2];
     // The Arc at the call site owns the completed pixel for the duration of this copy.
@@ -289,15 +309,31 @@ impl DisplayWake {
 // Route configuration runs on the UI thread. Check borrowed workspace routes
 // before touching the render loop's input lock or cloning source identifiers.
 #[derive(Default)]
-pub(super) struct RouteCache(Vec<(PanelId, crate::workspace::MonitorRoute)>);
+pub(super) struct RouteCache(Vec<(PanelId, crate::workspace::MonitorRoute)>, Vec<String>);
 impl RouteCache {
-    pub(super) fn sync(&mut self, ws: &crate::workspace::Workspace, taps: &monitor_taps::Taps) -> bool {
-        if self.0.iter().map(|(id, route)| (*id, route)).eq(ws.aux_monitors()) {
+    pub(super) fn sync_project(&mut self, project: &crate::model::RoomProject, taps: &monitor_taps::Taps) -> bool {
+        let ws = &project.workspace;
+        // Only subscribe to thumbnail taps for panels rendering pictures.
+        // Full-rate monitor assignments are routed separately in sync().
+        let pictures = |id| ws.panel_mounted(id)
+            && ws.panels[&id].view != crate::workspace::PanelView::Compact;
+        let thumbnails = pictures(PanelId::Sources) || pictures(PanelId::Scenes)
+            || pictures(PanelId::Controls)
+            || ((pictures(PanelId::People) || pictures(PanelId::Assistant))
+                && super::rehearsal::enabled(project));
+        let ids = project.lanes.iter().filter(|lane| thumbnails && lane.kind == "video"
+            && monitor_taps::source_slot(project, &lane.source).is_some()).map(|lane| &lane.source);
+        self.sync(ws, ids, taps)
+    }
+    fn sync<'a>(&mut self, ws: &crate::workspace::Workspace, ids: impl Iterator<Item=&'a String> + Clone, taps: &monitor_taps::Taps) -> bool {
+        if self.0.iter().map(|(id, route)| (*id, route)).eq(ws.aux_monitors()) && self.1.iter().eq(ids.clone()) {
             return false;
         }
         self.0.clear();
         self.0.extend(ws.aux_monitors().map(|(id, r)| (id, r.clone())));
-        taps.configure(ws);
+        self.1.clear();
+        self.1.extend(ids.cloned());
+        taps.configure_with_sources(ws, &self.1);
         true
     }
 }
@@ -317,6 +353,7 @@ pub(super) fn spawn(
             let mut previous: [Weak<Frame>; 2] = Default::default();
             let mut last_guest = Weak::new();
             let mut routes = monitor_taps::Routes::default();
+            let mut next_thumbnail = Instant::now();
             let mut tapped = std::collections::BTreeMap::<Feed, (usize, Weak<Frame>)>::new();
             let mut seq = 0;
             let mut deadline = Instant::now();
@@ -375,7 +412,12 @@ pub(super) fn spawn(
                 // Monitor is reviewing a set, auditioning a source or on Timeline.
                 let ready = handle.monitor_taps.read_into(&mut routes);
                 tapped.retain(|feed, _| routes.feeds.contains_key(feed));
+                // Share full-rate auxiliary feeds. Source-only tiles need a
+                // small fraction of that cadence, never a second decoder.
+                let thumbnails_due = Instant::now() >= next_thumbnail;
+                if thumbnails_due { next_thumbnail = Instant::now() + Duration::from_millis(150); }
                 for (feed, tap) in &mut routes.feeds {
+                    if tap.thumbnail_only && !thumbnails_due { continue; }
                     let sample = match feed {
                         Feed::Program(i) => output(&handle.media, *i),
                         Feed::Preview(i) if preview => output(&handle.preview_media, *i),
@@ -441,54 +483,146 @@ pub(super) fn spawn(
     Ok(job?)
 }
 
+// Share the hardware regression with the opt-in Dev proof, where the signed
+// app has a Metal device even if a standalone test process does not.
+#[cfg(all(target_os = "macos", any(test, debug_assertions)))]
+pub(super) fn verify_monitor_history() -> anyhow::Result<()> {
+    use anyhow::Context;
+    use crate::platform::{Draw, NativeRoom, TextCache};
+    use producer_native_media::boundary::OutputSize;
+    let native = NativeRoom::new()?;
+    let sizes = [
+        OutputSize { width: 320, height: 180 },
+        OutputSize { width: 180, height: 320 },
+    ];
+    native.prepare(sizes)?;
+    let cache = TextCache::with_graphs(&[], &[])?;
+    let inputs = std::array::from_fn(|_| None);
+    let surfaces = [NativeSurface::new(), NativeSurface::new()];
+    let mut retained = std::collections::VecDeque::new();
+    for generation in 1..=24 {
+        let draws = [Draw::solid([0., 0., 1., 1.], [generation as f32 / 24., 0., 0., 1.])];
+        for (i, size) in sizes.iter().enumerate() {
+            anyhow::ensure!(native.target.render(i, size.width, size.height, &draws, &inputs,
+                &cache, crate::platform::host_time(), generation),
+                "Program refused orientation {i} frame {generation}");
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let frame = loop {
+                if let Some(f) = native.shared.frame(i + 3).filter(|f| f.generation == generation) {
+                    break f;
+                }
+                anyhow::ensure!(Instant::now() < deadline, "Program did not complete");
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            if generation == 1 || generation == 24 {
+                let detached = mirror(&frame).context("monitor mirror")?;
+                anyhow::ensure!(detached.ptr != frame.ptr, "Shared Program buffer");
+                anyhow::ensure!(pack(&detached).context("mirror pixels")?.planes == pack(&frame).context("source pixels")?.planes, "Mirror mismatch");
+            }
+            anyhow::ensure!(publish_copy(&surfaces[i], &frame, generation), "Monitor copy failed");
+            let shown = surfaces[i].latest().context("missing display frame")?;
+            anyhow::ensure!(shown.id == generation, "Stale generation");
+            anyhow::ensure!(shown.size == [size.width, size.height], "Wrong size");
+            retained.push_back(shown);
+            if retained.len() > 18 {
+                retained.pop_front();
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     #[cfg(target_os = "macos")]
+    fn packed_camera_fallback_preserves_odd_width_and_padded_rows() {
+        let pixels = (0..(17 * 5 * 4)).map(|i| i as u8).collect::<Vec<_>>();
+        // No IOSurface or connection to a display server is required.
+        unsafe extern "C" {
+            fn CVPixelBufferCreateWithBytes(
+                allocator: *const std::ffi::c_void, width: usize, height: usize, format: u32,
+                base: *mut u8, stride: usize, release: *const std::ffi::c_void,
+                context: *mut std::ffi::c_void, attrs: *const std::ffi::c_void,
+                out: *mut *mut std::ffi::c_void,
+            ) -> i32;
+        }
+        let mut padded = vec![255; 80 * 5];
+        for (row, data) in pixels.chunks_exact(68).enumerate() {
+            padded[row * 80..row * 80 + 68].copy_from_slice(data);
+        }
+        let mut ptr = std::ptr::null_mut();
+        // The padded vector outlives the buffer, which Frame releases at scope exit.
+        assert_eq!(unsafe {
+            CVPixelBufferCreateWithBytes(std::ptr::null(), 17, 5, u32::from_be_bytes(*b"BGRA"),
+                padded.as_mut_ptr(), 80, std::ptr::null(), std::ptr::null_mut(), std::ptr::null(), &mut ptr)
+        }, 0);
+        let frame = Frame { ptr: std::ptr::NonNull::new(ptr).unwrap(),
+            width: 17, height: 5, generation: 0, at: 0. };
+        let packed = pack(&frame).unwrap();
+        assert_eq!(packed.format, Format::Bgra);
+        assert_eq!(packed.planes[0], pixels);
+        assert!(publish_bytes(&NativeSurface::new(), &frame, 1));
+    }
+
+    #[test]
+    fn compact_lists_do_not_demand_video_or_disable_real_monitors() {
+        let mut p = crate::model::RoomProject::demo();
+        let taps = monitor_taps::Taps::default();
+        let mut cache = RouteCache::default();
+        for panel in PanelId::ALL {
+            p.workspace.apply(WorkspaceCommand::SetPanelView {
+                panel, view: crate::workspace::PanelView::Compact,
+            }).unwrap();
+        }
+        cache.sync_project(&p, &taps);
+        let feed = Feed::Input("camera".into());
+        assert!(!taps.active().contains_key(&feed));
+        p.workspace.apply(WorkspaceCommand::PlaceCenter { panel: PanelId::Monitor3, index: None }).unwrap();
+        cache.sync_project(&p, &taps);
+        assert!(!taps.active()[&feed].thumbnail_only);
+    }
+
+    #[test]
+    fn thumbnail_promotes_to_full_rate_and_reuses_surface_across_docks() {
+        let mut p = crate::model::RoomProject::demo();
+        let taps = monitor_taps::Taps::default();
+        let mut cache = RouteCache::default();
+        cache.sync_project(&p, &taps);
+        let feed = Feed::Input("camera".into());
+        let key = taps.surface(&feed).unwrap().key();
+        assert!(taps.active()[&feed].thumbnail_only);
+        for (panel, full) in [(PanelId::Sources, false), (PanelId::Monitor3, true)] {
+            p.workspace.apply_studio(WorkspaceCommand::PlaceCenter { panel, index: None }).unwrap();
+            cache.sync_project(&p, &taps);
+            assert_eq!(taps.surface(&feed).unwrap().key(), key);
+            assert_eq!(taps.active()[&feed].thumbnail_only, !full);
+        }
+        p.workspace.apply_studio(WorkspaceCommand::Visibility {
+            panel: PanelId::Monitor3, visible: false,
+        }).unwrap();
+        cache.sync_project(&p, &taps);
+        assert!(taps.active()[&feed].thumbnail_only);
+        p.workspace.apply_studio(WorkspaceCommand::Visibility {
+            panel: PanelId::Sources, visible: false,
+        }).unwrap();
+        for panel in [PanelId::Scenes, PanelId::Controls] {
+            p.workspace.apply_studio(WorkspaceCommand::Visibility {panel,visible:true}).unwrap();
+            cache.sync_project(&p, &taps);
+            assert_eq!(taps.surface(&feed).unwrap().key(),key);
+            assert!(taps.active()[&feed].thumbnail_only);
+            p.workspace.apply_studio(WorkspaceCommand::Visibility {panel,visible:false}).unwrap();
+        }
+        cache.sync_project(&p, &taps);
+        assert!(taps.surface(&feed).is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
     #[ignore = "Requires native Metal output"]
     fn retained_monitor_history_does_not_block_program() {
-        use crate::platform::{Draw, NativeRoom, TextCache};
-        use producer_native_media::boundary::OutputSize;
-        let native = NativeRoom::new().unwrap();
-        let sizes = [
-            OutputSize { width: 320, height: 180 },
-            OutputSize { width: 180, height: 320 },
-        ];
-        native.prepare(sizes).unwrap();
-        let cache = TextCache::with_graphs(&[], &[]).unwrap();
-        let inputs = std::array::from_fn(|_| None);
-        let surfaces = [NativeSurface::new(), NativeSurface::new()];
-        let mut retained = std::collections::VecDeque::new();
-        for generation in 1..=24 {
-            let draws = [Draw::solid([0., 0., 1., 1.], [generation as f32 / 24., 0., 0., 1.])];
-            for (i, size) in sizes.iter().enumerate() {
-                assert!(native.target.render(i, size.width, size.height, &draws, &inputs,
-                    &cache, crate::platform::host_time(), generation),
-                    "Program refused orientation {i} frame {generation}");
-                let deadline = Instant::now() + Duration::from_secs(3);
-                let frame = loop {
-                    if let Some(f) = native.shared.frame(i + 3).filter(|f| f.generation == generation) {
-                        break f;
-                    }
-                    assert!(Instant::now() < deadline, "Program did not complete");
-                    std::thread::sleep(Duration::from_millis(2));
-                };
-                if generation == 1 || generation == 24 {
-                    let detached = mirror(&frame).expect("monitor mirror");
-                    assert_ne!(detached.ptr, frame.ptr);
-                    assert_eq!(pack(&detached).unwrap().planes, pack(&frame).unwrap().planes);
-                }
-                assert!(publish_copy(&surfaces[i], &frame, generation));
-                let shown = surfaces[i].latest().unwrap();
-                assert_eq!(shown.id, generation);
-                assert_eq!(shown.size, [size.width, size.height]);
-                retained.push_back(shown);
-                if retained.len() > 18 {
-                    retained.pop_front();
-                }
-            }
-        }
+        verify_monitor_history().unwrap();
     }
 
     #[test]
@@ -569,10 +703,10 @@ mod tests {
             panel: PanelId::Monitor2,
             index: None,
         }).unwrap();
-        assert!(cache.sync(&ws, &taps));
-        assert!(!cache.sync(&ws, &taps));
+        assert!(cache.sync(&ws, std::iter::empty(), &taps));
+        assert!(!cache.sync(&ws, std::iter::empty(), &taps));
         assert!(taps.surface(&Feed::Program(0)).is_some());
-        assert!(cache.sync(&Workspace::default(), &taps));
+        assert!(cache.sync(&Workspace::default(), std::iter::empty(), &taps));
         assert!(taps.active().is_empty());
     }
     #[test]

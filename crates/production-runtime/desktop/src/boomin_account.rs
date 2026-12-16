@@ -529,7 +529,7 @@ pub fn room_path(base: &Path, brand: &str, id: Uuid) -> PathBuf {
         .join(id.to_string())
 }
 pub fn prepare_room(
-    base: &Path, storage_brand: &str, brand: &str, room: &RemoteRoom, starter: Option<crate::studio_presets::Starter>,
+    base: &Path, storage_brand: &str, brand: &str, room: &RemoteRoom, setup: Option<crate::studio_presets::Setup>,
 ) -> Result<PathBuf> {
     let path = room_path(base, storage_brand, room.id);
     if path.join("room.json").is_file() {
@@ -551,7 +551,10 @@ pub fn prepare_room(
         .filter(|t| !t.is_empty())
         .unwrap_or("Studio")
         .into();
-    starter.unwrap_or(crate::studio_presets::Starter::Classic).apply(&mut project)?;
+    match setup {
+        Some(setup) => setup.apply(&mut project)?,
+        None => crate::studio_presets::Starter::Classic.apply(&mut project)?,
+    }
     project.compile()?;
     save_json(&tmp.path().join("room.json"), &project)?;
     save_json(

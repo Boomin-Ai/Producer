@@ -1,4 +1,4 @@
-use crate::studio_presets::Starter;
+use crate::studio_presets::Setup;
 use anyhow::{ensure, Result};
 use std::{
     fs,
@@ -95,7 +95,7 @@ pub(super) fn catalog(root: &Path) -> Result<Vec<RoomEntry>> {
     rooms.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(rooms)
 }
-pub(super) fn create_room(root: &Path, name: &str, starter: Option<Starter>) -> Result<PathBuf> {
+pub(super) fn create_room(root: &Path, name: &str, setup: Setup) -> Result<PathBuf> {
     let name = name.trim();
     ensure!(
         !name.is_empty() && name.chars().count() <= 80,
@@ -115,7 +115,7 @@ pub(super) fn create_room(root: &Path, name: &str, starter: Option<Starter>) -> 
         .to_ascii_lowercase();
     project.production.id = project.room.clone();
     project.production.title = name.into();
-    starter.unwrap_or(Starter::Classic).apply(&mut project)?;
+    setup.apply(&mut project)?;
     project.compile()?;
     let mut file = fs::File::create(dir.path().join("room.json"))?;
     serde_json::to_writer_pretty(&mut file, &project)?;
@@ -124,97 +124,9 @@ pub(super) fn create_room(root: &Path, name: &str, starter: Option<Starter>) -> 
 }
 
 use super::{
-    button, col, color, el, field, row, theme, title, El, Page, Studio, SurfaceFit, TextEdit, MINT, MUTED,
-    PANEL, SURFACE, TEXT,
+    button, col, color, field, row, theme, title, El, Page, Studio, TextEdit, MINT, MUTED,
+    SURFACE, TEXT,
 };
-pub(super) fn starters(s: &Studio, width: f32) -> El {
-    let available = (width - 48.).clamp(160., 782.);
-    let mut page = col().w(available).max_w(available).gap(14.);
-    page = page.child(row().child(button(
-        "starter-back",
-        if s.naming {
-            "‹ Starters"
-        } else {
-            "‹ Studios"
-        },
-        false,
-        |s| {
-            if s.naming {
-                s.naming = false;
-            } else {
-                s.page = Page::Studios;
-            }
-        },
-    )));
-    if s.naming {
-        page = page
-            .child(title(
-                s.starter.unwrap_or(Starter::Classic).name(),
-                26.,
-                700.,
-                TEXT,
-            ))
-            .child(title("Studio name", 12., 500., MUTED))
-            .child(
-                field("studio-name", &s.name, |s| &mut s.name)
-                    .max_w(440.)
-                    .on_submit(|s: &mut Studio, _| s.create()),
-            )
-            .child(row().child(button("create", "Create Studio", true, Studio::create)));
-    } else {
-        page = page.child(title("Choose a starter", 28., 700., TEXT));
-        let columns = if available >= 610. { 3 } else if available >= 340. { 2 } else { 1 };
-        let card_width = (available - 14. * (columns - 1) as f32) / columns as f32;
-        for (r, starters) in Starter::ALL.chunks(columns).enumerate() {
-            let mut cards = row().key(format!("starter-row-{r}")).gap(14.);
-            for (i, &starter) in starters.iter().enumerate() {
-                let mut art = el()
-                    .w(card_width)
-                    .h(card_width * 0.39)
-                    .fill(color(PANEL));
-                if let Some(images) = &s.starter_images {
-                    art = art.pixels_fit(images[r * columns + i].pixels(), SurfaceFit::Fill);
-                }
-                cards = cards.child(
-                    col()
-                        .key(starter.key())
-                        .w(card_width)
-                        .radius(13.)
-                        .clip_rounded(13.)
-                        .border(1., color(0x263443))
-                        .fill(color(0x101924))
-                        .role("button")
-                        .focusable(true)
-                        .label(starter.name())
-                        .child(art)
-                        .child(
-                            col()
-                                .padding(10.)
-                                .gap(3.)
-                                .child(title(if starter.is_show() { "Show" } else { "Set" }, 11., 650., MINT))
-                                .child(title(starter.name(), 16., 700., TEXT))
-                                .child(title(starter.description(), 12., 450., MUTED)),
-                        )
-                        .on_press(move |s: &mut Studio| {
-                            s.starter = Some(starter);
-                            s.name = TextEdit::new(starter.name());
-                            s.naming = true;
-                        }),
-                );
-            }
-            page = page.child(cards);
-        }
-    }
-    col()
-        .w_full()
-        .key("starters-scroll")
-        .min_h(0.)
-        .grow(1.)
-        .items_center()
-        .padding(20.)
-        .child(page)
-        .scroll(Default::default())
-}
 fn studio_card(width: f32) -> El {
     col().w(width).h(116.).padding(12.).gap(5.).radius(12.)
         .fill(color(theme::ROW)).border(1., color(theme::SEAM))
@@ -343,8 +255,10 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
             .on_press(|s: &mut Studio| {
                 s.settings.reference = uuid::Uuid::new_v4().to_string();
                 s.page = Page::Starters;
-                s.naming = false;
-                s.starter = Some(Starter::Classic);
+                s.setup = Setup::default();
+                s.name = TextEdit::new(s.setup.starter.name());
+                s.error.clear();
+                s.switch_notice = None;
             }),
     );
     let mut iter = tiles.into_iter();
@@ -504,7 +418,7 @@ mod tests {
     #[test]
     fn studio_card_delete_can_cancel_then_confirm() {
         let root = tempfile::tempdir().unwrap();
-        let room = create_room(root.path(), "Disposable studio", None).unwrap();
+        let room = create_room(root.path(), "Disposable studio", Setup::default()).unwrap();
         let mut studio = Studio::new(root.path().into());
         studio.rooms = catalog(root.path()).unwrap();
         let mut ui = rune::Runtime::new(studio, |s, _| studios(s, 1000.), (1000., 600.), rune::Env::default());

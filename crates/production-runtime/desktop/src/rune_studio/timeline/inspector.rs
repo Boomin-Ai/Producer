@@ -14,7 +14,8 @@ pub(super) use transitions::{cut_range, nearest_cut, remove_transition, select_c
 
 fn group(s: &Studio, mut panel: El, index: u32, name: &str, contents: impl FnOnce() -> El) -> El {
     let mask = 1 << index;
-    let folded = s.nle.ui.folds & mask != 0;
+    let compact = s.compact_view(PanelId::Inspector);
+    let folded = if compact { s.nle.ui.compact_groups & mask == 0 } else { s.nle.ui.folds & mask != 0 };
     panel = panel.child(el().w_full().h(1.).fill(color(LINE))).child(
         row()
             .key(format!("inspector-group-{index}"))
@@ -33,7 +34,9 @@ fn group(s: &Studio, mut panel: El, index: u32, name: &str, contents: impl FnOnc
                 GRAY,
             ))
             .child(title(name.to_uppercase(), 10., 650., GRAY))
-            .on_press(move |s: &mut Studio| s.nle.ui.folds ^= mask),
+            .on_press(move |s: &mut Studio| {
+                if compact { s.nle.ui.compact_groups ^= mask; } else { s.nle.ui.folds ^= mask; }
+            }),
     );
     if !folded {
         let locked =
@@ -692,18 +695,11 @@ fn crop(s: &Studio, c: &Clip, width: f32) -> El {
 }
 
 fn tabs() -> El {
-    row()
-        .w_full()
-        .items_center()
-        .gap(3.)
-        .padding(3.)
-        .radius(7.)
-        .fill(color(0x0c0d0e))
-        .scroll_x()
+    panel_frame::segments().w_full().scroll_x()
 }
 
 fn tab(key: &str, label: &str, active: bool, action: impl Fn(&mut Studio) + 'static) -> El {
-    chip(key, label, active, action).grow(1.).h(25.).px(6.)
+    chip(key, label, active, action).grow(1.).h(25.).px(6.).radius(panel_frame::CONTROL)
 }
 
 fn video_tabs(s: &Studio, c: &Clip, a: &Asset) -> El {
@@ -882,7 +878,7 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
         .min_w(0.)
         .padding(8.)
         .gap(5.);
-    if s.panel_labels() {
+    if s.header_label(PanelId::Inspector) {
         panel = panel.child(title("Inspector", 15., 650., TEXT));
     }
     if let Some(draft) = s.nle.reviewed() {
@@ -965,7 +961,7 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
         }
         return panel.child(
             title(
-                "Select a timeline clip or asset to edit it.",
+                if source_tools::available(s) { "Select a source in the monitor or the Sources panel." } else { "Select a timeline clip or asset to edit it." },
                 12.,
                 450.,
                 GRAY,

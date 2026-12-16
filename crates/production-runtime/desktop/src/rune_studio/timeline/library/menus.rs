@@ -286,7 +286,7 @@ fn toolbar(s: &Studio, available: f32) -> El {
     .size(23., 24.)
     .label("Show favorites")
     .help("Show favorites");
-    let visible_layout = visible_layout(u);
+    let visible_layout = if s.compact_view(PanelId::Assets) { Layout::List } else { visible_layout(u) };
     let view = el()
         .key("asset-density")
         .role("button")
@@ -456,8 +456,16 @@ pub(super) fn overlay(s: &Studio, height: f32) -> Option<El> {
                 list = list.child(action(
                     &format!("asset-view-{label}"),
                     label,
-                    visible_layout(u) == layout,
-                    move |s| s.nle.ui.assets.layout = layout,
+                    if s.compact_view(PanelId::Assets) { layout == Layout::List } else { visible_layout(u) == layout },
+                    move |s| {
+                        if s.compact_view(PanelId::Assets) {
+                            if layout == Layout::List { return; }
+                            s.send(RoomCommand::Workspace {
+                                command: WorkspaceCommand::SetPanelView { panel: PanelId::Assets, view: crate::workspace::PanelView::Auto },
+                            });
+                        }
+                        s.nle.ui.assets.layout = layout;
+                    },
                 ));
             }
             list = list

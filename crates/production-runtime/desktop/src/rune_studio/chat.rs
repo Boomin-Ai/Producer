@@ -1,4 +1,7 @@
+mod desk;
 use super::*;
+use super::panel_frame as frame;
+use super::rehearsal;
 use crate::assistant::{self, Reply, Turn};
 use crate::assistant_image::Attachment;
 use crate::model::SetLayoutPair;
@@ -273,6 +276,10 @@ impl Chat {
                 "Suggest a set design inspired by the attached image."
             }
             .into();
+        }
+        if matches!(self.account, Account::Waiting | Account::Disconnected | Account::Unavailable) {
+            self.status = "Connect ChatGPT, then send your message. Your draft is still here.".into();
+            return;
         }
         if prompt.len() > 4096 {
             self.status = "Shorten the prompt to 4,096 bytes and try again.".into();
@@ -631,6 +638,10 @@ impl Chat {
             changed = true;
         }
         if visible
+            // Browsing a local demo should never trigger a Keychain prompt.
+            // A typed message, explicit connection, or sign-in retry opts in.
+            && (!rehearsal::active_live(live) || !self.input.text.is_empty()
+                || self.account != Account::Unchecked)
             && !rune::is_headless()
             && (self.account == Account::Unchecked
                 || self
@@ -642,7 +653,12 @@ impl Chat {
         }
         if let Some(result) = receive(&mut self.account_job, "Assistant account check ended") {
             self.account = match result {
-                Ok((true, _, _)) => Account::Connected,
+                Ok((true, _, _)) => {
+                    if self.status.contains("Connect ChatGPT") {
+                        self.status.clear();
+                    }
+                    Account::Connected
+                },
                 Ok((false, true, _)) => {
                     self.account_retry = Some(Instant::now() + Duration::from_secs(1));
                     Account::Waiting
@@ -720,6 +736,13 @@ impl Chat {
                     }
                     if error.contains("Connect ChatGPT") {
                         self.account = Account::Disconnected;
+                        // The first submit can race a sign-in check. Allow a retry
+                        // without entering the message twice or overwriting new typing.
+                        if self.input.text.is_empty() && self.history.last().is_some_and(|(role, _)| role == "user") {
+                            let (_, draft) = self.history.pop().unwrap();
+                            self.receipts.remove(&self.history.len());
+                            self.input = TextEdit::new(draft);
+                        }
                     }
                     self.status = error;
                 }
@@ -807,7 +830,7 @@ pub(super) fn submit(s: &mut Studio, compact: bool) {
     if let Some(live) = &s.live {
         let selected = target(s, &live.snapshot.project);
         s.chat.start(live, selected, &mut s.nle);
-        if compact && s.chat.turn.is_some() {
+        if compact && (s.chat.turn.is_some() || !s.chat.status.is_empty()) {
             s.show_chat = true;
         }
     }
@@ -818,7 +841,7 @@ pub(super) fn close_popout(s: &mut Studio) {
     s.chat.attachment_menu = false;
 }
 
-const LINE: u32 = 0x273746;
+const LINE: u32 = theme::SEAM;
 
 fn paragraph(value: &str, size: f32, ink: u32) -> El {
     text(value.to_owned())
@@ -836,7 +859,7 @@ fn action(
 ) -> El {
     button(key, label, active, press)
         .h(24.)
-        .hover_fill(color(if active { 0x245047 } else { 0x223542 }))
+        .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
 }
 
 fn composer(s: &Studio, compact: bool) -> El {
@@ -921,35 +944,25 @@ pub(super) fn compact(s: &Studio) -> El {
     }
 }
 
-pub(super) fn popout(s: &Studio, workspace: &crate::workspace::Workspace) -> Option<El> {
-    let assistant = &workspace.panels[&PanelId::Assistant];
-    let dock = &workspace.docks[&assistant.edge];
-    if !s.show_chat
-        || s.editing_docks
-        || !assistant.visible
-        || assistant.edge.side()
-        || !dock.collapsed
-        || dock.hidden
-    {
+pub(super) fn popout(s: &Studio, from_bottom: bool, w: f32, h: f32) -> Option<El> {
+    if !s.show_chat || s.editing_docks {
         return None;
     }
-    let side = if assistant.edge == Edge::Bottom {
-        rune::Side::Top
-    } else {
-        rune::Side::Bottom
-    };
+    let side = if from_bottom { rune::Side::Top } else { rune::Side::Bottom };
+    let width = (w - 20.).clamp(180., 390.);
+    let height = (h - 128.).clamp(110., 580.);
     Some(
         super::theme::overlay_surface(col())
             .key("assistant-popout")
             .role("dialog")
             .label("Studio Assistant")
             .anchored_fit("assistant-open", side, rune::Align::Start, 7.)
-            .size(390., 580.)
+            .size(width, height)
             .radius(10.)
             .clip_rounded(10.)
             .modal(true, close_popout)
             .focus_return("assistant-open")
-            .child(panel(s, true)),
+            .child(conversation(s, true, width, height)),
     )
 }
 
@@ -1078,9 +1091,14 @@ fn receipt(chat: &Chat, index: usize, turn: &Turn) -> El {
     stack
 }
 
-fn proposal_card(s: &Studio) -> Option<El> {
+fn proposal_card(s: &Studio, w: f32, h: f32) -> Option<El> {
     let chat = &s.chat;
     let proposal = chat.proposal.as_ref()?;
+    if let Proposal::Room { command: RoomCommand::SceneTake { id, from, .. }, revision, .. } = proposal {
+        if rehearsal::active(s) {
+            return Some(desk::shot_review(s, id, from, *revision, w, h));
+        }
+    }
     let (heading, detail) = match proposal {
         Proposal::Timeline(edit) => ("Timeline draft", edit.summary()),
         Proposal::Set { id, layout, .. } => (
@@ -1120,8 +1138,8 @@ fn proposal_card(s: &Studio) -> Option<El> {
     let mut card = col()
         .key("assistant-proposal")
         .border(1., color(LINE))
-        .radius(8.)
-        .fill(color(0x11212a))
+        .radius(frame::RADIUS)
+        .fill(color(theme::ROW))
         .padding(9.)
         .gap(6.)
         .min_w(0.)
@@ -1248,33 +1266,29 @@ fn model_call(chat: &Chat) -> Option<El> {
 }
 
 pub(super) fn logs_button() -> El {
-            action("assistant-logs", "Logs", false, |s| {
-                if let Some(live) = &s.live {
-                    s.chat.open_logs(live, None);
-                }
-            })
-            .help("Open local assistant logs")
+    action("assistant-logs", "Logs", false, |s| {
+        if let Some(live) = &s.live {
+            s.chat.open_logs(live, None);
+        }
+    })
+    .help("Open local assistant logs")
 }
+
+pub(super) fn desk(s: &Studio, w: f32, h: f32) -> El {
+    if s.show_chat { compact(s) } else { desk::layout(s, w, h) }
+}
+
+#[cfg(test)]
 pub(super) fn panel(s: &Studio, popout: bool) -> El {
+    conversation(s, popout, 390., 580.)
+}
+
+fn conversation(s: &Studio, popout: bool, w: f32, h: f32) -> El {
     let chat = &s.chat;
-    let mut header = row()
-        .key("assistant-header")
-        .items_center()
-        .gap(5.)
-        .h(27.)
-        .min_w(0.)
-        .child(if popout { title("Studio Assistant", 13., 680., TEXT).grow(1.) } else { el().grow(1.) })
-        .child(
-            logs_button(),
-        );
-    if popout {
-        header = header.child(
-            action("close-chat", "×", false, close_popout)
-                .label("Close Assistant conversation")
-                .help("Close Assistant conversation"),
-        );
-    }
+    let local = rehearsal::active(s);
     let account = match chat.account {
+        Account::Unchecked if local => action("assistant-account-action", "Connect ChatGPT", false,
+            |s| s.chat.check_account(true)).help("Use ChatGPT for this private rehearsal"),
         Account::Disconnected | Account::Unavailable => {
             let connect = chat.account == Account::Disconnected;
             action(
@@ -1286,7 +1300,7 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             .self_start()
         }
         Account::Connected => row().gap(5.).items_center()
-            .child(title("ChatGPT connected", 11., 500., MINT))
+            .child(frame::status(if w < 285. { "ChatGPT" } else { "ChatGPT connected" }, true))
             .child(action("assistant-sign-out", "Sign out", false, |s| {
                 s.chat.account_action(assistant::sign_out);
             }).disabled(chat.busy())),
@@ -1312,33 +1326,33 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
         None if s.nle.visible => Some("timeline"),
         _ => active_set.as_deref(),
     };
-    let mut top = col().min_w(0.).px(9.).py(6.).gap(4.);
-    if !chat.voice.status.is_empty() { top = top.child(paragraph(&chat.voice.status, 11., MINT)); }
-    if popout { top = top.child(header); }
-    top = top.child(
-        row()
-            .items_center()
-            .gap(6.)
-            .min_w(0.)
-            .child(account)
-            .child(el().grow(1.))
-            .child(title(
-                target.map_or_else(|| "Studio".into(), crate::model::set_label),
-                11.,
-                500.,
-                MUTED,
-            )),
-    );
-    if !chat.account_error.is_empty() && chat.account_error != chat.status {
-        top = top.child(paragraph(&chat.account_error, 11., MUTED));
+    let mut header = row().key("assistant-header").items_center().min_w(0.)
+        .gap(frame::GAP).px(frame::INSET).h(if h < 180. { 29. } else { frame::BAR });
+    if (popout || s.header_label(PanelId::Assistant) || local) && w >= 278. {
+        header = header.child(super::panels::glyph("assistant-bubble", 16., MINT));
+        if w >= 370. {
+            header = header.child(title("Assistant", 13., 650., TEXT));
+        }
     }
-    let mut transcript = col().gap(8.).padding(9.).min_w(0.);
-    if chat.history.is_empty() {
-        transcript = transcript.child(paragraph(
-            "What would you like to change in this studio?",
-            12.,
-            MUTED,
-        ));
+    header = header.child(account);
+    if w >= 415. {
+        header = header.child(title(target.map_or_else(|| "Studio".into(), crate::model::set_label),
+            11., 500., MUTED).grow(1.));
+    }
+    header = header.child(el().grow(1.)).child(logs_button());
+    if popout {
+        header = header.child(action("close-chat", "×", false, close_popout)
+            .label("Close Assistant conversation").help("Close Assistant conversation"));
+    }
+    let mut transcript = col().gap(frame::INSET).padding(frame::INSET).min_w(0.);
+    if local && chat.proposal.is_none() && !chat.busy() && !chat.attachment_menu {
+        transcript = transcript.child(desk::shots(s, w, h));
+    }
+    if !chat.voice.status.is_empty() {
+        transcript = transcript.child(paragraph(&chat.voice.status, 11., MINT));
+    }
+    if !chat.account_error.is_empty() && chat.account_error != chat.status {
+        transcript = transcript.child(paragraph(&chat.account_error, 11., MUTED));
     }
     for (index, (role, message)) in chat.history.iter().enumerate() {
         let from_user = role == "user";
@@ -1347,8 +1361,8 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             .gap(4.)
             .padding(8.)
             .min_w(0.)
-            .radius(6.)
-            .fill(color(if from_user { 0x192b38 } else { 0x101c27 }))
+            .radius(frame::RADIUS)
+            .fill(color(if from_user { SURFACE } else { theme::ROW }))
             .child(title(
                 if from_user { "You" } else { "Assistant" },
                 10.,
@@ -1399,17 +1413,17 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
                 .role("status"),
         );
     }
-    if let Some(card) = proposal_card(s) {
+    if let Some(card) = proposal_card(s, w, h) {
         transcript = transcript.child(card);
     }
     let mut footer = col()
         .key("assistant-footer")
         .min_w(0.)
-        .px(9.)
-        .py(7.)
-        .gap(5.);
+        .padding(if h < 180. { 4. } else { frame::INSET })
+        .gap(frame::GAP);
     if let Some(call) = model_call(chat) {
-        footer = footer.child(call);
+        if h < 180. { transcript = transcript.child(call); }
+        else { footer = footer.child(call); }
     }
     let initial = if s.nle.visible && s.nle.capture.ready() > 0 {
         [
@@ -1439,7 +1453,6 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             ("Help me get started", "What can I do in this studio?"),
         ]
     };
-    let mut chips = row().key("assistant-suggestions").gap(5.).min_w(0.);
     let suggestions: Vec<_> = if chat.history.is_empty() {
         initial.to_vec()
     } else {
@@ -1448,22 +1461,38 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             .map(|chip| (chip.label.as_str(), chip.prompt.as_str()))
             .collect()
     };
-    if !suggestions.is_empty() {
-        for (i, (label, prompt)) in suggestions.into_iter().enumerate() {
-            let prompt = prompt.to_owned();
-            chips = chips.child(action(format!("suggest-{i}"), label, false, move |s| {
-                s.chat.input = TextEdit::new(prompt.clone())
-            }));
+    if (!local || !chat.history.is_empty()) && !suggestions.is_empty() && chat.proposal.is_none() && !chat.busy()
+        && !chat.attachment_menu && chat.attachments.is_empty() && chat.frame_approval.is_none()
+    {
+        if !s.compact_view(PanelId::Assistant) && chat.history.is_empty() && h >= 310. {
+            transcript = transcript
+                .child(title(if s.nle.visible { "Work on this timeline" } else if target.is_some() {
+                    "Work on this set"
+                } else { "Plan a production" }, 15., 650., TEXT))
+                .child(desk::prompts(&suggestions, true));
+        } else if h < 155. {
+            transcript = transcript.child(desk::prompts(&suggestions, false));
+        } else {
+            footer = footer.child(desk::prompts(&suggestions, false));
         }
-        footer = footer.child(chips.scroll_x());
     }
+    // Keep the composer and pending frame approval visible. Long messages
+    // and attachment menus can scroll independently in a shallow dock.
+    let mut conversation = col()
+        .key("assistant-conversation").w_full().h(0.).grow(1.).min_h(0.).min_w(0.)
+        .child(header).child(el().w_full().h(1.).fill(color(LINE)));
+    let messages = |transcript: El, follow: bool| {
+        col().key("assistant-transcript").role("log").label("Assistant messages")
+            .w_full().h(0.).grow(1.).min_h(0.).child(transcript)
+            .scroll(if follow { rune::ScrollSpec::stick_bottom() } else { Default::default() })
+    };
     for (index, image) in chat.attachments.iter().enumerate() {
         let purpose = if image.asset.is_some() {
             "Set asset"
         } else {
             "Inspiration"
         };
-        footer = footer.child(
+        transcript = transcript.child(
             row()
                 .gap(5.)
                 .items_center()
@@ -1485,7 +1514,7 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
         );
     }
     if chat.attachment_menu {
-        footer = footer.child(
+        transcript = transcript.child(
             row()
                 .gap(5.)
                 .min_w(0.)
@@ -1504,7 +1533,7 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
     }
     if chat.attachment_menu && s.nle.visible && s.nle.reviewed().is_none() {
         let permission = crate::nle::review::Approval::capture(&s.nle);
-        footer = footer
+        transcript = transcript
             .child(paragraph(&format!("Share with ChatGPT for this request only? {}. No audio.", permission.label()), 11., MUTED))
             .child(action("assistant-approve-frames", "Share review frames once", false, move |s| {
                 s.chat.frame_approval = Some(permission.clone());
@@ -1520,13 +1549,13 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
                 .label("Remove frame sharing")));
     }
     if chat.picking_image || chat.attachment_job.is_some() {
-        footer = footer.child(title("Adding image…", 11., 500., MUTED));
+        transcript = transcript.child(title("Adding image…", 11., 500., MUTED));
     }
     let attach = super::panels::tool(
         "assistant-attach",
         "plus",
         "Attach image or approve timeline frames",
-        chat.attachment_menu,
+        chat.attachment_menu || !chat.attachments.is_empty(),
         |s| {
             s.chat.attachment_menu = !s.chat.attachment_menu;
         },
@@ -1538,38 +1567,12 @@ pub(super) fn panel(s: &Studio, popout: bool) -> El {
             || chat.attachment_job.is_some()
             || chat.attachments.len() >= 3,
     );
-    col()
-        .key("assistant-conversation")
-        .w_full()
-        .h(0.)
-        .grow(1.)
-        .min_h(0.)
-        .min_w(0.)
-        .child(top)
+    conversation = conversation.child(messages(transcript, !chat.history.is_empty() || !chat.status.is_empty() || chat.attachment_menu
+        || chat.proposal.is_some() || !chat.attachments.is_empty() || chat.frame_approval.is_some()));
+    conversation
         .child(el().w_full().h(1.).fill(color(LINE)))
-        .child(
-            col()
-                .key("assistant-transcript")
-                .role("log")
-                .label("Assistant messages")
-                .w_full()
-                .h(0.)
-                .grow(1.)
-                .min_h(0.)
-                .child(transcript)
-                .scroll(rune::ScrollSpec::stick_bottom()),
-        )
-        .child(el().w_full().h(1.).fill(color(LINE)))
-        .child(
-            footer.child(
-                row()
-                    .gap(5.)
-                    .items_center()
-                    .min_w(0.)
-                    .child(attach)
-                    .child(composer(s, false)),
-            ),
-        )
+        .child(footer.child(row().gap(frame::GAP).items_center().min_w(0.)
+            .child(attach).child(composer(s, false))))
 }
 
 #[cfg(test)]

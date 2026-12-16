@@ -704,7 +704,7 @@ pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
         }
         content = content.child(preferences(s, name, narrow).scroll(Default::default()));
     } else if s.page == Page::Starters {
-        content = content.child(catalog::starters(s, width - 72.));
+        content = content.child(super::onboarding::picker(s, width - 72.));
     } else {
         content = content.child(catalog::studios(s, width - 72.));
     }

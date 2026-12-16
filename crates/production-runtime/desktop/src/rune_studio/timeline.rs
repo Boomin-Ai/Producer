@@ -71,6 +71,9 @@ pub(crate) struct Ui {
     pub(crate) first: f64,
     pub(crate) free: bool,
     pub(crate) no_strip: bool,
+    compact_strip: bool,
+    compact_groups: u32,
+    compact_live_groups: u8,
     pub(crate) video_tracks: i32,
     pub(crate) audio_tracks: i32,
     query: TextEdit,
@@ -316,6 +319,10 @@ pub(super) fn shortcuts(s: &mut Studio) {
     s.nle.ui.shortcuts=true;
 }
 
+fn show_strip(s: &Studio) -> bool {
+    if s.compact_view(PanelId::Timeline) { s.nle.ui.compact_strip } else { !s.nle.ui.no_strip }
+}
+
 pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
     let n = &s.nle;
     let live = n.capture.running || n.capture.edge > 0 || n.capture.problem.is_some();
@@ -373,8 +380,9 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
             .help("Show private stereo meters"),
         )
         .child(
-            chip("edit-filmstrip", "Strip", !n.ui.no_strip, |s| {
-                s.nle.ui.no_strip ^= true
+            chip("edit-filmstrip", "Strip", show_strip(s), |s| {
+                if s.compact_view(PanelId::Timeline) { s.nle.ui.compact_strip ^= true; }
+                else { s.nle.ui.no_strip ^= true; }
             })
             .help("Show video thumbnails"),
         )

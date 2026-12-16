@@ -11,12 +11,12 @@ pub(super) struct Vertical {
 }
 
 impl Vertical {
-    pub fn new(y: f32, height: f32, titles: usize, lanes: usize, scrollable: bool) -> (Self, f32) {
+    pub fn new(y: f32, height: f32, titles: usize, lanes: usize, scrollable: bool, compact: bool) -> (Self, f32) {
         let viewport = (height - RULER - if scrollable { 12. } else { 0. }).max(1.);
         let overlays = titles as f32 * TEXT_ROW;
         let row = ((viewport - overlays) / lanes.max(1) as f32)
             .floor()
-            .clamp(35., 94.);
+            .clamp(35., if compact { 42. } else { 94. });
         let limit = (overlays + row * lanes as f32 - viewport).max(0.);
         (
             Self {

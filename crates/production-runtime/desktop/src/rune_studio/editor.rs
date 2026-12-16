@@ -415,7 +415,9 @@ pub(super) fn selection(
             return Some((sel.set.clone(), sel.layout.clone()));
         }
     }
-    let id = p.mounted_set.as_ref().or_else(|| {
+    let id = p.mounted_set.as_ref()
+        .or_else(|| p.last_output_set.as_ref().filter(|id| p.production.sets.contains_key(*id) && id.as_str() != "room-scene"))
+        .or_else(|| {
         p.production
             .sets
             .keys()

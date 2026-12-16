@@ -76,6 +76,10 @@ impl Workspace {
         if !id.is_monitor() {
             return false;
         }
+        self.panel_mounted(id)
+    }
+
+    pub(crate) fn panel_mounted(&self, id: PanelId) -> bool {
         if self.layout.maximized {
             return id == PanelId::Monitor;
         }

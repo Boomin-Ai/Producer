@@ -1084,7 +1084,17 @@ impl Desk {
         serde_json::json!({"ok":true,"audio":self.status()})
     }
 
+    #[cfg(test)]
     pub fn mix(&self, program: &mut [f32; BLOCK_SAMPLES], mic_peak: f32) {
+        self.mix_program(program, mic_peak, false);
+    }
+    pub fn monitor_failed(&self) -> bool { self.monitor_error.load(Relaxed) }
+    pub fn listen(&self, samples: &[f32; BLOCK_SAMPLES]) {
+        if self.monitor.try_send(*samples).is_err() {
+            self.monitor_drops.fetch_add(1, Relaxed);
+        }
+    }
+    pub fn mix_program(&self, program: &mut [f32; BLOCK_SAMPLES], mic_peak: f32, listening: bool) {
         let Ok(mut p) = self.playback.try_lock() else {
             self.contended_blocks.fetch_add(1, Relaxed);
             return;
@@ -1108,7 +1118,7 @@ impl Desk {
                 *dst = (*dst + sample).clamp(-1., 1.);
             }
         }
-        if has_preview || monitor {
+        if !listening && (has_preview || monitor) {
             if !monitor {
                 bus.fill(0.);
             }
@@ -1188,16 +1198,69 @@ impl Drop for Decoder {
     }
 }
 
+// Core Audio can reject the stereo conversion for a valid MP3. Keep the
+// fallback on the decode worker, with the same sample limit as the native path.
+fn decode_mp3(asset: &Asset, limit: usize) -> Result<Vec<f32>> {
+    use std::{io::Read, process::{Command, Stdio}};
+    let mut child = Command::new(crate::nle::ffmpeg())
+        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", "mp3", "-i"])
+        .arg(asset.path.canonicalize()?)
+        .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().context("Open bundled audio decoder")?;
+    let mut pcm = Vec::new();
+    let read = (|| -> Result<()> {
+        let mut out = child.stdout.take().context("No audio decoder output")?;
+        let mut bytes = [0u8; 32768];
+        let mut tail = 0;
+        loop {
+            let n = out.read(&mut bytes[tail..])?;
+            if n == 0 { break; }
+            let end = tail + n;
+            let count = end / 4;
+            ensure!(pcm.len() + count <= limit, "{} exceeds the decoded audio limit", asset.item.name);
+            pcm.try_reserve(count)?;
+            pcm.extend(bytes[..end].chunks_exact(4).map(|chunk| {
+                let v = f32::from_le_bytes(chunk.try_into().unwrap());
+                if v.is_finite() { v.clamp(-1., 1.) } else { 0. }
+            }));
+            tail = end % 4;
+            bytes.copy_within(end - tail..end, 0);
+        }
+        ensure!(tail == 0 && pcm.len() % 2 == 0, "Incomplete stereo audio");
+        Ok(())
+    })();
+    if read.is_err() { let _ = child.kill(); }
+    let status = child.wait()?;
+    read?;
+    ensure!(status.success(), "Cannot decode {}", asset.item.name);
+    Ok(pcm)
+}
+
 fn decode(asset: &Asset) -> Result<Arc<Clip>> {
-    let path = CString::new(asset.path.as_os_str().as_encoded_bytes())?;
-    let reader = unsafe { studio_audio_open(path.as_ptr()) };
-    ensure!(!reader.is_null(), "Cannot decode {}", asset.item.name);
-    let reader = Decoder(reader);
     let limit = if asset.item.kind == Kind::Music {
         MAX_TRACK_SAMPLES
     } else {
         MAX_EFFECT_SAMPLES
     };
+    let path = CString::new(asset.path.as_os_str().as_encoded_bytes())?;
+    let reader = unsafe { studio_audio_open(path.as_ptr()) };
+    let pcm = if !reader.is_null() {
+        read_native(asset, Decoder(reader), limit)?
+    } else if asset.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) {
+        decode_mp3(asset, limit)?
+    } else {
+        bail!("Cannot decode {}", asset.item.name);
+    };
+    ensure!(!pcm.is_empty(), "{} contains no audio", asset.item.name);
+    Ok(Arc::new(Clip {
+        id: asset.item.id.clone(),
+        name: Arc::from(asset.item.name.as_str()),
+        pcm: pcm.into_boxed_slice(),
+    }))
+}
+
+fn read_native(asset: &Asset, reader: Decoder, limit: usize) -> Result<Vec<f32>> {
     let estimate = ((asset.item.duration_ms.min(600_000) as usize) * RATE * 2 / 1000).min(limit);
     let mut pcm = Vec::with_capacity(estimate);
     let mut chunk = [0.; 8192];
@@ -1221,12 +1284,7 @@ fn decode(asset: &Asset) -> Result<Arc<Clip>> {
                 .map(|&v| if v.is_finite() { v.clamp(-1., 1.) } else { 0. }),
         );
     }
-    ensure!(!pcm.is_empty(), "{} contains no audio", asset.item.name);
-    Ok(Arc::new(Clip {
-        id: asset.item.id.clone(),
-        name: Arc::from(asset.item.name.as_str()),
-        pcm: pcm.into_boxed_slice(),
-    }))
+    Ok(pcm)
 }
 
 fn requested(p: &Playback, job: &Load) -> bool {

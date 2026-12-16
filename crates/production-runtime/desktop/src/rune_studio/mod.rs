@@ -2,6 +2,7 @@
 mod motion_cue;
 mod brand_review;
 mod catalog;
+mod onboarding;
 mod channels;
 mod chat;
 mod voice;
@@ -9,6 +10,8 @@ mod editor;
 mod glyphs;
 mod mixer;
 mod monitor;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod panel_proof;
 mod source_tools;
 mod network;
 mod panels;
@@ -17,6 +20,7 @@ mod panel_frame;
 mod controls;
 mod theme;
 mod people;
+mod rehearsal;
 mod publish;
 mod quick_controls;
 mod publish_options;
@@ -34,7 +38,7 @@ use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
     model::CanvasView,
     platform::Frame,
-    studio_presets::Starter,
+    studio_presets::{Starter, Setup},
     workspace::{Edge, PanelId, WorkspaceCommand},
 };
 use rune::{
@@ -112,7 +116,7 @@ fn field(
         })
         .placeholder(
             if key.starts_with("assistant") {
-                "Ask…"
+                "Ask Assistant…"
             } else if key == "brand-review-handle" {
                 "@handle"
             } else {
@@ -247,12 +251,14 @@ impl Live {
         }
         if let Ok(media) = self.handle.media.try_lock() {
             if let Some(media) = media.as_ref() {
+                // Count completed Program frames directly. Snapshot delivery
+                // can stall while a new scene compiles or saves to disk.
+                self.performance.update([3, 4].map(|i| media.counts[i].load(Ordering::Relaxed)));
                 if let Some(view) = media.clips.try_view() { self.clip_view = Some(view); }
                 if let Some(view) = media.broadcast.try_view() { self.broadcast_view = view; }
             }
         }
         if let Some(snapshot) = self.handle.try_snapshot() {
-            self.performance.update(snapshot.output_frames);
             self.snapshot = snapshot;
         }
         self.previewing
@@ -294,6 +300,7 @@ impl Drop for Live {
 }
 struct RoomTransition {
     preview_set: Option<String>,
+    tour: bool,
     started: Instant,
     opening: bool,
     result: mpsc::Receiver<anyhow::Result<Option<Live>>>,
@@ -319,7 +326,9 @@ struct Studio {
     display_wake: Option<monitor::DisplayWake>,
     monitor_routes: monitor::RouteCache,
     name: TextEdit,
-    starter: Option<Starter>,
+    setup: Setup,
+    creating: Option<(Setup, bool)>,
+    tour: Option<usize>,
     pending: Option<String>,
     quiet: bool,
     resize: Option<WorkspaceCommand>,
@@ -334,7 +343,7 @@ struct Studio {
     set_selection: Option<editor::ControllerSelection>,
     pending_trim: Option<RoomCommand>,
     channels: channels::Channels,
-    naming: bool,
+    show_tour: bool,
     controller_window: second_controller::Launcher,
     starter_images: Option<[rune::Image; Starter::ALL.len()]>,
     pending_link: Option<(crate::room_share::LinkKind, Option<PanelId>, String)>,
@@ -344,6 +353,7 @@ struct Studio {
     settings: settings::Settings,
     studio_settings: Option<settings::StudioSheet>,
     browser_visible: bool,
+    scenes: panels::SceneUi,
     mixer_scrub: Option<(f32, Instant)>,
     network: network::Network,
     publish: publish::Publish,
@@ -355,6 +365,7 @@ struct Studio {
     people_settings: bool,
     people: people::People,
     clip_settings: bool,
+    clip_desk: panels::clips::Desk,
     camera_info: serde_json::Value,
     source: Option<(String, PanelId, String)>,
     marquee: TextEdit,
@@ -382,7 +393,34 @@ struct Studio {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     camera: crate::virtual_camera::Camera,
 }
+// Recording folders use nanoseconds and replay IDs use milliseconds. Convert
+// to seconds at the call site so both views show the same local clock.
+fn local_stamp(seconds: u64) -> Option<(String, String)> {
+    #[cfg(unix)]
+    {
+        let time = libc::time_t::try_from(seconds).ok()?;
+        // SAFETY: localtime_r initializes the stack-local tm on success.
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        if !unsafe { libc::localtime_r(&time, tm.as_mut_ptr()) }.is_null() {
+            let t = unsafe { tm.assume_init() };
+            return Some((format!("{:02}/{:02}", t.tm_mon + 1, t.tm_mday),
+                format!("{:02}:{:02}:{:02}", t.tm_hour, t.tm_min, t.tm_sec)));
+        }
+    }
+    None
+}
+
 impl Studio {
+    fn header_label(&self, id: PanelId) -> bool {
+        self.panel_labels() && self.live.as_ref().is_some_and(|l|
+            l.snapshot.project.workspace.panels[&id].header == crate::workspace::HeaderMode::Standard)
+    }
+    fn panel_view(&self, id: PanelId) -> crate::workspace::PanelView {
+        self.live.as_ref().map(|l| l.snapshot.project.workspace.panels[&id].view).unwrap_or_default()
+    }
+    fn compact_view(&self, id: PanelId) -> bool {
+        self.panel_view(id) == crate::workspace::PanelView::Compact
+    }
     fn panel_labels(&self) -> bool {
         self.live.as_ref().is_some_and(|l| l.snapshot.project.workspace.layout.panel_labels)
     }
@@ -422,7 +460,9 @@ impl Studio {
             display_wake: None,
             monitor_routes: Default::default(),
             name: TextEdit::new(""),
-            starter: None,
+            setup: Setup::default(),
+            creating: None,
+            tour: None,
             pending: None,
             quiet: crate::CHROMIUM_DEV_BUILD || std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some(),
             resize: None,
@@ -437,7 +477,7 @@ impl Studio {
             set_selection: None,
             pending_trim: None,
             channels: Default::default(),
-            naming: false,
+            show_tour: true,
             controller_window: Default::default(),
             starter_images: None,
             pending_link: None,
@@ -455,6 +495,7 @@ impl Studio {
             people_settings: false,
             people: Default::default(),
             clip_settings: false,
+            clip_desk: Default::default(),
             camera_info: Default::default(),
             source: None,
             marquee: TextEdit::new(""),
@@ -463,6 +504,7 @@ impl Studio {
             city_query: TextEdit::new(""),
             studio_settings: None,
             browser_visible: false,
+            scenes: Default::default(),
             mixer_scrub: None,
             city_searched: String::new(),
             city_results: vec![],
@@ -487,17 +529,18 @@ impl Studio {
         }
     }
     fn open(&mut self, path: PathBuf) {
-        self.open_prepared(Some(path.clone()), move || Ok(path));
+        self.open_prepared(Some(path.clone()), false, move || Ok(path));
     }
-    fn open_remote(&mut self, brand: String, room: crate::boomin_account::RemoteRoom, starter: Option<Starter>) {
+    fn open_remote(&mut self, brand: String, room: crate::boomin_account::RemoteRoom, creation: Option<(Setup, bool)>) {
         let base = self.base.clone();
         let Some(account) = &self.settings.account else { return };
         if account.login.brand != brand { return; }
         let storage = account.login.storage_brand.clone();
         let path = crate::boomin_account::room_path(&base, &storage, room.id);
-        self.open_prepared(Some(path), move || crate::boomin_account::prepare_room(&base, &storage, &brand, &room, starter));
+        self.open_prepared(Some(path), creation.is_some_and(|(_, tour)| tour), move ||
+            crate::boomin_account::prepare_room(&base, &storage, &brand, &room, creation.map(|(setup, _)| setup)));
     }
-    fn open_prepared(&mut self, existing: Option<PathBuf>, prepare: impl FnOnce() -> anyhow::Result<PathBuf> + Send + 'static) {
+    fn open_prepared(&mut self, existing: Option<PathBuf>, tour: bool, prepare: impl FnOnce() -> anyhow::Result<PathBuf> + Send + 'static) {
         if self.room_transition.is_some() { return; }
         self.switch_notice = None;
         if let Some(l) = &self.live {
@@ -512,11 +555,17 @@ impl Studio {
         }
         let pending = self.pending.clone();
         let capture = !self.quiet;
-        self.transition(true, move || Live::start(prepare()?, pending, capture).map(Some));
+        self.transition(true, move || {
+            let live = Live::start(prepare()?, pending, capture)?;
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            let live = panel_proof::capture(live);
+            Ok(Some(live))
+        });
+        if let Some(t) = &mut self.room_transition { t.tour = tour; }
     }
     fn transition(&mut self, opening: bool, task: impl FnOnce() -> anyhow::Result<Option<Live>> + Send + 'static) {
         let (send, result) = mpsc::channel();
-        self.room_transition = Some(RoomTransition { preview_set: None, started: Instant::now(), opening, result });
+        self.room_transition = Some(RoomTransition { preview_set: None, tour: false, started: Instant::now(), opening, result });
         std::thread::spawn(move || { let _ = send.send(task()); });
     }
     fn remember_cloud_studio_set(&mut self) {
@@ -555,7 +604,13 @@ impl Studio {
     fn finish_open(&mut self, result: anyhow::Result<Live>) {
         match result {
             Ok(l) => {
+                self.tour = None;
                 self.source_tools = Default::default();
+                self.clip_desk = Default::default();
+                self.clip_settings = false;
+                #[cfg(debug_assertions)]
+                { self.source_tools.rehearsal = std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
+                    && l.snapshot.project.workspace.panel_mounted(PanelId::Inspector); }
                 *crate::ACTIVE_ROOT.write().unwrap() = Some(l.handle.root.clone());
                 if std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
                     if let Ok(relative) = l.handle.root.strip_prefix(&self.base) {
@@ -576,6 +631,7 @@ impl Studio {
                 self.quick_controls = Default::default();
                 self.studio_settings = None;
                 self.controller_scrubs.clear();
+                self.scenes = Default::default();
                 self.mixer_scrub = None;
                 self.set_selection = None;
                 self.slot_picker = None;
@@ -599,7 +655,7 @@ impl Studio {
                     l.handle.monkey.open_browser(false);
                 }
                 self.monitor_routes = Default::default();
-                self.monitor_routes.sync(&l.snapshot.project.workspace, &l.handle.monitor_taps);
+                self.monitor_routes.sync_project(&l.snapshot.project, &l.handle.monitor_taps);
                 if let Some(display) = &self.display_wake {
                     let signal = l.handle.monitor_taps.bind(display.live());
                     for surface in &l.surfaces { surface.set_waker(signal.clone()); }
@@ -670,6 +726,7 @@ impl Studio {
         if let Some(display) = &self.display_wake {
             display.polled();
         }
+        if self.tour.is_some() && !onboarding::available(self) { onboarding::close(self); }
         self.nle.ui.tick_motion_preview(tx);
         source_tools::check(self, tx);
         if self.page != Page::Studio || self.editor.is_some() || self.room_transition.is_some()
@@ -685,6 +742,7 @@ impl Studio {
                 Err(mpsc::TryRecvError::Empty) => return true,
                 Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("Studio transition interrupted")),
             };
+            let tour = transition.tour;
             let preview_set = self.room_transition.take().and_then(|t| t.preview_set);
             match result {
                 Ok(None) => {
@@ -694,6 +752,7 @@ impl Studio {
                 }
                 Ok(Some(live)) => {
                     self.finish_open(Ok(live));
+                    if tour && preview_set.is_none() { onboarding::start(self); }
                     if let Some(id) = preview_set { set_library::studios::preview(self, id); }
                 }
                 Err(error) => {
@@ -718,7 +777,7 @@ impl Studio {
         accounts |= panels::poll_controller_scrubs(self);
         accounts |= self.brand_review.poll();
         accounts |= brand_review::sync_grid(self);
-        accounts |= publish::poll(self) | network::poll(self) | self.set_library.poll();
+        accounts |= panels::clips::poll(self) | publish::poll(self) | network::poll(self) | self.set_library.poll();
         let browser_visible = self.live.as_ref().is_some_and(|l| l.handle.monkey.browser_visible());
         accounts |= self.browser_visible != browser_visible;
         self.browser_visible = browser_visible;
@@ -739,7 +798,10 @@ impl Studio {
             }
         }
         if let Some((brand, room)) = self.settings.created.take() {
-            self.open_remote(brand, room, self.starter);
+            let creation = self.creating.take();
+            self.open_remote(brand, room, creation);
+        } else if !self.settings.busy() {
+            self.creating = None;
         }
         if let Some(result) = self.city_worker.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.city_worker = None;
@@ -772,7 +834,15 @@ impl Studio {
             self.nle.prioritize_output(l.snapshot.recording || l.snapshot.take.busy() || l.broadcast_view.0.active);
             accounts |= self.nle.tick(l.handle.clone(), &l.snapshot);
             let project = &l.snapshot.project;
-            self.monitor_routes.sync(&project.workspace, &l.handle.monitor_taps);
+            self.monitor_routes.sync_project(project, &l.handle.monitor_taps);
+            if let Ok(mut listen) = l.handle.listen.try_lock() {
+                if let Some(id) = listen.as_deref() {
+                    if !project.workspace.panel_mounted(PanelId::Mixer) ||
+                        (id != "@program" && !project.lanes.iter().any(|v| v.source == id)) {
+                        *listen = None;
+                    }
+                }
+            }
             l.handle.monitor_outputs.store(
                 if self.editor.is_some() || project.workspace.monitor_mounted(PanelId::Monitor) {
                     monitor::output_mask(project.canvas.view, self.nle.private(),
@@ -822,7 +892,7 @@ impl Studio {
             let assistant = &l.snapshot.project.workspace.panels[&PanelId::Assistant];
             let dock = &l.snapshot.project.workspace.docks[&assistant.edge];
             let mut changed_chat = false;
-            if self.show_chat && (!assistant.visible || assistant.edge.side() || dock.hidden || !dock.collapsed || self.editor.is_some() || self.editing_docks) {
+            if self.show_chat && (self.editor.is_some() || self.editing_docks) {
                 self.show_chat = false;
                 changed_chat = true;
             }
@@ -830,7 +900,10 @@ impl Studio {
                 self.chat.saved_set();
                 changed_chat = true;
             }
-            changed_chat |= self.chat.tick(l, self.editor.as_ref(), l.snapshot.project.workspace.centered(PanelId::Assistant) || (assistant.visible && !dock.hidden), assistant_target, &mut self.nle);
+            let chat_visible = self.show_chat || !self.chat.input.text.is_empty()
+                || l.snapshot.project.workspace.centered(PanelId::Assistant)
+                || (assistant.visible && !dock.hidden);
+            changed_chat |= self.chat.tick(l, self.editor.as_ref(), chat_visible, assistant_target, &mut self.nle);
             if self.editor.is_none() {
                 if let Some(editor) = self.chat.take_review(l) {
                     self.editor = Some(editor);
@@ -878,27 +951,28 @@ impl Studio {
         }
     }
     fn create(&mut self) {
-        if let Some(a) = &self.settings.account {
-            let name = self.name.text.trim();
-            if name.is_empty() || name.chars().count() > 80 {
-                self.error = "Enter a studio name (up to 80 characters)".into();
-                return;
-            }
-            self.settings.dispatch(
-                self.base.clone(),
-                crate::boomin_account::Action::Create(
-                    a.login.clone(),
-                    name.into(),
-                    self.settings.reference.clone(),
-                ),
-            );
+        if self.room_transition.is_some() || self.settings.busy() || self.creating.is_some() { return; }
+        let name = self.name.text.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            self.error = "Enter a studio name (up to 80 characters)".into();
             return;
         }
-        {
+        if let Some(reason) = self.live.as_ref().and_then(Live::switch_blocker) {
+            self.switch_notice = Some(reason);
+            return;
+        }
+        self.error.clear();
+        self.switch_notice = None;
+        let setup = self.setup;
+        if let Some(a) = &self.settings.account {
+            self.creating = Some((setup, self.show_tour));
+            self.settings.dispatch(self.base.clone(), crate::boomin_account::Action::Create(
+                a.login.clone(), name.into(), self.settings.reference.clone(),
+            ));
+        } else {
             let base = self.base.clone();
-            let name = self.name.text.clone();
-            let starter = self.starter;
-            self.open_prepared(None, move || catalog::create_room(&base, &name, starter));
+            let name = name.to_owned();
+            self.open_prepared(None, self.show_tour, move || catalog::create_room(&base, &name, setup));
         }
     }
     fn stop(&mut self) {
@@ -1049,6 +1123,10 @@ fn desk_content(s: &Studio, width: f32, height: f32) -> El {
         }
         // Space must drive the Edit desk transport before Rune activates
         // whichever button was last clicked (including Delete or Export).
+        if let Some(step) = s.tour.filter(|_| onboarding::available(s)) {
+            return root.child(panels::workspace(s, width, height).disabled(true))
+                .child(onboarding::guide(s, width, height, step));
+        }
         let desk = root.on_key_preview(timeline::preview_key).child(panels::workspace(s, width, height));
         return updates::popover(desk, s, width, height, true);
     }

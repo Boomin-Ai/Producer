@@ -133,6 +133,9 @@ pub(super) fn menu(s: &Studio, ws: &crate::workspace::Workspace, h: f32) -> El {
             toggle_docks(s);
         }))
         .child(button(
+            "studio-tour", "Studio tour", false, super::super::onboarding::start,
+        ).disabled(!super::super::onboarding::available(s)))
+        .child(button(
             "duplicate-workspace",
             "Duplicate workspace",
             false,

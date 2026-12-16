@@ -1591,7 +1591,7 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
             content
         };
     }
-    b = b.gap(7.);
+    b = b.gap(if s.compact_view(PanelId::Publish) {3.} else {7.});
     let queued = s.live.as_ref().and_then(|l| l.clip_view.as_ref())
         .map(|(_, queued)| queued.as_slice()).unwrap_or_default();
     if !signed {
@@ -1747,9 +1747,8 @@ fn local_list(s: &Studio, mut b: El, queued: &[crate::clips::Saved]) -> El {
             .help("Remove from the local queue and keep the saved clip"),
         );
         b = b.child(
-            col()
+            (if s.compact_view(PanelId::Publish) { row().items_center().flex_wrap().padding(3.) } else { col().padding(7.) })
                 .gap(3.)
-                .padding(7.)
                 .radius(5.)
                 .fill(color(SURFACE))
                 .child(subhead(&clip.name))
@@ -1801,7 +1800,7 @@ pub(super) fn post_card(card: El, horizontal: bool) -> El {
 }
 
 fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool) -> El {
-    let horizontal = s.live.as_ref().is_some_and(|live| !live.snapshot.project.workspace.panels[&PanelId::Publish].edge.side());
+    let horizontal = !s.compact_view(PanelId::Publish) && s.live.as_ref().is_some_and(|live| !live.snapshot.project.workspace.panels[&PanelId::Publish].edge.side());
     let mut heading = row().key("publish-list-heading").w_full().items_center().gap(4.)
         .child(subhead(match s.publish.tab {
             PublishTab::Overview => "Published timeline",

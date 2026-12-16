@@ -1,17 +1,17 @@
 [
   {
-    "icon": "timeline",
-    "title": "Timeline · Beta",
-    "description": "Open Editor to cut footage, grade clips and make highlights while recording. Ask the Assistant to draft a cut for review."
-  },
-  {
     "icon": "studio",
-    "title": "Producer Motion · Beta",
-    "description": "Build animated titles and overlays in Assets → Graphics. Select a caption and choose Spoken to highlight each word."
+    "title": "Start with a layout",
+    "description": "Choose Live show, Interview, Highlights or Editor for a new studio. Pair any layout with a starting set."
   },
   {
     "icon": "camera",
-    "title": "Live sources and monitors",
-    "description": "Frame and grade a camera on Program. Open Monitor settings to watch up to four feeds side by side."
+    "title": "Make room for the picture",
+    "description": "Press ⌘E and open a panel’s ⋯ menu. Try Compact for a list of saved clips or Review for one preview."
+  },
+  {
+    "icon": "timeline",
+    "title": "Take a studio tour",
+    "description": "Follow a short guide to the controls on your desk. Open the active workspace tab to replay the tour."
   }
 ]

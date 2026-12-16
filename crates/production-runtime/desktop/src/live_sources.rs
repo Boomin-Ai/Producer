@@ -5,6 +5,8 @@ use crate::platform::Draw;
 use producer_native_media::boundary::OutputSize;
 use producer_production_contract::editorial::Grade;
 mod color;
+mod stack;
+pub(crate) use stack::Stack;
 pub(crate) use color::{GradeTable, Uniform};
 use serde::{Deserialize, Serialize};
 use std::{

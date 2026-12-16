@@ -565,3 +565,205 @@ fn live_curves_edit_four_channels_and_preserve_input_conversion() {
     assert_eq!(cleared.value.grade, Grade::default());
     assert!(cleared.value.slog3);
 }
+
+#[test]
+fn source_drag_commits_once_in_rail_shelf_and_center_and_respects_sets() {
+    check::<280,560>();
+    check::<980,192>();
+    check::<750,480>();
+    fn check<const W:u16,const H:u16>() {
+        let (w,h) = (W as f32,H as f32);
+        let root = tempfile::tempdir().unwrap();
+        let (base, commands) = fixture(root.path());
+        let mut state = base.state;
+        let snap = &mut state.live.as_mut().unwrap().snapshot;
+        snap.project.mounted_set = None;
+        snap.project.remember_scene_set();
+        snap.program_kind = "room".into();
+        let mut ui = rune::Runtime::new(state, |s, _| {
+            let (w,h) = (W as f32,H as f32);
+            el().size(w,h).child(panels::sources::panel(s,w,h))
+        }, (w,h), rune::Env::default());
+        ui.frame(0.);
+        ui.settle_all();
+        let (x,y) = ui.find("source-select-screen").expect("screen tile");
+        let (a,b) = ui.find("source-select-camera").expect("camera tile");
+        ui.pointer_down(x,y);
+        ui.pointer_move(a,b);
+        ui.frame(0.02);
+        assert!(commands.try_recv().is_err());
+        ui.pointer_up(a,b);
+        ui.frame(0.02);
+        let RoomCommand::SourceOrder { scene, before, after } = commands.try_recv().expect("missing reorder").command
+            else { panic!("drag accidentally selected the input"); };
+        assert!(commands.try_recv().is_err());
+        assert_eq!(scene,"studio");
+        assert_eq!(before,["camera","movie","screen"]);
+        assert_eq!(after,["screen","camera","movie"]);
+        ui.update(|s,_| s.live.as_mut().unwrap().snapshot.project.mounted_set = Some("studio".into()));
+        ui.frame(0.02);
+        ui.settle_all();
+        ui.pointer_down(x,y);
+        ui.pointer_move(a,b);
+        ui.pointer_up(a,b);
+        ui.frame(0.02);
+        assert!(commands.try_iter().all(|c| !matches!(c.command,RoomCommand::SourceOrder{..})));
+    }
+}
+
+#[test]
+fn studio_panels_follow_center_membership_and_keep_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut ui, commands) = fixture(root.path());
+    click(&mut ui, "live-source-0-0");
+    for center in [PanelId::Sources, PanelId::Inspector, PanelId::Monitor] {
+        ui.update(|s,_| {
+            let ws = &mut s.live.as_mut().unwrap().snapshot.project.workspace;
+            for (id,edge) in [(PanelId::Sources,Edge::Bottom), (PanelId::Inspector,Edge::Right), (PanelId::Monitor,Edge::Left)] {
+                if id != center { ws.apply_studio(WorkspaceCommand::Move { panel: id, edge }).unwrap(); }
+            }
+            ws.apply_studio(WorkspaceCommand::PlaceCenter { panel: center, index: None }).unwrap();
+        });
+        ui.frame(0.02);
+        ui.settle_all();
+        assert!(ui.find("sources-panel").is_some());
+        assert!(ui.find("monitor-controls").is_some());
+        assert!(ui.find("live-inspector").is_some());
+        assert!(ui.find("live-inspector-popout").is_none());
+        assert!(ui.find("live-inspect").is_none());
+        assert!(ui.find("device-camera").is_some());
+        inspector_capture(&mut ui, &format!("center-{}.png",center.key()));
+        assert!(commands.try_recv().is_err());
+    }
+}
+
+#[test]
+fn source_tile_opens_adjust_gear_opens_input_and_lock_protects_order() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut ui, commands) = fixture(root.path());
+    ui.update(|s, _| {
+        let snap = &mut s.live.as_mut().unwrap().snapshot;
+        snap.project.mounted_set = None;
+        snap.project.remember_scene_set();
+        snap.program_kind = "room".into();
+        let ws = &mut snap.project.workspace;
+        for (panel, edge) in [(PanelId::Sources, Edge::Left), (PanelId::Inspector, Edge::Right)] {
+            ws.apply_studio(WorkspaceCommand::Move { panel, edge }).unwrap();
+            ws.apply_studio(WorkspaceCommand::Visibility { panel, visible: true }).unwrap();
+        }
+    });
+    ui.frame(0.02);
+    ui.settle_all();
+    click(&mut ui, "device-camera");
+    assert!(ui.state.source_tools.input);
+    assert!(ui.find("live-inspector").is_some());
+    assert!(ui.find("live-inspector-popout").is_none());
+    click(&mut ui, "source-select-camera");
+    assert!(!ui.state.source_tools.input);
+    assert!(ui.find("adjust-Exposure").is_some());
+    click(&mut ui, "live-source-lock");
+    let (x, y) = ui.find("source-select-screen").unwrap();
+    let (a, b) = ui.find("source-select-camera").unwrap();
+    ui.pointer_down(x, y);
+    ui.pointer_move(a, b);
+    ui.frame(0.02);
+    assert!(ui.state.source_tools.reorder.is_none());
+    ui.pointer_up(a, b);
+    ui.frame(0.02);
+    assert!(commands.try_iter().all(|c| !matches!(c.command, RoomCommand::SourceOrder { .. })));
+}
+
+#[test]
+fn scenes_cue_privately_take_explicitly_and_reorder_without_switching() {
+    fn run<const W:u16,const H:u16>() {
+        let root=tempfile::tempdir().unwrap();
+        let (base,commands)=fixture(root.path());
+        let mut state=base.state;
+        let snap=&mut state.live.as_mut().unwrap().snapshot;
+        snap.project.add_scene().unwrap();
+        snap.project.add_scene().unwrap();
+        let ids=snap.project.ordered_scenes();
+        let (w,h)=(W as f32,H as f32);
+        let mut ui=rune::Runtime::new(state,|s,_| {
+            let (w,h)=(W as f32,H as f32);
+            el().size(w,h).child(panels::scenes::panel(s,w,h))
+        },(w,h),rune::Env::default());
+        ui.frame(0.);
+        ui.settle_all();
+        let key=|i:usize|format!("scene-{}",ids[i]);
+        click(&mut ui,&key(1));
+        click(&mut ui,"scenes-mix");
+        assert!(commands.try_recv().is_err());
+        click(&mut ui,"scenes-take");
+        let RoomCommand::SceneTake {from,id,mix_ms}=commands.try_recv().unwrap().command else {panic!()};
+        assert_eq!((&from,&id,mix_ms),(&ids[0],&ids[1],500));
+        let (x,y)=ui.find(&key(0)).unwrap();
+        let (a,b)=ui.find(&key(1)).unwrap();
+        ui.pointer_down(x,y);
+        ui.pointer_move(a,b);
+        ui.frame(0.02);
+        assert!(commands.try_recv().is_err());
+        ui.pointer_up(a,b);
+        ui.frame(0.02);
+        let RoomCommand::SceneMove {before,from,to}=commands.try_recv().unwrap().command else {panic!()};
+        assert!(commands.try_recv().is_err());
+        assert_eq!((from,to),(0,1));
+        let mut p=ui.state.live.as_ref().unwrap().snapshot.project.clone();
+        let program=p.active_scene.clone();
+        p.move_scene(&before,from,to).unwrap();
+        assert!(p.move_scene(&before,from,to).is_err());
+        assert_eq!(p.active_scene,program);
+        let saved:crate::model::RoomProject=serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(saved.ordered_scenes()[0],ids[1]);
+    }
+    run::<280,660>();
+    run::<870,212>();
+    run::<720,555>();
+}
+
+#[test]
+fn mixer_listen_is_local_and_fx_targets_one_lane() {
+    fn run<const W:u16,const H:u16>() {
+        let root=tempfile::tempdir().unwrap();
+        let (base,commands)=fixture(root.path());
+        let mut state = base.state;
+        if W==537 {
+            let lanes=&mut state.live.as_mut().unwrap().snapshot.project.lanes;
+            lanes.retain(|lane|matches!(lane.source.as_str(),"microphone"|"movie"));
+            lanes.push(crate::model::Lane {
+                id:"a2".into(),label:"Keys".into(),source:"take".into(),kind:"audio".into(),
+                muted:false,gain:0.78,
+            });
+        }
+        let mut ui=rune::Runtime::new(state,|s,_| {
+            let (w,h)=(W as f32,H as f32);
+            el().size(w,h).child(mixer::panel(s,w,h))
+        },(W as f32,H as f32),rune::Env::default());
+        ui.frame(0.);
+        ui.settle_all();
+        if W==537 {
+            let (a,b)=ui.find("gain-microphone").unwrap();
+            let (x,y)=ui.find("gain-take").unwrap();
+            let (p,q)=ui.find("listen-@program").unwrap();
+            assert!(a<x && x<p && p<W as f32 && q<b && (b-y).abs()<2.);
+            assert!(ui.find("mute-take").unwrap().1 < H as f32-10.);
+        }
+        click(&mut ui,"listen-movie");
+        assert_eq!(ui.state.live.as_ref().unwrap().handle.listen.lock().unwrap().as_deref(),Some("movie"));
+        click(&mut ui,"stop-cue");
+        assert!(ui.state.live.as_ref().unwrap().handle.listen.lock().unwrap().is_none());
+        assert!(commands.try_recv().is_err());
+        click(&mut ui,"fx-comp-movie");
+        let RoomCommand::ChannelFx{source,fx}=commands.try_recv().unwrap().command else {panic!()};
+        assert_eq!(source,"movie");
+        assert!(fx.compress && !fx.low_cut);
+        click(&mut ui,"mute-movie");
+        assert!(matches!(commands.try_recv().unwrap().command,RoomCommand::Gain{source,..} if source=="movie"));
+        click(&mut ui,"unity-movie");
+        assert!(matches!(commands.try_recv().unwrap().command,RoomCommand::Gain{gain,..} if gain==1.0));
+    }
+    run::<260,610>();
+    run::<537,329>();
+    run::<890,192>();
+    run::<720,550>();
+}

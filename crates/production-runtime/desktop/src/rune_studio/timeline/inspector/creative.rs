@@ -74,6 +74,7 @@ pub(in crate::rune_studio::timeline) fn apply_preset(s: &mut Studio, name: &str)
         if s.nle.edit.revision != rev {
             s.nle.ui.transition = None;
             s.nle.ui.folds &= !(1 << 7);
+            s.nle.ui.compact_groups |= 1 << 7;
             s.nle.ui.inspect_audio = false;
             s.nle.ui.inspect_page = 1;
             titles::show_inspector(s);

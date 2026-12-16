@@ -297,7 +297,7 @@ pub(super) fn browser(s: &Studio, width: f32, height: f32) -> El {
         .label("Assets")
         .disabled(n.reviewed().is_some())
         .on_drop_files(import_files);
-    if s.panel_labels() {
+    if s.header_label(PanelId::Assets) {
         panel = panel.child(title("Assets", 14., 620., TEXT));
     }
     panel = panel.child(menus::header(s, available));
@@ -320,7 +320,9 @@ pub(super) fn browser(s: &Studio, width: f32, height: f32) -> El {
                 ),
         );
     }
-    let g = geometry(available, bin, !is_media);
+    let g = if s.compact_view(PanelId::Assets) {
+        geometry(available, &State { layout: Layout::List, large: bin.large, ..Default::default() }, !is_media)
+    } else { geometry(available, bin, !is_media) };
     let filter = u.query.text.trim().to_lowercase();
     let body = if is_media {
         media::rows(s, g, &filter)

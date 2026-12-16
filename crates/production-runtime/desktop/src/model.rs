@@ -162,6 +162,9 @@ pub fn set_label(id: &str) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoomScene {
+    /// Front to back for unmounted Studio only. Set layouts own their paint order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_order: Vec<String>,
     pub name: String,
     pub composition: Set,
     pub mounted_set: Option<String>,
@@ -266,6 +269,8 @@ pub struct RoomProject {
     pub rendering_show: bool,
     #[serde(default)]
     pub room_scenes: BTreeMap<String, RoomScene>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scene_order: Vec<String>,
     #[serde(default = "default_active_scene")]
     pub active_scene: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,6 +292,8 @@ pub struct RoomProject {
     pub camera_grades: BTreeMap<String, CameraGrade>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mic_sync: crate::mic_sync::Profiles,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub channel_fx: BTreeMap<String, crate::engine::mix::Fx>,
 }
 /// Source-local software grade. Integer controls keep wire values and reset exact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -784,11 +791,13 @@ impl RoomProject {
                 },
             ],
             room_scenes: BTreeMap::new(),
+            scene_order: Vec::new(),
             active_scene: default_active_scene(),
             scene: "studio".into(),
             inputs: BTreeMap::new(),
             camera_grades: BTreeMap::new(),
             mic_sync: Default::default(),
+            channel_fx: Default::default(),
         }
     }
     /// Capture identity is separate from source type. Each endpoint receives its
@@ -1406,6 +1415,7 @@ impl RoomProject {
             self.room_scenes.insert(
                 self.active_scene.clone(),
                 RoomScene {
+                    source_order: Vec::new(),
                     name: "Studio".into(),
                     mounted_show: None,
                     composition: Self::bare_composition(),
@@ -1418,6 +1428,24 @@ impl RoomProject {
             scene.mounted_set = self.mounted_set.clone();
             scene.mounted_layout = self.mounted_layout.clone();
         }
+    }
+    /// Legacy and externally updated rooms may have no order or stale entries.
+    pub fn ordered_scenes(&self) -> Vec<String> {
+        let mut ids = Vec::with_capacity(self.room_scenes.len());
+        for key in self.scene_order.iter().chain(self.room_scenes.keys()) {
+            if self.room_scenes.contains_key(key) && !ids.contains(key) { ids.push(key.clone()); }
+        }
+        ids
+    }
+    pub fn move_scene(&mut self, before: &[String], from: usize, to: usize) -> Result<()> {
+        let mut ids = self.ordered_scenes();
+        if ids != before || from >= ids.len() || to >= ids.len() {
+            bail!("The scenes changed. Drag again.");
+        }
+        let id = ids.remove(from);
+        ids.insert(to, id);
+        self.scene_order = ids;
+        Ok(())
     }
     pub fn add_scene(&mut self) -> Result<String> {
         if self.room_scenes.len() >= 32 {
@@ -1438,6 +1466,8 @@ impl RoomProject {
         if let Some(edits) = self.live_sources.get(&self.active_scene).cloned() {
             Arc::make_mut(&mut self.live_sources).insert(id.clone(), edits);
         }
+        self.scene_order = self.ordered_scenes();
+        self.scene_order.push(id.clone());
         self.room_scenes.insert(id.clone(), scene);
         Ok(id)
     }
@@ -1459,6 +1489,7 @@ impl RoomProject {
             self.select_scene(&fallback)?;
         }
         self.room_scenes.remove(id);
+        self.scene_order.retain(|key| key != id);
         Arc::make_mut(&mut self.live_sources).remove(id);
         Ok(())
     }
@@ -1472,7 +1503,11 @@ impl RoomProject {
         {
             bail!("Unknown room source");
         }
+        for scene in self.room_scenes.values_mut() {
+            scene.source_order.retain(|id| id != source);
+        }
         self.lanes.retain(|l| l.source != source);
+        self.channel_fx.remove(source);
         self.inputs.remove(source);
         self.camera_grades.remove(source);
         crate::live_sources::remove_grade(Arc::make_mut(&mut self.live_sources), source);
@@ -1682,7 +1717,7 @@ impl RoomProject {
         Ok(next)
     }
     pub fn assistant_context(&self) -> serde_json::Value {
-        serde_json::json!({"renderGraph":{"profile":"producer.render/1","paint":"graph","pass":"fragment","language":"WGSL function body","inputs":["pass","source","image","layers"],"outputGraphs":"maps each layout ID to its terminal graph; layers are premultiplied RGBA","uniforms":["frame.info.xy = target pixels","frame.info.z = seconds","frame.info.w = layout progress","frame.params = four constants or numeric room fields"],"maxPasses":8,"commands":["setEditPreview","setEditSave"]},"room":self.room,"scenes":{"active":self.active_scene,"items":self.room_scenes.keys().collect::<Vec<_>>(),"commands":["sceneAdd","sceneSelect"],"addCopiesCurrentScene":true,"maximum":32},"activeView":self.canvas.view,"renderTargets":{"landscape":self.canvas.landscape,"vertical":self.canvas.vertical},"set":self.scene,"show":"native-show","authorAtRoomDimensions":true,"showLayoutsUseRoomDimensions":true,"responsiveLayout":true,"capabilities":["document.transaction","timeline.trim","canvas.size","panel.visibility","timeline.dock","workspace.move","workspace.place","workspace.routeMonitor","source.addInput","source.configureInput","workspace.resize","workspace.collapse","workspace.activate","transport.seek","take.place","take.refresh","take.inspect","surface.style"],"workspace":{"layout":self.workspace,"panels":crate::workspace::PanelId::ALL,"edges":crate::workspace::Edge::ALL,"operation":"workspace","themes":["classic","orbitalGreen"],"monitorRouting":crate::workspace::Workspace::monitor_context(),"actions":["setTheme","setHeader","move","place","placeCenter","routeMonitor","activate","visibility","collapse","hideDock","resize","resizeSplit","reset"],"timelineEdges":["top","bottom"],"changesAffectOutput":false},"inputs":{"bindings":self.inputs,"commands":["addInput","configureInput"],"types":["camera","microphone"],"independentGainAndMute":true,"newMicrophonesMuted":true,"changesRequireIdleRecording":true},"visualRendering":{"surfaceStyle":["solid","linearGradient","veil","alpha","pixelRadius","innerBorder","grain","text"],"textFonts":["system-font"],"nativeTextTextureBudgetBytes":33554432,"maxTextElements":128,"writeOperation":"document.transaction.setSurface","resourcesPreparedOffRenderAudioLane":true}})
+        serde_json::json!({"renderGraph":{"profile":"producer.render/1","paint":"graph","pass":"fragment","language":"WGSL function body","inputs":["pass","source","image","layers"],"outputGraphs":"maps each layout ID to its terminal graph; layers are premultiplied RGBA","uniforms":["frame.info.xy = target pixels","frame.info.z = seconds","frame.info.w = layout progress","frame.params = four constants or numeric room fields"],"maxPasses":8,"commands":["setEditPreview","setEditSave"]},"room":self.room,"scenes":{"active":self.active_scene,"items":self.ordered_scenes(),"commands":["sceneAdd","sceneSelect"],"addCopiesCurrentScene":true,"maximum":32},"activeView":self.canvas.view,"renderTargets":{"landscape":self.canvas.landscape,"vertical":self.canvas.vertical},"set":self.scene,"show":"native-show","authorAtRoomDimensions":true,"showLayoutsUseRoomDimensions":true,"responsiveLayout":true,"capabilities":["document.transaction","timeline.trim","canvas.size","panel.visibility","timeline.dock","workspace.move","workspace.place","workspace.routeMonitor","source.addInput","source.configureInput","workspace.resize","workspace.collapse","workspace.activate","transport.seek","take.place","take.refresh","take.inspect","surface.style"],"workspace":{"layout":self.workspace,"panels":crate::workspace::PanelId::ALL,"edges":crate::workspace::Edge::ALL,"operation":"workspace","themes":["classic","orbitalGreen"],"monitorRouting":crate::workspace::Workspace::monitor_context(),"actions":["setTheme","setHeader","setPanelView","move","place","placeCenter","routeMonitor","activate","visibility","collapse","hideDock","resize","resizeSplit","reset"],"timelineEdges":["top","bottom"],"changesAffectOutput":false},"inputs":{"bindings":self.inputs,"commands":["addInput","configureInput"],"types":["camera","microphone"],"independentGainAndMute":true,"newMicrophonesMuted":true,"changesRequireIdleRecording":true},"visualRendering":{"surfaceStyle":["solid","linearGradient","veil","alpha","pixelRadius","innerBorder","grain","text"],"textFonts":["system-font"],"nativeTextTextureBudgetBytes":33554432,"maxTextElements":128,"writeOperation":"document.transaction.setSurface","resourcesPreparedOffRenderAudioLane":true}})
     }
 }
 pub fn time(seconds: f64) -> Result<Time> {

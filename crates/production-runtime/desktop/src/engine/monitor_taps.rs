@@ -31,6 +31,7 @@ impl Feed {
 pub(crate) struct Tap {
     pub surface: NativeSurface,
     pub input: Option<Arc<Frame>>,
+    pub thumbnail_only: bool,
 }
 /// One producer owns a group of NativeSurface mailboxes. Rune dispatches a
 /// whole app poll for *each* wake. Publish all changed pictures first, then
@@ -103,6 +104,9 @@ impl Taps {
         }
     }
     pub fn configure(&self, ws: &Workspace) {
+        self.configure_with_sources(ws, &[]);
+    }
+    pub fn configure_with_sources(&self, ws: &Workspace, thumbnails: &[String]) {
         let mut wanted = Vec::with_capacity(6);
         for (_, r) in ws.aux_monitors() {
             for &i in r.indices() {
@@ -111,11 +115,16 @@ impl Taps {
                 }
             }
         }
+        let monitors = wanted.len();
+        for id in thumbnails {
+            let feed = Feed::Input(id.clone());
+            if !wanted.contains(&feed) { wanted.push(feed); }
+        }
         let mut routes = self.routes.lock().unwrap();
         routes.revision = routes.revision.wrapping_add(1);
         let taps = &mut routes.feeds;
         taps.retain(|feed, _| wanted.contains(feed));
-        for feed in wanted {
+        for (index, feed) in wanted.into_iter().enumerate() {
             taps.entry(feed).or_insert_with(|| {
                 let surface = NativeSurface::new();
                 if let Some(batch) = self.batch.get() {
@@ -124,8 +133,9 @@ impl Taps {
                 Tap {
                     surface,
                     input: None,
+                    thumbnail_only: false,
                 }
-            });
+            }).thumbnail_only = index >= monitors;
         }
         self.has_sources.store(
             taps.keys().any(|feed| matches!(feed, Feed::Input(_))),

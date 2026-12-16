@@ -314,7 +314,7 @@ pub(super) fn scroll_lanes(s: &mut Studio, height: f32, dy: f32) {
     if dy == 0. { return; }
     let doc = display(s);
     let scrollable = height >= 86. && pan_limit(doc.duration(), span(doc, s.nle.ui.zoom)) > 0.;
-    let (v, _) = Vertical::new(s.nle.ui.track_y, height, text_rows(doc).len(), lane_rows(s).len(), scrollable);
+    let (v, _) = Vertical::new(s.nle.ui.track_y, height, text_rows(doc).len(), lane_rows(s).len(), scrollable, s.compact_view(PanelId::Timeline));
     s.nle.ui.track_y = (v.offset - dy).clamp(0., v.limit);
 }
 
@@ -340,6 +340,7 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
         overlays.len(),
         lanes.len(),
         scrollable,
+        s.compact_view(PanelId::Timeline),
     );
     let view = View {
         vertical,
@@ -603,7 +604,7 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
             if (original.is_none() || source.lane != dest.lane)
                 && !new_row
                 && !audio
-                && !n.ui.no_strip
+                && show_strip(s)
                 && reason.is_none()
             {
                 let step = (h * 1.5).clamp(48., 114.);
@@ -766,7 +767,7 @@ fn tile(
         0.
     };
     let picture_h = h - wave_h;
-    if !audio && !n.ui.no_strip {
+    if !audio && show_strip(s) {
         let w = (picture_h * 1.5).clamp(44., 114.);
         for i in 0..(width / w).ceil() as usize {
             let at = i as f32 * w;
@@ -1869,11 +1870,11 @@ mod tests {
 
     #[test]
     fn compact_canvas_preserves_ruler_and_an_editable_row() {
-        let (v, h) = Vertical::new(0., 61., 0, 1, false);
+        let (v, h) = Vertical::new(0., 61., 0, 1, false, false);
         assert_eq!(v.viewport, 38.);
         assert_eq!(h, 38.);
         assert_eq!(v.limit, 0.);
-        let (v, h) = Vertical::new(1000., 61., 1, 2, false);
+        let (v, h) = Vertical::new(1000., 61., 1, 2, false, false);
         assert_eq!(h, 35.);
         assert_eq!(v.offset, v.limit);
         assert_eq!(v.limit, TEXT_ROW + h * 2. - v.viewport);

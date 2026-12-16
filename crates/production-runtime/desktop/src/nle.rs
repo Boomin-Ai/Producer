@@ -53,7 +53,7 @@ type Document = (Arc<Edit>, Arc<Paths>);
 type Result<T> = anyhow::Result<T>;
 type Thumbs = BTreeMap<u64, Arc<[u8]>>;
 
-fn ffmpeg() -> PathBuf {
+pub(crate) fn ffmpeg() -> PathBuf {
     #[cfg(test)]
     if let Some(path) = std::env::var_os("LIVE_TEST_FFMPEG") {
         return path.into();
@@ -205,6 +205,16 @@ impl Drop for Session {
 }
 
 impl Session {
+    pub(crate) fn clip_writable(&self) -> bool {
+        !self.read_only
+    }
+
+    pub(crate) fn clip_asset(&self, path: &Path) -> Option<&Asset> {
+        self.paths.iter().find_map(|(id, p)| {
+            (p == path).then(|| self.edit.assets.get(id)).flatten()
+        })
+    }
+
     // Wake Rune when a private picture lands, even while transport and
     // controls are idle. Keep this binding across studio changes.
     pub(crate) fn set_monitor_waker(&mut self, wake: rune::Waker) {

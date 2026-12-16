@@ -1,11 +1,13 @@
 //! The same grading surface serves the dock and the lightweight live popover.
 //! Live writes are targeted to the selected Program source only.
 use super::*;
+use crate::rune_studio::panel_frame as frame;
 use crate::live_sources::Transform;
 
 fn section(s: &Studio, panel: El, index: u8, name: &str, body: impl FnOnce() -> El) -> El {
     let mask = 1 << index;
-    let folded = s.source_tools.folds & mask != 0;
+    let compact = s.compact_view(PanelId::Inspector);
+    let folded = if compact { s.nle.ui.compact_live_groups & mask == 0 } else { s.source_tools.folds & mask != 0 };
     let panel = panel.child(el().w_full().h(1.).fill(color(LINE))).child(
         row()
             .key(format!("live-section-{index}"))
@@ -16,7 +18,7 @@ fn section(s: &Studio, panel: El, index: u8, name: &str, body: impl FnOnce() -> 
             .h(24.)
             .gap(6.)
             .items_center()
-            .radius(4.)
+            .radius(frame::CONTROL)
             .hover_fill(color(SURFACE))
             .child(glyph(
                 if folded { "chevron-down" } else { "chevron-up" },
@@ -24,7 +26,9 @@ fn section(s: &Studio, panel: El, index: u8, name: &str, body: impl FnOnce() -> 
                 GRAY,
             ))
             .child(title(name.to_uppercase(), 10., 650., GRAY))
-            .on_press(move |s: &mut Studio| s.source_tools.folds ^= mask),
+            .on_press(move |s: &mut Studio| {
+                if compact { s.nle.ui.compact_live_groups ^= mask; } else { s.source_tools.folds ^= mask; }
+            }),
     );
     if folded {
         panel
@@ -43,16 +47,21 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
             .any(|lane| lane.source == source)
     });
     let input = has_input && s.source_tools.input;
+    let wide = !popup && width >= 580.;
+    let width = if wide { (width - frame::INSET) * 0.5 } else { width };
+    let icon = match source { "movie" | "take" => "image", "screen" => "screen", _ => "camera" };
     let mut name = row()
         .w_full()
         .items_center()
-        .gap(6.)
+        .gap(frame::GAP)
+        .h(24.)
+        .child(glyph(icon, 15., MUTED))
         .child(
             title(source_tools::name(s, h), 13., 650., WHITE)
                 .grow(1.)
                 .w(0.),
         )
-        .child(title("On Program", 10., 600., MINT));
+        .child(frame::status("Program", true));
     if popup {
         name = name.child(
             button("close-live-inspector", "×", false, |s| {
@@ -69,8 +78,8 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
         .w_full()
         .h_full()
         .min_w(0.)
-        .padding(8.)
-        .gap(5.)
+        .padding(frame::INSET)
+        .gap(frame::GAP)
         .child(name);
     if has_input {
         let key = source.to_owned();
@@ -92,7 +101,7 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
         .h(0.)
         .gap(4.);
     if input {
-        list = list.child(panels::source_settings(s, source, false));
+        list = list.child(panels::source_settings(s, source, false).max_w(520.));
     } else {
         let subject = Subject::Live(h);
         let a = h.clone();
@@ -162,6 +171,15 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
             ));
         } else if h.value.slog3 {
             list = list.child(title("S-Gamut3.Cine → Rec. 709", 11., 550., MINT));
+        }
+        if wide {
+            let grade_panel = section(s, list, 1, "Grade", || grade(s, subject, width));
+            let curves_panel = section(s, col().w(0.).grow(1.).min_w(0.).gap(frame::GAP), 2,
+                "Curves", || curves::panel(s, subject, width));
+            return panel.child(row().w_full().h(0.).grow(1.).min_h(0.).gap(12.)
+                .child(grade_panel.w(0.).grow(1.).h_full().scroll(Default::default()))
+                .child(el().w(1.).h_full().fill(color(LINE)))
+                .child(curves_panel.h_full().scroll(Default::default())));
         }
         list = section(s, list, 1, "Grade", || grade(s, subject, width));
         list = section(s, list, 2, "Curves", || curves::panel(s, subject, width));

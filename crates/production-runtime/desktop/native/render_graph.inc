@@ -136,7 +136,7 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
     return YES;
 }
 
-static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
+static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,id<MTLTexture> destination,
                          const NRDraw *draws,size_t count,NRVisualResources *resources,
                          id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile) {
     @synchronized(r->_commitGate[output]) {
@@ -151,7 +151,7 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
             for(uint32_t slot=draw->reserved;slot<=draw->source;slot++){
                 NRFragmentPass *p=resources.passes[slot];
                 BOOL final=draw->kind==5 && slot==draw->source;
-                id<MTLTexture> target=final?r->_rgb[output]:r->_graphSurfaces[output][slot];
+                id<MTLTexture> target=final?destination:r->_graphSurfaces[output][slot];
                 if(!target || target.width!=p->width || target.height!=p->height){
                     if(final)return NO;
                     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:p->width height:p->height mipmapped:NO];
@@ -250,15 +250,15 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
             }
         }
         if(explicitOutput && movedVideo &&
-           !encodeLayers(r,command,r->_rgb[output],0,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+           !encodeLayers(r,command,destination,0,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
         if(cueGroup && cueGroup<64){
             for(size_t i=0;i<count;i++){
                 if(draws[i].kind==5 || draws[i].group!=cueGroup)continue;
-                if(!encodeLayers(r,command,r->_rgb[output],1ull<<cueGroup,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+                if(!encodeLayers(r,command,destination,1ull<<cueGroup,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
                 break;
             }
         }
-        if(!explicitOutput && !encodeLayers(r,command,r->_rgb[output],0,NO,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+        if(!explicitOutput && !encodeLayers(r,command,destination,0,NO,draws,count,resources,live,results,djTitle,profile,-1))return NO;
         for(size_t i=0;i<64;i++)if(!results[i])r->_graphSurfaces[output][i]=nil;
     }
     return YES;

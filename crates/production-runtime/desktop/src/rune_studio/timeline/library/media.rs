@@ -128,23 +128,10 @@ fn take_name(stamp: u64) -> String {
     if stamp == 0 {
         return "Earlier recordings".into();
     }
-    #[cfg(unix)]
-    {
-        let time = (stamp / 1_000_000_000) as libc::time_t;
-        // SAFETY: localtime_r writes only to this stack-local tm.
-        let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
-        if !unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
-            return format!(
-                "{:02}/{:02} · {:02}:{:02}:{:02}",
-                tm.tm_mon + 1,
-                tm.tm_mday,
-                tm.tm_hour,
-                tm.tm_min,
-                tm.tm_sec
-            );
-        }
-    }
-    format!("Take {}", stamp / 1_000_000_000)
+    let seconds = stamp / 1_000_000_000;
+    crate::rune_studio::local_stamp(seconds)
+        .map(|(date, clock)| format!("{date} · {clock}"))
+        .unwrap_or_else(|| format!("Take {seconds}"))
 }
 
 fn folder(
@@ -549,7 +536,7 @@ fn card(s: &Studio, a: &Asset, g: Geometry, ordered: Arc<Vec<String>>) -> El {
         a,
         g.image_w,
         g.image_h,
-        bin.layout == Layout::Strip,
+        !g.list && bin.layout == Layout::Strip,
         skim,
     );
     if !g.list {

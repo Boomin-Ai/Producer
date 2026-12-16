@@ -167,7 +167,7 @@ unsafe extern "C" {
     fn CVPixelBufferGetHeight(buffer: *mut c_void) -> usize;
     fn nr_set_rehearsal_timing(handle: *mut c_void, active: bool);
     fn nr_rehearsal_timing(handle: *mut c_void, output: u32, generation: u64) -> *mut c_char;
-    fn nr_render_graded(
+    fn nr_render_scene(
         room: *mut c_void,
         output: u32,
         w: u32,
@@ -182,6 +182,7 @@ unsafe extern "C" {
         motion: *const crate::render_graph::composition::Frame,
         pts: f64,
         generation: u64,
+        mix: *const NativeSceneMix,
     ) -> i32;
     fn nr_record_start(
         room: *mut c_void,
@@ -903,6 +904,33 @@ unsafe impl Sync for RenderHandle {}
 pub type GradeSlots = Arc<std::sync::RwLock<[[f32; 4]; 8]>>;
 #[derive(Clone)]
 pub struct RenderTarget(Arc<std::sync::RwLock<Option<RenderHandle>>>, GradeSlots, Option<crate::engine::motion_output::Bus>);
+#[repr(C)]
+struct NativeSceneMix {
+    draws: *const Draw,
+    count: usize,
+    text: *mut c_void,
+    dj: *mut c_void,
+    weight: f32,
+}
+
+/// Compiled outgoing layers for this tick. No captured program frame or extra
+/// camera sessions. Guest-clock workers sample their own deadline and inputs.
+#[derive(Clone)]
+pub(crate) struct OutgoingScene {
+    pub draws: [Vec<Draw>; 2],
+    pub visuals: Arc<crate::visuals::Visuals>,
+    pub dj_title: Option<Arc<TextCache>>,
+    pub started: f64,
+    pub duration: f64,
+}
+
+impl OutgoingScene {
+    pub fn weight(&self, at: f64) -> f32 {
+        let t = ((at - self.started) / self.duration).clamp(0., 1.) as f32;
+        1. - t * t * (3. - 2. * t)
+    }
+}
+
 impl RenderTarget {
     pub fn set_grades(&mut self, grades: GradeSlots) { self.1 = grades; }
     pub(crate) fn set_motion(&mut self, bus: crate::engine::motion_output::Bus) { self.2=Some(bus); }
@@ -932,6 +960,23 @@ impl RenderTarget {
         at: f64,
         revision: u64,
     ) -> bool {
+        self.render_scene(output, w, h, draws, frames, text, dj_title, input_grades, at, revision, None)
+    }
+
+    pub(crate) fn render_scene(
+        &self,
+        output: usize,
+        w: u32,
+        h: u32,
+        draws: &[Draw],
+        frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache,
+        dj_title: Option<&TextCache>,
+        input_grades: Option<&crate::live_sources::GradeTable>,
+        at: f64,
+        revision: u64,
+        outgoing: Option<&OutgoingScene>,
+    ) -> bool {
         let target = self.0.read().unwrap();
         let Some(handle) = target.as_ref() else { return false };
         let mut ptrs = frames
@@ -942,8 +987,21 @@ impl RenderTarget {
         // The native call copies the table into command-owned memory before returning.
         let input_ptrs = input_grades.map(|table| table.each_ref()
             .map(|v|v.as_ref().map_or(std::ptr::null(), Arc::as_ptr)));
+        // All borrows end with encoding. Metal retains resources needed by
+        // the command buffer, including those belonging to the old graph.
+        let mix = outgoing.and_then(|old| {
+            let layers = old.draws.get(output)?;
+            let weight = old.weight(at);
+            (weight > 0.).then(|| NativeSceneMix {
+                draws: layers.as_ptr(),
+                count: layers.len(),
+                text: old.visuals.text.0.as_ptr(),
+                dj: old.dj_title.as_ref().map_or(std::ptr::null_mut(), |t| t.0.as_ptr()),
+                weight,
+            })
+        });
         unsafe {
-            nr_render_graded(
+            nr_render_scene(
                 handle.0.as_ptr(),
                 output as u32,
                 w,
@@ -958,6 +1016,7 @@ impl RenderTarget {
                 motion.as_ref().map_or(std::ptr::null(), |frame| frame as *const _),
                 at,
                 revision,
+                mix.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
             ) != 0
         }
     }

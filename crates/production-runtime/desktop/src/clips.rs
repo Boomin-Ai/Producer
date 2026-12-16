@@ -685,7 +685,7 @@ fn store(root: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     file.persist(root.join(name))?;
     Ok(())
 }
-fn chrono_label(ms: u128) -> String {
+pub(crate) fn chrono_label(ms: u128) -> String {
     let secs = (ms / 1000) % 86400;
     format!(
         "{:02}:{:02}:{:02} UTC",

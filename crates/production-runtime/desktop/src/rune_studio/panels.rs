@@ -1,7 +1,13 @@
 use super::*;
 mod room;
+use super::panel_frame as frame;
+pub(super) mod clips;
+pub(super) mod scenes;
+pub(super) use scenes::SceneUi;
 mod desks;
 mod viewer;
+pub(super) mod sources;
+pub(super) use sources::SourceDrag;
 mod auxiliary;
 pub(super) use desks::DeskUi;
 use crate::workspace::DockControl;
@@ -130,8 +136,7 @@ pub(super) fn toolbar_dropdown(key: &'static str, anchor: &'static str, align: r
         .focus_return(anchor).w(width).radius(10.).continuous_corners()
         .transition(rune::Transition::offset(0., -7.))
 }
-fn inspector_visible(s:&Studio, ws:&crate::workspace::Workspace, area:crate::workspace::DockRect) -> bool {
-    let id=PanelId::Inspector;
+pub(super) fn panel_visible(s:&Studio, ws:&crate::workspace::Workspace, area:crate::workspace::DockRect, id: PanelId) -> bool {
     if ws.layout.maximized || !ws.visible(id) {return false;}
     if ws.centered(id) {
         let grid=ws.center_grid();
@@ -148,6 +153,21 @@ fn inspector_visible(s:&Studio, ws:&crate::workspace::Workspace, area:crate::wor
     !ws.layout.tabbed[edge as usize] || dock.active.filter(|p|ids.contains(p)).or_else(||ids.first().copied())==Some(id)
 }
 
+pub(super) fn desktop_bounds(s:&Studio, ws:&crate::workspace::Workspace, w:f32, h:f32)
+    -> (crate::workspace::RoomBounds, bool, f32) {
+    let mut bounds = ws.bounds(w, h, s.editing_docks);
+    let assistant = &ws.panels[&PanelId::Assistant];
+    let assistant_dock = &ws.docks[&assistant.edge];
+    // Collapsed horizontal docks already have their own quick composer.
+    let inline = !ws.layout.maximized && !ws.centered(PanelId::Assistant)
+        && assistant.visible && !assistant.edge.side() && !assistant_dock.hidden && assistant_dock.collapsed;
+    let quick_chat = !s.editing_docks && !inline
+        && !panel_visible(s, ws, bounds.center, PanelId::Assistant);
+    let studio_height = if quick_chat { h - 38. } else { h };
+    if quick_chat { bounds = ws.bounds(w, studio_height, false); }
+    (bounds, quick_chat, studio_height)
+}
+
 pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
@@ -157,7 +177,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if let Some(c) = &s.resize {
         let _ = ws.apply(c.clone());
     }
-    let bounds = ws.bounds(w, h, s.editing_docks);
+    let (bounds, quick_chat, studio_height) = desktop_bounds(s, &ws, w, h);
     let layout = ws.layout;
     let maximized = layout.maximized && !s.editing_docks;
     let streaming = l.broadcast_view.0.active;
@@ -207,7 +227,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     // entire room before laying out docks, including resize handles and unoccupied seams.
     let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
     let mut body = col().key("studio-dock-area").absolute(0., 48.)
-        .w_full().h((h - 74.).max(0.)).clip_rounded(0.).instant_changes();
+        .w_full().h((studio_height - 74.).max(0.)).clip_rounded(0.).instant_changes();
     for edge in Edge::ALL {
         let rect = bounds.docks[edge as usize];
         if rect.w <= 0. || rect.h <= 0. { continue; }
@@ -262,6 +282,14 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .child(title(health, 10., 550., ink)),
     );
     let mut completed = completed;
+    if quick_chat {
+        let y = studio_height - 26.;
+        completed = completed.child(seam(y)).child(
+            theme::dock_surface(col()).key("studio-chat-bar")
+                .absolute(0., y + 1.).w_full().h(37.).px(8.).justify_center()
+                .child(super::chat::compact(s))
+        );
+    }
     if !s.editing_docks && !maximized {
         for edge in Edge::ALL {
             let size = bounds.extents[edge as usize];
@@ -274,7 +302,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             }
         }
     }
-    if s.source.is_none() && s.source_tools.popup && !inspector_visible(s, &ws, bounds.center) {
+    if s.source.is_none() && s.source_tools.popup && !panel_visible(s, &ws, bounds.center, PanelId::Inspector) {
         if let Some(hit) = super::source_tools::selected(s) {
             // Leave the opposite side of Program clickable, especially the
             // selected source's handles. This is deliberately non-modal.
@@ -408,7 +436,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         completed.child(sheet)
     } else if let Some(panel) = super::people::compact_popout(s, &ws, w, h) {
         completed.child(panel)
-    } else if let Some(panel) = super::chat::popout(s, &ws) {
+    } else if let Some(panel) = super::chat::popout(s, quick_chat || ws.panels[&PanelId::Assistant].edge != Edge::Top, w, h) {
         completed.child(panel)
     } else {
         completed
@@ -569,8 +597,7 @@ mod workbench_toolbar_tests {
             guest_thumbnail: NativeSurface::new(), worker: None, reviewing: Default::default(),
             previewing: Default::default(), guest_view: Default::default(), updated: Instant::now(),
         });
-        let mut rt = rune::Runtime::new(state, |s, _| studio_list(&s.live.as_ref().unwrap().snapshot,
-            PanelId::Sources, false), (360., 600.), rune::Env::default());
+        let mut rt = rune::Runtime::new(state, |s, _| sources::panel(s, 360., 600.), (360., 600.), rune::Env::default());
         for (devices, usb_available, host_missing) in [
             (serde_json::json!([host]), false, false),
             (serde_json::json!([host, usb]), true, false),
@@ -1520,168 +1547,6 @@ fn p_mic(s: &Snapshot) -> (f32, bool) {
         .find(|l| l.source == "microphone")
         .map_or((1., false), |l| (l.gain, l.muted))
 }
-fn studio_list(snap: &Snapshot, id: PanelId, compact: bool) -> El {
-    let p = &snap.project;
-    let mut list = if compact { row().items_center() } else { col() };
-    list = list.gap(4.).min_w(0.);
-    let tile = |key: String, active: bool| {
-        let r = row()
-            .key(key)
-            .items_center()
-            .gap(5.)
-            .px(6.)
-            .h(if compact { 28. } else { 34. })
-            .radius(5.)
-            .fill(color(if active { 0x17372f } else { SURFACE }))
-            .border(1., color(if active { 0x4c9a80 } else { 0x263443 }));
-        if compact {
-            r.max_w(224.)
-        } else {
-            r.w_full()
-        }
-    };
-    if id == PanelId::Scenes {
-        for (key, scene) in &p.room_scenes {
-            let active = &p.active_scene == key;
-            let selected = key.clone();
-            let mut item = tile(format!("scene-{key}"), active)
-                .child(glyph("screen", 14., if active { MINT } else { MUTED }))
-                .role("button")
-                .label(scene.name.clone())
-                .focusable(true)
-                .child(title(
-                    &scene.name,
-                    12.,
-                    550.,
-                    if active { MINT } else { TEXT },
-                ));
-            if !compact {
-                item = item.child(el().grow(1.));
-                if active {
-                    item = item.child(title("On", 10., 600., MINT));
-                }
-            }
-            let select = item.on_press(move |s: &mut Studio| {
-                s.send(RoomCommand::SceneSelect { id: selected.clone() });
-            });
-            let mut scene_row = row().items_center().gap(3.).min_w(0.)
-                .child(if compact { select } else { select.w(0.).grow(1.) });
-            if p.room_scenes.len() > 1 {
-                let id = key.clone();
-                let label = format!("Options for {}", scene.name);
-                let delete = format!("Delete {}", scene.name);
-                let anchor = format!("scene-options-{key}");
-                let menu_anchor = anchor.clone();
-                scene_row = scene_row.child(
-                    tool(&anchor, "more", &label, false, |_| {}).size(23., 24.)
-                        .on_press_tx(move |_: &mut Studio, tx| {
-                            let id = id.clone();
-                            tx.popup_menu(
-                                rune::PopupMenu::new().item(rune::PopupItem::new("delete", &delete)),
-                                menu_anchor.clone(),
-                                move |s: &mut Studio, pick, _| {
-                                    if pick == Some("delete") {
-                                        s.send(RoomCommand::SceneRemove { id });
-                                    }
-                                },
-                            );
-                        }).disabled(active && (snap.recording || snap.take.busy())),
-                );
-            }
-            list = list.child(scene_row);
-
-        }
-    } else {
-        let seq = p.production.sequences.get("main");
-        for lane in p.lanes.iter().filter(|l| l.kind != "graphics") {
-            let source = lane.source.clone();
-            let kind = p
-                .inputs
-                .get(&source)
-                .map_or(source.as_str(), |b| b.kind.as_str());
-            let (symbol, ready) = match kind {
-                "camera" => ("camera", slot_ready(snap, &source)),
-                "microphone" => (
-                    "mic",
-                    if source == "microphone" {
-                        snap.audio_frames > 0
-                    } else {
-                        snap.input_status.get(&source).is_some_and(|v| v.frames > 0)
-                    },
-                ),
-                "screen" => ("screen", snap.frame_age_ms[1] >= 0.),
-                _ => ("studio", snap.source_frames[2] > 0),
-            };
-            let clip = seq.and_then(|seq| {
-                seq.placements
-                    .iter()
-                    .find(|c| c.source == source)
-                    .map(|c| c.id.clone())
-            });
-            let selected = clip.is_some() && snap.selected_clip == clip;
-            let inspect = source.clone();
-            let mut name = row()
-                .min_w(0.)
-                .items_center()
-                .gap(5.)
-                .role("button")
-                .label(lane.label.clone())
-                .focusable(true)
-                .child(glyph(symbol, 14., MUTED))
-                .child(title(&lane.label, 12., 500., TEXT))
-                .on_press(move |s: &mut Studio| {
-                    super::source_tools::inspect_source(s,&inspect);
-                    s.send(RoomCommand::Select { clip: clip.clone() });
-                });
-            if !compact {
-                name = name.grow(1.);
-            }
-            let disconnected = kind == "camera" && selected_device_id(snap, &source, kind).is_some_and(|id|
-                !snap.cameras.as_array().is_some_and(|devices| devices.iter().any(|d| d["id"] == id)));
-            let settings = el()
-                .key(format!("device-{source}"))
-                .size(22., 22.)
-                .center()
-                .role("button")
-                .label(format!("{} settings", lane.label))
-                .focusable(true)
-                .child(glyph("settings", 14., MUTED))
-                .on_press(move |s: &mut Studio| {
-                    open_source(s, &source, PanelId::Sources, format!("device-{source}"));
-                });
-            let mut entry = tile(format!("source-row-{}", lane.id), selected).child(name);
-            if disconnected {
-                entry = entry.child(title("Disconnected", 10., 500., MUTED));
-            } else {
-                entry = entry.child(el().size(4., 4.).radius(2.).fill(color(if ready { MINT } else { 0x52636f })));
-            }
-            list = list.child(entry.child(settings));
-        }
-        for camera in snap.cameras.as_array().into_iter().flatten() {
-            let (Some(id), Some(name)) = (camera["id"].as_str(), camera["name"].as_str()) else { continue };
-            if device_used_elsewhere(snap, "", "camera", id) { continue; }
-            let device = id.to_owned();
-            list = list.child(tile(format!("available-camera-{id}"), false)
-                .role("button").label(format!("Add {name}")).focusable(true)
-                .child(glyph("camera", 14., MUTED))
-                .child(title(name, 12., 500., TEXT).min_w(0.).grow(1.))
-                .child(glyph("plus", 13., MUTED))
-                .disabled(input_selection_locked(snap))
-                .on_press(move |s: &mut Studio| s.send(RoomCommand::AddInput {
-                    kind: "camera".into(), device: device.clone(),
-                })));
-        }
-    }
-    if compact {
-        row()
-            .w_full()
-            .min_w(0.)
-            .items_center()
-            .gap(4.)
-            .child(list.min_w(0.).grow(1.).scroll_x())
-            .child(list_add(id))
-    } else { list }
-}
 pub(super) fn list_add(id: PanelId) -> El {
     (if id == PanelId::Scenes {
         send_tool(
@@ -1772,7 +1637,8 @@ fn strip(s: &Studio, id: PanelId, edge: Edge) -> El {
     let snap = &l.snapshot;
     let mut r = row().h(34.).items_center().gap(4.).min_w(0.);
     match id {
-        PanelId::Sources | PanelId::Scenes => return studio_list(snap, id, true),
+        PanelId::Sources => return sources::panel(s, 0., 34.),
+        PanelId::Scenes => return scenes::panel(s, 0., 34.),
         PanelId::Timeline => return super::timeline::strip(s).scroll_x(),
         PanelId::Mixer => return super::mixer::channels(s, edge, true),
         PanelId::People => return super::people::compact(s),
@@ -1898,13 +1764,22 @@ fn dock(
         }
         let frame = &ws.panels[&id];
         let mut panel = super::panel_frame::surface(id, frame);
-        if id.is_monitor() || matches!(id, PanelId::Timeline | PanelId::Assets | PanelId::Inspector) {
+        if id.is_monitor() || matches!(id,
+            PanelId::Scenes | PanelId::Mixer | PanelId::Sources | PanelId::Timeline
+            | PanelId::Assets | PanelId::Inspector | PanelId::People | PanelId::Clips | PanelId::Assistant
+        ) {
             let content = if ws.docks[&edge].collapsed {
                 strip(s, id, edge)
             } else {
                 let panel_width = if edge.side() { width } else { span };
                 let panel_height = if edge.side() { span } else { height };
                 match id {
+                    PanelId::People => super::people::panel(s, panel_width, panel_height),
+                    PanelId::Clips => clips::panel(s, panel_width, panel_height),
+                    PanelId::Assistant => super::chat::desk(s, panel_width, panel_height),
+                    PanelId::Scenes => scenes::panel(s, panel_width, panel_height),
+                    PanelId::Mixer => super::mixer::panel(s, panel_width, panel_height),
+                    PanelId::Sources => sources::panel(s, panel_width, panel_height),
                     PanelId::Monitor => viewer::panel(s,panel_width,panel_height,ws.layout),
                     _ if id.is_monitor() => auxiliary::panel(s, id, panel_width, panel_height),
                     PanelId::Timeline => super::timeline::panel(s, panel_width, panel_height),
@@ -1919,7 +1794,7 @@ fn dock(
         let composing = id == PanelId::Publish && s.publish.composing && s.quick_controls.publish.is_none();
         if id == PanelId::QuickControls && !edge.side() {
             let live = s.live.as_ref().unwrap();
-            let shortcuts = if !ws.docks[&edge].collapsed {
+            let shortcuts = if !ws.docks[&edge].collapsed && !s.compact_view(id) {
                 super::quick_controls::expanded_rail(s, live, edge)
             } else {
                 super::quick_controls::rail(s, live)
@@ -1927,7 +1802,7 @@ fn dock(
             list = list.child(panel.padding(3.).gap(0.).child(shortcuts));
             continue;
         }
-        let inline_set_header = id == PanelId::Controls && !edge.side()
+        let inline_set_header = id == PanelId::Controls && (!edge.side() || width>=555.)
             && set_control_target(s, &s.live.as_ref().unwrap().snapshot).is_some();
         let inline_publish_header = id == PanelId::Publish && split_publish
             && s.publish.scope.is_some() && !s.publish.accounts_open;
@@ -1935,14 +1810,12 @@ fn dock(
             if let Some(header) = super::panel_frame::header(s, id, frame.header, split_publish) { panel = panel.child(header); }
         }
         if ws.docks[&edge].collapsed {
-            if matches!(id, PanelId::Controls | PanelId::QuickControls | PanelId::Assistant) { panel = panel.padding(3.).gap(0.); }
+            if matches!(id, PanelId::Controls | PanelId::QuickControls) { panel = panel.padding(3.).gap(0.); }
             panel = panel.child(strip(s, id, edge));
         } else if composing {
             panel = panel.child(super::publish::inline_composer(s, split_publish));
         } else if id == PanelId::Publish && split_publish {
             panel = panel.child(super::publish::panel(s, col().gap(5.), true, frame.header == crate::workspace::HeaderMode::Hidden));
-        } else if id == PanelId::Assistant {
-            panel = panel.padding(0.).gap(0.).child(super::chat::panel(s, false));
         } else {
             if id == PanelId::Network {
                 if let Some(switcher) = super::network::switcher(s) {
@@ -1950,7 +1823,7 @@ fn dock(
                 }
             }
             let body = panel_body(s, id, edge, if edge.side() { width } else { span });
-            panel = if id == PanelId::Controls && !edge.side() {
+            panel = if inline_set_header {
                 panel.child(body)
             } else {
                 panel.child(super::panel_frame::scroll_body(id, body))
@@ -2239,11 +2112,34 @@ pub(super) fn edit_set_button() -> El {
 
 fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: &crate::model::SetLayoutPair, on: bool, width: f32, shelf: bool) -> El {
     let project = &snap.project;
-    let mut heading = row().items_center().gap(6.)
-        .child(title(crate::model::set_label(show_id.unwrap_or(key)), 18., 650., TEXT).grow(1.));
+    let owner = key.to_owned();
+    let picker = row().key("prepare-set").role("button").focusable(true)
+        .label("Prepare another set").help("Select a set to prepare off air")
+        .min_w(0.).grow(1.).items_center().gap(frame::GAP).h(26.).px(5.)
+        .radius(frame::CONTROL).hover_fill(color(SURFACE))
+        .child(title(crate::model::set_label(show_id.unwrap_or(key)), 14., 650., TEXT))
+        .child(glyph("chevron-down",12.,MUTED))
+        .on_press_tx(move |s:&mut Studio,tx| {
+            let Some(live)=&s.live else {return};
+            let mut menu=rune::PopupMenu::new();
+            for id in live.snapshot.project.production.sets.keys().filter(|id| id.as_str()!="room-scene") {
+                menu=menu.item(rune::PopupItem::new(id,crate::model::set_label(id)).checked(id==&owner));
+            }
+            tx.popup_menu(menu, "prepare-set", |s:&mut Studio,choice,_| {
+                let (Some(id), Some(live))=(choice,&s.live) else {return};
+                let p=&live.snapshot.project;
+                if !p.production.sets.contains_key(id) {return;}
+                s.slot_picker=None;
+                s.set_selection = if p.mounted_set.as_deref()==Some(id) {None} else {
+                    Some(super::editor::ControllerSelection::new(p.active_scene.clone(),id.to_owned(),
+                        p.default_set_selection(id),None))
+                };
+            });
+        });
+    let mut heading = row().items_center().gap(frame::GAP).child(picker);
     heading = heading.child(tool("open-second-controller", "screen", "Open second controller", false,
         |s| super::second_controller::sync(s, true)).size(26., 26.));
-    if shelf || project.workspace.panels[&PanelId::Controls].header == crate::workspace::HeaderMode::Hidden {
+    if shelf || !project.workspace.layout.panel_labels || project.workspace.panels[&PanelId::Controls].header == crate::workspace::HeaderMode::Hidden {
         heading = heading.child(edit_set_button());
     }
 
@@ -2314,6 +2210,12 @@ fn set_controls_header(snap: &Snapshot, show_id: Option<&str>, key: &str, pair: 
     }
     actions = actions.child(action);
     let status = status.min_w(0.).h(16.).help(output);
+    if width >= 555. {
+        return col().key("set-controls-header").w_full().gap(frame::GAP)
+            .child(row().items_center().h(30.).gap(10.)
+                .child(heading.min_w(0.).grow(1.)).child(status).child(actions))
+            .child(el().key("set-header-divider").h(1.).w_full().fill(color(theme::SEAM)));
+    }
     let header = col().key("set-controls-header").min_w(0.).gap(5.).child(heading.h(if shelf { 26. } else { 23. }));
     let header = if shelf {
         header.child(status).child(actions.self_start())
@@ -2524,8 +2426,9 @@ pub(super) fn layout_tile(
     let description = format!("{name} · {status_text}");
     tile.key(id).role("button").label(&description).help(description)
         .focusable(true).checked(selected).focus_selected(selected)
-        .min_w(0.).gap(5.).padding(4.).radius(6.)
-        .border(1., color(if selected { TEXT } else { theme::SEAM }))
+        .min_w(0.).gap(5.).padding(4.).radius(frame::RADIUS)
+        .fill(color(if selected {theme::TRACK_SELECTED} else {theme::TRACK}))
+        .border(1., color(if selected { MINT } else { theme::SEAM }))
         .hover_fill(color(theme::GRIP_HOVER)).press_fill(color(theme::ROW))
         .focus_ring(2., 2., color(theme::SLIDER_VALUE))
         .child(if thumbnail_above { caption.w_full() } else { caption.grow(1.) })
@@ -2547,8 +2450,8 @@ pub(super) fn layout_buttons(
     let mounted = snap.program_kind == "set" && p.mounted_set.as_ref() == Some(key);
     let on = running || mounted;
     let set = &p.production.sets[key];
-    let columns = ((shot_area + 5.) / 100.).floor().clamp(1., 4.);
-    let shot_width = ((shot_area - (columns - 1.) * 5.) / columns).clamp(50., 180.);
+    let columns = ((shot_area + frame::GAP) / if shot_area >= 375. {168.} else {117.}).floor().clamp(1., 5.);
+    let shot_width = ((shot_area - (columns - 1.) * frame::GAP) / columns).floor().clamp(50., 294.);
     let compact = !matches!(placement, LayoutPlacement::Panel);
     let thumb_width = if compact { 40. } else { shot_width - 10. };
     let in_rail = matches!(placement, LayoutPlacement::Rail);
@@ -2562,9 +2465,12 @@ pub(super) fn layout_buttons(
         let active = chosen == *pair;
         let snap_directed = snap.active_host_shot.is_some();
         let name = if key == "my-first-million" && chosen.landscape == "landscape" { "Two hosts" } else { &layout.label };
-        let thumbnail = s.set_library.shot_image(s.live.as_ref().unwrap(), key, set, None, &chosen.landscape, thumb_width, thumb_width * 9. / 16.);
+        let rows = s.compact_view(if compact { PanelId::QuickControls } else { PanelId::Controls });
+        let thumbnail = if rows { None } else {
+            s.set_library.shot_image(s.live.as_ref().unwrap(), key, set, None, &chosen.landscape, thumb_width, thumb_width * 9. / 16.)
+        };
         let status = LayoutStatus::for_pair(snap, set, &chosen);
-        let mut item = layout_tile(format!("{prefix}layout-{}", chosen.landscape), name, thumbnail, status, active, !compact);
+        let mut item = layout_tile(format!("{prefix}layout-{}", chosen.landscape), name, thumbnail, status, active, !compact && !rows);
         if compact {
             item = item.disabled(active && !running && (!mounted || !snap_directed));
         } else {
@@ -2590,7 +2496,7 @@ pub(super) fn layout_buttons(
         return cards.fold(row().gap(4.).items_center(), |rail, card| rail.child(card.w(116.).min_w(116.).h(28.)));
     }
     let LayoutPlacement::Shortcut(columns) = placement else {
-        return cards.fold(row().flex_wrap().gap(5.), |grid, card| grid.child(card));
+        return cards.fold(row().flex_wrap().gap(frame::GAP), |grid, card| grid.child(card));
     };
 
     // Size these cards against the actual inner width of the expanded editor.
@@ -2621,7 +2527,8 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
         let (show_id, running, set_on_output) = (*show_id, *running, *set_on_output);
         let on = running || set_on_output;
         let set = &p.production.sets[key];
-        let shelf = !edge.side();
+        let wide = width >= 555. && section.is_none();
+        let shelf = !edge.side() || wide;
         // Allow compact shelves to pan across the three panes once their controls
         // reach their minimum usable widths. Each pane scrolls vertically on its own.
         let padding = if theme::orbital() { 16. } else { 12. };
@@ -2639,6 +2546,9 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             }
         }
         let has_show = !players.is_empty();
+        let dual = wide && !has_show;
+        let center_width = if dual {((width-padding-13.) * 0.60).floor()} else {center_width};
+        let end_width = if dual {width-padding-13.-center_width} else {end_width};
         b = b.gap(8.);
         let shots_open = !s.folded_shots.contains(key);
         let layout_open = section == Some(DockControl::LayoutControls) || s.expanded_layout_controls.contains(key);
@@ -3097,7 +3007,24 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
                     .child(content.w_full()).scroll(Default::default())
             };
             let seam = || el().w(1.).h_full().fill(color(theme::SEAM));
-            let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(6.);
+            let mut columns = row().key("set-control-columns").w_full().h(0.).min_h(0.).grow(1.).gap(frame::GAP);
+            if wide {
+                // Header stays reachable when scrolling either the rundown,
+                // layout gallery, or the selected shot's inputs.
+                if has_show {
+                    let rundown = players.into_iter().fold(col().gap(frame::GAP), |column, player| column.child(player));
+                    columns = columns.child(pane("set-segments-column", overview_width, rundown)).child(seam());
+                }
+                let mut detail = col().gap(9.).min_w(0.)
+                    .child(title(if active_shot.is_empty() {"Selected layout"} else {active_shot}, 13., 620., TEXT));
+                if slots.is_empty() {
+                    detail=detail.child(title("No assignable inputs in this layout",11.,500.,MUTED).wrap());
+                }
+                columns = columns
+                    .child(pane("set-shots-column", center_width, shots))
+                    .child(seam()).child(pane("set-settings-column", end_width, detail.child(sources)));
+                return col().h(0.).grow(1.).min_h(0.).w_full().gap(7.).child(header).child(columns.scroll_x());
+            }
             if has_show {
                 let rundown = players.into_iter().fold(col().gap(6.), |column, player| column.child(player));
                 columns = columns
@@ -3129,70 +3056,36 @@ fn panel_body(s: &Studio, id: PanelId, edge: Edge, width: f32) -> El {
     let l = s.live.as_ref().unwrap();
     let snap = &l.snapshot;
     let p = &snap.project;
-    let mut b = col().gap(4.).min_w(0.);
+    let b = col().gap(4.).min_w(0.);
     match id {
-        PanelId::Scenes | PanelId::Sources => studio_list(snap, id, false),
+        PanelId::Scenes => scenes::panel(s, width, 540.),
+        PanelId::Sources => sources::panel(s, width, 600.),
         PanelId::Mixer => super::mixer::channels(s, edge, false),
         PanelId::QuickControls => super::quick_controls::panel(s, width),
         PanelId::Controls => set_controls_body(s, edge, width, None),
-        PanelId::Clips => {
-            if let Some((state, _)) = &l.clip_view {
-                b = b.child(
-                    command(
-                        "clips-save",
-                        format!("Save last {}s", state.settings.seconds),
-                        false,
-                        RoomCommand::ClipsSave,
-                    )
-                    .disabled(!state.ready || state.saving),
-                );
-                if s.clip_settings {
-                    b = b.child(clip_settings(s, state, ""));
-                }
-                if let Some(err) = &state.error {
-                    b = b.child(title(err, 11., 500., 0xffadb3));
-                }
-                for clip in &state.recent {
-                    let mut files = row().gap(4.).items_center();
-                    for file in &clip.files {
-                        let icon = match file.output {
-                            crate::clips::Output::Landscape => "clip-landscape",
-                            crate::clips::Output::Vertical => "clip-portrait",
-                            crate::clips::Output::Both => "play",
-                        };
-                        let label = format!("Play {}", file.output.label());
-                        files = files.child(clip_file_tool(
-                            &format!("clip-{}-{}-false", clip.id, file.output.label()),
-                            icon, &label, file.path.clone(), false,
-                        ));
-                    }
-                    if let Some(file) = clip.files.first() {
-                        files = files.child(clip_file_tool(
-                            &format!("clip-{}-{}-true", clip.id, file.output.label()),
-                            "folder", "Show in Finder", file.path.clone(), true,
-                        ));
-                    }
-                    b = b.child(row().w_full().min_w(0.).items_center().gap(6.).padding(5.).radius(6.)
-                        .border(1., color(theme::TRANSPORT_BORDER)).fill(color(SURFACE))
-                        .child(title(&clip.name, 11., 550., TEXT).grow(1.).min_w(0.))
-                        .child(files));
-                }
-            }
-            b
-        }
         // These panels manage their own scroll views directly inside dock().
-        PanelId::Timeline | PanelId::Inspector | PanelId::Assets | PanelId::Monitor
+        PanelId::Clips | PanelId::People | PanelId::Assistant
+        | PanelId::Timeline | PanelId::Inspector | PanelId::Assets | PanelId::Monitor
         | PanelId::Monitor2 | PanelId::Monitor3 | PanelId::Monitor4 => b,
         PanelId::Network => super::network::panel(s, b),
         PanelId::Publish => super::publish::panel(s, b, false, p.workspace.panels[&id].header == crate::workspace::HeaderMode::Hidden),
         PanelId::Dj | PanelId::Sound => audio(s, id, b, edge, width),
-        PanelId::People => super::people::panel(s, b, false),
-        PanelId::Assistant => b,
     }
 }
 fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
     let desk = &s.live.as_ref().unwrap().handle.studio_audio;
     let status = desk.status();
+    let compact = s.compact_view(panel);
+    if compact { b = b.gap(2.); }
+    let gain = |name: &'static str, value: f32, change: fn(&mut Studio, f32)| {
+        if compact {
+            row().w_full().items_center().gap(6.).h(24.)
+                .child(title(name, 11., 550., MUTED))
+                .child(col().min_w(0.).w(0.).grow(1.)
+                    .child(compact_slider(&format!("gain-{name}"), name, value, change)))
+                .child(title(format!("{:.0}%", value * 100.), 10., 550., TEXT))
+        } else { slider(name, value, change) }
+    };
     let cmd = |key: String, label: String, on: bool, c| {
         command(key, label, on, RoomCommand::StudioAudio { command: c })
     };
@@ -3219,7 +3112,7 @@ fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
         ));
         b = b
             .child(top)
-            .child(slider("Sound", status.sound_gain, |s, v| {
+            .child(gain("Sound", status.sound_gain, |s, v| {
                 s.send(RoomCommand::StudioAudio {
                     command: Audio::Gain {
                         bus: Bus::Sound,
@@ -3249,7 +3142,7 @@ fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
             }
         } else {
             let mut items = selected.items.into_iter();
-            let columns = if edge.side() || width < 300. { 1 } else { 2 };
+            let columns = if compact { (width / 110.).floor().clamp(1., 6.) as usize } else if edge.side() || width < 300. { 1 } else { 2 };
             while items.len() > 0 {
                 let mut lane = row().min_w(0.).w_full().gap(3.);
                 for item in items.by_ref().take(columns) {
@@ -3297,7 +3190,7 @@ fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
             .grow(1.)
             .min_w(0.)
             .items_center()
-            .h(38.)
+            .h(if compact {30.} else {38.})
             .px(3.)
             .gap(4.)
             .radius(6.)
@@ -3345,7 +3238,7 @@ fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
     }
     b = b
         .child(decks)
-        .child(slider("Music", status.music_gain, |s, v| {
+        .child(gain("Music", status.music_gain, |s, v| {
             s.send(RoomCommand::StudioAudio {
                 command: Audio::Gain {
                     bus: Bus::Music,
@@ -3353,7 +3246,7 @@ fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
                 },
             })
         }))
-        .child(slider("Duck", status.duck_amount, |s, v| {
+        .child(gain("Duck", status.duck_amount, |s, v| {
             s.send(RoomCommand::StudioAudio {
                 command: Audio::DuckAmount { amount: v },
             })
@@ -3393,7 +3286,7 @@ fn audio(s: &Studio, panel: PanelId, mut b: El, edge: Edge, width: f32) -> El {
                 )),
         );
     if status.mixing {
-        b = b.child(slider("Crossfade", status.crossfade, |s, v| {
+        b = b.child(gain("Crossfade", status.crossfade, |s, v| {
             s.send(RoomCommand::StudioAudio {
                 command: Audio::Crossfade { value: v },
             })
@@ -3985,8 +3878,8 @@ fn edit_tile(
                 };
                 s.panel_menu = s.moving_panel.map(|_| target);
             })
-            .label(format!("Move {}", id.label()))
-            .help(format!("Move {}", id.label()))
+            .label(format!("{} panel settings", id.label()))
+            .help("Panel view, header and placement")
             .size(22., 22.)
             .px(0.),
         )
@@ -4180,6 +4073,7 @@ fn dock_picker(
         },
     );
     if let Some(id) = s.moving_panel {
+        r[2] = 258_f32.min((w - 12.).max(1.));
         let rect = bounds.docks[edge as usize];
         let length = rect.length(edge);
         if let Some((_, offset, span)) = ws
@@ -4190,13 +4084,13 @@ fn dock_picker(
             let (x, y) = if edge.side() {
                 (rect.x + 6., rect.y + offset + 28.)
             } else {
-                (rect.x + offset + span - 176., rect.y + 28.)
+                (rect.x + offset + span - r[2], rect.y + 28.)
             };
             let height = 392_f32.min((h - 80.).max(80.));
             r = [
-                x.clamp(6., (w - 182.).max(6.)),
+                x.clamp(6., (w - r[2] - 6.).max(6.)),
                 y.clamp(48., (h - height - 24.).max(48.)),
-                176.,
+                r[2],
                 height,
             ];
         }
@@ -4262,22 +4156,65 @@ fn dock_picker(
     pane = pane.child(head);
     if let Some(id) = s.moving_panel {
         {
+            use crate::workspace::{HeaderMode, PanelView};
+            use super::controls::{segment, segmented_group};
+            let current = &ws.panels[&id];
+            pane = pane.child(title(format!("{} view", id.label()), 11., 550., MUTED));
+            let mut views = segmented_group("Panel view").w_full();
+            for &view in id.views() {
+                let (key, name) = match view {
+                    PanelView::Auto => ("auto", if id == PanelId::Clips { "Review" } else { "Auto" }),
+                    PanelView::Compact => ("compact", "Compact"),
+                    PanelView::Gallery => ("gallery", "Gallery"),
+                };
+                views = views.child(segment(format!("panel-view-{key}"), name, current.view == view,
+                    move |s| s.send(RoomCommand::Workspace {
+                        command: WorkspaceCommand::SetPanelView { panel: id, view },
+                    })).w(0.).h(25.).px(2.));
+            }
+            pane = pane.child(views);
+            if id == PanelId::Clips {
+                let detail = match current.view {
+                    PanelView::Auto => "Time list with one selected preview",
+                    PanelView::Compact => "Time list without thumbnails",
+                    PanelView::Gallery => "Thumbnails for every clip",
+                };
+                pane = pane.child(title(detail, 11., 500., MUTED));
+            }
+            if current.view == PanelView::Compact {
+                let hint = match id {
+                    PanelId::Clips => None,
+                    PanelId::Sources => Some("Indexed rows without camera previews"),
+                    PanelId::Scenes => Some("Scene names and program status"),
+                    PanelId::Controls => Some("Layout names without thumbnails"),
+                    PanelId::People => Some("Guest names and stage controls"),
+                    PanelId::Mixer => Some("Horizontal faders and meters"),
+                    PanelId::QuickControls => Some("Small shortcuts and a single shelf"),
+                    PanelId::Timeline => Some("Short lanes with optional filmstrips"),
+                    PanelId::Assets => Some("List view with small previews"),
+                    PanelId::Inspector => Some("Groups start closed. Click to expand."),
+                    PanelId::Assistant => Some("Chat without a preview column"),
+                    PanelId::Network => Some("Connection status without logos"),
+                    PanelId::Publish => Some("Compact queue and vertical history"),
+                    PanelId::Sound | PanelId::Dj => Some("Inline levels and playback controls"),
+                    PanelId::Monitor | PanelId::Monitor2 | PanelId::Monitor3 | PanelId::Monitor4 =>
+                        Some("Slim controls for more picture space"),
+                };
+                if let Some(hint) = hint { pane = pane.child(title(hint, 11., 500., MUTED)); }
+            }
             pane = pane.child(title("Header", 11., 550., MUTED));
-            use crate::workspace::HeaderMode;
+            let mut headers = segmented_group("Panel header").w_full();
             for (mode, name) in [
                 (HeaderMode::Standard, "Standard"),
                 (HeaderMode::Compact, "Compact"),
                 (HeaderMode::Hidden, "Hidden"),
             ] {
-                pane = pane.child(command(
-                    format!("panel-header-{}", name.to_lowercase()),
-                    name,
-                    ws.panels[&id].header == mode,
-                    RoomCommand::Workspace {
+                headers = headers.child(segment(format!("panel-header-{}", name.to_lowercase()),
+                    name, current.header == mode, move |s| s.send(RoomCommand::Workspace {
                         command: WorkspaceCommand::SetHeader { panel: id, mode },
-                    },
-                ));
+                    })).w(0.).h(25.).px(2.));
             }
+            pane = pane.child(headers);
             let neighbors = if center { vec![] } else { ws.at(edge) };
             if neighbors.len() > 1 {
                 if let Some(index) = neighbors.iter().position(|panel| *panel == id) {
@@ -4400,6 +4337,10 @@ fn dock_picker(
 }
 
 pub(super) fn layout_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if s.tour.is_some() && !s.release_show.open {
+        if event.key == rune::Key::Escape { super::onboarding::close(s); return true; }
+        return false;
+    }
     if s.desk_ui.menu || s.desk_ui.monitor_menu.is_some() {
         if matches!(event.key,rune::Key::Escape) {
             s.desk_ui.menu=false;

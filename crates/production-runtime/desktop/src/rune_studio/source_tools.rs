@@ -7,7 +7,9 @@ use rune::{Cursor, Drag, Key, KeyEvent, Phase};
 
 #[derive(Default)]
 pub(super) struct Ui {
-    locked: bool,
+    #[cfg(debug_assertions)]
+    pub(super) rehearsal: bool,
+    pub(super) locked: bool,
     selected: Option<Target>,
     crop: bool,
     serial: u64,
@@ -17,6 +19,7 @@ pub(super) struct Ui {
     pub(super) input: bool,
     pub(super) popup: bool,
     pub(super) folds: u8,
+    pub(super) reorder: Option<panels::SourceDrag>,
 }
 impl Ui {
     pub(super) fn dragging(&self) -> bool {
@@ -96,6 +99,10 @@ pub(super) fn clear(s: &mut Studio) {
     s.source_tools.crop = false;
 }
 pub(super) fn check(s: &mut Studio, tx: &mut Tx) {
+    #[cfg(debug_assertions)]
+    if s.source_tools.rehearsal && inspect_source(s, "camera") {
+        s.source_tools.rehearsal = false;
+    }
     if s.source_tools
         .selected
         .as_ref()
@@ -692,16 +699,25 @@ pub(super) fn toolbar(s: &Studio, layers: &[Hit], available: f32) -> El {
                     .help("Select next source, including those behind this one"),
             );
         }
-        bar = bar.child(
-            button("live-inspect", "Inspector", false, |s| {
-                s.source_tools.popup = true;
-                s.source_tools.input = false;
-            })
-            .label("Inspect live source")
-            .help("Framing, color and input settings")
-            .h(24.)
-            .px(6.),
-        );
+        // When a small center grid folds to a single tab, the popover may
+        // still be needed. Never hide its shortcut behind an inactive cell.
+        let inspector_open = s.live.as_ref().is_some_and(|l| {
+            let ws = &l.snapshot.project.workspace;
+            ws.panel_mounted(PanelId::Inspector)
+                && (!ws.centered(PanelId::Inspector) || ws.center_grid().len() == 1)
+        });
+        if !inspector_open {
+            bar = bar.child(
+                button("live-inspect", "Inspector", false, |s| {
+                    s.source_tools.popup = true;
+                    s.source_tools.input = false;
+                })
+                .label("Inspect live source")
+                .help("Framing, color and input settings")
+                .h(24.)
+                .px(6.),
+            );
+        }
     } else if !locked && !layers.is_empty() && available > 570. {
         bar = bar.child(title("Select a source to edit", 11., 500., MUTED).px(4.));
     }

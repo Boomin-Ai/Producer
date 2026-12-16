@@ -1,6 +1,6 @@
 //! Independent video taps. Selecting feeds issues only workspace commands.
 //! All timeline viewers share one playhead, decoder and audio transport.
-use super::super::{monitor, timeline};
+use super::super::{monitor, timeline, panel_frame as frame};
 use super::*;
 use crate::workspace::{MonitorRoute, MonitorTarget, Workspace};
 
@@ -81,11 +81,13 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
     } else {
         view_label(route.view)
     };
+    let minimal = s.compact_view(id);
+    let header = if minimal { 28. } else if height < 190. { 32. } else { frame::BAR };
     let mut head = row()
         .w_full()
-        .h(32.)
-        .px(5.)
-        .gap(5.)
+        .h(header)
+        .px(frame::GAP)
+        .gap(frame::GAP)
         .items_center()
         .fill(color(PANEL))
         .child(
@@ -101,7 +103,7 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
                 .items_center()
                 .min_w(0.)
                 .shrink()
-                .radius(5.)
+                .radius(frame::CONTROL)
                 .fill(color(if s.desk_ui.monitor_menu == Some(key) {
                     theme::TOOL_SELECTED
                 } else {
@@ -122,7 +124,7 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
             .h(24.)
             .help("End source preview and restore the timeline playhead"),
         );
-    } else if width >= 205. {
+    } else if width >= 205. && (!minimal || matches!(status, "LIVE" | "REC" | "Private")) {
         head = head.child(title(
             status,
             10.,
@@ -143,8 +145,8 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
         .fill(color(BG))
         .child(head);
     let controls = timeline && height >= 104.;
-    let footer = if controls { 33. } else { 0. };
-    let h = (height - footer - 32.).max(1.);
+    let footer = if !controls { 0. } else if minimal { 28. } else { 33. };
+    let h = (height - footer - header).max(1.);
     let both = route.indices().len() == 2;
     let split = if both {
         let wide = p.canvas.landscape.width as f32 / p.canvas.landscape.height.max(1) as f32;
@@ -163,7 +165,7 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
             .key(format!("{key}-view-{i}"))
             .role("img")
             .label(format!("{} · {}", id.label(), label))
-            .absolute(x, 32.)
+            .absolute(x, header)
             .size(w.max(1.), h)
             .clip_rounded(0.)
             .fill(Color::BLACK);
@@ -199,7 +201,7 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
                 (width - 12.).max(0.),
                 &format!("{key}-"),
             ));
-        if width >= 290. {
+        if !minimal && width >= 290. {
             bar = bar.child(el().grow(1.)).child(title(
                 s.nle
                     .held_quality()
@@ -240,7 +242,7 @@ pub(super) fn popup(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
             .px(8.)
             .items_center()
             .gap(5.)
-            .radius(5.)
+            .radius(frame::CONTROL)
             .fill(color(if selected {
                 theme::TOOL_SELECTED
             } else {
