@@ -399,3 +399,40 @@ fn cleared_layouts(before: &Set, target: &Target) -> Result<Set> {
     }
     Ok(draft)
 }
+
+#[cfg(all(test,windows))]
+#[test]
+#[ignore="Requires public TikTok and packaged FFmpeg"]
+fn windows_public_review() -> Result<()> {
+    use crate::aic_layout::win;
+    let rt=tokio::runtime::Runtime::new()?;
+    let mut profile=rt.block_on(load("tiktok".into())).unwrap_or_else(|_| Profile {
+        handle:"tiktok".into(),name:"TikTok".into(),..Default::default()
+    });
+    if profile.posts.is_empty() {
+        let mut grid=collector::Collector::start(&profile).map_err(anyhow::Error::msg)?;
+        let deadline=Instant::now()+Duration::from_secs(30);
+        while profile.posts.is_empty() && Instant::now()<deadline {
+            if grid.poll(&mut profile).is_some(){break}
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    ensure!(!profile.posts.is_empty(),"Public profile returned no posts");
+    rt.block_on(post_card::warm(&profile,0));
+    let url=profile.posts.iter().find_map(|post|post.play_url.clone().or_else(||post.media.play_url())).context("No playable public post")?;
+    ensure!(win::open(url));
+    let deadline=Instant::now()+Duration::from_secs(45);
+    let mut pixels=vec![0;320*180*4];
+    while Instant::now()<deadline && win::playing(){
+        win::mix(&mut [0.;960]);
+        win::paint(0,&mut pixels,320,180,[0.,0.,1.,1.]);
+        win::paint(1,&mut pixels,180,320,[0.,0.,1.,1.]);
+        let receipt=serde_json::to_value(win::timing())?;
+        if receipt["audibleBlocks"].as_u64().unwrap_or(0)>10 && pixels.iter().any(|v|*v>100) {
+            win::close();return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    win::close();
+    anyhow::bail!("No decoded picture and audio from the public post")
+}

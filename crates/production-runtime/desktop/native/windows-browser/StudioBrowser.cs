@@ -478,5 +478,32 @@ class StudioBrowser : Form {
         if(url!=null)core.Navigate(url);
         return web;
     }
-    [STAThread] static void Main(string[] args){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});SetProcessDpiAwarenessContext(new IntPtr(-4));var parent=StudioWindow();if(parent==IntPtr.Zero)return;Application.EnableVisualStyles();Application.Run(new StudioBrowser(args[0],parent));}
+    static void ReviewGrid(string profile, string handle) {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(handle, @"^[A-Za-z0-9_.]{1,32}$")) return;
+        var form = new Form { Text="Producer · TikTok Brand Review", Width=960, Height=780 };
+        var web = new WebView2 { Dock=DockStyle.Fill };
+        form.Controls.Add(web);
+        form.Shown += async delegate {
+            try {
+                var env=await CoreWebView2Environment.CreateAsync(null,profile);
+                await web.EnsureCoreWebView2Async(env);
+                var core=web.CoreWebView2;
+                core.PermissionRequested += (sender,e)=>e.State=CoreWebView2PermissionState.Deny;
+                core.NewWindowRequested += (sender,e)=>e.Handled=true;
+                string script;
+                using(var reader=new StreamReader(typeof(StudioBrowser).Assembly.GetManifestResourceStream("review.js")))
+                    script=reader.ReadToEnd().Replace("__REVIEW_HANDLE__",new JavaScriptSerializer().Serialize(handle.ToLowerInvariant()));
+                core.Navigate("https://www.tiktok.com/@"+handle);
+                while (!form.IsDisposed) {
+                    await Task.Delay(850);
+                    if(form.IsDisposed) break;
+                    if(!core.Source.StartsWith("https://www.tiktok.com/@",StringComparison.OrdinalIgnoreCase)) continue;
+                    string sample=await core.ExecuteScriptAsync(script);
+                    if(sample!=null && sample.StartsWith("{")) Console.WriteLine(sample);
+                }
+            } catch(Exception) { if(!form.IsDisposed) form.Close(); }
+        };
+        Application.Run(form);
+    }
+    [STAThread] static void Main(string[] args){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});SetProcessDpiAwarenessContext(new IntPtr(-4));Application.EnableVisualStyles();if(args.Length==3 && args[1]=="review"){ReviewGrid(args[0],args[2]);return;}var parent=StudioWindow();if(parent==IntPtr.Zero)return;Application.Run(new StudioBrowser(args[0],parent));}
 }

@@ -183,15 +183,16 @@ pub fn review_on_pair(id: &str, pair: &crate::model::SetLayoutPair) -> bool {
 }
 
 pub fn review_playing() -> bool {
-    #[cfg(windows)] { false }
+    #[cfg(windows)] { win::playing() }
     #[cfg(not(windows))] unsafe { nr_review_on_program() }
 }
 
 pub fn mix_review(pcm: &mut [f32], host: f64) {
+    #[cfg(windows)] win::mix(pcm);
     #[cfg(not(windows))] unsafe { nr_review_mix(pcm.as_mut_ptr(), pcm.len()/2, host) }
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[repr(C)]
 pub struct ReviewTiming {
@@ -203,7 +204,12 @@ pub struct ReviewTiming {
 
 pub fn review_timing() -> ReviewTiming {
     extern "C" { fn nr_review_metrics(out: *mut ReviewTiming); }
-    let mut timing = ReviewTiming::default();
+    #[cfg(windows)] let timing=win::timing();
+    #[cfg(not(windows))] let mut timing = ReviewTiming::default();
     #[cfg(not(windows))] unsafe { nr_review_metrics(&mut timing) }
     timing
 }
+
+#[cfg(windows)]
+#[path="review_windows.rs"]
+pub(crate) mod win;

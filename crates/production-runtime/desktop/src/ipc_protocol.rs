@@ -95,7 +95,7 @@ pub fn dispatch(handle: &Handle, bytes: &[u8]) -> Result<serde_json::Value> {
             })
             .collect();
         return Ok(
-            serde_json::json!({"ok":true,"hostTime":crate::platform::host_time(),"outputs":outputs}),
+            serde_json::json!({"ok":true,"hostTime":crate::platform::host_time(),"outputs":outputs,"review":crate::aic_layout::review_timing()}),
         );
     }
     let command: RoomCommand = serde_json::from_slice(bytes)?;

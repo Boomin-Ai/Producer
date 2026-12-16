@@ -27,10 +27,7 @@ fn player_post(post: &Post, owner: &str) -> Value {
 }
 
 #[cfg(windows)]
-fn open(s: &mut Studio, _: Value) {
-    s.brand_review.status = "Brand Review video playback requires the Mac player.".into();
-}
-#[cfg(not(windows))]
+use crate::aic_layout::win;
 fn open(s: &mut Studio, data: Value) {
     let Some(id) = data["id"].as_str() else { return };
     if s.brand_review.playing_post.as_ref().is_some_and(|post| post.id == id)
@@ -47,8 +44,11 @@ fn open(s: &mut Studio, data: Value) {
     let (set, layout) = (g.set_id.to_owned(), g.layout_id.to_owned());
     let pair = g.pair.clone();
     let context = (g.owner.to_owned(), g.page);
-    let json = CString::new(data.to_string()).expect("JSON escapes NUL");
-    if !unsafe { nr_review_open(json.as_ptr()) } {
+    #[cfg(windows)]
+    let opened=media_url(&data["url"]).is_some_and(|url|win::open(url));
+    #[cfg(not(windows))]
+    let opened=unsafe {nr_review_open(CString::new(data.to_string()).unwrap().as_ptr())};
+    if !opened {
         s.brand_review.status = "Video unavailable. Pull the latest posts to refresh its link.".into();
     } else {
         crate::aic_layout::select_review_target(Some((set.clone(), pair)));
@@ -57,12 +57,13 @@ fn open(s: &mut Studio, data: Value) {
     }
 }
 
-pub(super) fn paused() -> bool { #[cfg(windows)] {false} #[cfg(not(windows))] unsafe { nr_review_paused() } }
+pub(super) fn paused() -> bool { #[cfg(windows)] {win::paused()} #[cfg(not(windows))] unsafe { nr_review_paused() } }
 
-pub(super) fn toggle_pause(_: &mut Studio) { #[cfg(not(windows))] unsafe { nr_review_toggle_pause() } }
+pub(super) fn toggle_pause(_: &mut Studio) { #[cfg(not(windows))] unsafe { nr_review_toggle_pause() } #[cfg(windows)] win::toggle(); }
 
 pub(super) fn close(s: &mut Studio) {
     crate::aic_layout::select_review_target(None);
+    #[cfg(windows)] win::close();
     #[cfg(not(windows))] unsafe { nr_review_close(); }
     s.brand_review.playing_post = None;
     s.brand_review.status.clear();
@@ -176,7 +177,7 @@ pub(in super::super) fn sync_grid(s: &mut Studio) -> bool {
         current_grid.as_ref().is_none_or(|g| g.set_id != post.set || g.layout_id != post.layout)
         || Some(&post.grid) != visible.as_ref() || !crate::aic_layout::review_playing());
     if finished {
-        #[cfg(windows)] let failed = false;
+        #[cfg(windows)] let failed = win::failed();
         #[cfg(not(windows))] let failed = unsafe { nr_review_failed() };
         close(s);
         if failed { s.brand_review.status = "Video unavailable. Pull the latest posts to refresh its link.".into(); }

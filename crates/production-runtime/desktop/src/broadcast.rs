@@ -675,7 +675,14 @@ mod tests {
         #[cfg(unix)] let sender_tool=tool.clone();
         let fixture = PathBuf::from(std::env::var_os("CLIP_TAKE_FIXTURE").unwrap());
         let dir = tempfile::tempdir().unwrap();
-        let mut receivers = Vec::new();
+        struct Receivers(Vec<std::process::Child>);
+        impl Drop for Receivers {
+            fn drop(&mut self) {
+                for child in &mut self.0 { let _=child.kill(); let _=child.wait(); }
+            }
+        }
+        let mut guard=Receivers(Vec::new());
+        let receivers=&mut guard.0;
         let mut rows = vec![];
         for track in 0..2 {
             let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -745,6 +752,14 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(650));
             broadcast.poll();
         }
+        #[cfg(windows)]
+        {
+            let deadline=Instant::now()+std::time::Duration::from_secs(15);
+            while Instant::now()<deadline && broadcast.status().destinations.iter().any(|(_,s)|s=="Connecting…"){
+                thread::sleep(std::time::Duration::from_millis(100));
+                broadcast.poll();
+            }
+        }
         assert!(
             broadcast
                 .status()
@@ -780,7 +795,7 @@ mod tests {
         );
         broadcast.end(None);
         assert!(!broadcast.status().active);
-        for (i, mut child) in receivers.into_iter().enumerate() {
+        for (i, child) in receivers.iter_mut().enumerate() {
             let _ = child.wait();
             let mut logs = String::new();
             use std::io::Read;

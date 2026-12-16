@@ -9,6 +9,11 @@ extern "C" {
 }
 
 pub(super) struct Collector {
+    #[cfg(windows)]
+    worker: std::process::Child,
+    #[cfg(windows)]
+    samples: std::sync::mpsc::Receiver<Value>,
+    #[cfg(not(windows))]
     script: CString,
     seen: HashSet<String>,
     last_progress: Instant,
@@ -17,13 +22,27 @@ pub(super) struct Collector {
 }
 
 impl Drop for Collector {
-    fn drop(&mut self) { #[cfg(not(windows))] unsafe { nr_review_grid_close() }; }
+    fn drop(&mut self) { #[cfg(windows)] {let _=self.worker.kill();let _=self.worker.wait();} #[cfg(not(windows))] unsafe { nr_review_grid_close() }; }
 }
 
 impl Collector {
     #[cfg(windows)]
-    pub(super) fn start(_: &Profile) -> Result<Self, String> {
-        Err("TikTok grid collection requires the Mac browser integration.".into())
+    pub(super) fn start(profile: &Profile) -> Result<Self, String> {
+        use std::{io::{BufReader,BufRead},process::{Command,Stdio},os::windows::process::CommandExt};
+        let exe=std::env::current_exe().map_err(|e|e.to_string())?.with_file_name("browser").join("producer-browser.exe");
+        let mut worker=Command::new(exe).arg(crate::workspace_root().join("studio-browser"))
+            .arg("review").arg(&profile.handle).creation_flags(0x08000000)
+            .stdout(Stdio::piped()).spawn().map_err(|e|format!("Cannot open TikTok: {e}"))?;
+        let out=worker.stdout.take().unwrap();
+        let (tx,samples)=std::sync::mpsc::sync_channel(8);
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if let Ok(sample)=serde_json::from_str(&line) {
+                    if tx.send(sample).is_err(){break;}
+                }
+            }
+        });
+        Ok(Self{worker,samples,seen:HashSet::new(),last_progress:Instant::now(),next_poll:Instant::now(),saw_cards:false})
     }
     #[cfg(not(windows))]
     pub(super) fn start(profile: &Profile) -> Result<Self, String> {
@@ -46,12 +65,23 @@ impl Collector {
         let now = Instant::now();
         if now < self.next_poll { return None; }
         self.next_poll = now + Duration::from_millis(850);
-        #[cfg(windows)] let ptr: *mut libc::c_char = std::ptr::null_mut();
-        #[cfg(not(windows))] let ptr = unsafe { nr_review_grid_read(self.script.as_ptr()) };
-        if !ptr.is_null() {
-            let result = serde_json::from_slice::<Value>(unsafe { CStr::from_ptr(ptr) }.to_bytes());
-            unsafe { libc::free(ptr.cast()); }
-            if let Ok(sample) = result {
+        #[cfg(windows)]
+        let result = match self.samples.try_recv(){
+            Ok(v)=>Some(v),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)=>return Some("TikTok window closed or unavailable"),
+            Err(_)=>None,
+        };
+        #[cfg(not(windows))]
+        let result = {
+            let ptr = unsafe { nr_review_grid_read(self.script.as_ptr()) };
+            if ptr.is_null(){None}else{
+                let result = serde_json::from_slice::<Value>(unsafe { CStr::from_ptr(ptr) }.to_bytes()).ok();
+                unsafe { libc::free(ptr.cast()); }
+                result
+            }
+        };
+        {
+            if let Some(sample) = result {
                 for item in sample["posts"].as_array().into_iter().flatten() {
                     let Some(id) = item["id"].as_str().filter(|id| id.parse::<u64>().is_ok()) else { continue };
                     if !self.seen.insert(id.to_owned()) { continue; }

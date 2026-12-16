@@ -651,6 +651,15 @@ mod tests {
     #[ignore = "uses the signed-in production account and the macOS Keychain, read-only on Boomin"]
     fn restore_real_profile_twice() {
         let root = tempfile::tempdir().unwrap();
+        // Windows stores the workspace selection per profile and the token separately
+        // in DPAPI. Exercise restore in a disposable directory without changing the user's choice.
+        #[cfg(windows)]
+        {
+            let source = crate::workspace_root();
+            let selected = choice(&source).expect("Read Windows workspace preference");
+            assert!(selected.login.is_some(), "Sign in to Boomin in the selected Windows Studio first");
+            save_json(&state(root.path()), &selected).unwrap();
+        }
         let mut first = None;
         for _ in 0..2 {
             let Outcome::Authenticated(account) = run(root.path(), Action::Restore).unwrap() else {

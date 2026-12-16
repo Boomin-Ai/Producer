@@ -443,6 +443,9 @@ impl RenderTarget {
             }
         }
         let (w, h) = (w as usize, h as usize);
+        if let Some(panel)=draws.iter().find(|d|d.kind==6) {
+            crate::aic_layout::win::paint(output,&mut buffer,w,h,panel.rect);
+        }
         let frame = Arc::new(Frame::new(buffer, w, h, at, revision));
         if let Some(private) = self.0.poster_frames.get() {
             private.publish(output, &frame);
