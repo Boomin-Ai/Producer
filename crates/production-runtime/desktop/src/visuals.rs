@@ -243,6 +243,8 @@ pub struct Visuals {
     viewport: [CanvasTransform; 2],
     terminal: [Option<Draw>; 2],
     guest_slots: [[bool; 2]; 2],
+    /// Studio inputs explicitly selected for a following role on this layout pair.
+    pub(crate) role_inputs: [bool; 4],
     pub places_guest: bool,
     speaker_split: bool,
     pub text: TextCache,
@@ -342,6 +344,7 @@ impl Visuals {
         let mut terminal = [None; 2];
         let mut viewport = [CanvasTransform::IDENTITY; 2];
         let mut guest_slots = [[false; 2]; 2];
+        let mut role_inputs = [false; 4];
         let mut speaker_split = false;
         let output_pair = project.output_layout_pair();
         let mut outputs: [Vec<Element>; 2] = std::array::from_fn(|_| Vec::new());
@@ -487,6 +490,10 @@ impl Visuals {
                             .or_else(|| n.path.rsplit_once("/aic-brand-review-profile/review-grid-"))
                             .is_some_and(|(_, field)| field.starts_with("views-")
                                 || field.starts_with("reactions-") || field.starts_with("actions-"));
+                        let font_size = style.map_or(48., |s| s.font_size);
+                        let question_size = crate::aic_layout::question_font_size(
+                            &n.path, value, font_size, w as f64, h as f64,
+                        )?;
                         strings.push(CString::new(value.as_str())?);
                         d.source = specs.len() as u32;
                         specs.push(TextSpec {
@@ -494,10 +501,10 @@ impl Visuals {
                             value: strings.last().unwrap().as_ptr(),
                             width: w,
                             height: h,
-                            font_size: style.map_or(48., |s| s.font_size as f32),
+                            font_size: question_size.unwrap_or(font_size) as f32,
                             weight: style.map_or(600, |s| s.weight as u32),
                             // Field-bound titles use the authored height for multiline copy.
-                            single_line: u32::from(grid_stat || style.is_some_and(|s|
+                            single_line: u32::from(question_size.is_some() || grid_stat || style.is_some_and(|s|
                                 name.is_some() && (h as f64) < 2. * s.font_size)),
                             align: style.map_or(0, |s| match s.align {
                                 TextAlign::Left => 0,
@@ -554,6 +561,13 @@ impl Visuals {
                     })
                 } else { None };
                 let camera_role = set.camera_role_for_path(key);
+                if camera_role.is_some_and(|(_, role)| role.follow_camera) {
+                    if let Some(draw) = content.as_ref().filter(|d| d.kind == 1) {
+                        if let Some(slot) = role_inputs.get_mut(draw.source as usize) {
+                            *slot = true;
+                        }
+                    }
+                }
                 let mut parts = key.split('/').skip(1);
                 let cue = if parts.next() == Some("show-cues") {
                     parts.next().and_then(|id| {
@@ -750,6 +764,7 @@ impl Visuals {
             outputs,
             viewport,
             guest_slots,
+            role_inputs,
             places_guest,
             speaker_split,
             terminal,

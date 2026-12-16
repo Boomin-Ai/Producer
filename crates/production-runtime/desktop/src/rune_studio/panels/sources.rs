@@ -149,7 +149,7 @@ fn device(s: &Studio, lane: &crate::model::Lane, index: Option<usize>, grid: Gri
         main = main.child(glyph(icon,14.,MUTED));
     }
     let mut label = col().w(0.).min_w(0.).grow(1.).gap(3.).child(
-        title(&lane.label,12.,600.,if selected { MINT } else { TEXT }).min_w(0.).w_full());
+        title(&lane.label,12.,600.,if selected { MINT } else { TEXT }).help_when_truncated(&lane.label).min_w(0.).w_full());
     if !card && !grid.compact {
         label = label.child(frame::status(detail,ready));
     }
@@ -185,7 +185,12 @@ pub(in crate::rune_studio) fn panel(s: &Studio, w: f32, h: f32) -> El {
     let snap = &l.snapshot;
     let p = &snap.project;
     let ids = p.source_stack();
-    let grid = Grid::new(w,h,ids.len(),s.compact_view(PanelId::Sources));
+    let mut grid = Grid::new(w,h,ids.len(),s.compact_view(PanelId::Sources));
+    if s.panel_view(PanelId::Sources) == crate::workspace::PanelView::Tiles
+        && !grid.shelf && !grid.compact {
+        grid.large = true;
+        grid.height = (grid.width - 10.) * 9. / 16. + 43.;
+    }
     let reorder = snap.can_stack_sources() && source_tools::available(s) && !s.source_tools.locked;
     let selected = source_tools::selected(s);
     let mut body = col().key("sources-panel").role("group").label("Sources")

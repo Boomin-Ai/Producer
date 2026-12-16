@@ -5,12 +5,16 @@ use crate::workspace::PanelView;
 use producer_production_contract::editorial::Op;
 use std::collections::BTreeMap;
 
+mod player;
+
 type Selection = (u128, usize);
 type Poster = (PathBuf, Option<i64>);
 type Decoded = (Poster, Option<rune::Pixels>);
 #[derive(Default)]
 pub(in crate::rune_studio) struct Desk {
     selected: Option<Selection>,
+    player: Option<player::Player>,
+    trimming: bool,
     trim: Trim,
     posters: BTreeMap<PathBuf, Option<rune::Pixels>>,
     still: Option<Decoded>,
@@ -82,13 +86,19 @@ fn selected(st: &Status, key: Option<Selection>) -> Option<(Selection, &Saved, &
         .find(|(id, _, _)| Some(*id) == key)
         .or_else(|| files(st).next())
 }
+/// Publish follows the Clips panel when both are showing the library.
+pub(in crate::rune_studio) fn current(s: &Studio) -> Option<(&Saved, &File)> {
+    let (_, clip, file) = selected(status(s)?, s.clip_desk.selected)?;
+    Some((clip, file))
+}
+
 fn status(s: &Studio) -> Option<&Status> {
     Some(&s.live.as_ref()?.clip_view.as_ref()?.0)
 }
 
 // A single background decode at a time. The bin keeps only small posters and
 // one larger still. If the cursor moves while busy, skip intermediate seeks.
-fn decode((path, seek): &Poster) -> Option<rune::Pixels> {
+pub(in crate::rune_studio) fn decode((path, seek): &Poster) -> Option<rune::Pixels> {
     if !path.is_file() {
         return None;
     }
@@ -137,6 +147,9 @@ fn decode((path, seek): &Poster) -> Option<rune::Pixels> {
     Some(pixels)
 }
 impl Desk {
+    fn editing(&self, key: Selection) -> bool {
+        self.trimming && self.selected == Some(key)
+    }
     fn range(&self, key: Selection) -> Trim {
         if self.selected == Some(key) {
             self.trim
@@ -178,10 +191,10 @@ pub(in crate::rune_studio) fn context(s: &Studio, w: f32, available: f32) -> Opt
 }
 
 fn next(st: &Status, d: &Desk, view: PanelView) -> Option<Poster> {
-    if view == PanelView::Compact {
+    let (key, _, f) = selected(st, d.selected)?;
+    if view == PanelView::Compact && !d.editing(key) {
         return None;
     }
-    let (key, _, f) = selected(st, d.selected)?;
     let trim = d.range(key);
     let ms = trim
         .bounded(f.duration_ms)
@@ -206,7 +219,7 @@ pub(in crate::rune_studio) fn posters_ready(s: &Studio) -> bool {
     status(s).is_some_and(|st| next(st, &s.clip_desk, s.panel_view(PanelId::Clips)).is_none())
 }
 pub(in crate::rune_studio) fn poll(s: &mut Studio) -> bool {
-    let mut changed = complete_append(s);
+    let mut changed = complete_append(s) | player::poll(s);
     let Some(live) = s.live.as_ref() else {
         return changed;
     };
@@ -242,7 +255,7 @@ pub(in crate::rune_studio) fn poll(s: &mut Studio) -> bool {
     if view != PanelView::Gallery {
         d.posters.clear();
     }
-    if view == PanelView::Compact {
+    if view == PanelView::Compact && !d.trimming {
         d.still = None;
     }
     if let Some(key) = next(st, d, view) {
@@ -359,26 +372,109 @@ fn stamp(ms: i64) -> String {
     let ms = ms.max(0);
     format!("{}:{:02}.{:01}", ms / 60_000, ms / 1000 % 60, ms / 100 % 10)
 }
+fn transport(s: &Studio, key: Selection, duration: i64) -> El {
+    let running = s.clip_desk.player.as_ref().is_some_and(|p| !p.paused);
+    let name = if running { "Pause" } else { "Play" };
+    row()
+        .key("clip-play")
+        .role("button")
+        .label(format!("{name} selected clip locally"))
+        .help("Preview here with audio · Private, off Program")
+        .focusable(true)
+        .disabled(duration <= 0)
+        .size(65., 26.)
+        .center()
+        .gap(4.)
+        .radius(frame::CONTROL)
+        .fill(color(if running {
+            theme::TOOL_SELECTED
+        } else {
+            theme::ROW
+        }))
+        .hover_fill(color(theme::SELECTED_HOVER))
+        .child(glyph(if running { "pause" } else { "play" }, 14., MINT))
+        .child(title(name, 12., 600., TEXT))
+        .on_press(move |s: &mut Studio| player::toggle(s, key))
+}
+
+fn screen(s: &Studio, key: Selection, file: &File, w: f32, h: f32) -> El {
+    let player = s.clip_desk.player.as_ref();
+    let running = player.is_some_and(|p| !p.paused);
+    let mut image = match player.filter(|p| p.surface.latest().is_some()) {
+        Some(p) => el()
+            .size(w, h)
+            .clip_rounded(frame::CONTROL)
+            .fill(color(BG))
+            .native_surface(&p.surface, SurfaceFit::Fit),
+        None => poster(s, file, w, h, true),
+    }
+    .key("clip-preview")
+    .center()
+    .role("button")
+    .label(if running {
+        "Pause clip"
+    } else {
+        "Play clip with audio"
+    })
+    .help("Local clip preview with audio")
+    .on_press(move |s: &mut Studio| player::toggle(s, key));
+    if !running {
+        image = image.child(
+            el().size(36., 36.)
+                .radius(18.)
+                .center()
+                .fill(color(BG).alpha(0.76))
+                .child(glyph("play", 21., TEXT)),
+        );
+    }
+    if let Some(player) = player {
+        let t = s.clip_desk.range(key).bounded(file.duration_ms);
+        let progress = ((player.position - t.head) as f32 / (t.tail - t.head) as f32).clamp(0., 1.);
+        image = image
+            .child(
+                el().absolute(0., h - 3.)
+                    .size(w * progress, 3.)
+                    .fill(color(MINT)),
+            )
+            .child(
+                title(stamp(player.position), 11., 550., TEXT)
+                    .absolute(6., h - 25.)
+                    .px(4.)
+                    .h(18.)
+                    .radius(4.)
+                    .fill(color(BG).alpha(0.76)),
+            );
+    }
+    image
+}
+
 fn actions(s: &Studio, key: Selection, file: &File, trim: Trim, w: f32) -> El {
     let path = file.path.clone();
     let label = file.output.label();
     let file = file.clone();
     let enabled = editable(s) && s.clip_desk.pending.is_none() && file.duration_ms > 0;
+    let editing = s.clip_desk.editing(key);
+    let range = trim.bounded(file.duration_ms);
+    let partial = range.head > 0 || range.tail < file.duration_ms;
+    let add = match (partial, w < 261.) {
+        (true, _) => format!("Add {}", stamp(range.tail - range.head)),
+        (false, true) => "Add".to_owned(),
+        (false, false) => "Add to timeline".to_owned(),
+    };
     let help = if enabled {
-        format!("Append selection to {}", s.nle.edit.name)
+        format!(
+            "Add {} – {} to {}",
+            stamp(range.head),
+            stamp(range.tail),
+            s.nle.edit.name
+        )
     } else {
         "Requires a writable, off-air timeline".into()
     };
     row()
         .items_center()
         .gap(4.)
-        .child(clip_file_tool(
-            &format!("clip-{}-{label}-false", key.0),
-            "play",
-            "Open original in local player",
-            path.clone(),
-            false,
-        ))
+        .child(transport(s, key, file.duration_ms))
         .child(clip_file_tool(
             &format!("clip-{}-{label}-true", key.0),
             "folder",
@@ -388,20 +484,50 @@ fn actions(s: &Studio, key: Selection, file: &File, trim: Trim, w: f32) -> El {
         ))
         .child(
             button(
-                "clips-append",
-                if w < 178. { "Add" } else { "Add to timeline" },
-                true,
-                move |s| append(s, &file, trim),
+                "clip-trim",
+                if editing { "Done" } else { "Trim" },
+                editing || partial,
+                move |s| {
+                    let d = &mut s.clip_desk;
+                    // Freeze the current take when review starts, even if another save arrives.
+                    choose(d, key, trim);
+                    d.trimming = !editing;
+                    if editing
+                        && !partial
+                        && status(s)
+                            .and_then(|st| files(st).next())
+                            .is_some_and(|(k, _, _)| k == key)
+                    {
+                        s.clip_desk.selected = None;
+                    }
+                },
             )
+            .label(if editing {
+                "Finish trimming"
+            } else {
+                "Trim clip"
+            })
+            .help(if editing {
+                "Hide trim controls and keep this range"
+            } else {
+                "Preview frames and mark the part to add"
+            })
+            .disabled(file.duration_ms <= 0)
             .h(26.)
-            .px(7.)
-            .disabled(!enabled)
-            .label("Add to timeline")
-            .help(help)
-            .opacity(if enabled { 1. } else { 0.55 }),
+            .px(5.),
+        )
+        .child(
+            button("clips-append", add, true, move |s| append(s, &file, trim))
+                .h(26.)
+                .px(7.)
+                .disabled(!enabled)
+                .label("Add to timeline")
+                .help(help)
+                .opacity(if enabled { 1. } else { 0.55 }),
         )
 }
 fn choose(d: &mut Desk, key: Selection, trim: Trim) {
+    d.player = None;
     d.selected = Some(key);
     d.trim = trim;
     if d.pending.is_none() {
@@ -674,7 +800,14 @@ fn card(
         .hover_fill(color(if on { theme::SELECTED_HOVER } else { SURFACE }))
         .on_press(move |s: &mut Studio| {
             if !on {
+                let latest = status(s)
+                    .and_then(|st| files(st).next())
+                    .is_some_and(|(k, _, _)| k == key);
                 choose(&mut s.clip_desk, key, Trim::default());
+                s.clip_desk.trimming = false;
+                if latest {
+                    s.clip_desk.selected = None;
+                }
             }
         })
 }
@@ -747,7 +880,9 @@ pub(in crate::rune_studio) fn panel(s: &Studio, w: f32, h: f32) -> El {
         .map(|(key, _, _)| s.clip_desk.range(key))
         .unwrap_or_default();
     let view = s.panel_view(PanelId::Clips);
-    let shelf = h < 310. && w >= 420.;
+    let editing = selection.is_some_and(|(key, _, _)| s.clip_desk.editing(key));
+    let playing = s.clip_desk.player.is_some();
+    let shelf = h < 310. && w >= 420. && !editing;
     if shelf && !s.clip_settings {
         if let Some((id, _, f)) = selection {
             bar = bar.child(actions(s, id, f, trim, w - 292.));
@@ -802,13 +937,13 @@ pub(in crate::rune_studio) fn panel(s: &Studio, w: f32, h: f32) -> El {
                 .center(),
         );
     };
-    if shelf && view != PanelView::Gallery {
+    if shelf && (view != PanelView::Gallery || playing) {
         let mut line = row().min_w(0.).min_h(0.).gap(frame::INSET);
         let mut free = area;
-        if view == PanelView::Auto && h >= 122. && area >= 580. {
-            let ph = (h - 52.).min(151.);
+        if playing || (view == PanelView::Auto && h >= 122. && area >= 580.) {
+            let ph = (h - 52.).clamp(32., 151.).min(area * 0.28);
             free -= ph * 16. / 9. + frame::INSET;
-            line = line.child(poster(s, f, ph * 16. / 9., ph, true).key("clip-preview"));
+            line = line.child(screen(s, id, f, ph * 16. / 9., ph));
         }
         let list = files(st).fold(
             col().w(0.).grow(1.).min_h(0.).gap(3.),
@@ -862,7 +997,7 @@ pub(in crate::rune_studio) fn panel(s: &Studio, w: f32, h: f32) -> El {
     let name = title(&clip.name, 13., 650., TEXT)
         .grow(1.)
         .help(clip.name.clone());
-    if preview_w >= 295. {
+    if preview_w >= 344. {
         info = info.child(name);
     }
     info = info.child(actions(s, id, f, trim, preview_w)).scroll_x();
@@ -875,12 +1010,37 @@ pub(in crate::rune_studio) fn panel(s: &Studio, w: f32, h: f32) -> El {
         })
         .floor();
     let mut preview = col().w(preview_w).gap(frame::GAP);
-    if view != PanelView::Compact {
-        preview = preview.child(poster(s, f, preview_w, preview_h, true).key("clip-preview"));
+    if view != PanelView::Compact || editing || playing {
+        let mut image = screen(s, id, f, preview_w, preview_h);
+        if !editing && files(st).next().is_some_and(|(key, _, _)| key != id) {
+            image = image.child(
+                button("clip-latest", "Latest", false, |s| {
+                    let d = &mut s.clip_desk;
+                    d.player = None;
+                    d.selected = None;
+                    d.trim = Trim::default();
+                    d.trimming = false;
+                    if d.pending.is_none() {
+                        d.notice.clear();
+                    }
+                })
+                .help("Return to the newest clip and follow new saves")
+                .absolute(6., 6.)
+                .h(22.)
+                .px(6.)
+                .fill(color(BG).alpha(0.82)),
+            );
+        }
+        preview = preview.child(image);
     }
-    let preview = preview
-        .child(controls(id, trim.bounded(duration), duration, preview_w))
-        .child(info);
+    if editing {
+        let mut marks = trim.bounded(duration);
+        if let Some(p) = &s.clip_desk.player {
+            marks.cursor = p.position.clamp(0, duration);
+        }
+        preview = preview.child(controls(id, marks, duration, preview_w));
+    }
+    let preview = preview.child(info);
     if split {
         let rail = list.h(0.).grow(1.).min_h(0.).scroll(Default::default());
         return panel.child(
@@ -1019,15 +1179,51 @@ mod tests {
         rt.frame(0.);
         rt.settle_all();
         rt.frame(0.);
-        for name in ["clip-select-1-0", "clip-in"] {
+        assert!(rt.find("clip-scrub").is_none());
+        let click = |rt: &mut rune::Runtime<Studio>, name: &str| {
             let (x, y) = rt.find(name).unwrap();
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.05);
             rt.settle_all();
             rt.frame(0.);
+        };
+        // This fixture has no files. Both entry points should report the
+        // missing local media, without sending any room commands.
+        for control in ["clip-play", "clip-preview"] {
+            rt.state.clip_desk.notice.clear();
+            click(&mut rt, control);
+            assert!(rt.state.clip_desk.player.is_none());
+            assert!(rt.state.clip_desk.notice.contains("original file"));
+        }
+        click(&mut rt, "clip-trim");
+        assert!(rt.find("clip-scrub").is_some());
+        rt.state
+            .live
+            .as_mut()
+            .unwrap()
+            .clip_view
+            .as_mut()
+            .unwrap()
+            .0
+            .recent
+            .insert(0, saved(3));
+        rt.invalidate();
+        rt.frame(0.);
+        assert_eq!(rt.state.clip_desk.selected, Some((2, 0)));
+        assert!(rt.find("clip-scrub").is_some());
+        click(&mut rt, "clip-trim");
+        click(&mut rt, "clip-latest");
+        assert!(rt.state.clip_desk.selected.is_none());
+        assert!(rt.find("clip-latest").is_none());
+        click(&mut rt, "clip-select-1-0");
+        assert!(rt.find("clip-scrub").is_none());
+        for name in ["clip-trim", "clip-in", "clip-trim"] {
+            click(&mut rt, name);
         }
         assert_eq!(rt.state.clip_desk.selected, Some((1, 0)));
+        assert!(rt.find("clip-scrub").is_none());
+        assert!(rt.find("clip-latest").is_some());
         assert_eq!(rt.state.clip_desk.trim.head, 2000);
         assert_eq!(rt.state.nle.position, 0);
         let file = saved(1).files.remove(0);

@@ -82,14 +82,15 @@ fn button(
         .role("button")
         .label(name.clone())
         .focusable(true)
-        .radius(5.)
+        .radius(panel_frame::CONTROL)
         .px(8.)
         .h(28.)
         .center()
         .fill(color(if active { theme::TOOL_SELECTED } else { SURFACE }))
         .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
         .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
-        .child(title(name, 12., 500., TEXT))
+        .child(title(&name, 12., if active { 600. } else { 500. }, TEXT)
+            .min_w(0.).shrink().help_when_truncated(name.clone()))
         .on_press(f)
 }
 fn command(key: impl Into<String>, name: impl Into<String>, active: bool, c: RoomCommand) -> El {
@@ -103,7 +104,7 @@ fn field(
     text_input(value, TextStyle::new(13., 450.))
         .key(key)
         .label(match key {
-            "assistant-quick" | "assistant-input" => "Message to studio assistant",
+            "assistant-input" => "Message to studio assistant",
             "email" => "Boomin email",
             "code" => "Verification code",
             "studio-name" => "Studio name",
@@ -202,8 +203,10 @@ impl Live {
             handle.closed.store(true, Ordering::Release);
             return Err(e);
         }
-        crate::room_share::maintain_presence(&handle);
         let snap = handle.snapshot();
+        if !rehearsal::enabled(&snap.project) {
+            crate::room_share::maintain_presence(&handle);
+        }
         if pending.is_some() {
             *handle.pending_rtc_link.lock().unwrap() = pending;
         } else if capture && std::env::var_os("PRODUCER_PROGRAM_CAMERAS_ONLY").is_none() {
@@ -245,9 +248,17 @@ impl Live {
             updated: Instant::now(),
         })
     }
-    fn refresh(&mut self) -> Result<bool, String> {
+    fn accept_snapshot(&mut self, mut next: Snapshot, switching: bool) {
+        if switching {
+            // Keep the entire projected layout, including resizes parked on
+            // other tabs. Program and controller updates can still arrive.
+            std::mem::swap(&mut next.project.workspace, &mut self.snapshot.project.workspace);
+        }
+        self.snapshot = next;
+    }
+    fn refresh(&mut self, switching: bool) -> bool {
         if self.updated.elapsed() < Duration::from_millis(150) {
-            return Ok(false);
+            return false;
         }
         if let Ok(media) = self.handle.media.try_lock() {
             if let Some(media) = media.as_ref() {
@@ -258,9 +269,8 @@ impl Live {
                 if let Some(view) = media.broadcast.try_view() { self.broadcast_view = view; }
             }
         }
-        if let Some(snapshot) = self.handle.try_snapshot() {
-            self.snapshot = snapshot;
-        }
+        let Some(snapshot) = self.handle.try_snapshot() else { return false };
+        self.accept_snapshot(snapshot, switching);
         self.previewing
             .store(self.snapshot.previewing, Ordering::Release);
         self.guest_view.store(
@@ -269,7 +279,7 @@ impl Live {
             Ordering::Release,
         );
         self.updated = Instant::now();
-        Ok(true)
+        true
     }
     fn switch_blocker(&self) -> Option<&'static str> {
         let state = self.handle.snapshot();
@@ -332,7 +342,7 @@ struct Studio {
     pending: Option<String>,
     quiet: bool,
     resize: Option<WorkspaceCommand>,
-    pending_resize: Option<(WorkspaceCommand, mpsc::Receiver<serde_json::Value>)>,
+    pending_resize: Option<(Option<WorkspaceCommand>, mpsc::Receiver<serde_json::Value>)>,
     source_tools: source_tools::Ui,
     desk_ui: panels::DeskUi,
     editing_docks: bool,
@@ -358,6 +368,7 @@ struct Studio {
     network: network::Network,
     publish: publish::Publish,
     quick_controls: quick_controls::QuickControls,
+    audio_ui: panels::AudioUi,
     dj_deck: usize,
     sound_library: bool,
     sound_query: TextEdit,
@@ -417,6 +428,9 @@ impl Studio {
     }
     fn panel_view(&self, id: PanelId) -> crate::workspace::PanelView {
         self.live.as_ref().map(|l| l.snapshot.project.workspace.panels[&id].view).unwrap_or_default()
+    }
+    fn expanded_view(&self, id: PanelId) -> bool {
+        self.panel_view(id)==crate::workspace::PanelView::Expanded
     }
     fn compact_view(&self, id: PanelId) -> bool {
         self.panel_view(id) == crate::workspace::PanelView::Compact
@@ -488,6 +502,7 @@ impl Studio {
             network: Default::default(),
             publish: Default::default(),
             quick_controls: Default::default(),
+            audio_ui: Default::default(),
             dj_deck: 0,
             sound_library: false,
             sound_query: TextEdit::new(""),
@@ -558,13 +573,14 @@ impl Studio {
         self.transition(true, move || {
             let live = Live::start(prepare()?, pending, capture)?;
             #[cfg(all(debug_assertions, target_os = "macos"))]
-            let live = panel_proof::capture(live);
+            let live = panel_proof::capture(rehearsal::cue_broadcast(live));
             Ok(Some(live))
         });
         if let Some(t) = &mut self.room_transition { t.tour = tour; }
     }
     fn transition(&mut self, opening: bool, task: impl FnOnce() -> anyhow::Result<Option<Live>> + Send + 'static) {
         let (send, result) = mpsc::channel();
+        self.clip_desk = Default::default();
         self.room_transition = Some(RoomTransition { preview_set: None, tour: false, started: Instant::now(), opening, result });
         std::thread::spawn(move || { let _ = send.send(task()); });
     }
@@ -607,6 +623,13 @@ impl Studio {
                 self.tour = None;
                 self.source_tools = Default::default();
                 self.clip_desk = Default::default();
+                #[cfg(debug_assertions)]
+                rehearsal::prepare_decks(&l);
+                self.audio_ui = Default::default();
+                self.sound_query = TextEdit::new("");
+                self.sound_library = false;
+                self.dj_deck = 0;
+                self.show_chat = false;
                 self.clip_settings = false;
                 #[cfg(debug_assertions)]
                 { self.source_tools.rehearsal = std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
@@ -687,7 +710,7 @@ impl Studio {
         self.resize = None;
         let Some(live) = &self.live else { return };
         match live.handle.submit(RoomCommand::Workspace { command: command.clone() }) {
-            Ok(reply) => self.pending_resize = Some((command, reply)),
+            Ok(reply) => self.pending_resize = Some((Some(command), reply)),
             Err(error) => self.error = error.to_string(),
         }
     }
@@ -892,7 +915,10 @@ impl Studio {
             let assistant = &l.snapshot.project.workspace.panels[&PanelId::Assistant];
             let dock = &l.snapshot.project.workspace.docks[&assistant.edge];
             let mut changed_chat = false;
-            if self.show_chat && (self.editor.is_some() || self.editing_docks) {
+            let has_chat_panel = l.snapshot.project.workspace.centered(PanelId::Assistant)
+                || (assistant.visible && !dock.hidden && (!dock.collapsed || !assistant.edge.side()));
+            if self.show_chat && (self.editor.is_some() || self.editing_docks || !has_chat_panel
+                || l.snapshot.project.workspace.layout.maximized) {
                 self.show_chat = false;
                 changed_chat = true;
             }
@@ -900,9 +926,7 @@ impl Studio {
                 self.chat.saved_set();
                 changed_chat = true;
             }
-            let chat_visible = self.show_chat || !self.chat.input.text.is_empty()
-                || l.snapshot.project.workspace.centered(PanelId::Assistant)
-                || (assistant.visible && !dock.hidden);
+            let chat_visible = self.show_chat || has_chat_panel;
             changed_chat |= self.chat.tick(l, self.editor.as_ref(), chat_visible, assistant_target, &mut self.nle);
             if self.editor.is_none() {
                 if let Some(editor) = self.chat.take_review(l) {
@@ -921,18 +945,16 @@ impl Studio {
                             Ok(reply) => self.error = reply["error"].as_str().unwrap_or("Dock resize failed").into(),
                             Err(_) => self.error = "Room controls stopped before the dock was saved.".into(),
                         }
-                        l.snapshot = l.handle.snapshot();
+                        l.updated = Instant::now() - Duration::from_secs(1);
                         changed_chat = true;
                     }
                 }
             }
-            match l.refresh() {
-                Ok(changed) => accounts || changed || changed_chat,
-                Err(e) => {
-                    self.error = e;
-                    true
-                }
-            }
+            // Read the receipt before the snapshot. An older room update must
+            // never roll back the local tab while the control thread catches up.
+            let pending = self.desk_ui.pending_selection(l, &mut self.error);
+            let changed = l.refresh(pending);
+            accounts || changed || changed_chat
         } else {
             accounts
         }
@@ -976,6 +998,7 @@ impl Studio {
         }
     }
     fn stop(&mut self) {
+        self.clip_desk = Default::default();
         self.wake_stop.store(true, Ordering::Release);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.camera.stop();
@@ -1162,3 +1185,26 @@ mod window_edge_tests {
 mod interactive_check;
 #[cfg(all(debug_assertions,target_os="macos"))]
 pub(crate) fn check_monitor(){interactive_check::run();}
+
+/// Capture the local broadcast rehearsal without opening a second studio window.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub(crate) fn broadcast_house_proof() -> anyhow::Result<()> {
+    let root = crate::workspace_root();
+    let project = serde_json::from_slice(&std::fs::read(root.join("room.json"))?)?;
+    anyhow::ensure!(rehearsal::enabled(&project) && project.room == "broadcast-house", "Expected a private Broadcast House fixture");
+    let destination = PathBuf::from(std::env::var_os("PRODUCER_DEV_PANEL_PROOF").ok_or_else(|| anyhow::anyhow!("Choose a proof directory"))?);
+    anyhow::ensure!(destination.join("render.once").is_file(), "Missing capture request");
+    let live = rehearsal::cue_broadcast(Live::start(root, None, false)?);
+    anyhow::ensure!(live.snapshot.program_kind == "show", "Rehearsal could not cue show · {:?}",live.snapshot.error);
+    let live = panel_proof::capture(live);
+    let done = live.handle.done.clone();
+    drop(live);
+    let start = Instant::now();
+    while !done.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(8) {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    anyhow::ensure!(done.load(Ordering::Acquire), "Rehearsal is still closing");
+    let result = std::fs::read_to_string(destination.join("result.txt"))?;
+    anyhow::ensure!(result == "Ok(())", "{result}");
+    Ok(())
+}

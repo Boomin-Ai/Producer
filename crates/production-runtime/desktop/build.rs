@@ -54,6 +54,7 @@ fn main() {
         println!("cargo:rerun-if-changed=native/chromium_camera.h");
         println!("cargo:rerun-if-changed=native/chromium_camera.m");
         println!("cargo:rerun-if-changed=native/brand_review_player.m");
+        println!("cargo:rerun-if-changed=native/clip_preview.m");
         println!("cargo:rerun-if-changed=native/brand_review_audio.inc");
         println!("cargo:rerun-if-changed=native/brand_review_stats.inc");
         println!("cargo:rerun-if-changed=native/brand_review_render.inc");
@@ -71,6 +72,7 @@ fn main() {
             .file("native/macos.m")
             .file("native/monkey.m")
             .file("native/brand_review_player.m")
+            .file("native/clip_preview.m")
             .file("native/studio_browser.m")
             .file("native/assistant_voice.m")
             .flag("-fobjc-arc")

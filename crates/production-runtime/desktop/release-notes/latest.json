@@ -1,17 +1,17 @@
 [
   {
     "icon": "studio",
-    "title": "Start with a layout",
-    "description": "Choose Live show, Interview, Highlights or Editor for a new studio. Pair any layout with a starting set."
+    "title": "Switch workspaces faster",
+    "description": "Move between desks while your show runs. Unapplied Q&A edits stay with you, and long questions fit narrow panels."
   },
   {
     "icon": "camera",
-    "title": "Make room for the picture",
-    "description": "Press ⌘E and open a panel’s ⋯ menu. Try Compact for a list of saved clips or Review for one preview."
+    "title": "Run the show from the rundown",
+    "description": "Play, pause and take the next segment in Set Controls. Select an input for the guest slot and check the picture in Program."
   },
   {
     "icon": "timeline",
-    "title": "Take a studio tour",
-    "description": "Follow a short guide to the controls on your desk. Open the active workspace tab to replay the tour."
+    "title": "Review clips with sound",
+    "description": "Play the latest clip or select another one in Clips. Use the Sound panel’s headphone control to hear pads without changing the audience mix."
   }
 ]

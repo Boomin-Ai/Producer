@@ -709,7 +709,10 @@ fn roster(s: &Studio, mut body: El, in_popout: bool, w: f32, h: f32) -> El {
             }).size(28., 28.));
     }
     let audience_anchor = if in_popout { COMPACT_TRIGGER } else { "audience-link" };
-    body = body.gap(frame::GAP).child(audience_controls(s, actions, "audience-link", audience_anchor));
+    let stage_first = !in_popout && s.panel_view(PanelId::People) == crate::workspace::PanelView::Stage;
+    let mut invites = Some(audience_controls(s, actions, "audience-link", audience_anchor));
+    body = body.gap(frame::GAP);
+    if !stage_first { body = body.child(invites.take().unwrap()); }
     if discord.open {
         body = body.child(discord_card(s, live, &staged));
     }
@@ -823,6 +826,7 @@ fn roster(s: &Studio, mut body: El, in_popout: bool, w: f32, h: f32) -> El {
                 ),
         );
     }
+    if let Some(invites) = invites { body = body.child(invites); }
     body
 }
 

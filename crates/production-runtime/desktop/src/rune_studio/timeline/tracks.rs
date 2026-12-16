@@ -170,6 +170,16 @@ fn expanded_audio(s: &Studio, lane: i32) -> bool {
     lane > 0 && (ui.expand_audio ^ (ui.expanded_lanes & (1 << lane) != 0))
 }
 
+pub(super) fn any_expanded(s: &Studio) -> bool {
+    let ui = &s.nle.ui;
+    if ui.expanded_lanes == 0 {
+        return ui.expand_audio;
+    }
+    let doc = display(s);
+    doc.clips.iter().any(|c| expanded_audio(s, c.lane) && !doc.audio_lane(c.lane)
+        && doc.assets[&c.asset].audio)
+}
+
 // Row order is different above and below the video/audio boundary. Linked
 // audio rows may even be sparse (e.g. V1 and V3 have audio but V2 does not).
 fn lane_rows(s: &Studio) -> Vec<(i32, bool)> {
@@ -314,7 +324,7 @@ pub(super) fn scroll_lanes(s: &mut Studio, height: f32, dy: f32) {
     if dy == 0. { return; }
     let doc = display(s);
     let scrollable = height >= 86. && pan_limit(doc.duration(), span(doc, s.nle.ui.zoom)) > 0.;
-    let (v, _) = Vertical::new(s.nle.ui.track_y, height, text_rows(doc).len(), lane_rows(s).len(), scrollable, s.compact_view(PanelId::Timeline));
+    let (v, _) = Vertical::new(s.nle.ui.track_y, height, text_rows(doc).len(), lane_rows(s).len(), scrollable, s.panel_view(PanelId::Timeline));
     s.nle.ui.track_y = (v.offset - dy).clamp(0., v.limit);
 }
 
@@ -340,7 +350,7 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
         overlays.len(),
         lanes.len(),
         scrollable,
-        s.compact_view(PanelId::Timeline),
+        s.panel_view(PanelId::Timeline),
     );
     let view = View {
         vertical,
@@ -461,38 +471,20 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
         .px(3.)
         .gap(1.)
         .fill(color(0x121315));
-    if linked && !audio {
-        let hint = if expanded {
-            "Collapse linked audio"
-        } else {
-            "Expand linked audio"
-        };
-        left = left.child(
-            chip(
-                &format!("audio-expand-{lane}"),
-                &label,
-                expanded,
-                move |s| {
-                    s.nle.end_source();
-                    s.nle.ui.expanded_lanes ^= 1 << lane;
-                },
-            )
-            .px(2.)
-            .w(24.)
-            .label(hint)
-            .help(hint),
-        );
-    } else {
-        left = left.child(title(label, 11., 600., WHITE).w(31.));
-    }
+    left = left.child(title(label, 11., 600., WHITE).w(if audio && linked { 33. } else { 23. }));
     let mut buttons = Vec::with_capacity(4);
     if !audio && !empty {
         buttons.push(("Hide", "Hide video", flags.hidden));
     }
     if audio || combined {
-        buttons.extend([("M", "Mute", flags.muted), ("S", "Solo", flags.solo)]);
+        buttons.push(("M", if flags.muted { "Unmute" } else { "Mute" }, flags.muted));
+        if flags.solo {
+            buttons.push(("S", "Turn off solo", true));
+        }
     }
-    buttons.push(("L", "Lock", flags.locked));
+    if flags.locked {
+        buttons.push(("L", "Unlock", true));
+    }
     for (name, hint, on) in buttons {
         let id = format!("{prefix}-{name}");
         let toggle = move |s: &mut Studio| {
@@ -525,13 +517,17 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
         };
         left = left.child(
             control
-                .size(if combined { 19. } else { 21. }, 22.)
+                .size(if flags.solo && flags.locked { 18. } else { 22. }, 23.)
                 .radius(4.),
         );
     }
     left = left.child(el().grow(1.));
     if !audio || sound {
         left = left.child(lanes::button(s, lanes::Row::Media(lane)));
+    } else {
+        left = left.child(chip(&format!("combine-{lane}"), "Join", false, move |s| {
+            s.nle.ui.expanded_lanes ^= 1 << lane;
+        }).px(3.).help("Combine audio and video on this lane"));
     }
     let mut strip = el()
         .key(prefix)
@@ -760,7 +756,11 @@ fn tile(
     // the projection, so trim, move, lock, mute, undo and export stay in sync.
     let embedded = !audio && asset.audio && !expanded_audio(s, clip.lane);
     let wave_h = if embedded {
-        (h * 0.34).round().clamp(12., 32.)
+        if waveform_view(s) {
+            (h * 0.52).round().clamp(15., 60.)
+        } else {
+            (h * 0.34).round().clamp(12., 32.)
+        }
     } else if audio {
         h
     } else {
@@ -1819,6 +1819,11 @@ mod tests {
         assert!(wave[1] > video[1] && wave[1] + wave[3] <= video[1] + video[3] + 1.);
         assert!(ui.find("lane--1-true").is_none());
         for expanded in [true, false] {
+            let (x, y) = ui.find("lane-options-1").unwrap();
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.02);
+            ui.settle_all();
             let (x, y) = ui.find("audio-expand-1").unwrap();
             ui.pointer_down(x, y);
             ui.pointer_up(x, y);
@@ -1829,6 +1834,36 @@ mod tests {
             assert!(ui.find("gain-source").is_some());
             assert_eq!(ui.state.nle.edit, original);
         }
+    }
+
+    #[test]
+    fn lane_menu_retains_solo_lock_and_join_actions() {
+        let (_tmp, mut ui) = desk(1, false, false);
+        let click = |ui: &mut rune::Runtime<Studio>, id: &str| {
+            let (x,y) = ui.find(id).unwrap_or_else(|| panic!("missing {id}"));
+            ui.pointer_move(x,y);
+            ui.pointer_down(x,y);
+            ui.pointer_up(x,y);
+            ui.frame(0.02);
+            ui.settle_all();
+            ui.frame(0.);
+        };
+        assert!(!any_expanded(&ui.state));
+        click(&mut ui, "lane-options-1");
+        click(&mut ui, "audio-expand-1");
+        assert!(any_expanded(&ui.state));
+        click(&mut ui, "combine-1");
+        assert!(!any_expanded(&ui.state));
+        for name in ["lane-solo", "lane-lock"] {
+            click(&mut ui, "lane-options-1");
+            click(&mut ui, name);
+        }
+        let state = ui.state.nle.edit.lane(1);
+        assert!(state.solo && state.locked);
+        click(&mut ui, "lane-1-false-L");
+        click(&mut ui, "lane-1-false-S");
+        let state = ui.state.nle.edit.lane(1);
+        assert!(!state.solo && !state.locked);
     }
 
     #[test]
@@ -1870,11 +1905,11 @@ mod tests {
 
     #[test]
     fn compact_canvas_preserves_ruler_and_an_editable_row() {
-        let (v, h) = Vertical::new(0., 61., 0, 1, false, false);
+        let (v, h) = Vertical::new(0., 61., 0, 1, false, Default::default());
         assert_eq!(v.viewport, 38.);
         assert_eq!(h, 38.);
         assert_eq!(v.limit, 0.);
-        let (v, h) = Vertical::new(1000., 61., 1, 2, false, false);
+        let (v, h) = Vertical::new(1000., 61., 1, 2, false, Default::default());
         assert_eq!(h, 35.);
         assert_eq!(v.offset, v.limit);
         assert_eq!(v.limit, TEXT_ROW + h * 2. - v.viewport);

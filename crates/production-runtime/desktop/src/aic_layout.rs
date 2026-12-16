@@ -6,6 +6,35 @@ pub const MAX_LINE: usize = 72;
 const CARD: &str = "qa-question-card";
 const LINES: [&str; 2] = ["question-line-1", "question-line-2"];
 
+/// Fit the saved and controller-authored lines independently in each output.
+/// Core Text can draw zero lines when the scaled card is shorter than the
+/// original font's line height. Only change the prepared texture, never the set.
+pub fn question_font_size(
+    path: &str, text: &str, authored: f64, width: f64, height: f64,
+) -> Result<Option<f64>> {
+    let mut parts = path.rsplit('/');
+    if !parts.next().is_some_and(|id| LINES.contains(&id)) || parts.next() != Some(CARD) {
+        return Ok(None);
+    }
+    let size = authored.min(height * 0.8).max(6.);
+    let measured = crate::headline::text_width(text, size)?.max(1.);
+    Ok(Some((size * (0.9 * width / measured).min(1.)).max(6.)))
+}
+
+#[test]
+fn question_text_fits_both_outputs_without_resizing_other_titles() -> Result<()> {
+    let first = "aic-wide-frame/qa-question-card/question-line-1";
+    let second = "aic-qa-frame/qa-question-card/question-line-2";
+    let wide = question_font_size(first, "WHAT’S STOPPING YOU FROM", 58., 1155., 52.)?.unwrap();
+    assert!((40.0..=41.6).contains(&wide));
+    assert_eq!(question_font_size(second, "YOUR SHOW?", 58., 862., 75.)?, Some(58.));
+    let long = "W".repeat(MAX_LINE);
+    let fitted = question_font_size(second, &long, 64., 862., 75.)?.unwrap();
+    assert!(crate::headline::text_width(&long, fitted)? <= 862.);
+    assert_eq!(question_font_size("title/question-line-1", "", 48., 210., 36.)?, None);
+    Ok(())
+}
+
 fn find<'a>(node: &'a Node, id: &str) -> Option<&'a Node> {
     if node.id == id { return Some(node); }
     node.children.iter().find_map(|child| find(child, id))

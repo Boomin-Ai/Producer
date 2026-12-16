@@ -72,6 +72,12 @@ pub enum Bus {
     deny_unknown_fields
 )]
 pub enum Command {
+    TagPad { id: String, favorite: bool, bank: String },
+    Enqueue { deck: DeckId, id: String },
+    Dequeue { deck: DeckId, index: usize, id: String },
+    SavePlaylist { deck: DeckId, name: String },
+    AppendPlaylist { deck: DeckId, name: String },
+    DeletePlaylist { name: String },
     Status,
     Catalog {
         kind: Option<Kind>,
@@ -153,6 +159,9 @@ pub enum Command {
     Monitor {
         enabled: bool,
     },
+    MonitorSound {
+        enabled: bool,
+    },
     Trigger {
         id: String,
         mode: Option<Mode>,
@@ -182,6 +191,9 @@ pub fn commands() -> serde_json::Value {
             "roomSounds":{"query":"optional","offset":0,"limit":32},
             "setSoundAdded":{"id":"effect ID from catalog","added":true},
             "loadDeck":{"deck":"a or b","id":"music ID from catalog","play":false},
+            "enqueue":{"deck":"a or b","id":"music ID"}, "dequeue":{"deck":"a or b","index":0,"id":"music ID"},
+            "savePlaylist":{"deck":"a or b","name":"unique name"}, "appendPlaylist":{"deck":"a or b","name":"existing playlist"},
+            "deletePlaylist":{"name":"playlist"}, "tagPad":{"id":"effect ID","favorite":true,"bank":"bank name"},
             "nextTrack":{"deck":"a or b"},
             "previousTrack":{"deck":"a or b"},
             "playDeck":{"deck":"a or b"}, "pauseDeck":{"deck":"a or b"},
@@ -191,7 +203,7 @@ pub fn commands() -> serde_json::Value {
             "gain":{"bus":"music or sound","value":"0 to 1"},
             "adjustMusicGain":{"delta":"-1 to 1 relative to current gain"},
             "muteMusic":{"muted":true},
-            "duckMusic":{"enabled":true}, "duckAmount":{"amount":"0 to 1 reduction while speaking"}, "monitor":{"enabled":true},
+            "duckMusic":{"enabled":true}, "duckAmount":{"amount":"0 to 1 reduction while speaking"}, "monitor":{"enabled":true}, "monitorSound":{"enabled":true},
             "trigger":{"id":"effect ID","mode":"restart, toggle, overlap or loop (optional)"},
             "configurePad":{"id":"effect ID","mode":"restart, toggle, overlap or loop","gain":"0 to 1","fadeMs":"0 to 2000"},
             "stopSound":{"id":"effect ID"}, "stopSounds":{},
@@ -259,7 +271,10 @@ struct Preferences {
     duck_music: bool,
     duck_amount: f32,
     monitor: bool,
+    sound_monitor: Option<bool>,
     pads: BTreeMap<String, Pad>,
+    tags: BTreeMap<String, (bool, String)>,
+    playlists: BTreeMap<String, Vec<String>>,
     room_sounds: Option<BTreeSet<String>>,
     imports: Vec<Asset>,
 }
@@ -274,7 +289,10 @@ impl Default for Preferences {
             duck_music: false,
             duck_amount: 0.72,
             monitor: false,
+            sound_monitor: None,
             pads: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            playlists: BTreeMap::new(),
             room_sounds: None,
             imports: Vec::new(),
         }
@@ -285,6 +303,7 @@ struct Clip {
     id: String,
     name: Arc<str>,
     pcm: Box<[f32]>,
+    peaks: Arc<[f32]>,
 }
 impl Clip {
     fn frames(&self) -> usize {
@@ -294,6 +313,8 @@ impl Clip {
 
 #[derive(Default)]
 struct Deck {
+    queue: std::collections::VecDeque<String>,
+    ended: bool,
     clip: Option<Arc<Clip>>,
     loading: Option<PendingTrack>,
     frame: usize,
@@ -378,6 +399,7 @@ struct Playback {
     duck_amount: f32,
     duck: f32,
     monitor: bool,
+    sound_monitor: bool,
     error: Option<String>,
     meter: crate::dj_visual::Meter,
 }
@@ -399,6 +421,7 @@ impl Playback {
             duck_amount: p.duck_amount.clamp(0., 1.),
             duck: 1.,
             monitor: p.monitor,
+            sound_monitor: p.sound_monitor.unwrap_or(p.monitor),
             error: None,
             meter: Default::default(),
         }
@@ -440,6 +463,7 @@ impl Playback {
                     if deck.looping {
                         deck.frame = 0;
                     } else {
+                        deck.ended = !deck.queue.is_empty() && deck.loading.is_none();
                         deck.playing = false;
                         deck.frame = 0;
                         deck.envelope = 0.;
@@ -468,6 +492,9 @@ impl Playback {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeckStatus {
+    #[serde(skip)]
+    pub peaks: Arc<[f32]>,
+    pub queue: Vec<String>,
     pub id: Option<String>,
     pub loading: Option<String>,
     pub playing: bool,
@@ -480,6 +507,8 @@ pub struct DeckStatus {
 pub struct Status {
     pub decks: [DeckStatus; 2],
     pub active_sounds: Vec<String>,
+    #[serde(skip)]
+    pub progress: BTreeMap<String, f32>,
     pub pending_sounds: Vec<String>,
     pub preview: Option<String>,
     pub mixing: bool,
@@ -490,6 +519,7 @@ pub struct Status {
     pub duck_music: bool,
     pub duck_amount: f32,
     pub monitor: bool,
+    pub sound_monitor: bool,
     pub monitor_error: bool,
     pub mixed_blocks: u64,
     pub now_playing: Option<String>,
@@ -549,6 +579,9 @@ impl Desk {
                 Some(format!("Read studio audio settings: {e}")),
             ),
         };
+        // Old rooms had one shared headphone switch. Preserve both settings
+        // once, before either independent switch can change.
+        preferences.sound_monitor.get_or_insert(preferences.monitor);
         let mut playback = Playback::new(&preferences);
         playback.error = error;
         let bundled = match library() {
@@ -729,6 +762,7 @@ impl Desk {
         let mut playback = self.playback.lock().unwrap();
         if playback.mixing && !next.mixing {
             let b = &mut playback.decks[DeckId::B.index()];
+            b.ended = false;
             b.playing = false;
             b.envelope = 0.;
             b.loading = None;
@@ -741,16 +775,59 @@ impl Desk {
         playback.duck_music = next.duck_music;
         playback.duck_amount = next.duck_amount.clamp(0., 1.);
         playback.monitor = next.monitor;
+        playback.sound_monitor = next.sound_monitor.unwrap_or(next.monitor);
         *settings = next;
         Ok(())
     }
 
+    pub fn tags(&self) -> BTreeMap<String,(bool,String)> {
+        self.preferences.lock().unwrap().tags.clone()
+    }
+    pub fn playlists(&self) -> Vec<(String,usize)> {
+        self.preferences.lock().unwrap().playlists.iter().map(|(k,v)|(k.clone(),v.len())).collect()
+    }
+    #[cfg(debug_assertions)]
+    pub fn playlist_tracks(&self, name:&str)->Vec<String>{
+        self.preferences.lock().unwrap().playlists.get(name).cloned().unwrap_or_default()
+    }
+
+    fn append_tracks(&self, deck:DeckId, tracks:Vec<String>) -> Result<()> {
+        let mut p=self.playback.lock().unwrap();
+        let q=&mut p.decks[deck.index()].queue;
+        ensure!(q.len()+tracks.len()<=128,"Queue holds 128 tracks");
+        q.extend(tracks);
+        Ok(())
+    }
+    // Called only by the room command loop. The audio callback just flags EOF.
+    fn advance(&self,deck:DeckId,play:bool)->Result<bool> {
+        let next=self.playback.lock().unwrap().decks[deck.index()].queue.front().cloned();
+        let Some(id)=next else {return Ok(false)};
+        let asset=self.lookup(&id)?;
+        ensure!(asset.item.kind==Kind::Music,"Choose music");
+        self.load_deck(deck,asset,play)?;
+        self.playback.lock().unwrap().decks[deck.index()].queue.pop_front();
+        Ok(true)
+    }
+    pub fn service_queues(&self) {
+        let Ok(mut p)=self.playback.try_lock() else {return};
+        let ended=[0,1].map(|i|std::mem::take(&mut p.decks[i].ended));
+        drop(p);
+        for deck in [DeckId::A,DeckId::B] {
+            if ended[deck.index()] {
+                if let Err(e)=self.advance(deck,true) {
+                    self.playback.lock().unwrap().error=Some(e.to_string());
+                }
+            }
+        }
+    }
     pub fn status(&self) -> Status {
         let p = self.playback.lock().unwrap();
         Status {
             decks: std::array::from_fn(|i| {
                 let deck = &p.decks[i];
                 DeckStatus {
+                    peaks: deck.clip.as_ref().map(|c| c.peaks.clone()).unwrap_or_default(),
+                    queue: deck.queue.iter().cloned().collect(),
                     id: deck.clip.as_ref().map(|c| c.id.clone()),
                     loading: deck.loading.as_ref().map(|pending| pending.id.clone()),
                     playing: deck.playing,
@@ -762,6 +839,7 @@ impl Desk {
                         .map_or(0., |c| c.frames() as f64 / RATE as f64),
                 }
             }),
+            progress: p.voices.iter().map(|v| (v.clip.id.clone(),v.frame as f32 / v.clip.frames().max(1) as f32)).collect(),
             active_sounds: p.voices.iter().map(|v| v.clip.id.clone()).collect(),
             pending_sounds: p.pending.iter().map(|(_, id)| id.clone()).collect(),
             preview: p
@@ -777,6 +855,7 @@ impl Desk {
             duck_music: p.duck_music,
             duck_amount: p.duck_amount,
             monitor: p.monitor,
+            sound_monitor: p.sound_monitor,
             error: p.error.clone(),
             monitor_error: self.monitor_error.load(Relaxed),
             mixed_blocks: self.mixed_blocks.load(Relaxed),
@@ -806,6 +885,7 @@ impl Desk {
         p.error = None;
         match destination {
             Destination::Deck(deck, play) => {
+                p.decks[deck.index()].ended = false;
                 p.decks[deck.index()].loading = Some(PendingTrack { serial, id: marker.1, play });
             }
             Destination::Sound(..) => p.pending.push(marker),
@@ -821,6 +901,36 @@ impl Desk {
         use Command::*;
         match command {
             Status => {}
+            TagPad { id, favorite, bank } => {
+                ensure!(self.lookup(&id)?.item.kind == Kind::Effect, "Choose a sound");
+                ensure!(bank.chars().count()<=32, "Sound bank name too long");
+                self.settings(|p| { p.tags.insert(id,(favorite,bank.trim().to_owned())); Ok(()) })?;
+            }
+            Enqueue {deck,id} => {
+                ensure!(self.lookup(&id)?.item.kind == Kind::Music, "Choose music");
+                self.append_tracks(deck,vec![id])?;
+            }
+            Dequeue {deck,index,id} => {
+                let mut p=self.playback.lock().unwrap();
+                let q=&mut p.decks[deck.index()].queue;
+                ensure!(q.get(index)==Some(&id),"Queue changed");
+                q.remove(index);
+            }
+            SavePlaylist {deck,name} => {
+                let name=name.trim();
+                ensure!(!name.is_empty() && name.chars().count()<=48, "Name your playlist (up to 48 characters)");
+                let tracks:Vec<_>=self.playback.lock().unwrap().decks[deck.index()].queue.iter().cloned().collect();
+                ensure!(!tracks.is_empty(),"Queue tracks first");
+                self.settings(|p| {
+                    ensure!(!p.playlists.contains_key(name),"Playlist already exists");
+                    p.playlists.insert(name.into(),tracks); Ok(())
+                })?;
+            }
+            AppendPlaylist {deck,name} => {
+                let tracks=self.preferences.lock().unwrap().playlists.get(&name).cloned().context("Playlist unavailable")?;
+                self.append_tracks(deck,tracks)?;
+            }
+            DeletePlaylist {name} => self.settings(|p| {p.playlists.remove(&name);Ok(())})?,
             Catalog {
                 kind,
                 query,
@@ -917,9 +1027,22 @@ impl Desk {
                 );
                 self.load_deck(deck, asset, play)?;
             }
-            NextTrack { deck } => self.navigate_track(deck, false)?,
+            NextTrack { deck } => {
+                let play = {
+                    let p = self.playback.lock().unwrap();
+                    let d = &p.decks[deck.index()];
+                    d.loading.as_ref().map_or(d.playing, |load| load.play)
+                };
+                if !self.advance(deck, play)? { self.navigate_track(deck, false)?; }
+            }
             PreviousTrack { deck } => self.navigate_track(deck, true)?,
             PlayDeck { deck } => {
+                let empty={
+                    let p=self.playback.lock().unwrap();
+                    let d=&p.decks[deck.index()];
+                    d.loading.is_none() && d.clip.is_none()
+                };
+                if empty && self.advance(deck,true)? {return Ok(self.reply())}
                 if deck == DeckId::B {
                     let p = self.playback.lock().unwrap();
                     let b = &p.decks[deck.index()];
@@ -938,12 +1061,14 @@ impl Desk {
                 if d.frame >= clip.frames() {
                     d.frame = 0;
                 }
+                d.ended = false;
                 d.playing = true;
                 p.error = None;
             }
             PauseDeck { deck } => {
                 let mut p = self.playback.lock().unwrap();
                 let d = &mut p.decks[deck.index()];
+                d.ended = false;
                 d.playing = false;
                 d.envelope = 0.;
                 d.loading = None;
@@ -951,6 +1076,7 @@ impl Desk {
             StopDeck { deck } => {
                 let mut p = self.playback.lock().unwrap();
                 let d = &mut p.decks[deck.index()];
+                d.ended = false;
                 d.playing = false;
                 d.envelope = 0.;
                 d.frame = 0;
@@ -963,6 +1089,7 @@ impl Desk {
                 ensure!(seconds.is_finite() && seconds >= 0., "Invalid seek time");
                 let mut p = self.playback.lock().unwrap();
                 let d = &mut p.decks[deck.index()];
+                d.ended = false;
                 let clip = d.clip.as_ref().context("Load a track first")?;
                 d.frame = ((seconds * RATE as f64) as usize).min(clip.frames());
                 d.envelope = 0.;
@@ -1007,6 +1134,10 @@ impl Desk {
                 s.monitor = enabled;
                 Ok(())
             })?,
+            MonitorSound { enabled } => self.settings(|s| {
+                s.sound_monitor = Some(enabled);
+                Ok(())
+            })?,
             Trigger { id, mode } => {
                 let asset = self.lookup(&id)?;
                 ensure!(
@@ -1046,7 +1177,7 @@ impl Desk {
                 ensure!(fade_ms <= 2000, "Fade must be 0 to 2000 ms");
                 self.settings(|s| {
                     s.pads.insert(
-                        id,
+                        id.clone(),
                         Pad {
                             mode,
                             gain: checked(gain, 0., 1.)?,
@@ -1055,6 +1186,12 @@ impl Desk {
                     );
                     Ok(())
                 })?;
+                let mut p=self.playback.lock().unwrap();
+                for voice in p.voices.iter_mut().filter(|v|v.clip.id==id && v.release.is_none()) {
+                    voice.gain=gain;
+                    voice.fade=(fade_ms as usize*48).max(96);
+                    voice.looping=mode==Mode::Loop;
+                }
             }
             StopSound { id } => {
                 let mut p = self.playback.lock().unwrap();
@@ -1099,28 +1236,39 @@ impl Desk {
             self.contended_blocks.fetch_add(1, Relaxed);
             return;
         };
-        let has_program = p.decks.iter().any(|d| d.playing) || !p.voices.is_empty();
-        let has_preview = p.preview.is_some();
+        let has_music = p.decks.iter().any(|d| d.playing);
+        let has_sound = !p.voices.is_empty();
         let mut bus = [0.; BLOCK_SAMPLES];
-        let has_music=p.decks.iter().any(|d|d.playing);
-        if has_music {p.deck_mix(&mut bus,mic_peak);}
-        let title=p.primary_track().cloned();
-        self.dj_visual.observe(&mut p.meter,if has_music{&bus}else{&[]},title.as_ref());
-        if !has_program && !has_preview {return;}
-        let monitor = p.monitor;
-        if has_program {
-            let gain = p.sound_gain;
-            p.voices.retain_mut(|voice| voice.mix(&mut bus, gain));
-            self.mixed_blocks.fetch_add(1, Relaxed);
+        if has_music {
+            p.deck_mix(&mut bus, mic_peak);
         }
-        if has_program {
-            for (dst, sample) in program.iter_mut().zip(&bus) {
-                *dst = (*dst + sample).clamp(-1., 1.);
+        let title = p.primary_track().cloned();
+        self.dj_visual.observe(&mut p.meter, if has_music { &bus } else { &[] }, title.as_ref());
+        if !has_music && !has_sound && p.preview.is_none() {
+            return;
+        }
+
+        // Advance each voice only once. Program always gets both buses;
+        // a mixer listen/solo already owns the local output when active.
+        let mut pads = [0.; BLOCK_SAMPLES];
+        if has_sound {
+            let gain = p.sound_gain;
+            p.voices.retain_mut(|voice| voice.mix(&mut pads, gain));
+        }
+        if has_music || has_sound {
+            self.mixed_blocks.fetch_add(1, Relaxed);
+            for ((dst, music), sound) in program.iter_mut().zip(&bus).zip(&pads) {
+                *dst = (*dst + (music + sound)).clamp(-1., 1.);
             }
         }
-        if !listening && (has_preview || monitor) {
-            if !monitor {
+        if !listening && (p.preview.is_some() || (has_music && p.monitor) || (has_sound && p.sound_monitor)) {
+            if !p.monitor {
                 bus.fill(0.);
+            }
+            if has_sound && p.sound_monitor {
+                for (dst, sound) in bus.iter_mut().zip(&pads) {
+                    *dst += sound;
+                }
             }
             if let Some(preview) = p.preview.as_mut() {
                 if !preview.mix(&mut bus, 1.) {
@@ -1237,6 +1385,13 @@ fn decode_mp3(asset: &Asset, limit: usize) -> Result<Vec<f32>> {
     Ok(pcm)
 }
 
+// Computed once on the decoder thread, shared by both decks and the cache.
+fn waveform(pcm:&[f32])->Arc<[f32]> {
+    pcm.chunks(pcm.len().div_ceil(512).max(2).next_multiple_of(2))
+        .map(|chunk|chunk.iter().fold(0.0f32,|peak,x|peak.max(x.abs())).min(1.))
+        .collect()
+}
+
 fn decode(asset: &Asset) -> Result<Arc<Clip>> {
     let limit = if asset.item.kind == Kind::Music {
         MAX_TRACK_SAMPLES
@@ -1256,6 +1411,7 @@ fn decode(asset: &Asset) -> Result<Arc<Clip>> {
     Ok(Arc::new(Clip {
         id: asset.item.id.clone(),
         name: Arc::from(asset.item.name.as_str()),
+        peaks: waveform(&pcm),
         pcm: pcm.into_boxed_slice(),
     }))
 }
@@ -1437,6 +1593,41 @@ mod tests {
     }
 
     #[test]
+    fn playlist_resumes_queued_music_on_eof_but_not_on_stop() -> Result<()> {
+        use Command::*;
+        let root=tempfile::tempdir()?;
+        let desk=Desk::open(root.path())?;
+        let deck=DeckId::A;
+        let id=String::from("waiting-in-case");
+        let name=String::from("Opening");
+        let hit=String::from("wind-whoosh");
+        desk.execute(TagPad{id:hit.clone(),favorite:true,bank:"FX".into()})?;
+        assert!(desk.execute(Enqueue{deck,id:hit.clone()}).is_err());
+        desk.execute(Enqueue{deck,id:id.clone()})?;
+        assert!(desk.execute(Dequeue{deck,index:0,id:hit.clone()}).is_err());
+        desk.execute(SavePlaylist{deck,name:name.clone()})?;
+        let other=Desk::open(root.path())?;
+        assert_eq!(other.tags()[&hit],(true,"FX".to_owned()));
+        other.execute(AppendPlaylist{deck,name})?;
+        assert_eq!(other.status().decks[0].queue,vec![id.clone()]);
+        desk.execute(PlayDeck{deck})?;
+        wait_until(&desk,|s|s.decks[0].playing);
+        assert!(desk.status().decks[0].peaks.iter().any(|v|*v>0.));
+        let duration=desk.status().decks[0].duration;
+        desk.execute(Enqueue{deck,id:id.clone()})?;
+        desk.execute(StopDeck{deck})?;
+        desk.service_queues();
+        assert_eq!(desk.status().decks[0].queue.len(),1);
+        desk.execute(PlayDeck{deck})?;
+        desk.execute(SeekDeck{deck,seconds:duration-0.002})?;
+        for _ in 0..10{desk.mix(&mut [0.;BLOCK_SAMPLES],0.);}
+        desk.service_queues();
+        wait_until(&desk,|s|s.decks[0].playing && s.decks[0].queue.is_empty());
+        assert!(desk.status().decks[0].seconds<0.1);
+        Ok(())
+    }
+
+    #[test]
     fn next_track_follows_the_library_and_preserves_playback() {
         let room = tempfile::tempdir().unwrap();
         let desk = Desk::open(room.path()).unwrap();
@@ -1499,6 +1690,7 @@ mod tests {
             p.decks[0].clip = Some(Arc::new(Clip {
                 id: "duck-test".into(),
                 name: "Duck test".into(),
+                peaks: Arc::default(),
                 pcm: vec![0.5; BLOCK_SAMPLES * 128].into_boxed_slice(),
             }));
             p.decks[0].frame = 0;
@@ -1542,6 +1734,97 @@ mod tests {
                 asset.item.id
             );
         }
+    }
+
+    #[test]
+    fn sound_monitor_toggle_routes_decoded_pad_without_changing_program() -> Result<()> {
+        let demo = std::env::var_os("PRODUCER_SOUND_CAPTURE_DIR").map(PathBuf::from);
+        let room = tempfile::tempdir()?;
+        let id = if let Some(dir) = &demo {
+            fs::copy(dir.join("../Studio/studio-audio.json"), room.path().join("studio-audio.json"))?;
+            "local-fx-0"
+        } else {
+            "wind-whoosh"
+        }.to_owned();
+        let mut desk = Desk::open(room.path())?;
+        let (monitor, observed) = mpsc::sync_channel(4);
+        desk.monitor = monitor;
+        desk.execute(Command::Monitor { enabled: false })?;
+        let mut reference = Vec::new();
+        for enabled in [false, true] {
+            desk.execute(Command::MonitorSound { enabled })?;
+            desk.execute(Command::Trigger { id: id.clone(), mode: Some(Mode::Restart) })?;
+            wait_until(&desk, |s| s.active_sounds.contains(&id) && s.pending_sounds.is_empty());
+            let mut program = Vec::new();
+            let mut local = Vec::new();
+            for _ in 0..100 {
+                let mut block = [0.; BLOCK_SAMPLES];
+                desk.mix(&mut block, 0.);
+                program.extend(block);
+                local.extend(observed.try_recv().unwrap_or([0.; BLOCK_SAMPLES]));
+            }
+            assert!(program.iter().any(|x| x.abs() > 0.001));
+            if enabled {
+                assert!(program == reference && local == program);
+            } else {
+                assert!(local.iter().all(|&v| v == 0.));
+                reference = program.clone();
+            }
+            if let Some(dir) = &demo {
+                for (bus, samples) in [("program", program), ("monitor", local)] {
+                    let bytes: Vec<u8> = samples.into_iter().flat_map(f32::to_le_bytes).collect();
+                    fs::write(dir.join(format!("{bus}-{enabled}.f32le")), bytes)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sound_and_dj_monitors_are_independent_and_preserve_program() {
+        let room = tempfile::tempdir().unwrap();
+        fs::write(room.path().join("studio-audio.json"), r#"{"monitor":true}"#).unwrap();
+        let mut desk = Desk::open(room.path()).unwrap();
+        let (monitor, observed) = mpsc::sync_channel(4);
+        desk.monitor = monitor;
+        assert!(desk.status().sound_monitor && desk.status().monitor);
+        desk.execute(Command::Monitor { enabled: false }).unwrap();
+        assert!(desk.status().sound_monitor);
+        let clip = |id: &str, stereo: [f32; 2]| Arc::new(Clip {
+            id: id.into(),
+            name: id.into(),
+            pcm: stereo.repeat(BLOCK_SAMPLES).into_boxed_slice(),
+            peaks: Arc::default(),
+        });
+        {
+            let mut p = desk.playback.lock().unwrap();
+            p.decks[0].clip = Some(clip("left", [0.25, 0.]));
+            p.decks[0].playing = true;
+            p.decks[0].looping = true;
+            p.voices.push(Voice::new(clip("right", [0., 0.25]), Pad::default(), true));
+        }
+        for (music, pads, solo) in [
+            (false, true, false), (true, false, false), (false, false, false),
+            (true, true, false), (true, true, true), (false, true, false),
+        ] {
+            desk.execute(Command::Monitor { enabled: music }).unwrap();
+            desk.execute(Command::MonitorSound { enabled: pads }).unwrap();
+            let mut program = [0.; BLOCK_SAMPLES];
+            desk.mix_program(&mut program, 0., solo);
+            let end = BLOCK_SAMPLES - 2;
+            assert!(program[end] > 0. && program[end + 1] > 0.);
+            if solo || (!music && !pads) {
+                assert!(observed.try_recv().is_err());
+            } else {
+                let local = observed.try_recv().unwrap();
+                for (src, dst) in program.chunks_exact(2).zip(local.chunks_exact(2)) {
+                    assert_eq!(dst[0], if music { src[0] } else { 0. });
+                    assert_eq!(dst[1], if pads { src[1] } else { 0. });
+                }
+            }
+        }
+        let reopened = Desk::open(room.path()).unwrap().status();
+        assert!(reopened.sound_monitor && !reopened.monitor);
     }
 
     #[test]

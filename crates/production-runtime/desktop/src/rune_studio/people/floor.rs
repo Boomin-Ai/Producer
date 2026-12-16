@@ -41,7 +41,8 @@ pub(super) fn panel(s: &Studio, w: f32, h: f32) -> El {
                 .help("Local footage · No invitations or guest calls"),
         );
         if w > 370. {
-            bar = bar.child(title("Roadside interview", 11., 550., TEXT));
+            let label = if rehearsal::broadcast(s) { "Local inputs" } else { "Roadside interview" };
+            bar = bar.child(title(label, 11., 550., TEXT));
         }
         bar = bar
             .child(el().grow(1.))
@@ -203,11 +204,12 @@ impl Pair {
 fn interview(s: &Studio, w: f32, h: f32) -> El {
     let live = s.live.as_ref().unwrap();
     let on = &live.snapshot.project.active_scene;
-    let g = Pair::new(w, h);
+    let stage = s.panel_view(PanelId::People) == crate::workspace::PanelView::Stage;
+    let g = Pair::new(w, if stage && w >= 392. {h.min(w * 0.5)} else {h});
     let mut pair = (if g.across { row() } else { col() }).gap(frame::GAP);
     for (scene, source, name) in [("host", "camera", "Host"), ("guest", "movie", "Guest")] {
         let mut person = card().key(format!("people-{scene}")).w(g.width);
-        let staged = on == scene || on == "studio";
+        let staged = on == scene || (on == "studio" && (!rehearsal::broadcast(s) || scene=="host"));
         let mut line = row().gap(frame::GAP).items_center().min_w(0.);
         if !s.compact_view(PanelId::People) && (g.video_h > 0. || g.width >= 214.) {
             let surface = monitor::surface(live, &MonitorTarget::Source(source.to_owned()), 0);

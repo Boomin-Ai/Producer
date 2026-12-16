@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) fn segmented_group(label: &str) -> El {
     row().role("group").label(label.to_owned()).items_center()
-        .gap(2.).padding(3.).radius(7.).fill(color(BG))
+        .gap(2.).padding(3.).radius(panel_frame::RADIUS).fill(color(BG))
 }
 
 pub(super) fn segment(
@@ -14,12 +14,12 @@ pub(super) fn segment(
 ) -> El {
     el().key(key.into()).role("button").label(label.to_owned())
         .focusable(true).checked(selected).focus_selected(selected)
-        .min_w(0.).grow(1.).px(6.).h(27.).center().radius(5.)
+        .min_w(0.).grow(1.).px(6.).h(27.).center().radius(panel_frame::CONTROL)
         .fill(color(if selected { theme::TOOL_SELECTED } else { BG }))
         .border(1., color(if selected { theme::SLIDER_RAIL } else { BG }))
         .hover_fill(color(theme::GRIP_HOVER))
         .press_fill(color(theme::ROW)).focus_ring(2., 2., color(theme::SLIDER_VALUE))
-        .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }))
+        .child(title(label, 12., if selected { 650. } else { 500. }, if selected { TEXT } else { MUTED }).min_w(0.).shrink().help_when_truncated(label))
         .on_press(select)
 }
 

@@ -142,6 +142,20 @@ impl Taps {
             Ordering::Release,
         );
     }
+    /// A rehearsal can preview an input that isn't part of the current shot.
+    /// Never make it an active Program layer to supply that preview.
+    #[cfg(debug_assertions)]
+    pub(crate) fn rehearsal_slots(&self, project: &RoomProject) -> [bool; 8] {
+        let mut wanted = [false; 8];
+        if let Ok(routes) = self.routes.try_lock() {
+            for feed in routes.feeds.keys() {
+                if let Feed::Input(id) = feed {
+                    if let Some(index) = source_slot(project,id) { wanted[index] = true; }
+                }
+            }
+        }
+        wanted
+    }
     pub fn sample(&self, project: &RoomProject, frames: &[Option<Arc<Frame>>; 8]) {
         if !self.has_sources.load(Ordering::Acquire) {
             return;

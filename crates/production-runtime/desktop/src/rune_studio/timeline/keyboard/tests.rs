@@ -153,9 +153,15 @@ fn editing_text_reviewing_or_monitoring_program_never_cuts_media() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.);
-    for field in ["Find media", "assistant-quick"] {
-        if field == "assistant-quick" {
+    for field in ["Find media", "assistant-input"] {
+        if field == "assistant-input" {
             press(&mut rt, Key::Escape, false);
+            rt.update(|s,_|{
+                let ws=&mut s.live.as_mut().unwrap().snapshot.project.workspace;
+                ws.apply(WorkspaceCommand::Move{panel:PanelId::Assistant,edge:Edge::Top}).unwrap();
+                ws.docks.get_mut(&Edge::Top).unwrap().size=156.;
+            });
+            rt.frame(0.2);
             rt.settle_all();
         }
         focus(&mut rt, field);

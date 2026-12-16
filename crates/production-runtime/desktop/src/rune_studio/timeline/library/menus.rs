@@ -29,6 +29,16 @@ fn visible_layout(u: &Ui) -> Layout {
     }
 }
 
+pub(super) fn effective_layout(s: &Studio) -> Layout {
+    use crate::workspace::PanelView;
+    match s.panel_view(PanelId::Assets) {
+        PanelView::Compact => Layout::List,
+        PanelView::Filmstrip if s.nle.ui.library == 0 => Layout::Strip,
+        PanelView::Expanded | PanelView::Filmstrip => Layout::Grid,
+        _ => visible_layout(&s.nle.ui),
+    }
+}
+
 const TABS: &str = "asset-tabs";
 
 const HEADER: &str = "asset-header";
@@ -40,8 +50,10 @@ pub(super) fn header(s: &Studio, available: f32) -> El {
     let open = matches!(u.assets.menu, Some(Menu::Tools | Menu::Display));
     let label = if filtered {
         "Asset tools · Filter active"
+    } else if u.library == 0 {
+        "Search and import media"
     } else {
-        "Search, favorites, view and import"
+        "Search and view presets"
     };
     let toggle = tool(TOOLS, "chevron-left", label, open || filtered, |s| {
         let menu = &mut s.nle.ui.assets.menu;
@@ -273,20 +285,7 @@ pub(super) fn tools(s: &Studio, available: f32) -> El {
 
 fn toolbar(s: &Studio, available: f32) -> El {
     let u = &s.nle.ui;
-    let favorite = chip(
-        "asset-favorites",
-        if u.favorite_only { "★" } else { "☆" },
-        u.favorite_only,
-        |s| {
-            s.nle.ui.favorite_only ^= true;
-            s.nle.ui.assets.selection.clear();
-        },
-    )
-    .px(0.)
-    .size(23., 24.)
-    .label("Show favorites")
-    .help("Show favorites");
-    let visible_layout = if s.compact_view(PanelId::Assets) { Layout::List } else { visible_layout(u) };
+    let visible_layout = effective_layout(s);
     let view = el()
         .key("asset-density")
         .role("button")
@@ -299,7 +298,7 @@ fn toolbar(s: &Studio, available: f32) -> El {
         .center()
         .child(mode_icon(visible_layout))
         .on_press(|s: &mut Studio| s.nle.ui.assets.menu = Some(Menu::Display));
-    let mut line = row().gap(3.).items_center().child(favorite).child(view);
+    let mut line = row().gap(3.).items_center();
     if u.library == 0 {
         line = line.child(
             button(
@@ -320,8 +319,141 @@ fn toolbar(s: &Studio, available: f32) -> El {
             .label("Import media")
             .help("Import media"),
         );
+    } else {
+        line = line.child(favorite(s)).child(view);
     }
     line
+}
+
+fn favorite(s: &Studio) -> El {
+    let u = &s.nle.ui;
+    chip(
+        "asset-favorites",
+        if u.favorite_only { "★" } else { "☆" },
+        u.favorite_only,
+        |s| {
+            s.nle.ui.favorite_only ^= true;
+            s.nle.ui.assets.selection.clear();
+        },
+    )
+    .px(0.)
+    .size(23., 24.)
+    .label("Show favorites")
+    .help("Show favorites")
+}
+
+fn set_layout(s: &mut Studio, layout: Layout) {
+    if s.panel_view(PanelId::Assets) != crate::workspace::PanelView::Auto {
+        if layout == effective_layout(s) {
+            return;
+        }
+        s.send(RoomCommand::Workspace {
+            command: WorkspaceCommand::SetPanelView {
+                panel: PanelId::Assets,
+                view: crate::workspace::PanelView::Auto,
+            },
+        });
+    }
+    s.nle.ui.assets.layout = layout;
+}
+
+fn toggle_large(s: &mut Studio) {
+    if s.expanded_view(PanelId::Assets) {
+        s.nle.ui.assets.large = false;
+        s.nle.ui.assets.layout = Layout::Grid;
+        s.send(RoomCommand::Workspace {
+            command: WorkspaceCommand::SetPanelView {
+                panel: PanelId::Assets,
+                view: crate::workspace::PanelView::Auto,
+            },
+        });
+    } else {
+        s.nle.ui.assets.large ^= true;
+    }
+}
+
+const LAYOUTS: [(Layout, &str); 3] = [
+    (Layout::Grid, "Grid"),
+    (Layout::List, "List"),
+    (Layout::Strip, "Filmstrip"),
+];
+
+// Keep all three representations one click away. In narrow side docks the
+// controls wrap as one unit below the type filters, never inside Search.
+fn media_views(s: &Studio, tight: bool) -> El {
+    let current = effective_layout(s);
+    let mut buttons = row()
+        .gap(1.)
+        .items_center()
+        .role("group")
+        .label("Media view");
+    for (layout, name) in LAYOUTS {
+        let on = current == layout;
+        buttons = buttons.child(
+            el().key(format!("asset-view-{name}"))
+                .role("button")
+                .label(name)
+                .help(name)
+                .checked(on)
+                .focusable(true)
+                .size(if tight { 21. } else { 24. }, 23.)
+                .radius(5.)
+                .center()
+                .fill(if on {
+                    color(theme::TOOL_SELECTED)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(color(theme::GRIP_HOVER))
+                .child(mode_icon(layout))
+                .on_press(move |s: &mut Studio| set_layout(s, layout)),
+        );
+    }
+    let u = &s.nle.ui;
+    let large = u.assets.large || s.expanded_view(PanelId::Assets);
+    let sort = match u.assets.sort {
+        Sort::Name => "Name",
+        Sort::Duration => "Length",
+        Sort::Used => "Uses",
+    };
+    buttons
+        .child(el().grow(1.))
+        .child(favorite(s))
+        .child(
+            tool(
+                "asset-large",
+                if large {
+                    "monitor-restore"
+                } else {
+                    "monitor-expand"
+                },
+                if large {
+                    "Smaller thumbnails"
+                } else {
+                    "Larger thumbnails"
+                },
+                large,
+                toggle_large,
+            )
+            .size(22., 23.)
+            .radius(5.),
+        )
+        .child(
+            chip(
+                "asset-sort",
+                if tight {
+                    "Sort ▾".into()
+                } else {
+                    format!("{sort} ▾")
+                }
+                .as_str(),
+                matches!(u.assets.menu, Some(Menu::Sort)),
+                |s| s.nle.ui.assets.menu = Some(Menu::Sort),
+            )
+            .px(3.)
+            .label("Sort media")
+            .help("Sort media"),
+        )
 }
 
 pub(super) fn filter_bar(s: &Studio, available: f32) -> El {
@@ -368,7 +500,7 @@ pub(super) fn filter_bar(s: &Studio, available: f32) -> El {
     if extra.is_some() {
         bar = bar.child(el().grow(1.));
     }
-    bar.child(
+    let filters = bar.child(
         tool(
             "asset-filters",
             "more",
@@ -379,7 +511,16 @@ pub(super) fn filter_bar(s: &Studio, available: f32) -> El {
             },
         )
         .size(23., 23.),
-    )
+    );
+    if available >= (if recordings { 473. } else { 390. }) {
+        filters.child(media_views(s, false))
+    } else {
+        col()
+            .gap(2.)
+            .w_full()
+            .child(filters)
+            .child(media_views(s, available < 188.).w_full())
+    }
 }
 
 fn kinds() -> [(Filter, &'static str); 3] {
@@ -445,35 +586,23 @@ pub(super) fn overlay(s: &Studio, height: f32) -> Option<El> {
     let anchor = match state.menu.as_ref()? {
         Menu::Tools => return None, // Mounted inside the Assets panel at its current width.
         Menu::Display => {
-            for (layout, label) in [
-                (Layout::Grid, "Grid"),
-                (Layout::List, "List"),
-                (Layout::Strip, "Filmstrip"),
-            ] {
-                if layout == Layout::Strip && u.library != 0 {
+            for (layout, label) in LAYOUTS {
+                if layout == Layout::Strip {
                     continue;
                 }
                 list = list.child(action(
                     &format!("asset-view-{label}"),
                     label,
-                    if s.compact_view(PanelId::Assets) { layout == Layout::List } else { visible_layout(u) == layout },
-                    move |s| {
-                        if s.compact_view(PanelId::Assets) {
-                            if layout == Layout::List { return; }
-                            s.send(RoomCommand::Workspace {
-                                command: WorkspaceCommand::SetPanelView { panel: PanelId::Assets, view: crate::workspace::PanelView::Auto },
-                            });
-                        }
-                        s.nle.ui.assets.layout = layout;
-                    },
+                    effective_layout(s) == layout,
+                    move |s| set_layout(s, layout),
                 ));
             }
             list = list
                 .child(action(
                     "asset-large",
                     "Large thumbnails",
-                    state.large,
-                    |s| s.nle.ui.assets.large ^= true,
+                    state.large || s.expanded_view(PanelId::Assets),
+                    toggle_large,
                 ))
                 .child(divider())
                 .child(action(
@@ -485,22 +614,23 @@ pub(super) fn overlay(s: &Studio, height: f32) -> Option<El> {
                         s.nle.ui.assets.selection.clear();
                     },
                 ));
-            if u.library == 0 {
-                list = list.child(divider());
-                for (sort, label) in [
-                    (Sort::Name, "Name"),
-                    (Sort::Duration, "Longest first"),
-                    (Sort::Used, "Most used"),
-                ] {
-                    list = list.child(action(
-                        &format!("asset-sort-{sort:?}"),
-                        label,
-                        state.sort == sort,
-                        move |s| s.nle.ui.assets.sort = sort,
-                    ));
-                }
-            }
             TOOLS.to_string()
+        }
+        Menu::Sort => {
+            list = list.child(title("Sort by", 11., 550., GRAY).px(7.).h(21.));
+            for (sort, label) in [
+                (Sort::Name, "Name"),
+                (Sort::Duration, "Longest first"),
+                (Sort::Used, "Most used"),
+            ] {
+                list = list.child(action(
+                    &format!("asset-sort-{sort:?}"),
+                    label,
+                    state.sort == sort,
+                    move |s| s.nle.ui.assets.sort = sort,
+                ));
+            }
+            "asset-sort".to_string()
         }
         Menu::Filter => {
             for (id, label) in kinds().into_iter().chain(extra_filters()) {
@@ -550,6 +680,8 @@ pub(super) fn overlay(s: &Studio, height: f32) -> Option<El> {
     };
     let (target, align) = if anchor == TOOLS {
         (HEADER.to_owned(), rune::Align::End)
+    } else if anchor == "asset-sort" || anchor == "asset-filters" {
+        (anchor.clone(), rune::Align::End)
     } else {
         (anchor.clone(), rune::Align::Start)
     };

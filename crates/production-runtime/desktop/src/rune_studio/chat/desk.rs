@@ -15,7 +15,7 @@ pub(super) fn layout(s: &Studio, w: f32, h: f32) -> El {
     if h <= 92. {
         return compact(s);
     }
-    if s.compact_view(PanelId::Assistant) {
+    if s.compact_view(PanelId::Assistant) || s.panel_view(PanelId::Assistant)==crate::workspace::PanelView::Focus {
         return conversation(s, false, w, h);
     }
     let context = column_width(w, h).and_then(|width| {
@@ -413,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn quick_chat_keeps_unsent_work_on_sign_in_and_receives_replies_in_the_same_thread() {
+    fn panel_chat_keeps_unsent_work_on_sign_in_and_receives_replies_in_the_same_thread() {
         let root = tempfile::tempdir().unwrap();
         let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
         let mut studio = Studio::new(root.path().into());
@@ -434,7 +434,8 @@ mod tests {
         let message = "Suggest a cut.";
         studio.chat.input = TextEdit::new(message.to_owned());
         studio.chat.account = Account::Disconnected;
-        submit(&mut studio, true);
+        studio.show_chat=true;
+        submit(&mut studio);
         assert!(studio.show_chat && !studio.chat.busy());
         assert_eq!(studio.chat.input.text, message);
         assert!(studio.chat.history.is_empty());
@@ -519,7 +520,8 @@ mod tests {
             rune::Env::default(),
         );
         rt.frame(0.);
-        assert!(rt.find("assistant-quick").is_some());
+        assert!(rt.find("assistant-open").is_some());
+        assert!(rt.find("assistant-quick").is_none());
         assert!(rt.find("assistant-context").is_none());
         rt.update(|s, _| s.show_chat = true);
         rt.frame(0.1);

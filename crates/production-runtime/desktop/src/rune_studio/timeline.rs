@@ -38,6 +38,12 @@ pub(super) fn setup(wake: Waker) {
     tracks::setup(wake);
 }
 
+#[cfg(debug_assertions)]
+pub(super) fn posters_ready(s: &Studio) -> bool {
+    s.nle.edit.assets.values().filter(|a| a.video && s.nle.online(&a.id))
+        .all(|a| tracks::thumbnail(s, &a.id, 0).is_some_and(|p| p.size().0 > 0))
+}
+
 const HEAD: u32 = 0xff542c;
 const CANVAS: u32 = 0x090a0b;
 const LINE: u32 = 0x292b2e;
@@ -72,6 +78,10 @@ pub(crate) struct Ui {
     pub(crate) free: bool,
     pub(crate) no_strip: bool,
     compact_strip: bool,
+    focus_groups: u32,
+    focus_live_groups: u8,
+    expanded_folds: u32,
+    expanded_live_folds: u8,
     compact_groups: u32,
     compact_live_groups: u8,
     pub(crate) video_tracks: i32,
@@ -212,9 +222,9 @@ fn chip(k: &str, label: &str, on: bool, f: impl Fn(&mut Studio) + 'static) -> El
     button(k, label, on, f)
         .h(23.)
         .px(6.)
-        .radius(5.)
+        .radius(super::panel_frame::CONTROL)
         .fill(if on {
-            color(0x373a3d)
+            color(super::theme::TOOL_SELECTED)
         } else {
             Color::TRANSPARENT
         })
@@ -319,6 +329,10 @@ pub(super) fn shortcuts(s: &mut Studio) {
     s.nle.ui.shortcuts=true;
 }
 
+fn waveform_view(s:&Studio)->bool {
+    s.panel_view(PanelId::Timeline)==crate::workspace::PanelView::Waveform
+}
+
 fn show_strip(s: &Studio) -> bool {
     if s.compact_view(PanelId::Timeline) { s.nle.ui.compact_strip } else { !s.nle.ui.no_strip }
 }
@@ -367,11 +381,15 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
             .size(25., 23.),
         )
         .child(
-            chip("linked-audio", "A/V", n.ui.expand_audio, |s| {
-                s.nle.ui.expand_audio ^= true;
-                s.nle.ui.expanded_lanes = 0;
-            })
-            .help("Expand linked audio into separate rows"),
+            {
+                let split = tracks::any_expanded(s);
+                chip("linked-audio", if split { "Combine A/V" } else { "Split A/V" }, split, move |s| {
+                    s.nle.ui.expand_audio = !split;
+                    s.nle.ui.expanded_lanes = 0;
+                })
+                .help(if split { "Show video and linked audio together on all lanes" }
+                    else { "Show linked audio separately on all lanes" })
+            }
         )
         .child(
             chip("stereo-toggle", "L R", !n.ui.hide_meters, |s| {

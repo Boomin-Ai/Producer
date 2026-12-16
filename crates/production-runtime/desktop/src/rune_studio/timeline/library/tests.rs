@@ -10,6 +10,8 @@ fn grid_resizes_and_strip_and_list_never_squeeze_columns() {
     assert_eq!(geometry(320., &view, false).cols, 1);
     view.layout = Layout::Strip;
     assert_eq!(geometry(600., &view, false).cols, 1);
+    assert!(geometry(600., &view, false).strip);
+    assert!(!geometry(600., &view, true).strip);
     view.layout = Layout::List;
     assert_eq!(geometry(600., &view, true).cols, 1);
 }
@@ -153,13 +155,12 @@ fn assets_switch_layout_filter_sort_and_category_through_real_controls() {
     let (ax, ay) = pos(&ui, "a");
     let (bx, by) = pos(&ui, "b");
     assert!(bx > ax && ay == by);
-    click(&mut ui, "asset-tools");
-    click(&mut ui, "asset-density");
+    click(&mut ui, "asset-view-Filmstrip");
+    assert_eq!(ui.state.nle.ui.assets.layout, Layout::Strip);
     click(&mut ui, "asset-view-List");
     assert_eq!(ui.state.nle.ui.assets.layout, Layout::List);
     assert!(pos(&ui, "a").1 < pos(&ui, "b").1);
-    click(&mut ui, "asset-tools");
-    click(&mut ui, "asset-density");
+    click(&mut ui, "asset-sort");
     click(&mut ui, "asset-sort-Duration");
     assert!(pos(&ui, "d").1 < pos(&ui, "a").1);
     click(&mut ui, "asset-filter-Audio");
@@ -611,8 +612,7 @@ fn asset_tools_float_above_rows_and_keep_search_when_dismissed() {
     click(&mut ui, "asset-tools");
     for key in [
         "Find media",
-        "asset-favorites",
-        "asset-density",
+
         "edit-import",
     ] {
         let (x, y) = ui.find(key).unwrap_or_else(|| panic!("missing {key}"));
@@ -639,9 +639,9 @@ fn asset_tools_float_above_rows_and_keep_search_when_dismissed() {
     click(&mut ui, "asset-tools");
     click(&mut ui, "assets-clear");
     assert!(ui.find("asset-drag-b").is_some());
+    click(&mut ui, "asset-tools");
     click(&mut ui, "asset-favorites");
     assert!(ui.state.nle.ui.favorite_only);
-    click(&mut ui, "asset-tools");
     assert!(ui.find("Find media").is_none());
     click(&mut ui, "asset-tools");
     click(&mut ui, "edit-import");

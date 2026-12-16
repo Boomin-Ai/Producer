@@ -826,13 +826,10 @@ pub(super) fn target(s: &Studio, p: &crate::model::RoomProject) -> Option<(Strin
     (p.mounted_set.as_ref() == Some(&id)).then(|| (id, p.mounted_layout.clone().unwrap_or(pair)))
 }
 
-pub(super) fn submit(s: &mut Studio, compact: bool) {
+pub(super) fn submit(s: &mut Studio) {
     if let Some(live) = &s.live {
         let selected = target(s, &live.snapshot.project);
         s.chat.start(live, selected, &mut s.nle);
-        if compact && (s.chat.turn.is_some() || !s.chat.status.is_empty()) {
-            s.show_chat = true;
-        }
     }
 }
 
@@ -862,28 +859,24 @@ fn action(
         .hover_fill(color(if active { theme::SELECTED_HOVER } else { theme::GRIP_HOVER }))
 }
 
-fn composer(s: &Studio, compact: bool) -> El {
+fn composer(s: &Studio) -> El {
     let chat = &s.chat;
     let editing = chat.picking_image || chat.attachment_job.is_some();
     let enabled = !chat.busy()
         && !editing
         && (!chat.input.text.trim().is_empty() || !chat.attachments.is_empty());
     let mut input = field(
-        if compact {
-            "assistant-quick"
-        } else {
-            "assistant-input"
-        },
+        "assistant-input",
         &chat.input,
         |s| &mut s.chat.input,
     )
     .single_line()
-    .on_submit(move |s: &mut Studio, _| submit(s, compact))
+    .on_submit(move |s: &mut Studio, _| submit(s))
     .w(0.)
     .grow(1.)
     .h(28.)
     .border(1., color(LINE));
-    if s.show_chat && !compact {
+    if s.show_chat {
         input = input.autofocus();
     }
     let send = if chat.turn.is_some() {
@@ -892,31 +885,23 @@ fn composer(s: &Studio, compact: bool) -> El {
         })
     } else {
         super::panels::tool(
-            if compact {
-                "assistant-send"
-            } else {
-                "send-turn"
-            },
+            "send-turn",
             "stage-in",
             "Send message",
             enabled,
-            move |s| submit(s, compact),
+            move |s| submit(s),
         )
         .disabled(!enabled)
     }
     .size(28., 28.);
     row()
-        .key(if compact {
-            "assistant-inline-composer"
-        } else {
-            "assistant-composer"
-        })
+        .key("assistant-composer")
         .gap(5.)
         .items_center()
         .min_w(0.)
         .grow(1.)
         .child(input)
-        .child(super::voice::control(s, compact))
+        .child(super::voice::control(s))
         .child(send)
 }
 
@@ -936,12 +921,7 @@ pub(super) fn compact(s: &Studio) -> El {
         }
     })
     .help("Open Assistant conversation");
-    let bar = row().h(34.).items_center().gap(5.).min_w(0.).child(trigger);
-    if s.show_chat {
-        bar
-    } else {
-        bar.child(composer(s, true))
-    }
+    row().h(34.).items_center().min_w(0.).child(trigger)
 }
 
 pub(super) fn popout(s: &Studio, from_bottom: bool, w: f32, h: f32) -> Option<El> {
@@ -1345,8 +1325,20 @@ fn conversation(s: &Studio, popout: bool, w: f32, h: f32) -> El {
             .label("Close Assistant conversation").help("Close Assistant conversation"));
     }
     let mut transcript = col().gap(frame::INSET).padding(frame::INSET).min_w(0.);
-    if local && chat.proposal.is_none() && !chat.busy() && !chat.attachment_menu {
-        transcript = transcript.child(desk::shots(s, w, h));
+    let focus = !popout && s.panel_view(PanelId::Assistant) == crate::workspace::PanelView::Focus;
+    if local && !focus && chat.proposal.is_none() && !chat.busy() && !chat.attachment_menu {
+        if rehearsal::broadcast(s) && s.live.as_ref().is_some_and(|l| l.snapshot.project.workspace.panel_mounted(PanelId::Publish)) {
+            if chat.history.is_empty() {
+                let name = super::panels::clips::current(s).map_or("your clip", |(clip,_)|clip.name.as_str());
+                let caption = format!("Draft two captions for the Attention Is Currency clip {name:?}. Ask for missing context. Do not publish.");
+                let hook = format!("Suggest three opening hooks for {name:?} from Attention Is Currency. Ask what was said before quoting anyone.");
+                transcript = transcript.child(title("Prepare a post",14.,650.,TEXT))
+                    .child(title("Review your prompt before sending.",11.,500.,MUTED).wrap())
+                    .child(desk::prompts(&[("Draft captions",&caption),("Suggest opening hooks",&hook)],true));
+            }
+        } else {
+            transcript = transcript.child(desk::shots(s, w, h));
+        }
     }
     if !chat.voice.status.is_empty() {
         transcript = transcript.child(paragraph(&chat.voice.status, 11., MINT));
@@ -1461,7 +1453,7 @@ fn conversation(s: &Studio, popout: bool, w: f32, h: f32) -> El {
             .map(|chip| (chip.label.as_str(), chip.prompt.as_str()))
             .collect()
     };
-    if (!local || !chat.history.is_empty()) && !suggestions.is_empty() && chat.proposal.is_none() && !chat.busy()
+    if !focus && (!local || !chat.history.is_empty()) && !suggestions.is_empty() && chat.proposal.is_none() && !chat.busy()
         && !chat.attachment_menu && chat.attachments.is_empty() && chat.frame_approval.is_none()
     {
         if !s.compact_view(PanelId::Assistant) && chat.history.is_empty() && h >= 310. {
@@ -1572,7 +1564,7 @@ fn conversation(s: &Studio, popout: bool, w: f32, h: f32) -> El {
     conversation
         .child(el().w_full().h(1.).fill(color(LINE)))
         .child(footer.child(row().gap(frame::GAP).items_center().min_w(0.)
-            .child(attach).child(composer(s, false))))
+            .child(attach).child(composer(s))))
 }
 
 #[cfg(test)]

@@ -1,4 +1,8 @@
 use super::*;
+use super::panel_frame as frame;
+mod directory;
+#[cfg(debug_assertions)]
+mod practice;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -11,6 +15,10 @@ pub(super) struct Network {
     studio_requests_selected: bool,
     synced: bool,
     query: TextEdit,
+    filter: TextEdit,
+    open_only: bool,
+    #[cfg(debug_assertions)]
+    practice: Option<Directory>,
     data: Directory,
     found: Vec<Value>,
     searched: String,
@@ -284,7 +292,20 @@ fn worker<T: Send + 'static>(
     });
     rx
 }
+fn data_for(s: &Studio) -> &Directory {
+    #[cfg(debug_assertions)]
+    if rehearsal::broadcast(s) {
+        return practice::directory(&s.network);
+    }
+    &s.network.data
+}
+
 fn launch(s: &mut Studio, t: Task) {
+    if rehearsal::broadcast(s) {
+        #[cfg(debug_assertions)]
+        practice::apply(&mut s.network, t);
+        return;
+    }
     if s.network.action.is_some() || s.settings.account.is_none() {
         return;
     }
@@ -292,6 +313,9 @@ fn launch(s: &mut Studio, t: Task) {
     s.network.action = Some(worker(s, move |api, rt| rt.block_on(api.run(t))));
 }
 pub(super) fn poll(s: &mut Studio) -> bool {
+    if rehearsal::broadcast(s) {
+        return false;
+    }
     let scope = s
         .settings
         .account
@@ -484,73 +508,29 @@ fn connected_studio<'a>(rooms: &'a [Value], brand_id: &Value) -> Option<&'a Valu
         .or_else(|| rooms.iter().filter(visible).find(|r| r["status"] == "idle"))
 }
 
-fn connection_row(n: &Network, brand: &Value, compact: bool) -> El {
-    let name = brand["name"].as_str().unwrap_or("Connected workspace");
-    let initials: String = name.split_whitespace().take(2)
-        .filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect();
-    let logo = el().size(32., 32.).radius(7.).clip_rounded(7.).fill(color(theme::AVATAR)).center();
-    let logo = if let Some(image) = avatar_url(brand).and_then(|url| n.logos.get(url)).and_then(Option::as_ref) {
-        logo.pixels_fit(image, SurfaceFit::Fill)
-    } else {
-        logo.child(title(initials, 11., 650., TEXT))
-    };
-    let studio = if n.sync_error.is_empty() {
-        connected_studio(&n.data.rooms, &brand["id"])
-    } else {
-        None
-    };
-    let live = studio.is_some_and(|r| r["status"] == "live");
-    let detail = if live {
-        studio.and_then(|r| [r["show_title"].as_str(), r["title"].as_str()]
-            .into_iter().flatten().find(|title| !title.trim().is_empty()))
-            .unwrap_or("Live studio")
-    } else if studio.is_some() {
-        "Studio open"
-    } else if !n.sync_error.is_empty() {
-        "Status unavailable"
-    } else {
-        "Offline"
-    };
-    let mut row = row().key(format!("connection-{}", brand["id"].as_str().unwrap_or(name)))
-        .w_full().min_w(0.).items_center().gap(8.).padding(if compact {5.} else {7.})
-        .radius(7.).fill(color(theme::ROW));
-    if compact {
-        row = row.child(title(name, 12., 550., TEXT).min_w(0.).grow(1.).help(name.to_string()))
-            .child(title(detail, 11., 500., if live { MINT } else { MUTED }).shrink());
-    } else {
-        row = row.child(logo).child(col().min_w(0.).grow(1.).gap(2.)
-            .child(title(name, 12., 550., TEXT))
-            .child(title(detail, 11., if live { 500. } else { 400. }, if live { MINT } else { MUTED })));
-    }
-    if live {
-        row = row.child(el().size(6., 6.).radius(3.).fill(color(MINT)).help("Live"));
-    }
-    row
-}
-
-fn studio_outgoing(n: &Network, room: Uuid) -> Option<&Value> {
-    n.data.studio_requests.as_ref()?.iter().find(|request| {
+fn studio_outgoing(n: &Directory, room: Uuid) -> Option<&Value> {
+    n.studio_requests.as_ref()?.iter().find(|request| {
         id(&request["room_id"]) == Some(room) && request["direction"] == "outgoing"
             && matches!(request["status"].as_str(), Some("pending" | "approved"))
     })
 }
 
-fn studio_request_button(n: &Network, room: Uuid) -> El {
+fn studio_request_button(n: &Directory, room: Uuid) -> El {
     if let Some(request) = studio_outgoing(n, room) {
         if request["status"] == "approved" {
             if let Some(id) = id(&request["id"]) {
                 return act(format!("join-studio-{id}"), "Join studio", Task::JoinStudio(id));
             }
         }
-        return caption("Request pending");
+        return caption("Pending");
     }
     act(format!("request-studio-{room}"), "Request to join", Task::RequestStudio(room))
-        .disabled(n.data.studio_requests.is_none())
-        .help(if n.data.studio_requests.is_none() { "Studio requests are unavailable" } else { "Send a request to this studio’s host" })
+        .disabled(n.studio_requests.is_none())
+        .help(if n.studio_requests.is_none() { "Studio requests are unavailable" } else { "Send a request to this studio’s host" })
 }
 
-fn studio_requests(n: &Network, mut body: El) -> El {
-    let Some(requests) = &n.data.studio_requests else {
+fn studio_requests(n: &Directory, mut body: El) -> El {
+    let Some(requests) = &n.studio_requests else {
         return body.child(caption("Studio requests are unavailable"));
     };
     for (direction, heading) in [("incoming", "Received"), ("outgoing", "Sent")] {
@@ -599,13 +579,14 @@ const SECTIONS: [(&str, &str); 4] = [
     ("Studios", "door"),
 ];
 
-pub(super) fn switcher(s: &Studio) -> Option<El> {
+pub(super) fn switcher(s: &Studio, width: f32) -> Option<El> {
+    let data = data_for(s);
     let n = &s.network;
-    if s.settings.account.is_none() || n.data.requires_membership {
+    if !rehearsal::broadcast(s) && (s.settings.account.is_none() || data.requires_membership) {
         return None;
     }
-    let count = pending(&n.data.incoming).count()
-        + n.data.studio_requests.iter().flatten()
+    let count = pending(&data.incoming).count()
+        + data.studio_requests.iter().flatten()
             .filter(|r| r["direction"] == "incoming" && r["status"] == "pending").count();
     let mut tabs = row()
         .key("network-switcher")
@@ -614,11 +595,11 @@ pub(super) fn switcher(s: &Studio) -> Option<El> {
         .orientation(rune::Orientation::Horizontal)
         .focus_group()
         .w_full()
-        .max_w(236.)
+        .max_w(520.)
         .h(34.)
         .padding(3.)
         .gap(2.)
-        .radius(8.)
+        .radius(frame::RADIUS)
         .fill(color(BG))
         .border(1., color(theme::TAB_BORDER));
 
@@ -651,7 +632,7 @@ pub(super) fn switcher(s: &Studio) -> Option<El> {
             icon
         };
         tabs = tabs.child(
-            el().key(format!("network-tab-{index}"))
+            row().key(format!("network-tab-{index}"))
                 .role("tab")
                 .label(label.clone())
                 .help(label)
@@ -663,22 +644,26 @@ pub(super) fn switcher(s: &Studio) -> Option<El> {
                 .grow(1.)
                 .h_full()
                 .center()
-                .radius(5.)
+                .radius(frame::CONTROL)
+                .gap(if width >= 440. && unread { 14. } else if width >= 440. { 6. } else { 0. })
                 .fill(color(if active { 0x193a32 } else { BG }))
                 .hover_fill(color(if active { theme::SELECTED_HOVER } else { SURFACE }))
                 .child(icon)
+                .child(if width >= 440. { title(name, 11., 600., if active { TEXT } else { MUTED }) } else { el().size(0., 0.) })
                 .on_press(move |s: &mut Studio| s.network.tab = index),
         );
     }
     Some(tabs)
 }
 
-pub(super) fn panel(s: &Studio, mut b: El) -> El {
+pub(super) fn panel(s: &Studio, mut b: El, width: f32) -> El {
     let n = &s.network;
-    if s.settings.account.is_none() {
+    let data = data_for(s);
+    let demo = rehearsal::broadcast(s);
+    if !demo && s.settings.account.is_none() {
         return b.child(super::settings::panel_account(s, PanelId::Network));
     }
-    if n.data.requires_membership {
+    if data.requires_membership {
         return b
             .child(act(
                 "network-join".into(),
@@ -691,20 +676,38 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
         .key("network-section")
         .role("tabpanel")
         .label(SECTIONS[n.tab].0);
-    match n.tab {
-        0 => {
-            let mut empty = true;
-            for c in &n.data.connections {
-                if c["connection"]["status"] != "active" {
-                    continue;
-                }
-                empty = false;
-                b = b.child(connection_row(n, &c["counterparty"], s.compact_view(PanelId::Network)));
+    if demo {
+        let name = if width >= 290. { "Private rehearsal · Sample contacts" } else { "Sample network" };
+        b = b.child(row().key("network-rehearsal").items_center().gap(4.).w_full().min_w(0.)
+            .child(title(name, 11., 600., MINT).w(0.).grow(1.).help("Local practice only. No invitations are sent."))
+            .child(button("network-reset", "Reset", false, |s| {
+                if rehearsal::broadcast(s) { s.network = Network::default(); }
+            }).h(24.).px(5.).help("Restore the sample directory")));
+    } else if n.tab == 0 {
+        let label = if s.people.copying_invitation() { "Preparing link…" } else { "Copy guest link" };
+        let invite = button("network-guest", label, false, |s| {
+            if !rehearsal::broadcast(s) {
+                panels::copy_link(s, crate::room_share::LinkKind::Guest, Some(PanelId::Network), "network-guest");
             }
-            if empty {
-                b = b.child(caption("No active connections"))
-            }
+        }).disabled(s.people.busy() || s.live.is_none()).help("Copy an invitation link to this studio");
+        b = b.child(if width >= 240. {
+            row().items_center().gap(frame::GAP).w_full()
+                .child(title("Connections", 12., 620., TEXT).w(0.).grow(1.)).child(invite)
+        } else { invite });
+        if let Some(feedback) = s.live.as_ref().and_then(|live| s.people.invitation_feedback(&live.snapshot.producer_rtc)) {
+            b = b.child(feedback.key("network-invitation-feedback"));
         }
+    }
+    for msg in [&n.notice, &n.sync_error] {
+        if !msg.is_empty() {
+            b = b.child(caption(msg).wrap());
+        }
+    }
+    if n.action.is_some() {
+        b = b.child(caption("Working…"));
+    }
+    match n.tab {
+        0 => b = directory::connected(s, data, width, b),
         1 => {
             fn search(s: &mut Studio) {
                 let q = s.network.query.text.trim().to_owned();
@@ -725,22 +728,19 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
                     let Some(target) = id(&brand["id"]).or_else(|| id(&brand["brandId"])) else {
                         continue;
                     };
-                    b = b.child(title(
-                        brand["name"].as_str().unwrap_or("Workspace"),
-                        13.,
-                        550.,
-                        TEXT,
-                    ));
-                    if n.data.connections.iter().any(|c| {
+                    b = b.child(row().min_w(0.).w_full().gap(frame::GAP).items_center()
+                        .child(directory::avatar(n, brand, 26.))
+                        .child(title(brand["name"].as_str().unwrap_or("Workspace"), 12., 600., TEXT).w(0.).grow(1.)));
+                    if data.connections.iter().any(|c| {
                         id(&c["counterparty"]["id"]) == Some(target)
                             && c["connection"]["status"] == "active"
                     }) {
                         b = b.child(caption("Connected"))
-                    } else if pending(&n.data.outgoing)
+                    } else if pending(&data.outgoing)
                         .any(|r| id(&r["brand"]["id"]) == Some(target))
                     {
                         b = b.child(caption("Pending"))
-                    } else if let Some(request) = pending(&n.data.incoming)
+                    } else if let Some(request) = pending(&data.incoming)
                         .find(|r| id(&r["brand"]["id"]) == Some(target))
                         .and_then(|r| id(&r["id"]))
                     {
@@ -760,15 +760,18 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
             }
         }
         2 => {
+            let invitations = pending(&data.incoming).count();
+            let entries = data.studio_requests.iter().flatten().filter(|r| r["direction"] == "incoming" && r["status"] == "pending").count();
+            let label = |name: &str, count: usize| if count > 0 { format!("{name} · {count}") } else { name.to_owned() };
             b = b.child(row().gap(4.).flex_wrap()
-                .child(button("connection-requests", "Connections", !n.studio_requests_selected, |s| s.network.studio_requests_selected = false))
-                .child(button("studio-requests", "Studio entry", n.studio_requests_selected, |s| s.network.studio_requests_selected = true)));
+                .child(button("connection-requests", label("Connections", invitations), !n.studio_requests_selected, |s| s.network.studio_requests_selected = false))
+                .child(button("studio-requests", label("Studio entry", entries), n.studio_requests_selected, |s| s.network.studio_requests_selected = true)));
             if n.studio_requests_selected {
-                b = studio_requests(n, b);
+                b = studio_requests(data, b);
             } else {
             for (incoming, items, heading) in [
-                (true, &n.data.incoming, "Received"),
-                (false, &n.data.outgoing, "Sent"),
+                (true, &data.incoming, "Received"),
+                (false, &data.outgoing, "Sent"),
             ] {
                 b = b.child(title(heading, 13., 600., TEXT));
                 if pending(items).next().is_none() {
@@ -776,13 +779,10 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
                 }
                 for r in pending(items) {
                     let Some(key) = id(&r["id"]) else { continue };
-                    b = b.child(title(
-                        r["brand"]["name"].as_str().unwrap_or("Workspace"),
-                        13.,
-                        500.,
-                        TEXT,
-                    ));
-                    let mut actions = row().gap(4.);
+                    b = b.child(row().min_w(0.).w_full().gap(frame::GAP).items_center()
+                        .child(directory::avatar(n, &r["brand"], 26.))
+                        .child(title(r["brand"]["name"].as_str().unwrap_or("Workspace"), 12., 600., TEXT).w(0.).grow(1.)));
+                    let mut actions = row().gap(4.).flex_wrap();
                     for (label, verb) in if incoming {
                         vec![("Accept", "accept"), ("Decline", "decline")]
                     } else {
@@ -800,7 +800,7 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
             }
         }
         _ => {
-            if let Some(room) = n.data.bound.and_then(|key| {
+            if let Some(room) = data.bound.and_then(|key| {
                 s.settings
                     .account
                     .as_ref()?
@@ -825,10 +825,10 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
                 }
                 b = b.child(choices).child(title("Open studios", 13., 600., TEXT));
             }
-            if n.data.rooms.is_empty() {
+            if data.rooms.is_empty() {
                 b = b.child(caption("No open studios available"))
             }
-            for r in &n.data.rooms {
+            for r in &data.rooms {
                 let vis = match r["visibility"].as_str() {
                     Some("public") => "Public",
                     Some("connections") if r["connected"] == true => "Connections only",
@@ -848,17 +848,9 @@ pub(super) fn panel(s: &Studio, mut b: El) -> El {
                         "{} · {vis}",
                         r["brand"]["name"].as_str().unwrap_or("Workspace")
                     )))
-                    .child(studio_request_button(n, key));
+                    .child(studio_request_button(data, key));
             }
         }
-    }
-    for msg in [&n.notice, &n.sync_error] {
-        if !msg.is_empty() {
-            b = b.child(caption(msg))
-        }
-    }
-    if n.action.is_some() {
-        b = b.child(caption("Working…"))
     }
     b
 }

@@ -80,7 +80,7 @@ pub(super) fn button(s: &Studio, row: Row) -> El {
         });
     })
     .px(1.)
-    .size(19., 22.)
+    .size(24., 23.)
     .help("Lane options")
     .label("Lane options")
 }
@@ -178,7 +178,7 @@ pub(super) fn popup(s: &Studio) -> Option<El> {
         .role("dialog")
         .label("Lane options")
         .anchored_fit(menu.row.key(), rune::Side::Bottom, rune::Align::Start, 3.)
-        .w(if menu.confirm { 202. } else { 154. })
+        .w(202.)
         .padding(6.)
         .gap(6.)
         .radius(7.)
@@ -197,6 +197,68 @@ pub(super) fn popup(s: &Studio) -> Option<El> {
                             .fill(color(0x752c31)),
                     ),
             ),
+        );
+    }
+    let mut popup = popup;
+    if let Row::Media(lane) = menu.row {
+        let audio = n.edit.audio_lane(lane);
+        let linked = lane > 0
+            && !audio
+            && n.edit
+                .clips
+                .iter()
+                .any(|c| c.lane == lane && n.edit.assets[&c.asset].audio);
+        if linked {
+            let label = if expanded_audio(s, lane) {
+                "Combine audio and video"
+            } else {
+                "Show audio separately"
+            };
+            popup = popup.child(
+                chip(&format!("audio-expand-{lane}"), label, false, move |s| {
+                    dismiss(s);
+                    if menu.current(s) {
+                        s.nle.ui.expanded_lanes ^= 1 << lane;
+                    }
+                })
+                .w_full()
+                .help("Only changes the lane display. Audio stays linked."),
+            );
+        }
+        if audio || linked {
+            let solo = n.edit.lane(lane).solo;
+            popup = popup.child(
+                chip(
+                    "lane-solo",
+                    if solo { "Turn off solo" } else { "Solo audio" },
+                    solo,
+                    move |s| {
+                        dismiss(s);
+                        if menu.current(s) {
+                            let mut value = s.nle.edit.lane(lane);
+                            value.solo ^= true;
+                            s.nle.apply(vec![Op::Lane { lane, value }]);
+                        }
+                    },
+                )
+                .w_full(),
+            );
+        }
+        popup = popup.child(
+            chip(
+                "lane-lock",
+                if locked { "Unlock lane" } else { "Lock lane" },
+                locked,
+                move |s| {
+                    dismiss(s);
+                    if menu.current(s) {
+                        let mut value = s.nle.edit.lane(lane);
+                        value.locked ^= true;
+                        s.nle.apply(vec![Op::Lane { lane, value }]);
+                    }
+                },
+            )
+            .w_full(),
         );
     }
     Some(

@@ -181,6 +181,7 @@ enum Filter {
 enum Menu {
     Tools,
     Display,
+    Sort,
     Filter,
     Item(String),
 }
@@ -241,6 +242,9 @@ struct Geometry {
     image_w: f32,
     image_h: f32,
     list: bool,
+    // Carry the resolved panel view into virtual rows. The last manually
+    // chosen browser layout may differ from a saved dock's Filmstrip view.
+    strip: bool,
 }
 
 fn geometry(available: f32, state: &State, preset: bool) -> Geometry {
@@ -275,6 +279,7 @@ fn geometry(available: f32, state: &State, preset: bool) -> Geometry {
         image_w,
         image_h,
         list,
+        strip: !grid && !list,
     }
 }
 
@@ -301,7 +306,7 @@ pub(super) fn browser(s: &Studio, width: f32, height: f32) -> El {
         panel = panel.child(title("Assets", 14., 620., TEXT));
     }
     panel = panel.child(menus::header(s, available));
-    if is_media && height >= 164. {
+    if is_media && height >= 120. {
         panel = panel.child(menus::filter_bar(s, available));
     } else if u.library == 2 {
         panel = panel.child(
@@ -320,9 +325,11 @@ pub(super) fn browser(s: &Studio, width: f32, height: f32) -> El {
                 ),
         );
     }
-    let g = if s.compact_view(PanelId::Assets) {
-        geometry(available, &State { layout: Layout::List, large: bin.large, ..Default::default() }, !is_media)
-    } else { geometry(available, bin, !is_media) };
+    let g=geometry(available,&State{
+        layout:menus::effective_layout(s),
+        large:bin.large || s.expanded_view(PanelId::Assets),
+        ..Default::default()
+    },!is_media);
     let filter = u.query.text.trim().to_lowercase();
     let body = if is_media {
         media::rows(s, g, &filter)

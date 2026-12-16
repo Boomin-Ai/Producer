@@ -5,11 +5,15 @@ use crate::{
     workspace::{HeaderMode, QuickControl, ShortcutColumns, ShortcutSection, Workspace},
 };
 use uuid::Uuid;
+mod pads;
+pub(super) use pads::shortcut_key;
 
 #[derive(Default)]
 pub(super) struct QuickControls {
     expanded: Option<QuickControl>,
     editing: bool,
+    customizing: Option<QuickControl>,
+    dragging: Option<(QuickControl,QuickControl)>,
     adding: bool,
     headline: Option<HeadlineDraft>,
     section_draft: Option<SectionDraft>,
@@ -263,7 +267,7 @@ fn camera(snap: &Snapshot, compact: bool, expanded: bool) -> El {
         tile = tile.child(title(device, 10., 500., MUTED).max_w(124.));
     }
     tile.hover_group().child(disclosure(expanded).group_opacity(0., 1.))
-        .on_press(|s: &mut Studio| toggle(s, &QuickControl::Camera))
+        .on_press(|s: &mut Studio| pads::activate(s, &QuickControl::Camera))
 }
 
 fn mic(s: &Studio, compact: bool, expanded: bool) -> El {
@@ -275,7 +279,7 @@ fn mic(s: &Studio, compact: bool, expanded: bool) -> El {
     let help = if on { "End Duce voice session" } else { "Talk to Duce" };
     let surface = if on { theme::TOOL_SELECTED } else { SURFACE };
     let talk = control_row("quick-mic", label, if on { "stop" } else { "mic" }, false, compact, None)
-        .label(help).help(help).on_press(super::voice::toggle);
+        .label(help).help(help).on_press(|s:&mut Studio|pads::activate(s,&QuickControl::Microphone));
     with_settings(talk, QuickControl::Microphone, expanded, surface)
 }
 
@@ -373,7 +377,7 @@ fn save_clip(live: &Live, compact: bool) -> El {
         (format!("Save last {}s", status.settings.seconds), None)
     };
     control_row("quick-clip", &name, "clip", false, compact, unavailable)
-        .on_press(|s: &mut Studio| s.send(RoomCommand::ClipsSave))
+        .on_press(|s: &mut Studio| pads::activate(s,&QuickControl::SaveClip))
 }
 
 fn clip_editor(s: &Studio, live: &Live) -> El {
@@ -552,7 +556,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
                 tile = tile.child(title(status, 10., 500., MUTED));
             }
             return tile.hover_group().child(disclosure(expanded).group_opacity(0., 1.))
-                .on_press(|s: &mut Studio| toggle(s, &QuickControl::ScreenShare));
+                .on_press(|s: &mut Studio| pads::activate(s, &QuickControl::ScreenShare));
         }
         QuickControl::SaveClip => return with_settings(save_clip(live, compact), QuickControl::SaveClip, expanded, SURFACE),
         QuickControl::Publish => {
@@ -565,7 +569,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
                 compact,
                 unavailable,
             )
-            .on_press(|s: &mut Studio| open_publish(s, None));
+            .on_press(|s: &mut Studio| pads::activate(s,&QuickControl::Publish));
             return with_settings(action, QuickControl::Publish, expanded, SURFACE);
         }
         QuickControl::Sound(id) => {
@@ -575,9 +579,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
                 &key, name.as_deref().unwrap_or("Sound unavailable"), icon(control), false, compact,
                 name.is_none().then_some("This sound is no longer in the studio library"),
             )
-            .on_press(move |s: &mut Studio| s.send(RoomCommand::StudioAudio {
-                command: Audio::Trigger { id: id.clone(), mode: None },
-            }));
+            .on_press(move |s: &mut Studio| pads::activate(s,&QuickControl::Sound(id.clone())));
         }
         QuickControl::Layouts | QuickControl::Headline => {}
     }
@@ -601,7 +603,7 @@ fn action(s: &Studio, live: &Live, control: &QuickControl, compact: bool) -> El 
     )
     .hover_group()
     .child(disclosure(expanded).group_opacity(0., 1.))
-    .on_press(move |s: &mut Studio| toggle(s, &opened_control))
+    .on_press(move |s: &mut Studio| pads::activate(s, &opened_control))
 }
 
 fn expanded_editor(s: &Studio, live: &Live, control: &QuickControl, columns: usize) -> El {
@@ -798,8 +800,15 @@ fn edit_shortcuts(s: &Studio, live: &Live, workspace: &Workspace, pins: &[QuickC
             QuickControl::Sound(id) => live.handle.studio_audio.sound_name(id).unwrap_or_else(|| id.clone()),
             _ => label(control).into(),
         };
-        let mut edit = row().h(28.).gap(3.).items_center()
-            .child(title(&name, 11., 550., TEXT).help(&name).grow(1.));
+        let open_style=s.quick_controls.customizing.as_ref()==Some(control);
+        let styled=control.clone();
+        let mut edit = row().h(28.).w_full().min_w(0.).gap(2.).items_center()
+            .child(pads::grip(s,pins,index,section))
+            .child(title(&name, 11., 550., TEXT).help(&name).min_w(0.).w(0.).grow(1.))
+            .child(panels::tool(&format!("quick-style-{key}"),"settings","Customize shortcut",open_style,move|s|{
+                s.quick_controls.customizing=(!open_style).then(||styled.clone());
+                s.quick_controls.move_shortcut=None;
+            }).size(21.,24.));
         if !workspace.shortcut_sections.is_empty() {
             let section_control = control.clone();
             let open = s.quick_controls.move_shortcut.as_ref() == Some(control);
@@ -821,6 +830,7 @@ fn edit_shortcuts(s: &Studio, live: &Live, workspace: &Workspace, pins: &[QuickC
         list = list.child(edit.child(workspace_button(
             format!("quick-remove-{key}"), "×", WorkspaceCommand::UnpinControl { control: control.clone() },
         ).label(format!("Unpin {name}")).size(24., 24.).padding(0.)));
+        if open_style {list=list.child(pads::customize(live,control));}
         if s.quick_controls.move_shortcut.as_ref() == Some(control) {
             list = list.child(move_destinations(workspace, control, section));
         }
@@ -871,30 +881,29 @@ pub(super) fn rail(s: &Studio, live: &Live) -> El {
     });
     row().key("shortcut-rail").w_full().min_w(0.).h(34.).items_center().gap(4.)
         .child(strip.scroll_x())
-        .child(rail_tools())
+        .child(rail_tools(false))
 }
 
-fn rail_tools() -> El {
-    row().items_center().gap(4.)
-        .child(button("rail-add-shortcut", "+", false, |s| {
+fn rail_tools(vertical: bool) -> El {
+    let tools = if vertical { col().w(28.).min_w(28.) } else { row().min_w(58.) };
+    tools.gap(2.)
+        .child(panels::tool("rail-add-shortcut", "plus", "Add shortcut", false, |s| {
             s.quick_controls.collapse();
             s.quick_controls.adding = true;
-        }).size(28., 28.).label("Add shortcut").help("Add shortcut"))
-        .child(button("rail-edit-shortcuts", "Edit", false, |s| {
+        }).size(28., 28.))
+        .child(panels::tool("rail-edit-shortcuts", "edit", "Edit shortcuts", false, |s| {
             s.quick_controls.collapse();
             s.quick_controls.editing = true;
-        }).label("Edit shortcuts").help("Edit shortcuts"))
-
+        }).size(28., 28.))
 }
 
-fn section_column<'a>(s: &Studio, live: &Live, heading: El, controls: impl Iterator<Item = &'a QuickControl>) -> El {
-    let mut rows = col().gap(4.);
+fn section_column(s: &Studio, live: &Live, heading: El, controls: &[QuickControl]) -> El {
+    // Flex from a readable starting width. Wrap whole groups before clipping a button.
+    let mut group = col().min_w(106.).grow(1.).gap(4.).child(heading);
     for control in controls {
-        rows = rows.child(action(s, live, control, true).min_h(32.));
+        group = group.child(action(s, live, control, true).min_h(32.));
     }
-    col().w(148.).min_w(148.).h_full().min_h(0.).gap(5.)
-        .child(heading)
-        .child(rows.min_h(0.).scroll(Default::default()))
+    group
 }
 
 fn grouped_shortcuts(
@@ -930,12 +939,23 @@ fn grouped_shortcuts(
 }
 
 pub(super) fn expanded_rail(s: &Studio, live: &Live, edge: Edge) -> El {
-    let columns = row().key("shortcut-columns").w(0.).grow(1.).min_w(0.).h_full().gap(10.);
-    let columns = grouped_shortcuts(&live.snapshot.project.workspace, columns, |key, name, pins| {
-        section_column(s, live, section_header(key, name), pins.iter())
+    let groups = row().w_full().min_w(0.).items_start().flex_wrap().gap(8.);
+    let groups = grouped_shortcuts(&live.snapshot.project.workspace, groups, |key, name, pins| {
+        section_column(s, live, section_header(key, name), pins)
     });
+    let columns = col().key("shortcut-columns").w(0.).grow(1.).min_w(0.).h_full().min_h(0.)
+        .child(groups).scroll(Default::default());
     row().key(format!("{}-shortcut-sections", edge.key())).w_full().h_full().min_h(0.).min_w(0.)
-        .padding(3.).gap(6.).items_start().child(columns.scroll_x()).child(rail_tools())
+        .padding(3.).gap(5.).items_start()
+        .child(columns)
+        .child(el().w(1.).h_full().fill(color(theme::TAB_BORDER)))
+        .child(rail_tools(true))
+}
+
+pub(super) fn shelf(s:&Studio,ws:&Workspace,edge:Edge)->bool {
+    let dock=&ws.docks[&edge];
+    dock.collapsed || s.compact_view(PanelId::QuickControls) ||
+        (dock.size<=220. && s.panel_view(PanelId::QuickControls)==crate::workspace::PanelView::Auto)
 }
 
 pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
@@ -944,7 +964,8 @@ pub(super) fn rail_editor(s: &Studio, width: f32, height: f32) -> Option<El> {
     let panel = &workspace.panels[&PanelId::QuickControls];
     let edge = panel.edge;
     let dock = &workspace.docks[&edge];
-    if edge.side() || !panel.visible || dock.hidden || s.editing_docks { return None; }
+    if workspace.centered(PanelId::QuickControls) || edge.side() || !panel.visible || dock.hidden || s.editing_docks ||
+        !shelf(s,workspace,edge) {return None;}
     if s.quick_controls.editing || s.quick_controls.adding {
         let width = (width - 16.).clamp(160., 380.);
         let anchor = if s.quick_controls.editing { "rail-edit-shortcuts" } else { "rail-add-shortcut" };
@@ -1050,9 +1071,14 @@ pub(super) fn panel(s: &Studio, width: f32) -> El {
                 }));
         }
     } else {
-        let columns = if workspace.shortcut_columns == ShortcutColumns::Two && width >= 220. { 2 } else { 1 };
+        let view=s.panel_view(PanelId::QuickControls);
+        use crate::workspace::PanelView;
+        let rich=view==PanelView::Expanded || (view==PanelView::Auto && width>=340.);
+        let columns = if view!=PanelView::List && workspace.shortcut_columns == ShortcutColumns::Two && width >= 220. { 2 } else { 1 };
+        let audio=live.handle.studio_audio.status();
         list = grouped_shortcuts(workspace, list, |key, name, pins| {
-            col().gap(6.).child(section_header(key, name)).child(shortcut_tiles(s, live, pins, columns))
+            let body=if rich {pads::grid(s,live,pins,width,&audio)}else{shortcut_tiles(s, live, pins, columns)};
+            col().gap(6.).child(section_header(key, name)).child(body)
         });
     }
     list.child(edit_button(s))
@@ -1064,6 +1090,8 @@ fn edit_button(s: &Studio) -> El {
         |s| {
             let quick = &mut s.quick_controls;
             quick.editing = !quick.editing;
+            quick.customizing=None;
+            quick.dragging=None;
             quick.collapse();
             quick.section_draft = None;
             quick.sound_picker = None;
