@@ -32,7 +32,7 @@ pub fn list() -> Result<Vec<Device>> {
     })
 }
 
-fn with_media_foundation<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn with_media_foundation<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let result = MFStartup(MF_VERSION, MFSTARTUP_FULL).and_then(|_| {

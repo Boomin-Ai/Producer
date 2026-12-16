@@ -96,9 +96,9 @@ fn same_picture(a: &Edit, b: &Edit) -> bool {
 #[derive(Clone)]
 pub(super) struct Prepared {
     scope: Scope,
+    readers: Arc<[intra::Decoder;2]>,
     dir: Arc<tempfile::TempDir>,
     bytes: u64,
-    readers: Arc<[intra::Decoder;2]>,
     location: Option<PathBuf>,
     #[cfg(debug_assertions)] reused:bool,
 }
@@ -454,7 +454,8 @@ impl Session {
     }
 
     fn warm_motion_if_idle(&mut self) -> bool {
-        if !self.visible || !self.timeline || self.player.hd.ready.is_some()
+        if (cfg!(windows) && (self.player.direct.output_busy.load(Ordering::Acquire) || scheduler::pressure() >= 2))
+            || !self.visible || !self.timeline || self.player.hd.ready.is_some()
             || self.player.hd.pending.is_some() || self.preview_quality() != "1080p"
             || self.review.is_some() || self.adjustment.is_some() || self.source_preview()
             || self.rendering.is_some() || self.playing || self.player.skimming() || self.root.as_os_str().is_empty()
@@ -536,7 +537,11 @@ impl Session {
             Ok(Ok(None)) => {}
             Ok(Ok(Some(mut ready))) => {
                 ready.scope.doc.0 = self.edit.clone();
-                self.status = if ready.hardware() {"1080p ready · VideoToolbox"}else{"HD preview ready"}.into();
+                self.status = match (ready.hardware(), cfg!(windows)) {
+                    (true,true) => "1080p ready · Media Foundation",
+                    (true,false) => "1080p ready · VideoToolbox",
+                    _ => "HD preview ready",
+                }.into();
                 self.player.hd.ready = Some(Arc::new(ready));
                 if !self.playing && !self.player.skimming() && !self.player.exact_scrub {
                     self.dirty = true;
@@ -823,7 +828,15 @@ mod tests {
         assert!(!location.exists());
         let dir = prepared.dir.path().to_path_buf();
         for i in 0..2 {
-            for (at, expected) in [(0, 16u8), (2, 16), (3, 235), (7, 235)] {
+            for (at, expected) in [(0, 16u8), (2, 16), (3, 235), (7, 235), (1,16)] {
+                #[cfg(windows)]
+                {
+                    let mut nv = vec![0u8; 1920*1080*3/2];
+                    let (y,uv) = nv.split_at_mut(1920*1080);
+                    ensure!(prepared.decoder(i).context("MF reader unavailable")?.read(at,y,uv), "MF frame {at}");
+                    ensure!(y.iter().all(|v| v.abs_diff(expected) <= 2), "wrong MF frame {at}");
+                    ensure!(uv.iter().all(|v| v.abs_diff(128) <= 2), "padded MF chroma {at}");
+                }
                 let out = prepared.command(i, at, 1).output()?;
                 assert!(out.status.success());
                 assert_eq!(out.stdout.len(), 1920 * 1080 * 3 / 2);

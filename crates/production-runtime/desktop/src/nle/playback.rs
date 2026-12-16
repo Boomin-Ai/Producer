@@ -261,7 +261,14 @@ fn monitor_priority(clock: bool) {
         // priority is still usable on systems that reject the request.
         unsafe { pthread_set_qos_class_self_np(class, 0); }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    if clock {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        // SAFETY: pseudo-handle for this short-lived transport thread only.
+        // Leave the decoder pool and the Studio process at normal priority.
+        unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = clock;
 }
 
@@ -1644,10 +1651,14 @@ fn windows_timeline_seek_benchmark() -> anyhow::Result<()> {
     anyhow::ensure!(root.join("benchmark-only").is_file());
     let (edit,paths,_)=super::storage::load_project(&root)?.unwrap();
     let (edit,paths)=(Arc::new(edit),Arc::new(paths));
-    for original in [true,false] {
+    for stage in ["1080p", "prepared"] {
+        eprintln!("Windows HD mode={stage}");
         let mut player=Player::default();
         player.cache_root=root.join("Editorial/Cache");
-        player.original=original;
+        player.select_quality("1080p");
+        if stage=="prepared" {
+            player.bench_hd(&root,(edit.clone(),paths.clone()),CanvasView::Both)?;
+        }
         for (id,a) in &edit.assets {
             let dir=player.cache_root.join(format!("{}-{}",a.hash,edit.fps));
             for hd in [false,true] {
@@ -1671,10 +1682,13 @@ fn windows_timeline_seek_benchmark() -> anyhow::Result<()> {
             }
             for (i,s) in surfaces.iter().enumerate(){assert_ne!(s.latest().map(|v|v.id),before[i]);}
             ms.push(now.elapsed().as_millis());
+            for (i,s) in surfaces.iter().enumerate() {
+                assert_eq!(s.latest().unwrap().size, if i==0 {[1920,1080]} else {[1080,1920]});
+            }
         }
-        eprintln!("original={original} dual 1080p seek ms {ms:?}");
+        eprintln!("mode={stage} dual 1080p seek ms {ms:?}");
         ms.sort_unstable();
-        if !original && edit.duration() <= 600 {
+        if edit.duration() <= 600 {
             let now = Instant::now();
             player.start(edit.clone(), paths.clone(), 0, true, CanvasView::Both, surfaces.clone());
             loop {
@@ -1690,8 +1704,13 @@ fn windows_timeline_seek_benchmark() -> anyhow::Result<()> {
                 now.elapsed(), player.stats.startup_ms.load(Ordering::Relaxed),
                 player.stats.skipped.load(Ordering::Relaxed), player.stats.late_frames.load(Ordering::Relaxed));
             anyhow::ensure!(views.iter().all(|&v| v > 0));
+            if stage=="prepared" {
+                anyhow::ensure!(player.active_hd.as_ref().is_some_and(|hd| hd.hardware()), "MF fallback");
+                anyhow::ensure!(views == [edit.duration(); 2], "dropped prepared HD frames");
+            }
+            assert!(player.full_motion);
         }
-        eprintln!("original={original} median={} max={}",(ms[4]+ms[5])/2,ms[9]);
+        eprintln!("mode={stage} median={} max={}",(ms[4]+ms[5])/2,ms[9]);
     }
     Ok(())
 }

@@ -63,7 +63,7 @@ pub(in crate::nle) fn free(dir: &Path) -> Option<u64> {
 
 fn estimate(asset: &Asset, fps: u32) -> Option<u64> {
     if !asset.video
-        || asset.width.max(asset.height) < if cfg!(windows) {2048} else {3000}
+        || asset.width.max(asset.height) < if cfg!(windows) {1920} else {3000}
         || asset.width.min(asset.height) < 2
         || !(1..=120).contains(&fps)
         || asset.frames == 0
@@ -504,6 +504,10 @@ mod tests {
             height: 1080,
             ..Asset::default()
         };
+        assert_eq!(estimate(&a, 30).is_some(), cfg!(windows));
+        std::mem::swap(&mut a.width, &mut a.height);
+        assert_eq!(estimate(&a, 30).is_some(), cfg!(windows));
+        a.height = 1280;
         assert_eq!(estimate(&a, 30), None);
         a.width = 2160;
         a.height = 3840;

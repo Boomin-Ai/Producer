@@ -146,5 +146,5 @@ function paint({title:t, portrait, fps, frame, x,y,size,alpha,sx,sy,angle,compac
       }
     });
   }
-  return canvas.toBuffer("image/png");
+  return typeof motionPng === "function" ? motionPng(canvas) : canvas.toBuffer("image/png");
 }

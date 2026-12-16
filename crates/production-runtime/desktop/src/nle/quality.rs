@@ -116,7 +116,7 @@ impl Session {
         let file = asset.and_then(|a| player.video.as_ref()?.get(&a.id));
         let route = player.stats.telemetry.path(self.monitor_mode(), self.view);
         let tier = match (asset, file, route) {
-            _ if player.active_hd.as_ref().is_some_and(|hd| hd.hardware()) => "Prepared · VideoToolbox",
+            _ if player.active_hd.as_ref().is_some_and(|hd| hd.hardware()) => if cfg!(windows) {"Prepared · Media Foundation"} else {"Prepared · VideoToolbox"},
             _ if player.active_hd.is_some() => "Prepared HD",
             (_, _, Some(path)) if path != "Decoder" => path,
             (Some(a), Some(p), _) if player.proxies_hd.get(&a.id) == Some(p) => "1080p proxy",

@@ -1,4 +1,4 @@
-//! One persistent VideoToolbox decoder for a frame-addressable HD view.
+//! One persistent native decoder for a frame-addressable HD view.
 //! Only open our own private all-IDR encodes. Use the portable pipe if the
 //! decoder is unsupported, unavailable, or lost after a device change.
 use super::*;
@@ -56,7 +56,10 @@ mod native {
         fn drop(&mut self){unsafe {producer_intra_close(self.0)}}
     }
 }
-#[cfg(not(target_os="macos"))]
+#[cfg(windows)]
+#[path="intra_windows.rs"]
+mod native;
+#[cfg(not(any(target_os="macos",windows)))]
 mod native {
     use super::*;
     pub(super) struct Handle;
