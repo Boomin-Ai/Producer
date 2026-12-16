@@ -835,6 +835,7 @@ mod tests {
         let token = Arc::new(AtomicU64::new(42));
         let stats = Stats::default();
         let mut job = Adjustment {
+            indexed_hold: false,
             display: None,
             direct: None,
             token: 42,

@@ -62,6 +62,20 @@ impl Registry {
 
 impl Process {
     pub(in crate::nle) fn spawn(cmd: &mut Command, active: &impl Fn() -> bool) -> io::Result<Self> {
+        Self::launch(cmd, active, false)
+    }
+
+    pub(in crate::nle) fn launch(cmd: &mut Command, active: &impl Fn() -> bool, background: bool) -> io::Result<Self> {
+        #[cfg(windows)] {
+            use std::os::windows::process::CommandExt;
+            // creation_flags replaces previous flags. Apply both here so cache
+            // fills yield CPU while interactive decoders keep normal priority.
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+            cmd.creation_flags(CREATE_NO_WINDOW | if background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 });
+        }
+        #[cfg(not(windows))]
+        let _ = background;
         PRIVATE.spawn(cmd, active)
     }
 

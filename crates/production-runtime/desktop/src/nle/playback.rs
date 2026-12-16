@@ -138,6 +138,7 @@ struct Mailbox {
     wake: mpsc::SyncSender<()>,
 }
 struct Adjustment {
+    indexed_hold: bool,
     display: Option<Arc<PictureWake>>,
     direct:Option<Arc<direct::Pool>>,
     token: u64,
@@ -362,7 +363,28 @@ fn worker(
         // Resolve before the still/grade caches so reconnecting the original
         // cannot reuse an offline proxy frame at the same playhead.
         let tier = if job.hold && job.prepared.is_none() {
-            quality::resolve_hold(&mut job.doc, job.at, &cache_root)
+            // Resolve only visible sources on the worker. Never stat a library
+            // of media on the UI thread or mutate export/grade paths.
+            let mut tier = quality::resolve_hold(&mut job.doc, job.at, &cache_root);
+            if job.indexed_hold && cache_root.is_absolute() {
+                let (edit, paths) = &mut job.doc;
+                for c in edit.clips.iter().filter(|c| edit.visible(c)
+                    && c.picture_start() <= job.at && job.at < c.end() + render::tail(edit, c)) {
+                    let Some(asset) = edit.assets.get(&c.asset) else { continue };
+                    if asset.hash.len() != 64 || !asset.hash.bytes().all(|x| x.is_ascii_hexdigit())
+                        || job.intra.contains(&c.asset) { continue; }
+                    let Some(source) = paths.get(&c.asset) else { continue };
+                    let dir = cache_root.join(format!("{}-{}", asset.hash, edit.fps));
+                    if let Some(copy) = super::analysis::proxy_cache::cached_video(
+                        source, &dir, asset, edit.fps, true
+                    ) {
+                        Arc::make_mut(paths).insert(c.asset.clone(), copy);
+                        Arc::make_mut(&mut job.intra).insert(c.asset.clone());
+                        if tier == 0 { tier = 1080; }
+                    }
+                }
+            }
+            tier
         } else {
             0
         };
@@ -467,7 +489,14 @@ fn worker(
                     frames.push((i, DisplayFrame::Bytes(nv12(&data, i == 1, job.full))));
                     if !cache.iter().any(|h| Arc::ptr_eq(&h.data, &data)) {
                         let mut used = cache.iter().map(|h| h.data.len()).sum::<usize>();
-                        while used + data.len() > FRAME_BUDGET {
+                        let budget = if cfg!(windows) {
+                            match super::scheduler::pressure() {
+                                0 => FRAME_BUDGET*3,
+                                1 => FRAME_BUDGET,
+                                _ => FRAME_BUDGET/2,
+                            }
+                        } else {FRAME_BUDGET};
+                        while used + data.len() > budget {
                             let Some(old) = cache.pop_front() else { break };
                             used -= old.data.len();
                         }
@@ -951,7 +980,9 @@ impl Player {
             at,
             doc,
             prepared: if hold && update.is_none() { None } else { self.active_hd.clone() },
-            intra: self.intra.clone(),
+            indexed_hold: cfg!(windows) && hold && !grading && !self.original
+                && !self.exact_scrub && !accelerated,
+            intra: if cfg!(windows) && hold { Arc::default() } else { self.intra.clone() },
             view,
             surfaces,
             full: hold || self.full_motion,
@@ -1603,4 +1634,64 @@ fn canceled_generation_does_not_queue_late_decode() {
             Ok(())
         },
     ).unwrap();
+}
+
+#[cfg(all(test,windows))]
+#[test]
+#[ignore="Requires detached Windows timeline with prepared private proxies and packaged FFmpeg"]
+fn windows_timeline_seek_benchmark() -> anyhow::Result<()> {
+    let root=std::path::PathBuf::from(std::env::var_os("PRODUCER_WINDOWS_TIMELINE_LAB").expect("Provide a detached edit"));
+    anyhow::ensure!(root.join("benchmark-only").is_file());
+    let (edit,paths,_)=super::storage::load_project(&root)?.unwrap();
+    let (edit,paths)=(Arc::new(edit),Arc::new(paths));
+    for original in [true,false] {
+        let mut player=Player::default();
+        player.cache_root=root.join("Editorial/Cache");
+        player.original=original;
+        for (id,a) in &edit.assets {
+            let dir=player.cache_root.join(format!("{}-{}",a.hash,edit.fps));
+            for hd in [false,true] {
+                if let Some(path)=super::analysis::proxy_cache::cached_video(&paths[id],&dir,a,edit.fps,hd) {
+                    if hd {player.proxies_hd.insert(id.clone(),path);} else {player.proxies.insert(id.clone(),path);}
+                }
+            }
+        }
+        anyhow::ensure!(!player.proxies_hd.is_empty(),"No indexed HD copy");
+        let surfaces=[NativeSurface::new(),NativeSurface::new()];
+        let mut ms=vec![];
+        for at in [0,37,98,151,214,277,310,345,122,24] {
+            let at=at%edit.duration();
+            let before=surfaces.each_ref().map(|s|s.latest().map(|v|v.id));
+            let now=Instant::now();
+            player.start(edit.clone(),paths.clone(),at,false,CanvasView::Both,surfaces.clone());
+            loop {
+                if let Some((_,_,err))=player.poll(){anyhow::ensure!(err.is_none(),"{err:?}");break;}
+                anyhow::ensure!(now.elapsed()<Duration::from_secs(20),"seek timed out");
+                thread::sleep(Duration::from_millis(1));
+            }
+            for (i,s) in surfaces.iter().enumerate(){assert_ne!(s.latest().map(|v|v.id),before[i]);}
+            ms.push(now.elapsed().as_millis());
+        }
+        eprintln!("original={original} dual 1080p seek ms {ms:?}");
+        ms.sort_unstable();
+        if !original && edit.duration() <= 600 {
+            let now = Instant::now();
+            player.start(edit.clone(), paths.clone(), 0, true, CanvasView::Both, surfaces.clone());
+            loop {
+                if let Some((_, done, err)) = player.poll() {
+                    anyhow::ensure!(err.is_none(), "{err:?}");
+                    if done { break; }
+                }
+                anyhow::ensure!(now.elapsed() < Duration::from_secs(60), "play timeout");
+                thread::sleep(Duration::from_millis(3));
+            }
+            let views = player.stats.view_frames.each_ref().map(|v| v.load(Ordering::Relaxed));
+            eprintln!("play {:?} startup_ms={} frames={views:?} skipped={} max_late_frames={}",
+                now.elapsed(), player.stats.startup_ms.load(Ordering::Relaxed),
+                player.stats.skipped.load(Ordering::Relaxed), player.stats.late_frames.load(Ordering::Relaxed));
+            anyhow::ensure!(views.iter().all(|&v| v > 0));
+        }
+        eprintln!("original={original} median={} max={}",(ms[4]+ms[5])/2,ms[9]);
+    }
+    Ok(())
 }

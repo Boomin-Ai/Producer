@@ -16,7 +16,7 @@ function Get-VerifiedFile($Url, $Path, $Hash) {
     if (!(Test-Path -LiteralPath $Path)) { Invoke-WebRequest $Url -OutFile $Path }
     if ((Get-FileHash -LiteralPath $Path).Hash -ne $Hash) { throw "Incorrect SHA256 for $Path" }
 }
-Copy-Item -LiteralPath "$StudioDir/producer-native-room.exe","$StudioDir/browser",$RtcDir -Destination $payload -Recurse
+Copy-Item -LiteralPath "$StudioDir/producer-native-room.exe","$StudioDir/browser","$StudioDir/ProducerMotion",$RtcDir -Destination $payload -Recurse
 $versionLine = Select-String -Path "$repo/crates/production-runtime/desktop/Cargo.toml" -Pattern '^version = "(\d+\.\d+\.\d+)"$'
 $version = $versionLine.Matches[0].Groups[1].Value
 $licenses = New-Item -ItemType Directory "$payload/licenses"

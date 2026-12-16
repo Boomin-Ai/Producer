@@ -34,11 +34,13 @@ fn root() -> PathBuf {
     crate::workspace_root().join("MotionCache")
 }
 
-fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
+fn paint(jobs:&[(PathBuf,Paint)], compact:bool) -> Result<()> {
     use std::io::Read;
     #[cfg(test)]
     let host=PathBuf::from(std::env::var_os("PRODUCER_MOTION_HOST").context("Choose a packaged Motion host")?);
-    #[cfg(not(test))]
+    #[cfg(all(not(test),windows))]
+    let host=std::env::current_exe()?.with_file_name("ProducerMotion");
+    #[cfg(all(not(test),not(windows)))]
     let host=std::env::current_exe()?.parent().context("Missing app folder")?.join("../Resources/ProducerMotion");
     // Only the signed, bundled scene library runs in this process. No
     // plugin resolution via the working directory, NODE_PATH or user options.
@@ -47,7 +49,7 @@ fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
         let t=&job.title;
         let plan=render::motion::Plan::new(&t.style.animation,t.duration);
         let poses=(job.first..job.first+job.count).map(|local|serde_json::json!({
-            "frame":local,
+            "frame":local,"compact":compact,
             "x":t.sample("x",local)+plan.x.value(local),
             "y":t.sample("y",local)+plan.y.value(local),
             "size":t.sample("size",local),
@@ -58,8 +60,13 @@ fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
         frames.push(serde_json::json!({"title":t,"portrait":job.portrait,"fps":job.fps,"poses":poses}));
     }
     let json=serde_json::to_vec(&frames)?;
-    let mut child=Command::new(host.join("node")).current_dir(&host)
-        .env_clear().env("LANG","en_US.UTF-8")
+    let mut command=Command::new(host.join("node"));
+    command.current_dir(&host).env_clear().env("LANG","en_US.UTF-8");
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000).env("SystemRoot",std::env::var_os("SystemRoot").context("Missing SystemRoot")?);
+    }
+    let mut child=command
         // Use the hardened runtime without adding a JIT entitlement to the helper.
         .arg("--jitless").arg("-e").arg(format!("{}\n{}",SCENES,include_str!("motion_worker.js")))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().context("Motion needs the bundled Canvas renderer")?;
@@ -90,19 +97,22 @@ fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
     Ok(())
 }
 
-/// All pictures, scrubs, HD renders and exports consume the same transparent
-/// 1080p frames. Never use preview media as an input to a delivery render.
-pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64)->Result<BTreeMap<usize,PathBuf>> {
-    static LOCK:std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Compact pictures have a separate cache and never supply delivery renders.
+pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64,compact:bool)->Result<BTreeMap<usize,PathBuf>> {
+    // Windows can paint both views independently. Keep multi-frame jobs
+    // serialized within each view to bound worker and disk contention.
+    static LOCKS: [std::sync::Mutex<()>; 2] = [const { std::sync::Mutex::new(()) }; 2];
+    let lock = &LOCKS[usize::from(cfg!(windows) && portrait)];
     let mut paths=BTreeMap::new();
     if !e.titles.iter().any(|t|t.style.motion.is_some() && !compositor::composition(t) && t.start<start+frames && t.end()>start) {return Ok(paths)}
     // Scrubs on a warm frame must not wait for a long export. Single-frame
     // misses can also race ahead because frames publish by atomic rename.
-    let _guard=(frames > 1).then(|| LOCK.lock().unwrap_or_else(|p|p.into_inner()));
+    let _guard=(frames > 1).then(|| lock.lock().unwrap_or_else(|p|p.into_inner()));
     let mut jobs=Vec::new();
     for (idx,t) in e.titles.iter().enumerate().filter(|(_,t)|t.style.motion.is_some() && !compositor::composition(t) && t.start<start+frames && t.end()>start) {
         let title=t.projected(portrait).into_owned();
-        let dir=root().join(key(&title,portrait,e.fps)?);
+        let mut dir=root().join(key(&title,portrait,e.fps)?);
+        if compact { dir.push("compact-v1"); }
         let first=start.saturating_sub(t.start);
         let last=(start+frames-t.start).min(t.duration);
         let mut at=first;
@@ -120,7 +130,7 @@ pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64)->Result<BTreeM
         fs::create_dir_all(&cache)?;
         let reserve = 2 * 1024 * 1024 * 1024u64;
         ensure!(analysis::proxy_cache::free(&cache).is_some_and(|n| n > reserve), "Motion needs 2 GB of free working space");
-        paint(batch)?;
+        paint(batch,compact)?;
     }
     Ok(paths)
 }
@@ -136,7 +146,7 @@ mod tests {
         t
     }
     #[test]
-    #[ignore = "Needs the staged Apple Silicon Motion runtime"]
+    #[ignore = "Needs the packaged Motion runtime"]
     fn packaged_motion_renders_both_orientations() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut jobs = Vec::new();
@@ -153,7 +163,16 @@ mod tests {
                 jobs.push((path, Paint { title, portrait, fps: 30, first: 9, count: 2 }));
             }
         }
-        paint(&jobs)?;
+        if cfg!(windows) {
+            paint(&jobs,true)?;
+            for (path, job) in &jobs {
+                let size = if job.portrait { (540,960) } else { (960,540) };
+                let a = image::open(path.join("000009.png"))?.into_rgba8();
+                let b = image::open(path.join("000010.png"))?.into_rgba8();
+                ensure!(a.dimensions()==size && a!=b && a.pixels().any(|p| p[3]>0));
+            }
+        }
+        paint(&jobs,false)?;
         for (path, job) in jobs {
             let load = |frame| -> Result<_> {
                 let image = image::open(path.join(format!("{frame:06}.png")))?.into_rgba8();
@@ -198,7 +217,7 @@ mod tests {
         let dir=PathBuf::from(std::env::var_os("PRODUCER_MOTION_PROOF").context("Choose proof directory")?);
         let (e,_,_)=storage::load_project(&dir)?.context("No project")?;
         for portrait in [false,true] {
-            let layers=prepare(&e,portrait,0,e.duration())?;
+            let layers=prepare(&e,portrait,0,e.duration(),false)?;
             ensure!(!layers.is_empty() || e.titles.iter().any(compositor::composition));
             for t in e.titles.iter().filter(|t|compositor::composition(t)){motion_swatch(t,e.fps,t.duration/2,portrait)?;}
             for (idx,path) in layers {
@@ -280,5 +299,55 @@ mod tests {
             }
         }
         Ok(())
+    }
+}
+
+// Prepare a bounded region around a settled Windows playhead. The weak
+// ticket cancels obsolete work between batches, including on Studio exit.
+#[cfg(windows)]
+#[derive(Default)]
+pub(super) struct Idle {
+    pending: Option<(std::sync::Weak<Edit>, u64, Instant)>,
+    ticket: Option<Arc<()>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl Idle {
+    pub(super) fn update(&mut self, edit: &Arc<Edit>, at: u64, idle: bool) {
+        if !idle || edit.titles.is_empty() {
+            self.pending = None;
+            self.ticket = None;
+            return;
+        }
+        let now = Instant::now();
+        let doc = Arc::downgrade(edit);
+        let Some((_, _, since)) = self.pending.as_ref().filter(|(last, pos, _)|
+            last.ptr_eq(&doc) && *pos == at) else {
+            self.ticket = None;
+            self.pending = Some((doc, at, now));
+            return;
+        };
+        if self.ticket.is_some() || now.duration_since(*since) < Duration::from_millis(450)
+            || self.worker.as_ref().is_some_and(|w| !w.is_finished())
+            || scheduler::pressure() >= 2 { return; }
+        let ticket = Arc::new(());
+        let active = Arc::downgrade(&ticket);
+        self.ticket = Some(ticket);
+        let end = edit.duration().min(at.saturating_add(15 * u64::from(edit.fps)));
+        if !edit.titles.iter().any(|t| t.style.motion.is_some() && t.end() > at && t.start < end) {
+            return;
+        }
+        self.worker = thread::Builder::new().name("Motion preview".into()).spawn(move || {
+            let Some(edit) = doc.upgrade() else { return };
+            for start in (at..end).step_by(30) {
+                for portrait in [false, true] {
+                    if active.upgrade().is_none() || scheduler::pressure() >= 2 { return; }
+                    if prepare(&edit, portrait, start, (end-start).min(30), true).is_err() {
+                        return;
+                    }
+                }
+            }
+        }).ok();
     }
 }

@@ -43,7 +43,10 @@ impl Readers {
         token: &Arc<AtomicU64>,
         stats: &Stats,
     ) -> Option<Packet> {
-        if job.hold || (job.prepared.is_none() && job.intra.is_empty()) {
+        // Windows permits a single shared decode of a held HD proxy. Original
+        // footage, grading and layered shots retain the delivery compositor.
+        if (job.hold && (!cfg!(windows) || job.prepared.is_some() || job.grading))
+            || (job.prepared.is_none() && job.intra.is_empty()) {
             self.release();
             return None;
         }
@@ -65,10 +68,10 @@ impl Readers {
         if token.load(Ordering::Acquire) != job.token {
             return None;
         }
-        let (start, count) = window(job.at, previous, job.doc.0.fps, job.full);
+        let (start, count) = if job.hold {(job.at,1)} else {window(job.at, previous, job.doc.0.fps, job.full)};
         // Isolated jumps can use separate filter workers for lower first-picture
         // latency. Steady drags retain a single shared decoder and packet queue.
-        if count == 1 && matches!(job.view, CanvasView::Both) {
+        if !cfg!(windows) && count == 1 && matches!(job.view, CanvasView::Both) {
             let (left, _) = request(job, start, 1, CanvasView::Landscape)?;
             let (right, _) = request(job, start, 1, CanvasView::Vertical)?;
             let launched = Instant::now();
@@ -412,6 +415,7 @@ mod tests {
         edit.clips[0].transform.pan = 0.25;
         let token = Arc::new(AtomicU64::new(42));
         let mut job = Adjustment {
+            indexed_hold: false,
             display: None,
             direct:None,
             token: 42,

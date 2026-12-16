@@ -1,6 +1,6 @@
 //! Optional, local-only editing proxies. Original files remain authoritative
 //! for output, package collection, and every exact render.
-use super::{bounded, run, Asset};
+use super::{bounded, run_with_priority, Asset};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
@@ -9,8 +9,8 @@ use std::{
 
 const MIB: u64 = 1024 * 1024;
 const RESERVE: u64 = 2 * 1024 * MIB;
-const STUDIO_BYTES: u64 = 768 * MIB;
-const FILE_BYTES: u64 = 256 * MIB;
+const STUDIO_BYTES: u64 = if cfg!(windows) { 3072 } else { 768 } * MIB;
+const FILE_BYTES: u64 = if cfg!(windows) { 1024 } else { 256 } * MIB;
 const SMALL_FILE: &str = "preview-v1.mp4";
 pub(in crate::nle) const INTRA_FILE: &str = "preview-i2.mp4";
 pub(in crate::nle) const HD_FILE: &str = "preview-hd-i2.mp4";
@@ -63,7 +63,7 @@ pub(in crate::nle) fn free(dir: &Path) -> Option<u64> {
 
 fn estimate(asset: &Asset, fps: u32) -> Option<u64> {
     if !asset.video
-        || asset.width.max(asset.height) < 3000
+        || asset.width.max(asset.height) < if cfg!(windows) {2048} else {3000}
         || asset.width.min(asset.height) < 2
         || !(1..=120).contains(&fps)
         || asset.frames == 0
@@ -73,7 +73,7 @@ fn estimate(asset: &Asset, fps: u32) -> Option<u64> {
     // Include a full VBV burst, MP4 overhead, and rounding to whole seconds.
     let seconds = asset.frames.div_ceil(u64::from(fps));
     let need = seconds.checked_mul(255_000)?.checked_add(2 * MIB)?;
-    (need <= FILE_BYTES).then_some(need)
+    (need <= 256 * MIB).then_some(need)
 }
 
 // Intra-only sizes depend on motion and picture complexity. This is an
@@ -81,13 +81,16 @@ fn estimate(asset: &Asset, fps: u32) -> Option<u64> {
 // during encoding and before publication. Long sources retain the small tier.
 fn intra_estimate(asset: &Asset, fps: u32, hd: bool) -> Option<u64> {
     estimate(asset, fps)?;
+    // A four-minute 2K HEVC take can require 800 MiB for indexed HD.
+    // Keep longer recordings on the bounded compact path.
+    if asset.frames > u64::from(fps)*300 { return None; }
     let per_frame = if hd { 112 * 1024 } else { 36 * 1024 };
     let bytes = asset.frames.checked_mul(per_frame)?.checked_add(2 * MIB)?;
     (bytes <= FILE_BYTES).then_some(bytes)
 }
 
 fn monitor_size(asset: &Asset, fps: u32) -> Option<u64> {
-    if !asset.audio || asset.width.max(asset.height) < 3840 {
+    if !asset.audio || (!cfg!(windows) && asset.width.max(asset.height) < 3840) {
         return None;
     }
     estimate(asset, fps)?;
@@ -469,7 +472,7 @@ fn prepare(
             && b <= max_file
             && a + b <= available
     };
-    run(&mut cmd, 600, &current, |pipe| bounded(pipe, 0))?;
+    run_with_priority(&mut cmd, 600, &current, |pipe| bounded(pipe, 0), true)?;
     let after = source.symlink_metadata().ok()?;
     if !current()
         || !after.is_file()
@@ -523,8 +526,16 @@ mod tests {
         assert_eq!(estimate(&a, 30), None);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn monitor_only_caches_4k_video_with_sound_within_its_own_budget() {
+    fn windows_dci_2k_camera_fits_indexed_preview_budget() {
+        let a=Asset{video:true,audio:true,width:2048,height:1080,frames:7416,..Default::default()};
+        assert!(intra_estimate(&a,30,true).unwrap()+intra_estimate(&a,30,false).unwrap()<STUDIO_BYTES);
+        assert!(monitor_size(&a,30).is_some());
+    }
+
+    #[test]
+    fn monitor_caches_eligible_video_with_sound_within_its_own_budget() {
         let mut asset = Asset {
             video: true,
             frames: 300,
@@ -543,7 +554,7 @@ mod tests {
             MONITOR_STUDIO_BYTES
         ));
         asset.height = 3200;
-        assert_eq!(monitor_size(&asset, 30), None);
+        assert_eq!(monitor_size(&asset, 30).is_some(), cfg!(windows));
         asset.height = 3840;
         asset.frames = 30 * 720;
         assert!(estimate(&asset, 30).is_some());

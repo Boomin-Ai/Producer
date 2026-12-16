@@ -12,7 +12,20 @@ pub(super) fn pressure() -> u32 {
     #[cfg(target_os = "macos")]
     // SAFETY: reads time and process-local atomic counters only.
     unsafe { producer_gpu_pressure() }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct MemoryStatus { length:u32, load:u32, total:u64, available:u64, remaining:[u64;5] }
+        #[link(name="kernel32")]
+        unsafe extern "system" { fn GlobalMemoryStatusEx(status:*mut MemoryStatus)->i32; }
+        let mut status=MemoryStatus{length:std::mem::size_of::<MemoryStatus>() as u32,load:0,total:0,available:0,remaining:[0;5]};
+        // SAFETY: the stack allocation matches the 64-byte MEMORYSTATUSEX ABI.
+        if unsafe {GlobalMemoryStatusEx(&mut status)}==0 {return 1;}
+        if status.load>=90 || status.available<1024*1024*1024 {2}
+        else if status.load>=75 || status.available<3*1024*1024*1024 {1}
+        else {0}
+    }
+    #[cfg(not(any(windows,target_os = "macos")))]
     { 0 }
 }
 

@@ -500,7 +500,7 @@ pub(super) fn command(
             base = format!("adjust{idx}");
         }
         failure = compositor::attach(e,paths,start,frames,w as u32,h as u32,&mut cmd,&mut graph,&mut index,&mut base)?;
-        let scenes = super::motion::prepare(e, portrait, start, frames)?;
+        let scenes = super::motion::prepare(e, portrait, start, frames, cfg!(windows) && matches!(target, Target::Picture(_)))?;
         for (idx, t) in
             e.titles.iter().enumerate().filter(|(_, t)| {
                 t.kind != "adjustment" && !compositor::composition(t) && t.start < start + frames && t.end() > start

@@ -117,7 +117,7 @@ impl Frame {
         let format = field("fmt:")?;
         let space = field("color_space:")?;
         let range = field("color_range:")?;
-        if !matches!(space, "bt709" | "bt470bg" | "smpte170m" | "unknown")
+        if !matches!(space, "gbr" | "bt709" | "bt470bg" | "smpte170m" | "unknown")
             || !matches!(range, "pc" | "tv" | "unknown")
         {
             return None;
@@ -155,7 +155,7 @@ impl Frame {
             "-pix_fmt",
             &layout.format,
         ]);
-        if layout.space != "unknown" {
+        if !matches!(layout.space.as_str(), "unknown" | "gbr") {
             cmd.args(["-colorspace", &layout.space]);
         }
         if layout.range != "unknown" {

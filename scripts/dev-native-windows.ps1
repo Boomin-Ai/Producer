@@ -59,6 +59,11 @@ try {
     & cargo +1.99.1 $command @profileArgs --locked -j 4 @testArgs
     if ($LASTEXITCODE -ne 0) { throw "Producer desktop $command failed ($LASTEXITCODE)." }
     if ($Action -in 'Run','Build') {
+        $motion = Join-Path $env:CARGO_TARGET_DIR "$CargoProfile/ProducerMotion"
+        New-Item -ItemType Directory -Force $motion | Out-Null
+        Copy-Item -LiteralPath "$repo/scripts/producer-motion/package.json","$repo/scripts/producer-motion/package-lock.json",(Get-Command node.exe).Source -Destination $motion -Force
+        npm.cmd ci --prefix $motion --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE) { throw 'Motion Canvas installation failed' }
         & (Join-Path $PSScriptRoot 'build-windows-browser.ps1') -OutputDir (Join-Path $env:CARGO_TARGET_DIR $CargoProfile) -SdkDir $env:PRODUCER_WEBVIEW2_SDK
     }
     if ($Action -eq 'Run') {

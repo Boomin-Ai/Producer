@@ -96,6 +96,8 @@ enum Output {
 }
 
 pub(crate) struct Session {
+    #[cfg(windows)]
+    motion_idle: motion::Idle,
     pub edit: Arc<Edit>,
     pub(crate) capture: live::Capture,
     review_media: live::Window,
@@ -146,6 +148,8 @@ impl Default for Session {
     fn default() -> Self {
         let (tx, rx) = mpsc::sync_channel(128);
         let session = Self {
+            #[cfg(windows)]
+            motion_idle: Default::default(),
             edit: Default::default(),
             capture: Default::default(),
             review_media: Default::default(),
@@ -1139,12 +1143,16 @@ impl Session {
         if !visible { self.capture.stop_auto_add(); }
         changed |= self.append_ready();
         changed |= self.poll_hd_preview();
-        if (visible || aux.is_some()) && (self.timeline || aux.is_some()) && !self.dirty && !self.playing && !self.player.skimming()
+        let idle = (visible || aux.is_some()) && (self.timeline || aux.is_some()) && !self.dirty && !self.playing && !self.player.skimming()
             && !self.player.original && self.fast_scrub() && self.review.is_none()
             && !self.source_preview() && self.adjustment.is_none() && self.rendering.is_none()
             && !snapshot.recording && !snapshot.take.busy() && !self.capture.running
-            && !self.root.as_os_str().is_empty()
-        {
+            && !self.root.as_os_str().is_empty();
+        #[cfg(windows)]
+        self.motion_idle.update(&self.edit, self.position,
+            idle && !self.player.direct.output_busy.load(Ordering::Acquire)
+                && matches!(self.preview_quality(), "Auto" | "540p"));
+        if idle {
             if let Some(next) = self.next_open_edit() {
                 self.player.direct.warm_neighbor(&self.edit, &self.paths, next);
             }

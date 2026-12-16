@@ -274,13 +274,23 @@ pub(super) fn run<T: Send + 'static>(
     active: &impl Fn() -> bool,
     read: impl FnOnce(ChildStdout) -> Option<T> + Send + 'static,
 ) -> Option<T> {
+    run_with_priority(cmd, seconds, active, read, false)
+}
+
+pub(super) fn run_with_priority<T: Send + 'static>(
+    cmd: &mut Command,
+    seconds: u64,
+    active: &impl Fn() -> bool,
+    read: impl FnOnce(ChildStdout) -> Option<T> + Send + 'static,
+    background: bool,
+) -> Option<T> {
     if !active() {
         return None;
     }
     if !cmd.get_args().any(|a|a=="pipe:0"){cmd.stdin(Stdio::null());}
-    let mut child = super::playback::decoder::Process::spawn(
+    let mut child = super::playback::decoder::Process::launch(
         cmd.stderr(Stdio::null()).stdout(Stdio::piped()),
-        active,
+        active, background,
     ).ok()?;
     let pipe = child.take_stdout()?;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);

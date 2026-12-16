@@ -325,7 +325,7 @@ fn streams(s: &str, fps: u32, still: bool) -> Result<Asset> {
             } else if stream.contains(": Audio: ") {
                 asset.audio = true;
             }
-        } else if let Some(rotation) = line.trim().strip_prefix("displaymatrix: rotation of ") {
+        } else if let Some(rotation) = line.trim().strip_prefix("displaymatrix: rotation of ").or_else(||line.trim().strip_prefix("Display Matrix: rotation of ")) {
             let degrees = rotation
                 .split_whitespace()
                 .next()
@@ -477,9 +477,9 @@ mod tests {
         fs::copy(&video, &copy)?;
         assert_eq!(probe(&ffmpeg, &copy, 24)?.id, asset.id);
         ensure!(Command::new(&ffmpeg)
-            .args(["-nostdin", "-v", "error", "-i"])
+            .args(["-nostdin", "-v", "error", "-display_rotation:v:0", "90", "-i"])
             .arg(&video)
-            .args(["-an", "-metadata:s:v:0", "rotate=90", "-c:v", "copy"])
+            .args(["-an", "-c:v", "copy"])
             .arg(&portrait)
             .status()?
             .success());

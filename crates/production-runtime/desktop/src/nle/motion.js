@@ -14,11 +14,12 @@ function spokenPose(t, fps, frame) {
   return {words,active,appear,key};
 }
 
-function paint({title:t, portrait, fps, frame, x,y,size,alpha,sx,sy,angle}, speech) {
+function paint({title:t, portrait, fps, frame, x,y,size,alpha,sx,sy,angle,compact=false}, speech) {
   const W=portrait?1080:1920,H=portrait?1920:1080;
   const canvas=document.createElement("canvas");
-  canvas.width=W; canvas.height=H;
+  canvas.width=compact?W/2:W; canvas.height=compact?H/2:H;
   const g=canvas.getContext("2d",{alpha:true,willReadFrequently:true});
+  if(compact) g.scale(.5,.5);
   const s=t.style,m=s.motion, accent=m.accent, ink=t.color;
   const u=frame/fps, end=(t.duration-frame)/fps, pi=Math.PI;
   const clamp=z=>Math.min(1,Math.max(0,z)), ease=z=>1-(1-clamp(z))**4;
