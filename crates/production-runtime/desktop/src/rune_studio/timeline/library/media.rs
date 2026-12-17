@@ -536,7 +536,7 @@ fn card(s: &Studio, a: &Asset, g: Geometry, ordered: Arc<Vec<String>>) -> El {
         a,
         g.image_w,
         g.image_h,
-        !g.list && bin.layout == Layout::Strip,
+        g.strip,
         skim,
     );
     if !g.list {

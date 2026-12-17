@@ -142,6 +142,9 @@ fn main() -> Result<()> {
     }
     match args.get(1).map(String::as_str) {
         #[cfg(debug_assertions)]
+        #[cfg(target_os = "macos")]
+        Some("--broadcast-house-proof") => return rune_studio::broadcast_house_proof(),
+        #[cfg(debug_assertions)]
         Some("--assistant-motion-proof") => return assistant::timeline::assistant_motion_proof(std::path::Path::new(args.get(2).context("Choose detached proof directory")?)),
         #[cfg(debug_assertions)]
         Some("--assistant-sign-in") => return assistant::sign_in_check(),

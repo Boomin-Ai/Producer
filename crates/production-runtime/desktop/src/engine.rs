@@ -270,6 +270,8 @@ pub struct Originals {
 pub struct Envelope {
     pub command: RoomCommand,
     pub reply: Option<SyncSender<serde_json::Value>>,
+    // Local tab presses need an ordering fence, not a serialized room snapshot.
+    desk_applied: Option<SyncSender<Result<(), String>>>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -413,11 +415,20 @@ impl Handle {
         })
     }
     pub fn send(&self, command: RoomCommand) -> Result<()> {
-        self.enqueue(Envelope { command, reply: None })
+        self.enqueue(Envelope { command, reply: None, desk_applied: None })
+    }
+    pub(crate) fn select_desk(&self, id: u32) -> Result<Receiver<Result<(), String>>> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue(Envelope {
+            command: RoomCommand::Workspace { command: crate::workspace::WorkspaceCommand::SelectDesk { id } },
+            reply: None,
+            desk_applied: Some(tx),
+        })?;
+        Ok(rx)
     }
     pub(crate) fn submit(&self, command: RoomCommand) -> Result<Receiver<serde_json::Value>> {
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue(Envelope { command, reply: Some(tx) })?;
+        self.enqueue(Envelope { command, reply: Some(tx), desk_applied: None })?;
         Ok(rx)
     }
     pub fn request(&self, command: RoomCommand) -> Result<serde_json::Value> {
@@ -2176,6 +2187,41 @@ fn program_camera_bindings(project: &RoomProject, pair: &SetLayoutPair) -> std::
     cameras
 }
 
+// Apply tab changes in order so edits between presses always belong to the
+// correct workspace. Only the disk write can wait for the burst to settle.
+#[derive(Default)]
+struct DeskSave {
+    started: Option<Instant>,
+    deadline: Option<Instant>,
+}
+impl DeskSave {
+    fn changed(&mut self, now: Instant) {
+        if self.started.is_none() && self.deadline.is_some() {
+            return; // A failed write is already scheduled for retry.
+        }
+        let start = *self.started.get_or_insert(now);
+        self.deadline = Some((now + Duration::from_millis(240)).min(start + Duration::from_secs(1)));
+    }
+    fn retry(&mut self, now: Instant) {
+        self.started = None;
+        self.deadline = Some(now + Duration::from_secs(5));
+    }
+    fn due(&self, now: Instant) -> bool {
+        self.deadline.is_some_and(|deadline| now >= deadline)
+    }
+}
+
+fn hide_closed_preview(state: &mut Snapshot, had_timeline: bool, preview: Option<&PreviewRuntime>) {
+    if had_timeline && !state.project.workspace.visible(crate::workspace::PanelId::Timeline)
+        && state.previewing
+    {
+        state.previewing = false;
+        if let Some(p) = preview {
+            let _ = p.render.request(RenderOp::Monitor(false));
+        }
+    }
+}
+
 fn control(
     root: PathBuf,
     handle: Arc<Handle>,
@@ -2248,7 +2294,25 @@ fn control(
     let mut requested_cameras = std::collections::BTreeMap::new();
     let mut mic_routes = crate::mic_sync::Routes::new();
     let mut media_poll = Instant::now();
+    let mut desk_save = DeskSave::default();
     while !handle.closed.load(Ordering::Acquire) {
+        if desk_save.due(Instant::now()) {
+            // The control thread owns all room writes. Always save the current
+            // project, never an earlier copy that could overwrite a later edit.
+            match persist(&root, &state.project) {
+                Ok(()) => {
+                    desk_save = DeskSave::default();
+                    if state.error.as_deref().is_some_and(|e| e.starts_with("Couldn't save workspace: ")) {
+                        state.error = None;
+                    }
+                }
+                Err(error) => {
+                    state.error = Some(format!("Couldn't save workspace: {error}"));
+                    desk_save.retry(Instant::now());
+                }
+            }
+        }
+        handle.studio_audio.service_queues();
         let inventory_revision = platform::camera_inventory_revision();
         if state.camera_inventory_revision != inventory_revision {
             state.camera_inventory_revision = inventory_revision;
@@ -2339,7 +2403,7 @@ fn control(
             })
         });
         let incoming = match advance {
-            Some(command) => Ok(Envelope { command, reply: None }),
+            Some(command) => Ok(Envelope { command, reply: None, desk_applied: None }),
             None => rx.recv_timeout(Duration::from_millis(50)),
         };
         if warmer.as_ref().is_some_and(|worker| worker.is_finished()) {
@@ -2353,7 +2417,22 @@ fn control(
             warmer = Some(render.warm_layouts(root.clone()));
             warmed_set = Some(live.scene.clone());
         }
-        if let Ok(envelope) = incoming {
+        let mut desk_reply = None;
+        if let Ok(Envelope {
+            command: RoomCommand::Workspace { command },
+            desk_applied: Some(tx), ..
+        }) = &incoming {
+            let had_timeline = state.project.workspace.visible(crate::workspace::PanelId::Timeline);
+            // Workspace::apply validates a private copy and commits atomically.
+            // Avoid cloning all scenes and rebuilding the entire Assistant context.
+            let result = state.project.workspace.apply_studio(command.clone());
+            if result.is_ok() {
+                state.assistant_context["workspace"]["layout"] = serde_json::json!(&state.project.workspace);
+                hide_closed_preview(&mut state, had_timeline, preview.as_ref());
+                desk_save.changed(Instant::now());
+            }
+            desk_reply = Some((tx.clone(), result.map_err(|error| error.to_string())));
+        } else if let Ok(envelope) = incoming {
             if let RoomCommand::EditOutput(request) = &envelope.command {
                 let result = request.run(&handle, &render, &mut state);
                 *handle.snapshot.lock().unwrap() = state.clone();
@@ -3309,17 +3388,9 @@ fn control(
                 } else if changed && workspace_only {
                     state.project.workspace.validate()?;
                     persist(&root, &state.project)?;
+                    desk_save = DeskSave::default();
                     state.assistant_context = state.project.assistant_context();
-                    use crate::workspace::PanelId;
-                    if before.workspace.visible(PanelId::Timeline)
-                        && !state.project.workspace.visible(PanelId::Timeline)
-                        && state.previewing
-                    {
-                        state.previewing = false;
-                        if let Some(p) = &preview {
-                            let _ = p.render.request(RenderOp::Monitor(false));
-                        }
-                    }
+                    hide_closed_preview(&mut state, before.workspace.visible(crate::workspace::PanelId::Timeline), preview.as_ref());
                 } else if changed {
                     let next = match prepared_plan { Some(plan) => plan, None => state.project.compile()? };
                     let revision = state
@@ -3414,11 +3485,16 @@ fn control(
         }
         (state.guest_audio_received, state.guest_video_received) = observed_guest.as_ref().map(|g| g.recent_media()).unwrap_or_default();
         state.assistant_context["monitor"] = serde_json::json!({"previewing":state.previewing,"programKind":state.program_kind,"programRevision":state.program_revision,"commands":["monitor","sendToOutput","setMount","runSegment","showPlayback","showLayout"],"policy":"Timeline play/seek/edit target preview. Show playback controls the current program segment. Recording reads program."});
-        *handle.snapshot.lock().unwrap() = state.clone();
+        let published = state.clone();
+        let old = std::mem::replace(&mut *handle.snapshot.lock().unwrap(), published);
+        if let Some((tx, result)) = desk_reply {
+            let _ = tx.try_send(result);
+        }
+        drop(old);
     }
     // A window can close immediately after a dock edit. Save accepted workspace
     // commands even if shutdown won the race with the next control-loop tick.
-    let mut layout_changed = false;
+    let mut layout_changed = desk_save.deadline.is_some();
     for envelope in rx.try_iter() {
         if envelope.command.changes_workspace_only() {
             match apply(&mut state, envelope.command, &root, &render, &handle, &importing, &mut None) {
@@ -3905,11 +3981,12 @@ fn render_loop(
         state.finished_show_revision = (!preview && project.rendering_show && state.playing
             && position == transport.duration).then_some(revision);
         let seq = &plan.sequences["main"];
+        let roles = visuals.at(position).role_inputs;
         let source_times = [
             active_source_time(seq, "camera", position)?,
-            active_source_time(seq, "screen", position)?,
-            active_source_time(seq, "movie", position)?,
-            active_source_time(seq, "take", position)?,
+            video_source_time(&project, seq, "screen", position, roles[1])?,
+            video_source_time(&project, seq, "movie", position, roles[2])?,
+            video_source_time(&project, seq, "take", position, roles[3])?,
         ];
         let take_bound = take_asset_digest(&project).is_some_and(|h| h == take_hash);
         for (i, (source, worker)) in [
@@ -4235,8 +4312,11 @@ fn render_loop(
                 }
             }
             #[cfg(debug_assertions)]
+            let monitored = if rehearsal.is_empty() { [false; 8] }
+                else { handle.monitor_taps.rehearsal_slots(&project) };
+            #[cfg(debug_assertions)]
             for (slot, worker, duration) in &rehearsal {
-                if frames[*slot].is_none() && active[*slot] {
+                if frames[*slot].is_none() && (active[*slot] || monitored[*slot]) {
                     let elapsed = host - origin;
                     worker.request(elapsed.rem_euclid(*duration), 1 + (elapsed / duration) as u64);
                     frames[*slot] = worker.latest().map(|picture| picture.frame);
@@ -4569,6 +4649,33 @@ fn render_loop(
     }
     Ok(())
 }
+/// A show can author camera timing but let an operator fill a role with a
+/// different studio input. Only supply missing video timing for that role.
+/// Explicit cuts (including gaps) and the sequence's audio remain authoritative.
+fn video_source_time(
+    project: &RoomProject,
+    sequence: &producer_production_core::compile::SequencePlan,
+    source: &str,
+    position: Time,
+    follows_role: bool,
+) -> Result<Option<f64>> {
+    use producer_production_contract::Source;
+    let authored = active_source_time(sequence, source, position)?;
+    if authored.is_some() || !follows_role || !project.rendering_show
+        || sequence.players.iter().any(|p| p.source == source)
+    {
+        return Ok(authored);
+    }
+    Ok(match project.production.sources.get(source) {
+        Some(Source::Live { .. }) => Some(0.),
+        Some(Source::Player { asset }) => project.production.assets.get(asset)
+            .and_then(|a| a.available.as_ref())
+            .filter(|range| range.duration.as_f64() > 0.)
+            .map(|range| range.start.as_f64() + position.as_f64().rem_euclid(range.duration.as_f64())),
+        _ => None,
+    })
+}
+
 fn active_source_time(
     sequence: &producer_production_core::compile::SequencePlan,
     source: &str,
@@ -4588,6 +4695,47 @@ fn active_source_time(
 #[cfg(test)]
 mod playback_tests {
     use super::*;
+
+    #[test]
+    fn desk_save_waits_for_a_pause_but_bounds_continuous_switches() {
+        let mut save = DeskSave::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(!save.due(at(5_000)));
+        save.changed(start);
+        save.changed(at(220));
+        assert!(!save.due(at(459)));
+        assert!(save.due(at(460)));
+        for ms in (300..1_000).step_by(60) {
+            save.changed(at(ms));
+        }
+        assert!(!save.due(at(999)));
+        assert!(save.due(at(1_000)));
+        save.retry(at(1_000));
+        save.changed(at(1_100));
+        assert!(!save.due(at(5_999)));
+        assert!(save.due(at(6_000)));
+    }
+
+    #[test]
+    fn guest_video_follows_the_selected_input_without_filling_authored_gaps() -> Result<()> {
+        let mut room = RoomProject::demo();
+        room.enter_segment("native-show", "teaching")?;
+        let program = room.live_set()?;
+        let plan = program.compile()?;
+        let mut seq = (*plan.sequences["main"]).clone();
+        let movie = |seq: &producer_production_core::compile::SequencePlan, at| video_source_time(&program, seq, "movie", Time::seconds(at), true);
+        assert!(seq.players.iter().any(|p| p.source == "movie"));
+        assert_eq!(movie(&seq, 30)?, None, "End of the authored insert stays clear");
+        seq.players.retain(|p| p.source != "movie" && p.source != "screen");
+        assert_eq!(movie(&seq, 2)?, Some(2.));
+        assert_eq!(movie(&seq, 14)?, Some(2.), "Loop the 12 second studio clip");
+        assert_eq!(video_source_time(&program, &seq, "screen", Time::ZERO, true)?, Some(0.));
+        assert_eq!(video_source_time(&program, &seq, "movie", Time::ZERO, false)?, None);
+        assert_eq!(video_source_time(&room, &seq, "movie", Time::ZERO, true)?, None);
+        assert_eq!(active_source_time(&seq, "movie", Time::seconds(2))?, None);
+        Ok(())
+    }
 
     #[test]
     fn camera_frame_age_distinguishes_fresh_stale_and_missing_frames() {

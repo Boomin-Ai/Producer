@@ -151,6 +151,11 @@ pub fn glyph(name: &str) -> &'static rune::Icon {
             view: 24.,
             body: r#"<g ><path fill="black" d="M5 4v16l12-8zM18 4h2v16h-2z"/></g>"#,
         },
+        "repeat" => &rune::Icon {
+            name: "repeat",
+            view: 24.,
+            body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2.5 20.5 6 17 9.5M20 6H7a4 4 0 0 0-4 4v1m4 10.5L3.5 18 7 14.5M4 18h13a4 4 0 0 0 4-4v-1"/></g>"#,
+        },
         "restart" => &rune::Icon {
             name: "restart",
             view: 24.,

@@ -82,7 +82,8 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
         view_label(route.view)
     };
     let minimal = s.compact_view(id);
-    let header = if minimal { 28. } else if height < 190. { 32. } else { frame::BAR };
+    let clean=s.panel_view(id)==crate::workspace::PanelView::Clean;
+    let header = if clean {0.}else if minimal { 28. } else if height < 190. { 32. } else { frame::BAR };
     let mut head = row()
         .w_full()
         .h(header)
@@ -142,9 +143,9 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
         .label(id.label())
         .size(width, height)
         .clip_rounded(0.)
-        .fill(color(BG))
-        .child(head);
-    let controls = timeline && height >= 104.;
+        .fill(color(BG));
+    if !clean {body=body.child(head);}
+    let controls = !clean && timeline && height >= 104.;
     let footer = if !controls { 0. } else if minimal { 28. } else { 33. };
     let h = (height - footer - header).max(1.);
     let both = route.indices().len() == 2;
@@ -201,6 +202,7 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
                 (width - 12.).max(0.),
                 &format!("{key}-"),
             ));
+        if s.expanded_view(id) && width>=415. {bar=bar.child(title(s.nle.monitor_readout(),11.,550.,MUTED));}
         if !minimal && width >= 290. {
             bar = bar.child(el().grow(1.)).child(title(
                 s.nle
@@ -212,6 +214,9 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
             ));
         }
         body = body.child(bar);
+    }
+    if clean {
+        body=body.child(el().absolute(5.,6.).padding(4.).radius(5.).fill(color(BG).alpha(0.8)).child(title(status,10.,600.,if timeline {MINT}else{TEXT}))).child(restore_monitor(id,width));
     }
     body
 }

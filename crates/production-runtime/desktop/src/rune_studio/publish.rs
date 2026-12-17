@@ -1,3 +1,4 @@
+mod distribution;
 mod outbox;
 
 use super::publish_options::{InstagramFormat, Options};
@@ -29,6 +30,7 @@ pub(super) struct Publish {
     scheduled: bool,
     pub(super) files: Vec<PathBuf>,
     pasted_images: Vec<Arc<tempfile::NamedTempFile>>,
+    distribution: distribution::Desk,
     thumbnails: BTreeMap<PathBuf, Thumbnail>,
     avatars: BTreeMap<String, Thumbnail>,
     awaiting_default: bool,
@@ -180,7 +182,8 @@ impl Publish {
 
     fn poll_thumbnails(&mut self) -> bool {
         let mut changed = false;
-        for thumbnail in self.thumbnails.values_mut().chain(self.avatars.values_mut()) {
+        for thumbnail in self.thumbnails.values_mut().chain(self.avatars.values_mut())
+            .chain(self.distribution.posters.values_mut()) {
             if let Thumbnail::Loading(receive) = thumbnail {
                 *thumbnail = match receive.try_recv() {
                     Ok(Ok(pixels)) => Thumbnail::Ready(pixels),
@@ -643,7 +646,7 @@ fn start(
     s: &mut Studio,
     run: impl FnOnce(Api, tokio::runtime::Runtime) -> Result<Done> + Send + 'static,
 ) {
-    if s.publish.scope.is_none() || s.publish.working.is_some() {
+    if rehearsal::broadcast(s) || s.publish.scope.is_none() || s.publish.working.is_some() {
         return;
     }
     s.publish.notice.clear();
@@ -700,7 +703,7 @@ fn outbox_dir(s: &Studio) -> PathBuf {
 
 fn send(s: &mut Studio) {
     let p = &s.publish;
-    if p.staging.is_some() || !p.composing || p.scope.is_none() {
+    if rehearsal::broadcast(s) || p.staging.is_some() || !p.composing || p.scope.is_none() {
         return;
     }
     if let Some(message) = submission_problem(p) {
@@ -897,7 +900,20 @@ fn finish(p: &mut Publish, ids: Vec<String>, error: Option<String>) -> String {
 }
 fn update_scope(s: &mut Studio, scope: Option<(String, String)>) {
     let popout = s.quick_controls.publish.take();
+    // Carry only the draft that initiated sign-in. Never transfer media between accounts.
+    let draft = if popout.is_none() && s.publish.scope.is_none() && scope.is_some() {
+        s.publish.distribution.take_handoff()
+    } else {
+        None
+    };
     s.publish = Publish { scope, ..Default::default() };
+    if let Some((path, caption, schedule)) = draft {
+        s.publish.attach_clip(path);
+        s.publish.caption = caption;
+        s.publish.scheduled = !schedule.text.is_empty();
+        s.publish.schedule = schedule;
+        new_post(s);
+    }
     use super::quick_controls::PublishPopout;
     match popout {
         Some(PublishPopout::DuceAccounts) => s.quick_controls.publish = popout,
@@ -909,6 +925,14 @@ fn update_scope(s: &mut Studio, scope: Option<(String, String)>) {
 }
 
 pub(super) fn poll(s: &mut Studio) -> bool {
+    distribution::load_poster(s);
+    if rehearsal::broadcast(s) {
+        if s.publish.scope.is_some() {
+            s.publish = Publish::default();
+            return true;
+        }
+        return s.publish.poll_thumbnails();
+    }
     let account = s
         .settings
         .account
@@ -1300,6 +1324,9 @@ fn composer_media(s: &Studio, mut b: El, wide: bool) -> El {
             );
         }
         b = b.child(strip);
+        if let Some(path) = p.files.first().filter(|path| mime(path).is_ok_and(|m| m.starts_with("video/"))) {
+            b = b.child(distribution::guide(s, path, if wide { 224. } else { 144. }));
+        }
     }
     if p.clips_open {
         let recent = s.live.as_ref().and_then(|l| l.clip_view.as_ref())
@@ -1460,7 +1487,7 @@ fn delivery(s: &Studio, wide: bool) -> El {
     let invalid = submission_problem(p).is_some();
     let schedule_disabled = busy || (!p.scheduled && invalid);
     let disabled = busy || invalid || p.pending || p.scheduled && p.schedule.text.trim().is_empty();
-    let mut actions = row().w_full().gap(5.).items_center()
+    let mut actions = row().w_full().gap(5.).flex_wrap().items_center()
         .child(button("publish-later-mode", if p.scheduled { "Cancel" } else { "Schedule…" }, false,
             |s| s.publish.scheduled = !s.publish.scheduled)
             .opacity(if schedule_disabled { 0.45 } else { 1. }).disabled(schedule_disabled));
@@ -1496,6 +1523,9 @@ fn accounts(s: &Studio) -> El {
 }
 
 pub(super) fn shortcut_settings(s: &Studio) -> El {
+    if rehearsal::broadcast(s) {
+        return title("Publishing is off in rehearsal", 11., 500., MUTED).wrap();
+    }
     if s.publish.scope.is_none() {
         return col().gap(5.)
             .child(title("Sign in to Boomin to connect publishing accounts.", 11., 450., MUTED).wrap())
@@ -1569,10 +1599,10 @@ fn manage_account(s: &Studio, prefix: &str, provider: &'static str, channel: Opt
     } else {
         button(format!("{prefix}publish-connect-{provider}"), "Connect", true, move |s| connect(s, provider))
     };
-    row().w_full().min_w(0.).items_center().gap(6.).padding(7.).radius(7.)
+    row().w_full().min_w(0.).items_center().gap(6.).flex_wrap().padding(7.).radius(7.)
         .fill(color(SURFACE)).border(1., color(theme::TRANSPORT_BORDER))
         .child(icon)
-        .child(col().min_w(0.).grow(1.).gap(2.)
+        .child(col().min_w(78.).grow(1.).gap(2.)
             .child(title(platform_name, 11., 650., TEXT))
             .child(title(name, 10., 450., MUTED))
             .child(row().gap(4.).items_center()
@@ -1590,6 +1620,14 @@ fn open_accounts(s: &mut Studio) {
 }
 
 pub(super) fn compact_new_post(s: &Studio) -> El {
+    if rehearsal::broadcast(s) {
+        return button("compact-publish-new", "Drafts", false, |s| {
+            if let Some(live) = &s.live {
+                let edge = live.snapshot.project.workspace.panels[&PanelId::Publish].edge;
+                s.send(RoomCommand::Workspace { command: WorkspaceCommand::Collapse { edge, collapsed: false } });
+            }
+        }).help("Open private clip drafts");
+    }
     button("compact-publish-new", "New post", false, |s| {
         super::quick_controls::open_publish(s, None);
     }).disabled(!s.publish.can_open_composer())
@@ -1600,7 +1638,12 @@ pub(super) fn compact(s: &Studio, mut rail: El, edge: Edge) -> El {
         s.send(RoomCommand::Workspace { command: WorkspaceCommand::Collapse { edge, collapsed: false } });
     };
     let p = &s.publish;
-    let local = s.live.as_ref().and_then(|live| live.clip_view.as_ref()).map_or(0, |(_, clips)| clips.len());
+    if rehearsal::broadcast(s) {
+        return rail.child(compact_new_post(s)).child(title("Rehearsal", 11., 550., MINT));
+    }
+    let local = s.live.as_ref().and_then(|live| live.clip_view.as_ref()).map_or(0, |(status, clips)| {
+        if clips.is_empty() {status.recent.len()} else {clips.len()}
+    });
     let scheduled = p.jobs.len() + p.outbox.len() + usize::from(p.staging.is_some());
     for (key, label, tab) in [
         ("timeline", "Timeline".to_owned(), PublishTab::Overview),
@@ -1629,9 +1672,13 @@ pub(super) fn header_actions(s: &Studio, split: bool) -> Option<El> {
     Some(row().items_center().gap(3.).child(accounts_tool())
         .child(panels::tool("publish-new", "plus", "New post", true, new_post).size(27., 27.).disabled(s.publish.staging.is_some())))
 }
-pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> El {
+#[cfg(test)]
+fn panel(s: &Studio, b: El, split: bool, hidden_header: bool) -> El {
+    sized_panel(s,b,split,hidden_header,if split {510.} else {180.},620.)
+}
+pub(super) fn sized_panel(s: &Studio, mut b: El, split: bool, hidden_header: bool, w:f32, h:f32) -> El {
     let p = &s.publish;
-    let signed = p.scope.is_some();
+    let signed = p.scope.is_some() && !rehearsal::broadcast(s);
     if signed && p.accounts_open {
         let content = b.child(accounts(s));
         return if split {
@@ -1643,9 +1690,17 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
     b = b.gap(if s.compact_view(PanelId::Publish) {3.} else {7.});
     let queued = s.live.as_ref().and_then(|l| l.clip_view.as_ref())
         .map(|(_, queued)| queued.as_slice()).unwrap_or_default();
+    let local_count = if queued.is_empty() { distribution::recent(s).len() } else { queued.len() };
     if !signed {
-        b = b.child(super::settings::panel_account(s, PanelId::Publish));
-        return local_list(s, b.child(subhead("Local clip queue")), queued);
+        return distribution::local(s, b, queued, split, w, h);
+    }
+    if distribution::calendar(s) {
+        let agenda = post_list(s, queued, b, split || hidden_header);
+        return if split {
+            col().w_full().min_h(0.).h(0.).grow(1.).scroll(Default::default()).child(agenda.w_full())
+        } else {
+            agenda
+        };
     }
     let tab = |key: &str, name: String, selected, action: fn(&mut Studio)| button(key.to_owned(), name, selected, action).px(6.).h(25.);
     let narrow = !split && s.live.as_ref().is_none_or(|live| {
@@ -1667,7 +1722,7 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
             ))
             .child(tab(
                 "publish-local",
-                format!("Local · {}", queued.len()),
+                format!("Local · {local_count}"),
                 p.tab == PublishTab::Local,
                 |s| {
                     s.publish.tab = PublishTab::Local;
@@ -1691,7 +1746,7 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
     if narrow {
         let name = match p.tab {
             PublishTab::Overview => "Overview".into(),
-            PublishTab::Local => format!("Local · {}", queued.len()),
+            PublishTab::Local => format!("Local · {local_count}"),
             PublishTab::Scheduled => format!("Scheduled · {delivery_count}"),
         };
         b = b.child(button("publish-view-menu", format!("{name}  ▾"), true, |s| s.publish.tab_menu = !s.publish.tab_menu)
@@ -1743,22 +1798,43 @@ pub(super) fn panel(s: &Studio, mut b: El, split: bool, hidden_header: bool) -> 
         post_list(s, queued, b, false)
     }
 }
+fn remove_button(id: u128) -> El {
+    button(
+        format!("publish-local-remove-{id}"),
+        "Remove",
+        false,
+        move |s| {
+            if let Some(live) = &s.live {
+                let handle = live.handle.clone();
+                s.room_task(move |_| {
+                    let clips = handle.media.lock().unwrap().as_ref()
+                        .map(|media| media.clips.clone()).context("Studio media unavailable")?;
+                    clips.remove_from_local_queue(id)?;
+                    Ok(String::new())
+                });
+            }
+        },
+    )
+    .help("Remove from the local queue and keep the saved clip")
+}
 fn local_list(s: &Studio, mut b: El, queued: &[crate::clips::Saved]) -> El {
-    if queued.is_empty() {
+    let is_queue = !queued.is_empty();
+    let clips = if is_queue { queued } else { distribution::recent(s) };
+    if clips.is_empty() {
         return b.child(title(
-            "Enable “Add saved clips to local queue” in Clips settings to collect clips here.",
+            "Save a clip in Clips to prepare a post here.",
             12.,
             450.,
             MUTED,
         ));
     }
     b = b.child(title(
-        "On this device until you schedule or publish.",
+        if is_queue { "Local queue · On this device" } else { "Saved clips · On this device" },
         11.,
         450.,
         MUTED,
     ));
-    for clip in queued.iter().take(20 + s.publish.limit) {
+    for clip in clips.iter().take(20 + s.publish.limit) {
         let id = clip.id;
         let mut actions = row().flex_wrap().gap(4.);
         for file in &clip.files {
@@ -1773,28 +1849,10 @@ fn local_list(s: &Studio, mut b: El, queued: &[crate::clips::Saved]) -> El {
                         new_post(s);
                     },
                 )
-                .disabled(s.publish.scope.is_none() || s.publish.working.is_some()),
+                .disabled(s.publish.scope.is_none() || s.publish.working.is_some() || s.publish.staging.is_some()),
             );
         }
-        actions = actions.child(
-            button(
-                format!("publish-local-remove-{id}"),
-                "Remove",
-                false,
-                move |s| {
-                    if let Some(live) = &s.live {
-                        let handle = live.handle.clone();
-                        s.room_task(move |_| {
-                            let clips = handle.media.lock().unwrap().as_ref()
-                                .map(|media| media.clips.clone()).context("Studio media unavailable")?;
-                            clips.remove_from_local_queue(id)?;
-                            Ok(String::new())
-                        });
-                    }
-                },
-            )
-            .help("Remove from the local queue and keep the saved clip"),
-        );
+        if is_queue { actions = actions.child(remove_button(id)); }
         b = b.child(
             (if s.compact_view(PanelId::Publish) { row().items_center().flex_wrap().padding(3.) } else { col().padding(7.) })
                 .gap(3.)
@@ -1804,7 +1862,7 @@ fn local_list(s: &Studio, mut b: El, queued: &[crate::clips::Saved]) -> El {
                 .child(actions),
         );
     }
-    if queued.len() > 20 + s.publish.limit {
+    if clips.len() > 20 + s.publish.limit {
         b = b.child(button(
             "publish-local-more",
             "Show more clips",
@@ -1881,25 +1939,26 @@ pub(super) fn post_card(card: El, horizontal: bool) -> El {
 }
 
 fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool) -> El {
-    let horizontal = !s.compact_view(PanelId::Publish) && s.live.as_ref().is_some_and(|live| !live.snapshot.project.workspace.panels[&PanelId::Publish].edge.side());
+    let calendar = distribution::calendar(s);
+    let horizontal = !calendar && !s.compact_view(PanelId::Publish) && s.live.as_ref().is_some_and(|live| !live.snapshot.project.workspace.panels[&PanelId::Publish].edge.side());
     let mut heading = row().key("publish-list-heading").w_full().items_center().gap(4.)
-        .child(subhead(match s.publish.tab {
+        .child(subhead(if calendar { "Calendar" } else { match s.publish.tab {
             PublishTab::Overview => "Published timeline",
             PublishTab::Local => "Local clips",
             PublishTab::Scheduled => "Scheduled posts",
-        }).min_w(0.).grow(1.));
+        }}).min_w(0.).grow(1.));
     if split {
         heading = heading.child(accounts_tool());
         heading = heading.child(new_button(s));
     }
     b = b.child(heading);
-    if s.publish.tab == PublishTab::Local {
+    if !calendar && s.publish.tab == PublishTab::Local {
         return local_list(s, b, queued);
     }
     let p = &s.publish;
     let signed = p.scope.is_some();
     let busy = p.working.is_some() || p.staging.is_some();
-    if p.tab == PublishTab::Overview {
+    if !calendar && p.tab == PublishTab::Overview {
         if p.history_error.is_empty() {
             return match &p.history {
                 Some(history) => history.timeline(s, b, 20 + p.limit, horizontal),
@@ -1956,6 +2015,9 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool)
                 .child(subhead(&post.title()))
                 .child(title(state,10.,600.,if error.is_some(){ MUTED }else{ MINT }))
                 .child(title(post.targets.iter().map(|t| t.label.as_str()).collect::<Vec<_>>().join(" · "),10.,500.,MUTED));
+            if let Some(when) = post.schedule.as_deref() {
+                card = card.child(title(local_date(when), 11., 500., TEXT));
+            }
             if let Some(message)=error{
                 let id=post.id.clone();
                 card=card.child(title(message,10.,500.,MUTED).help(message))
@@ -1979,7 +2041,20 @@ fn post_list(s: &Studio, queued: &[crate::clips::Saved], mut b: El, split: bool)
                 MUTED,
             ));
         }
-        for job in &p.jobs {
+        let mut jobs: Vec<_> = p.jobs.iter().collect();
+        if calendar {
+            jobs.sort_by_key(|job| &job.due_at);
+        }
+        let mut last_day = None;
+        for job in jobs {
+            if calendar {
+                let date = local_date(&job.due_at);
+                let day = date.split(" · ").next().unwrap_or_default();
+                if last_day.as_deref() != Some(day) {
+                    cards = cards.child(title(if day.is_empty() { "Unscheduled" } else { day }, 12., 650., MINT));
+                    last_day = Some(day.to_owned());
+                }
+            }
             let name = p
                 .channels
                 .iter()
@@ -2758,6 +2833,7 @@ pub(super) fn has_threads(s: &Studio) -> bool {
 }
 
 pub(super) fn queue_voice(s: &Studio, draft: &VoiceDraft, local_time: Option<String>) -> Result<mpsc::Receiver<Result<()>>> {
+    ensure!(!rehearsal::broadcast(s), "Publishing is disabled in rehearsal");
     let dest = draft.destination.as_ref().context("Review the saved draft and destination before publishing")?;
     ensure!(s.publish.scope.as_ref() == Some(&dest.scope),"Boomin account changed. Review the draft again");
     ensure!(s.publish.channels.iter().any(|c| c.id == dest.channel && c.platform == "threads" && c.status == "active"),"Reconnect the Threads account and review the draft");

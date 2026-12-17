@@ -265,6 +265,29 @@ pub(super) fn panel(s:&Studio,w:f32,h:f32)->El {
     let cue=live.handle.listen.lock().unwrap().clone();
     let lanes=snap.project.lanes.iter().filter(|l|l.kind=="audio" || matches!(l.source.as_str(),"movie"|"take"))
         .collect::<Vec<_>>();
+    if s.panel_view(PanelId::Mixer) == crate::workspace::PanelView::Meters {
+        // Read the same post-fader peaks as the mixer. This view cannot alter the mix.
+        let mut bank = col().key("mixer-meter-bank").gap(frame::GAP).padding(frame::INSET)
+            .min_h(0.).min_w(0.).w_full().h_full();
+        let span = (w - 2.*frame::INSET - 52.).max(32.);
+        let channel = |label:&str, peak:f32| row().items_center().gap(5.)
+            .child(title(label,10.,600.,MUTED).w(10.)).child(meter(peak,span-10.,false))
+            .child(peak_text(peak));
+        let mut levels = col().gap(4.).min_w(0.).w_full()
+            .child(title("Program · dBFS",11.,650.,MINT))
+            .child(channel("L",snap.program_peak[0])).child(channel("R",snap.program_peak[1]));
+        for lane in lanes {
+            let peak = if lane.muted {0.} else {
+                snap.mixer_peaks.get(&lane.source).copied().unwrap_or(0.) * lane.gain
+            };
+            levels = levels.child(row().items_center().gap(5.).h(20.)
+                .child(title(&lane.label,11.,550.,TEXT).min_w(0.).grow(1.).help(&lane.label))
+                .child(if lane.muted {title("Muted",10.,550.,MUTED)} else {peak_text(peak)}))
+                .child(meter(peak,(w-2.*frame::INSET).max(32.),false));
+        }
+        bank=bank.child(levels);
+        return bank.scroll(Default::default());
+    }
     // A resized center can still fit a complete bank above a tall scene dock.
     // Reserve space for the meter, processing, gain and listening controls.
     let rows=s.compact_view(PanelId::Mixer);
@@ -279,7 +302,7 @@ pub(super) fn panel(s:&Studio,w:f32,h:f32)->El {
         else {inner};
     let program=snap.program_peak;
     let mut heading=row().items_center().gap(frame::GAP).h(frame::BAR);
-    if s.header_label(PanelId::Mixer) {heading=heading.child(title("Audio mixer",13.,650.,TEXT));}
+    if w >= 260. && s.header_label(PanelId::Mixer) {heading=heading.child(title("Audio mixer",13.,650.,TEXT));}
     if let Some(source)=cue.as_deref() {
         let label=lanes.iter().find(|l| l.source==source).map_or("Program",|l|l.label.as_str());
         heading=heading.child(button("stop-cue",format!("Stop listening · {label}"),true,|s| {
@@ -292,7 +315,7 @@ pub(super) fn panel(s:&Studio,w:f32,h:f32)->El {
         heading=heading.child(title("48 kHz",11.,550.,MUTED));
         if w>=365. {heading=heading.child(title("Stereo",11.,500.,MUTED));}
     }
-    heading=heading.child(el().grow(1.)).child(title("Peak · dBFS",10.,550.,MUTED));
+    if w>=270. || cue.is_none() { heading=heading.child(el().grow(1.)).child(title("Peak · dBFS",10.,550.,MUTED)); }
     let mut bank=(if shelf || vertical {row()} else {col()}).gap(frame::GAP).min_h(0.).min_w(0.);
     let cell=|on:bool| col().w(width).min_w(width).gap(if rows {2.} else {frame::GAP}).padding(if rows {4.} else {8.})
         .radius(frame::RADIUS).border(1.,color(if on {0x4c9a80}else{theme::SEAM}))

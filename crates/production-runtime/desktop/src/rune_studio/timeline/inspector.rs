@@ -14,8 +14,14 @@ pub(super) use transitions::{cut_range, nearest_cut, remove_transition, select_c
 
 fn group(s: &Studio, mut panel: El, index: u32, name: &str, contents: impl FnOnce() -> El) -> El {
     let mask = 1 << index;
-    let compact = s.compact_view(PanelId::Inspector);
-    let folded = if compact { s.nle.ui.compact_groups & mask == 0 } else { s.nle.ui.folds & mask != 0 };
+    use crate::workspace::PanelView::*;
+    let view=s.panel_view(PanelId::Inspector);
+    let folded=match view {
+        Compact=>s.nle.ui.compact_groups & mask == 0,
+        Focus=>s.nle.ui.focus_groups & mask == 0,
+        Expanded=>s.nle.ui.expanded_folds & mask != 0,
+        _=>s.nle.ui.folds & mask != 0,
+    };
     panel = panel.child(el().w_full().h(1.).fill(color(LINE))).child(
         row()
             .key(format!("inspector-group-{index}"))
@@ -35,7 +41,12 @@ fn group(s: &Studio, mut panel: El, index: u32, name: &str, contents: impl FnOnc
             ))
             .child(title(name.to_uppercase(), 10., 650., GRAY))
             .on_press(move |s: &mut Studio| {
-                if compact { s.nle.ui.compact_groups ^= mask; } else { s.nle.ui.folds ^= mask; }
+                match view {
+                    Compact=>s.nle.ui.compact_groups ^= mask,
+                    Focus=>s.nle.ui.focus_groups=if folded{mask}else{0},
+                    Expanded=>s.nle.ui.expanded_folds ^= mask,
+                    _=>s.nle.ui.folds ^= mask,
+                }
             }),
     );
     if !folded {

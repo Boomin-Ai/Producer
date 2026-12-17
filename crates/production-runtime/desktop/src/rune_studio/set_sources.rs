@@ -137,7 +137,23 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
     if bindings.is_empty() {
         return list;
     }
-    list = list.child(title("Sources", 12., 600., TEXT));
+    let compact = s.compact_view(PanelId::Controls);
+    let fold = format!("bindings/{set}");
+    let popup = s.compact_control.is_some();
+    if popup {
+        list = list.child(title("Sources", 12., 600., TEXT));
+    } else {
+        let open = !s.controller_folds.contains(&fold);
+        list = list.child(panels::set_disclosure(
+            "set-sources-toggle", "Sources", &bindings.len().to_string(), open, move |s| {
+                if !s.controller_folds.remove(&fold) {
+                    s.controller_folds.insert(fold.clone());
+                    s.slot_picker = None;
+                }
+            },
+        ));
+        if !open { return list; }
+    }
     for binding in bindings {
         let suffix = match &binding {
             Binding::Picture(slot) => slot.key.clone(),
@@ -163,7 +179,9 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             .is_some_and(|open| open.0 == set && open.1 == anchor);
         let label = pick.title();
         let row_key = (set.to_owned(), anchor.clone());
+        let display = name(snap, &guests, source);
         let line = row()
+            .help(format!("{label} · {display}"))
             .key(anchor)
             .role("button")
             .label(format!(
@@ -173,28 +191,22 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             .focusable(true)
             .items_center()
             .gap(6.)
-            .h(40.)
+            .h(if compact { 34. } else { 42. })
             .px(6.)
             .min_w(0.)
             .radius(panel_frame::RADIUS)
             .fill(color(if expanded {theme::TRACK_SELECTED} else {theme::TRACK}))
             .border(1., color(if expanded {MINT} else {theme::SEAM}))
-            .child(if let Some(surface)=&preview {
+            .child(if let Some(surface)=preview.as_ref().filter(|_| !compact) {
                 el().size(40.,24.).clip_rounded(panel_frame::CONTROL).native_surface(surface,SurfaceFit::Fill)
             } else {
                 panels::glyph(if matches!(pick.binding, Binding::Microphone(_)) {"mic"} else {"camera"},14.,MUTED)
             })
             .hover_fill(color(SURFACE))
-            .child(title(label, 11., 580., TEXT).grow(1.).min_w(0.))
-            .child(
-                title(
-                    name(snap, &guests, source),
-                    10.,
-                    500.,
-                    if ready { MINT } else { MUTED },
-                )
-                .min_w(0.),
-            )
+            .focus_ring(2., 1., color(theme::SLIDER_VALUE))
+            .child(col().w(0.).min_w(0.).grow(1.).gap(1.)
+                .child(title(label, 11., 600., TEXT))
+                .child(title(display, 10., 500., if ready { MINT } else { MUTED })))
             .child(panels::glyph(
                 if expanded {
                     "chevron-up"
@@ -219,7 +231,7 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             }).label(format!("{verb} {} camera", pick.title()))
                 .help(format!("{verb} {}", name(snap, &guests, source))).h(22.)
                 .disabled(locked);
-            list = list.child(row().w_full().gap(4.).items_center().child(line.grow(1.)).child(retry));
+            list = list.child(col().w_full().gap(4.).child(line).child(retry));
         } else {
             list = list.child(line);
         }
@@ -242,7 +254,10 @@ fn choice(
         .key(key.into())
         .role("button")
         .label(label.clone())
+        .help(label.clone())
         .focusable(true)
+        .focus_ring(2., 1., color(theme::SLIDER_VALUE))
+        .hover_fill(color(theme::GRIP_HOVER))
         .h(24.)
         .max_w(190.)
         .min_w(0.)

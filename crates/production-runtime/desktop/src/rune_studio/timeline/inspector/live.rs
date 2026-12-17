@@ -6,8 +6,14 @@ use crate::live_sources::Transform;
 
 fn section(s: &Studio, panel: El, index: u8, name: &str, body: impl FnOnce() -> El) -> El {
     let mask = 1 << index;
-    let compact = s.compact_view(PanelId::Inspector);
-    let folded = if compact { s.nle.ui.compact_live_groups & mask == 0 } else { s.source_tools.folds & mask != 0 };
+    use crate::workspace::PanelView::*;
+    let view=s.panel_view(PanelId::Inspector);
+    let folded=match view {
+        Compact=>s.nle.ui.compact_live_groups & mask == 0,
+        Focus=>s.nle.ui.focus_live_groups & mask == 0,
+        Expanded=>s.nle.ui.expanded_live_folds & mask != 0,
+        _=>s.source_tools.folds & mask != 0,
+    };
     let panel = panel.child(el().w_full().h(1.).fill(color(LINE))).child(
         row()
             .key(format!("live-section-{index}"))
@@ -27,7 +33,12 @@ fn section(s: &Studio, panel: El, index: u8, name: &str, body: impl FnOnce() -> 
             ))
             .child(title(name.to_uppercase(), 10., 650., GRAY))
             .on_press(move |s: &mut Studio| {
-                if compact { s.nle.ui.compact_live_groups ^= mask; } else { s.source_tools.folds ^= mask; }
+                match view {
+                    Compact=>s.nle.ui.compact_live_groups ^= mask,
+                    Focus=>s.nle.ui.focus_live_groups=if folded{mask}else{0},
+                    Expanded=>s.nle.ui.expanded_live_folds ^= mask,
+                    _=>s.source_tools.folds ^= mask,
+                }
             }),
     );
     if folded {

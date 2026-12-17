@@ -100,17 +100,13 @@ impl ParkedDesk {
                 (PanelId::Assets, 268.),
                 (PanelId::Inspector, 290.),
                 (PanelId::Timeline, 246.),
-                (PanelId::Assistant, 240.),
             ] {
                 let p = ws.panels.get_mut(&id).unwrap();
-                if id == PanelId::Assistant {
-                    p.edge = Edge::Top;
-                }
                 p.visible = true;
                 let d = ws.docks.get_mut(&p.edge).unwrap();
                 d.active = Some(id);
                 d.size = size;
-                d.collapsed = id == PanelId::Assistant;
+                d.collapsed = false;
             }
         }
         ws.geometry(editing)

@@ -1,6 +1,8 @@
 use super::*;
 #[derive(Default)]
 pub(in crate::rune_studio) struct DeskUi {
+    // Only the newest receipt matters. Room commands still execute in FIFO order.
+    selection: Option<mpsc::Receiver<Result<(), String>>>,
     pub menu: bool,
     pub center_focus: Option<PanelId>,
     pub name: TextEdit,
@@ -10,6 +12,23 @@ pub(in crate::rune_studio) struct DeskUi {
 }
 
 impl DeskUi {
+    pub(super) fn switching(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    pub(in crate::rune_studio) fn pending_selection(&mut self, live: &mut Live, error: &mut String) -> bool {
+        let Some(receipt) = &self.selection else { return false };
+        match receipt.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return true,
+            Ok(Ok(())) => {}
+            Ok(Err(message)) => *error = message,
+            Err(_) => *error = "Room controls stopped while switching workspaces.".into(),
+        }
+        self.selection = None;
+        live.updated = Instant::now() - Duration::from_secs(1);
+        false
+    }
+
     pub(in crate::rune_studio) fn observe(&mut self, status: &str) {
         if !status.trim().is_empty() && self.notices.front().is_none_or(|last| last != status) {
             self.notices.truncate(23);
@@ -25,7 +44,27 @@ fn change(s: &mut Studio, command: WorkspaceCommand) {
     if s.show_chat {
         super::super::chat::close_popout(s);
     }
-    s.send(RoomCommand::Workspace { command });
+    let WorkspaceCommand::SelectDesk { id } = command else {
+        s.send(RoomCommand::Workspace { command });
+        return;
+    };
+    let Some(live) = &mut s.live else { return };
+    let mut ws = live.snapshot.project.workspace.clone();
+    if let Some((Some(resize), _)) = &s.pending_resize {
+        // The queued resize belongs to the desk we're parking.
+        let _ = ws.apply(resize.clone());
+    }
+    match ws.apply_studio(command).and_then(|()| live.handle.select_desk(id)) {
+        Ok(receipt) => {
+            s.resize = None;
+            if let Some((resize, _)) = &mut s.pending_resize {
+                *resize = None; // Still collect the original resize's success or error.
+            }
+            s.desk_ui.selection = Some(receipt);
+            live.snapshot.project.workspace = ws;
+        }
+        Err(error) => s.error = error.to_string(),
+    }
 }
 pub(super) fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
     let bar = row().items_center().gap(3.);
@@ -43,6 +82,9 @@ pub(super) fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
     }
     let mut tabs = row()
         .key("workspace-tabs")
+        // The active settings target moves between tabs. Never let its
+        // animated hit box intercept a press on another workspace.
+        .instant_changes()
         .role("tablist")
         .label("Workspace")
         .items_center()
@@ -57,7 +99,8 @@ pub(super) fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
     for (id, name, active) in ws.desk_tabs() {
         let label = name.to_string();
         let name = label.clone();
-        let text = if w < 720. && !active && label.chars().count() > 7 {
+        let abbreviated = w < 720. && label.chars().count() > 7;
+        let text = if abbreviated && !active {
             label.chars().take(1).collect::<String>()
         } else {
             label.clone()
@@ -74,12 +117,11 @@ pub(super) fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
             .focusable(true)
             .focus_ring(2., 2., color(theme::SLIDER_VALUE))
             .press_fill(color(theme::ROW))
-            .child(title(
-                if active { format!("{text}  ▾") } else { text },
-                12.,
-                if active { 640. } else { 530. },
-                if active { TEXT } else { MUTED },
-            ))
+            // Reserve the disclosure's width on inactive tabs too. Rapid
+            // selections shouldn't slide the next target under the pointer.
+            .child(row().items_center().gap(4.)
+                .child(title(text, 12., 580., if active { TEXT } else { MUTED }).shrink())
+                .child(glyph("chevron-down", 10., TEXT).opacity(if active { 1. } else { 0. })))
             .on_press(move |s: &mut Studio| {
                 if active {
                     s.desk_ui.menu = !s.desk_ui.menu;
@@ -98,7 +140,7 @@ pub(super) fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
             .role("tab")
             .h(26.)
             .min_w(if w < 780. { 50. } else { 64. })
-            .px(10.)
+            .px(7.)
             .radius(7.)
             .max_w(143.)
             .clip_rounded(6.);

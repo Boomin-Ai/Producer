@@ -37,9 +37,6 @@ impl CenterGrid {
             bail!("Center split must be between 25% and 75%")
         }
         for (i, panel) in self.ids().enumerate() {
-            if panel == PanelId::Timeline {
-                bail!("Timeline supports top/bottom docks");
-            }
             if self.panels[i] != Some(panel) || self.index(panel) != Some(i) {
                 bail!("Invalid center panel order");
             }
@@ -53,9 +50,6 @@ impl CenterGrid {
         }
     }
     fn place(&mut self, id: PanelId, index: Option<usize>) -> Result<()> {
-        if id == PanelId::Timeline {
-            bail!("Timeline supports top/bottom docks");
-        }
         let count = self.len();
         let current = self.index(id);
         let to = index.unwrap_or_else(|| current.unwrap_or(count));
@@ -169,7 +163,8 @@ impl Workspace {
         self.layout.maximized = false;
         let p = self.panels.get_mut(&panel).unwrap();
         p.visible = true;
-        p.edge = Edge::Right;
+        // Keep the last legal return dock for the timeline.
+        if panel != PanelId::Timeline { p.edge = Edge::Right; }
         Ok(())
     }
 
@@ -329,7 +324,7 @@ mod tests {
         for panels in [
             [Some(Monitor), None, Some(Assets), None],
             [Some(Monitor), Some(Monitor), None, None],
-            [Some(Timeline), None, None, None],
+            [Some(Timeline), Some(Timeline), None, None],
         ] {
             let mut layout = w.layout;
             layout.set_grid(CenterGrid {

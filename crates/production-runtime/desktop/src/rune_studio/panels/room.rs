@@ -238,7 +238,7 @@ pub(super) fn center(
     }
     if editing {
         if let Some((id, [x, y])) = s.drag_tile {
-            if !ws.centered(id) && inside(area, x, y) && n < 4 && id != PanelId::Timeline {
+            if !ws.centered(id) && inside(area, x, y) && n < 4 {
                 let mut preview = ws.clone();
                 if preview
                     .apply(WorkspaceCommand::PlaceCenter {
@@ -563,7 +563,7 @@ mod tests {
         click(&mut rt, "tabbed-right");
         assert!(ws(&rt).layout.tabbed[1]);
         click(&mut rt, "add-panel-center");
-        assert!(rt.find("add-center-timeline").is_none());
+        assert!(rt.find("add-center-timeline").is_some());
         click(&mut rt, "add-center-monitor");
         assert!(ws(&rt).centered(PanelId::Monitor));
         drag(
@@ -580,11 +580,8 @@ mod tests {
         click(&mut rt, "add-center-assets");
         assert!(ws(&rt).centered(PanelId::Assets));
         snap(&mut rt, "three");
-        drag(
-            &mut rt,
-            "panel-placeholder-assistant",
-            "panel-placeholder-monitor",
-        );
+        click(&mut rt, "add-panel-center");
+        click(&mut rt, "add-center-assistant");
         assert_eq!(ws(&rt).center_grid().len(), 4);
         assert!(rt.find("add-panel-center").is_none());
         drag(

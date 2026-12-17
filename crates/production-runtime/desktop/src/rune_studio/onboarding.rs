@@ -414,7 +414,7 @@ fn steps(s: &Studio, w: f32, h: f32) -> Vec<Step> {
     use PanelId::*;
     let project = &s.live.as_ref().unwrap().snapshot.project;
     let ws = &project.workspace;
-    let (bounds, quick_chat, studio_h) = panels::desktop_bounds(s, ws, w, h);
+    let bounds = ws.bounds(w,h,s.editing_docks);
     let panel = |id: PanelId| -> Option<DockRect> {
         if ws.layout.maximized {
             return (id == Monitor).then_some(bounds.center);
@@ -486,10 +486,6 @@ fn steps(s: &Studio, w: f32, h: f32) -> Vec<Step> {
         {
             add(Controls,"Choose a shot","Pick a layout for your set and check the source assignments before taking the set to Program.");
         }
-    }
-    if quick_chat && steps.len() < 4 {
-        steps.push(Step{rect:DockRect{x:0.,y:studio_h-26.,w,h:38.},name:"Assistant",heading:"Ask for a hand",
-            message:"Use the chat field to ask how to set up a shot or trim a clip. It stays here when the Assistant panel is closed."});
     }
     steps.push(Step{rect:DockRect{x:80.,y:3.,w:(w*0.32+50.).min(520.),h:42.},name:"Workspaces",
         heading:"Make this desk yours",

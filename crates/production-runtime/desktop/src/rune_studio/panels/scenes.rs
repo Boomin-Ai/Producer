@@ -158,8 +158,9 @@ pub(in crate::rune_studio) fn panel(s:&Studio,w:f32,h:f32)->El {
     let rows=s.compact_view(PanelId::Scenes);
     let compact=h<94.;
     let shelf=compact || (!rows && w>=370. && (h<255. || w>h*3.));
-    let large=!compact && !rows && (if shelf {h>=156.} else {w>=395. || (w>=235. && h>=480.)});
-    let mut cols=if rows && !shelf {1} else if shelf {ids.len().max(1)} else {((w-10.)/190.).floor().clamp(1.,5.) as usize}.min(ids.len().max(1));
+    let gallery=s.panel_view(PanelId::Scenes)==crate::workspace::PanelView::Gallery;
+    let large=!compact && !rows && (if shelf {h>=156.} else {gallery || w>=395. || (w>=235. && h>=480.)});
+    let mut cols=if rows && !shelf {1} else if shelf {ids.len().max(1)} else {((w-10.)/if gallery {260.} else {190.}).floor().clamp(1.,5.) as usize}.min(ids.len().max(1));
     // For six shots on a deep, wide shelf, prefer two balanced rows to 5 + 1.
     if !shelf && large && ids.len()==6 && (4..=5).contains(&cols) {
         let height=((w-frame::INSET*2.-2.*frame::GAP)/3.-10.)*9./16.+41.;
@@ -172,9 +173,17 @@ pub(in crate::rune_studio) fn panel(s:&Studio,w:f32,h:f32)->El {
         ((h-92.)*16./9.+10.).min(available.floor()).clamp(122.,260.)
     } else {216.}}
         else {((w-frame::INSET*2.-frame::GAP*(cols-1) as f32)/cols as f32).floor().clamp(100.,420.)};
+    // Balance a four-shot bank in a short center pane, retaining 16:9
+    // previews. Below the readable card size, keep the scrolling gallery.
+    let rows_of_two = gallery && !shelf && large && cols == 2 && ids.len() == 4;
+    let cw = if rows_of_two {
+        let half = (h - frame::BAR - 2. * frame::GAP - 12.) / 2.;
+        cw.min(((half - 41.) * 16. / 9. + 10.).floor().max(178.))
+    } else { cw };
     let ch=if rows && !shelf {36.} else if compact {32.} else if large {(cw-10.)*9./16.+41.} else {53.};
     let cells=Cells{columns:cols,w:cw,h:ch,compact,large};
     let mut list=if shelf {row().items_center()} else {col()};
+    if rows_of_two { list = list.items_center(); }
     let mut line=row().gap(frame::GAP);
     for (i,id) in ids.iter().enumerate(){
         line=line.child(card(s,&ids,i,cells,cue==Some(id)));

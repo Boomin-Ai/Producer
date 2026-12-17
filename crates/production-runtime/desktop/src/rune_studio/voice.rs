@@ -154,19 +154,14 @@ pub(super) fn toggle(s: &mut Studio) {
     s.chat.voice = Voice { connection, status: status.into(), ..Default::default() };
 }
 
-pub(super) fn control(s: &Studio, compact: bool) -> El {
+pub(super) fn control(s: &Studio) -> El {
     let on = s.chat.voice.listening();
     super::panels::tool(
-        if compact { "duce-quick" } else { "duce-voice" },
+        "duce-voice",
         if on { "stop" } else { "mic" },
         if on { "End Duce voice session" } else { "Talk to Duce" },
         on,
-        move |s| {
-            toggle(s);
-            if compact && s.chat.voice.listening() {
-                s.show_chat = true;
-            }
-        },
+        toggle,
     )
     .size(28., 28.)
 }
@@ -322,7 +317,7 @@ pub(super) fn run(s: &mut Studio, name: &str, args: &Value, call: &str) -> Resul
                 .filter(|t| !t.trim().is_empty())
                 .context("Missing request")?;
             s.chat.input = TextEdit::new(prompt);
-            chat::submit(s, false);
+            chat::submit(s);
             ensure!(
                 s.chat.busy(),
                 "Check the Assistant account and request status"

@@ -3,8 +3,49 @@
 use super::{Live, Studio};
 use crate::model::RoomProject;
 
-pub(super) fn enabled(project: &RoomProject) -> bool {
+fn broadcast_project(project: &RoomProject) -> bool {
     cfg!(debug_assertions)
+        && project.room == "broadcast-house"
+        && std::env::var_os("PRODUCER_DEV_BROADCAST_HOUSE").is_some()
+        && std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some()
+        && std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
+        && std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_some()
+}
+
+pub(super) fn broadcast(s: &Studio) -> bool {
+    s.live.as_ref().is_some_and(|live| broadcast_project(&live.snapshot.project))
+}
+
+/// Opt-in local rehearsal only. Cue the first show on its opening frame.
+/// A returning director's selection always wins over the demo default.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub(super) fn cue_broadcast(mut live: Live) -> Live {
+    let project = &live.snapshot.project;
+    if !broadcast_project(project) || live.snapshot.program_kind == "show"
+        || project.mounted_set.as_deref() != Some("attention-is-currency")
+    {
+        return live;
+    }
+    let Some((show, segment)) = project.entry_show_for_set("attention-is-currency") else {
+        return live;
+    };
+    let command = crate::engine::RoomCommand::RunSegment {
+        show: show.to_string(), segment: segment.id.clone(), paused: true, restart: false, layout: None,
+    };
+    if let Err(error) = live.handle.send(command) {
+        eprintln!("Could not cue rehearsal · {error}");
+        return live;
+    }
+    for _ in 0..80 {
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        live.snapshot = live.handle.snapshot();
+        if live.snapshot.program_kind == "show" { break; }
+    }
+    live
+}
+
+pub(super) fn enabled(project: &RoomProject) -> bool {
+    broadcast_project(project) || cfg!(debug_assertions)
         && project.room == "production-desk"
         && std::env::var_os("PRODUCER_DEV_PRODUCTION_DESK").is_some()
         && std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_some()
@@ -17,6 +58,28 @@ pub(super) fn active_live(live: &Live) -> bool {
 
 pub(super) fn active(s: &Studio) -> bool {
     s.live.as_ref().is_some_and(active_live)
+}
+
+/// Only the isolated local rehearsal can opt into a pre-cued playlist.
+/// Loading these assets never starts playback or changes program gain.
+#[cfg(debug_assertions)]
+pub(super) fn prepare_decks(live:&Live){
+    use crate::studio_audio::{Command,DeckId};
+    if std::env::var_os("PRODUCER_DEV_PANEL_DEMO").is_none()
+        || std::env::var_os("PRODUCER_NO_AUTO_CAPTURE").is_none()
+        || std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_none(){return;}
+    let Ok(name)=std::env::var("PRODUCER_DEV_CUE_PLAYLIST") else{return;};
+    let audio=&live.handle.studio_audio;
+    if !audio.playlists().iter().any(|(n,len)|n==&name && *len>=2){return;}
+    // Never touch a deck that is already in use.
+    let status=audio.status();
+    if status.decks.iter().any(|d|d.id.is_some() || d.loading.is_some() || !d.queue.is_empty()){return;}
+    let ids=audio.playlist_tracks(&name);
+    for (deck,id) in [DeckId::A,DeckId::B].into_iter().zip(ids){
+        if let Err(e)=audio.execute(Command::LoadDeck{deck,id,play:false}){
+            eprintln!("Rehearsal deck {deck:?} unavailable · {e}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -75,7 +138,978 @@ mod tests {
     }
 
     #[test]
-    fn hidden_assistant_keeps_one_chat_field_history_and_unsent_text() {
+    fn rapid_desk_presses_keep_the_latest_geometry_and_unsent_question() -> anyhow::Result<()> {
+        let mut project = crate::model::RoomProject::demo();
+        for _ in 0..2 {
+            project.workspace.apply(WorkspaceCommand::AddDesk)?;
+        }
+        project.workspace.apply(WorkspaceCommand::SelectDesk { id: 0 })?;
+        let (_root, mut rt, next) = runtime(project, vec![]);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.state.page = Page::Studio;
+        let question = "controller/desk/fields/first";
+        let live = rt.state.live.as_ref().unwrap();
+        live.handle.snapshot.lock().unwrap().project.workspace = live.snapshot.project.workspace.clone();
+        let program = live.snapshot.program_revision;
+        rt.state.controller_edits.insert(question.into(), TextEdit::new("Unsent question"));
+        rt.state.commit_resize(WorkspaceCommand::ResizeDock {
+            edge: Edge::Left, size: 317., collapsed: false,
+        });
+        settle(&mut rt);
+        let ids = [1, 2, 3, 0, 3, 1, 2];
+        for id in ids {
+            let (x, y) = rt.find(&format!("desk-{id}")).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            let live = rt.state.live.as_ref().unwrap();
+            let ws = &live.snapshot.project.workspace;
+            assert!(ws.desk_tabs().any(|(key, _, active)| active && key == id),
+                "pressed {id} at ({x}, {y}), got {:?}, error {:?}", ws.desk_tabs().find(|t|t.2), rt.state.error);
+            if id == 0 {
+                assert_eq!(ws.docks[&Edge::Left].size, 317.);
+            }
+            assert_eq!(live.snapshot.program_revision, program);
+        }
+        // Deliberately deliver an old snapshot with every command still queued.
+        let s = &mut rt.state;
+        let live = s.live.as_mut().unwrap();
+        live.updated = Instant::now() - Duration::from_secs(1);
+        let pending = s.desk_ui.pending_selection(live, &mut s.error);
+        assert!(pending);
+        assert!(live.refresh(pending));
+        assert!(live.snapshot.project.workspace.desk_tabs().any(|(id, _, a)| a && id == 2));
+        let mut parked = live.snapshot.project.workspace.clone();
+        parked.apply(WorkspaceCommand::SelectDesk { id: 0 })?;
+        assert_eq!(parked.docks[&Edge::Left].size, 317.);
+        assert_eq!(s.controller_edits[question].text, "Unsent question");
+        assert!(matches!(next(), Some(RoomCommand::Workspace { command: WorkspaceCommand::ResizeDock { .. } })));
+        for expected in ids {
+            assert!(matches!(next(), Some(RoomCommand::Workspace {
+                command: WorkspaceCommand::SelectDesk { id } }) if id == expected));
+        }
+        assert!(next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn shortcut_groups_fit_their_dock_without_clipping_the_last_column() -> anyhow::Result<()> {
+        use crate::workspace::{QuickControl as Pin, ShortcutSection};
+        let mut p = crate::model::RoomProject::demo();
+        p.remember_scene_set();
+        let ws = &mut p.workspace;
+        for panel in ws.panels.values_mut() {
+            panel.visible = false;
+        }
+        ws.quick_controls.clear();
+        let group = |name: &str, controls| ShortcutSection {
+            id: uuid::Uuid::new_v4(),
+            name: name.into(),
+            controls,
+        };
+        ws.shortcut_sections = vec![
+            group("Studio", vec![Pin::Camera, Pin::ScreenShare, Pin::Layouts]),
+            group("Highlights", vec![Pin::SaveClip, Pin::Publish]),
+            group(
+                "Stings",
+                vec![
+                    Pin::Sound("glass".into()),
+                    Pin::Sound("signal".into()),
+                    Pin::Sound("bloom".into()),
+                ],
+            ),
+        ];
+        let (_root, mut rt, next) = runtime(p, vec![]);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.state.page = Page::Studio;
+        for edge in [Edge::Bottom, Edge::Top] {
+            for width in [496., 180., 315., 396., 760.] {
+                let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+                for panel in [PanelId::QuickControls, PanelId::Inspector] {
+                    ws.apply(WorkspaceCommand::Place {
+                        panel,
+                        edge,
+                        before: None,
+                    })?;
+                }
+                // Placing a panel normalizes both weights. Size the split afterwards.
+                ws.panels.get_mut(&PanelId::QuickControls).unwrap().weight = width / 658.;
+                ws.panels.get_mut(&PanelId::Inspector).unwrap().weight = (1316. - width) / 658.;
+                let dock = ws.docks.get_mut(&edge).unwrap();
+                dock.size = 146.;
+                dock.collapsed = false;
+                settle(&mut rt);
+                let elements = rt.elements();
+                let rect = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("missing {key} at {width}"))
+                        .rect
+                };
+                let [x, y, w, h] = rect("shortcut-columns");
+                assert!((w + 51. - width).abs() < 8., "Expected a {width} pt dock, got {w} pt of content");
+                let [tools, _, _, _] = rect("rail-add-shortcut");
+                assert!(x + w <= tools && rect("rail-edit-shortcuts")[0] == tools);
+                for key in [
+                    "quick-camera",
+                    "quick-clip-enable",
+                    "quick-sound-glass",
+                    "quick-sound-signal",
+                    "quick-sound-bloom",
+                ] {
+                    let [a, b, c, d] = rect(key);
+                    assert!(
+                        a >= x - 1. && a + c <= x + w + 1. && c >= 64.,
+                        "{edge:?} {width} {key} ({a}, {c}) outside ({x}, {w})"
+                    );
+                    if width >= 396. {
+                        assert!(
+                            b >= y - 1. && b + d <= y + h + 1.,
+                            "{edge:?} {width} {key} ({b}, {d}) outside ({y}, {h})"
+                        );
+                    }
+                }
+                let stings = rect("quick-sound-glass");
+                let first = rect("quick-camera");
+                assert_eq!(stings[1] > first[1] + 1., width < 396.);
+            }
+        }
+        assert!(next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn rundown_integrates_transport_and_take_without_double_dispatch() -> anyhow::Result<()> {
+        use crate::workspace::PanelView;
+        let mut p = crate::model::RoomProject::demo();
+        p.remember_scene_set();
+        let segments = &mut p.production.shows.get_mut("native-show").unwrap().segments;
+        for id in ["interview", "outro"] {
+            let mut segment = segments[0].clone();
+            segment.id = id.into();
+            segment.title = id.into();
+            segments.push(segment);
+        }
+        p.enter_segment("native-show", "teaching")?;
+        let (_root, mut rt, next) = runtime(p, vec![]);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.state.page = Page::Studio;
+        let snap = &mut rt.state.live.as_mut().unwrap().snapshot;
+        snap.program_kind = "show".into();
+        snap.program_segment = snap.project.playing_segment.clone();
+        snap.program_layout = snap.project.mounted_layout.clone();
+        snap.program_playing = true;
+        snap.program_position = 4.;
+        let ws = &mut snap.project.workspace;
+        for p in ws.panels.values_mut() {
+            p.visible = false;
+        }
+        let panel = PanelId::Controls;
+        ws.apply(WorkspaceCommand::Place {
+            panel,
+            edge: Edge::Left,
+            before: None,
+        })?;
+        ws.apply(WorkspaceCommand::SetPanelView {
+            panel,
+            view: PanelView::Director,
+        })?;
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        for width in [180., 297., 390., 0.] {
+            let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+            if width > 0. {
+                ws.docks.get_mut(&Edge::Left).unwrap().size = width;
+            } else {
+                ws.apply(WorkspaceCommand::PlaceCenter {
+                    panel,
+                    index: Some(0),
+                })?;
+            }
+            settle(&mut rt);
+            let elements = rt.elements();
+            let bounds = |key: &str| {
+                let mut matches = elements.iter().filter(|e| e.key.as_deref() == Some(key));
+                let rect = matches
+                    .next()
+                    .unwrap_or_else(|| panic!("missing {key} at {width}"))
+                    .rect;
+                assert!(matches.next().is_none(), "duplicate {key}");
+                rect
+            };
+            for (control, host) in [
+                ("show-native-show-play-pause", "run-native-show-teaching"),
+                ("segment-time", "run-native-show-teaching"),
+                ("show-native-show-take-next", "run-native-show-interview"),
+            ] {
+                let [x, y, w, h] = bounds(control);
+                let [l, t, a, b] = bounds(host);
+                assert!(
+                    w > 0.
+                        && h > 0.
+                        && x >= l - 1.
+                        && y >= t - 1.
+                        && x + w <= l + a + 1.
+                        && y + h <= t + b + 1.,
+                    "{control} outside {host} at width {width}"
+                );
+            }
+            drop(elements);
+            click(&mut rt, "show-native-show-play-pause");
+            assert!(
+                matches!(next(),Some(RoomCommand::ShowPlayback {playing:false,segment,..}) if segment=="teaching")
+            );
+            assert!(next().is_none());
+            click(&mut rt, "show-native-show-take-next");
+            assert!(
+                matches!(next(),Some(RoomCommand::RunSegment {segment,paused:false,restart:false,..}) if segment=="interview")
+            );
+            assert!(next().is_none());
+            click(&mut rt, "rundown-native-show");
+            assert!(rt.find("run-native-show-outro").is_none());
+            assert!(rt.find("show-native-show-play-pause").is_some());
+            assert!(rt.find("show-native-show-take-next").is_some());
+            click(&mut rt, "rundown-native-show");
+            assert!(rt.find("run-native-show-outro").is_some());
+            assert!(next().is_none());
+        }
+        click(&mut rt, "segment-timing-native-show");
+        assert!(
+            matches!(next(),Some(RoomCommand::SegmentTiming {segment,timed:false,..}) if segment=="teaching")
+        );
+        click(&mut rt, "show-native-show-next");
+        assert!(
+            matches!(next(),Some(RoomCommand::RunSegment {segment,paused:false,..}) if segment=="interview")
+        );
+        click(&mut rt, "show-native-show-restart");
+        assert!(
+            matches!(next(),Some(RoomCommand::RunSegment {segment,restart:true,..}) if segment=="teaching")
+        );
+        let snap = &mut rt.state.live.as_mut().unwrap().snapshot;
+        snap.program_segment = Some(("native-show".into(), "outro".into()));
+        snap.program_playing = false;
+        snap.program_position = 30.;
+        settle(&mut rt);
+        assert!(rt.find("show-native-show-take-next").is_none());
+        click(&mut rt, "show-native-show-previous");
+        assert!(
+            matches!(next(),Some(RoomCommand::RunSegment {segment,paused:true,..}) if segment=="interview")
+        );
+        click(&mut rt, "show-native-show-play-pause");
+        assert!(
+            matches!(next(),Some(RoomCommand::RunSegment {segment,restart:true,..}) if segment=="teaching")
+        );
+        assert!(next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn every_panel_keeps_its_surface_in_a_rail_shelf_and_center() -> anyhow::Result<()> {
+        let mut p = crate::model::RoomProject::demo();
+        p.remember_scene_set();
+        let (_root, mut rt, next) = runtime(p, Vec::new());
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        let mut checked = 0;
+        let mut types = 0;
+        for panel in PanelId::ALL {
+            if panel.is_monitor() && panel != PanelId::Monitor { continue; }
+            types += 1;
+            for edge in [Some(Edge::Left), Some(Edge::Bottom), None] {
+                if edge.is_some_and(|e| !panel.accepts(e)) { continue; }
+                for &view in panel.views() {
+                    let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+                    *ws = crate::workspace::Workspace::default();
+                    for p in ws.panels.values_mut() { p.visible = false; }
+                    let anchor = if let Some(edge) = edge {
+                        ws.apply(WorkspaceCommand::Place {panel, edge, before: None})?;
+                        ws.docks.get_mut(&edge).unwrap().size = if edge.side() {180.} else {204.};
+                        format!("dock-{}-{}", edge.key(), panel.key())
+                    } else {
+                        ws.apply(WorkspaceCommand::PlaceCenter {panel,index:Some(0)})?;
+                        if panel == PanelId::Monitor { "monitor-panel".to_string() }
+                        else { format!("center-{}",panel.key()) }
+                    };
+                    ws.apply(WorkspaceCommand::SetPanelView { panel, view })?;
+                    ws.validate()?;
+                    settle(&mut rt);
+                    let elements = rt.elements();
+                    let [x,y,w,h] = elements.iter().find(|e|e.key.as_deref()==Some(&anchor))
+                        .unwrap_or_else(||panic!("missing {anchor} for {panel:?} {view:?} {edge:?}")).rect;
+                    assert!(w > 100. && h > 72. && x >= -1. && y >= -1. && x+w <= 1321. && y+h <= 811.,
+                        "{panel:?} {view:?} {edge:?} at {x} {y} {w} {h}");
+                    assert!(elements.iter().all(|e|e.rect.iter().all(|n|n.is_finite())));
+                    assert!(rt.find("studio-chat-bar").is_none());
+                    assert!(next().is_none(),"rendering {panel:?} changed program");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(types, 16);
+        eprintln!("{checked} panel placements and views");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires the local Broadcast House rehearsal"]
+    fn validate_local_broadcast_house() -> anyhow::Result<()> {
+        let dir = PathBuf::from(std::env::var_os("PRODUCER_TEST_DESK").unwrap());
+        let mut p: crate::model::RoomProject =
+            serde_json::from_slice(&std::fs::read(dir.join("room.json"))?)?;
+        assert!(super::broadcast_project(&p));
+        p.validate()?;
+        let show = crate::aic_layout::SET;
+        let segments = p.production.shows[show].segments.clone();
+        assert_eq!(segments.len(),5);
+        for seg in &segments {
+            p.enter_segment(show,&seg.id)?;
+            p.compile()?;
+            p.live_set()?.compile()?;
+        }
+        p.enter_segment(show,&segments[0].id)?;
+        let clips = serde_json::from_slice(&std::fs::read(dir.join("clip-library.json"))?)?;
+        let (_root, mut rt, next) = runtime(p, clips);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        let snap = &mut rt.state.live.as_mut().unwrap().snapshot;
+        snap.program_kind = "show".into();
+        snap.program_segment = snap.project.playing_segment.clone();
+        snap.program_layout = snap.project.mounted_layout.clone();
+        rt.state.page = Page::Studio;
+        rt.state.nle.load_monitor_fixture(&dir)?;
+        for (id, keys) in [
+            (0, &["rundown-attention-is-currency","run-attention-is-currency-q-and-a","monitor-panel"][..]),
+            (1, &["publish-local-columns","publish-assistant","assistant-composer","clips-desk","sequence"][..]),
+            (2, &["network-rehearsal","network-switcher","sources-panel","people-panel"][..]),
+        ] {
+            let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+            ws.apply_studio(WorkspaceCommand::SelectDesk {id})?;
+            ws.validate()?;
+            settle(&mut rt);
+            for key in keys {
+                assert!(rt.elements().iter().any(|e|e.key.as_deref()==Some(*key)), "desk {id} missing {key}");
+            }
+            assert!(rt.find("publish-submit").is_none());
+            assert!(next().is_none());
+            assert_eq!(rt.state.live.as_ref().unwrap().snapshot.program_segment.as_ref().unwrap().0, show);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shortcut_cues_dispatch_in_order_once_per_press() {
+        use crate::studio_audio::Command as Audio;
+        use crate::workspace::{Cue, QuickControl, ShortcutStyle};
+        let mut p = crate::model::RoomProject::demo();
+        p.remember_scene_set();
+        let control = QuickControl::Sound("wind-whoosh".into());
+        p.workspace
+            .apply(WorkspaceCommand::PinControl {
+                control: control.clone(),
+            })
+            .unwrap();
+        p.workspace
+            .apply(WorkspaceCommand::StyleShortcut {
+                control,
+                style: ShortcutStyle {
+                    digit: 4,
+                    cues: vec![Cue::PauseMusic, Cue::Sound("effect-002".into())],
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let (_root, mut rt, next) = runtime(p, vec![]);
+        rt.state.page = Page::Studio;
+        rt.state
+            .live
+            .as_mut()
+            .unwrap()
+            .snapshot
+            .project
+            .workspace
+            .apply(WorkspaceCommand::PlaceCenter {
+                panel: PanelId::QuickControls,
+                index: Some(0),
+            })
+            .unwrap();
+        settle(&mut rt);
+        let (x, y) = rt.find("quick-sound-wind-whoosh").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert!(
+            matches!(next(),Some(RoomCommand::StudioAudio{command:Audio::Trigger{id,..}}) if id=="wind-whoosh")
+        );
+        assert!(matches!(
+            next(),
+            Some(RoomCommand::StudioAudio {
+                command: Audio::PauseDeck { .. }
+            })
+        ));
+        assert!(
+            matches!(next(),Some(RoomCommand::StudioAudio{command:Audio::Trigger{id,..}}) if id=="effect-002")
+        );
+        assert!(next().is_none());
+        let event = || rune::KeyEvent {
+            key: rune::Key::Command('4'),
+            mods: rune::Mods {
+                cmd: true,
+                alt: true,
+                ..Default::default()
+            },
+        };
+        rt.on_key = Some(panels::layout_key);
+        rt.frame(0.);
+        rt.key(event());
+        rt.frame(0.05);
+        assert!(next().is_some());
+        assert!(next().is_some());
+        assert!(next().is_some());
+        rt.repeat_key(event());
+        rt.frame(0.05);
+        assert!(next().is_none());
+    }
+
+    #[test]
+    fn show_control_panels_fit_center_shelf_and_narrow_dock() -> anyhow::Result<()> {
+        use crate::studio_audio::{Command as Audio, DeckId};
+        use crate::workspace::PanelView;
+        let mut project = crate::model::RoomProject::demo();
+        project.remember_scene_set();
+        let (_root, mut rt, command) = runtime(project, vec![]);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        let output = std::env::var_os("PRODUCER_PANEL_CAPTURE_DIR").map(PathBuf::from);
+        let mut demo = false;
+        let fixture = tempfile::tempdir()?;
+        if let Some(dir) = &output {
+            std::fs::create_dir_all(dir)?;
+            let path = dir.join("../Studio");
+            let live = rt.state.live.as_mut().unwrap();
+            if path.join("room.json").is_file() {
+                let mut p: crate::model::RoomProject =
+                    serde_json::from_slice(&std::fs::read(path.join("room.json"))?)?;
+                p.workspace.validate()?;
+                for (id, _, _) in p.workspace.desk_tabs().collect::<Vec<_>>() {
+                    let mut copy = p.workspace.clone();
+                    copy.apply_studio(WorkspaceCommand::SelectDesk { id })?;
+                    copy.validate()?;
+                }
+                p.workspace
+                    .apply_studio(WorkspaceCommand::SelectDesk { id: 0 })?;
+                p.compile()?;
+                live.snapshot.project = p;
+                timeline::setup(Arc::new(|| {}));
+                let path = path.canonicalize()?;
+                rt.state.nle.load_monitor_fixture(&path)?;
+                rt.state.nle.selected = rt.state.nle.edit.clips.first().map(|clip| clip.id.clone());
+                std::fs::copy(
+                    path.join("studio-audio.json"),
+                    fixture.path().join("studio-audio.json"),
+                )?;
+                live.handle = engine::initial_room(fixture.path())?.0;
+                demo = true;
+            }
+        }
+        let desk = &rt.state.live.as_ref().unwrap().handle.studio_audio;
+        desk.execute(Audio::Mix { enabled: true })?;
+        if !demo {
+            for (index, id) in [
+                "wind-whoosh",
+                "effect-002",
+                "effect-005",
+                "effect-006",
+                "effect-009",
+                "effect-017",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                desk.execute(Audio::SetSoundAdded {
+                    id: id.into(),
+                    added: true,
+                })?;
+                desk.execute(Audio::TagPad {
+                    id: id.into(),
+                    favorite: index == 1,
+                    bank: if index < 3 { "FX" } else { "Hits" }.into(),
+                })?;
+            }
+        } else {
+            desk.execute(Audio::AppendPlaylist {
+                deck: DeckId::A,
+                name: "Interlude".into(),
+            })?;
+        }
+        for deck in [DeckId::A, DeckId::B] {
+            desk.execute(Audio::LoadDeck {
+                deck,
+                id: if demo {
+                    format!("local-track-{}", deck.index())
+                } else {
+                    "waiting-in-case".into()
+                },
+                play: false,
+            })?;
+        }
+        let start = Instant::now();
+        while desk.status().decks.iter().any(|d| d.loading.is_some())
+            && start.elapsed() < Duration::from_secs(8)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for deck in [DeckId::A, DeckId::B] {
+            assert!(!desk.status().decks[deck.index()].peaks.is_empty());
+            desk.execute(Audio::SeekDeck {
+                deck,
+                seconds: if deck == DeckId::A { 12. } else { 4. },
+            })?;
+        }
+        if let Some(dir) = output
+            .as_ref()
+            .filter(|d| d.join("../Studio/room.json").exists())
+        {
+            for (id, name) in ["Operator", "Soundboard", "Radio", "Edit"]
+                .into_iter()
+                .enumerate()
+            {
+                let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+                ws.apply_studio(WorkspaceCommand::SelectDesk { id: id as u32 })?;
+                rt.state.nle.monitor(id == 3);
+                settle(&mut rt);
+                if id==1 {
+                    let (x,y)=rt.find("pad-edit-local-fx-0").expect("Demo pad settings");
+                    rt.pointer_down(x,y);
+                    rt.pointer_up(x,y);
+                    settle(&mut rt);
+                    assert!(rt.find("pad-gain").is_some());
+                }
+                assert!(rt.find("studio-chat-bar").is_none());
+                test_capture::capture(&mut rt, 1320, 810, &dir.join(format!("{name}.png")));
+            }
+        }
+        rt.state.audio_ui=Default::default();
+        for (panel, key) in [
+            (PanelId::QuickControls, "quick-add-shortcut"),
+            (PanelId::Sound, "stop-sounds"),
+            (PanelId::Dj, "play-0"),
+            (PanelId::Monitor, "monitor-panel"),
+            (PanelId::Assets, "timeline-assets"),
+            (PanelId::Inspector, "timeline-inspector"),
+            (PanelId::Timeline, "sequence"),
+        ] {
+            for pos in 0..3 {
+                if pos == 0 && panel == PanelId::Timeline {
+                    continue;
+                }
+                for &view in panel.views() {
+                    let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
+                    *ws = crate::workspace::Workspace::default();
+                    for p in ws.panels.values_mut() {
+                        p.visible = false;
+                    }
+                    if pos == 2 {
+                        ws.apply(WorkspaceCommand::PlaceCenter {
+                            panel,
+                            index: Some(0),
+                        })?;
+                    } else {
+                        let edge = if pos == 0 { Edge::Left } else { Edge::Bottom };
+                        ws.apply(WorkspaceCommand::Place {
+                            panel,
+                            edge,
+                            before: None,
+                        })?;
+                        ws.docks.get_mut(&edge).unwrap().size = if pos == 0 { 180. } else { 204. };
+                    }
+                    ws.apply(WorkspaceCommand::SetPanelView { panel, view })?;
+                    settle(&mut rt);
+                    assert!(rt.find("studio-chat-bar").is_none());
+                    if panel == PanelId::QuickControls && pos == 1 && view == PanelView::Auto {
+                        assert!(rt.find("shortcut-columns").is_some());
+                        continue;
+                    }
+                    if panel == PanelId::QuickControls && pos == 1 && view == PanelView::Compact {
+                        assert!(rt.find("shortcut-rail").is_some());
+                        continue;
+                    }
+                    assert!(rt.find(key).is_some(), "{panel:?} {pos} {view:?} {key}");
+                    if panel == PanelId::Monitor && view == PanelView::Clean {
+                        assert!(rt.find("monitor-controls").is_none());
+                        assert!(rt.find("restore-monitor").is_some());
+                    }
+                }
+            }
+        }
+        assert!(command().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn sound_controls_fold_without_changing_the_mix_or_disabling_pads() -> anyhow::Result<()> {
+        use crate::studio_audio::Command as Audio;
+        use crate::workspace::{PanelView, WorkspaceCommand as W};
+        let demo = std::env::var_os("PRODUCER_SOUND_CAPTURE_DIR").map(PathBuf::from);
+        let mut p = crate::model::RoomProject::demo();
+        p.remember_scene_set();
+        for panel in p.workspace.panels.values_mut() {
+            panel.visible = false;
+        }
+        let clips = if let Some(dir) = &demo {
+            std::fs::create_dir_all(dir)?;
+            serde_json::from_slice(&std::fs::read(dir.join("../Studio/clip-library.json"))?)?
+        } else {
+            vec![]
+        };
+        let (_root, mut rt, next) = runtime(p, clips);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        let fixture = tempfile::tempdir()?;
+        let mut next: Box<dyn Fn() -> Option<RoomCommand>> = Box::new(next);
+        if let Some(dir) = &demo {
+            std::fs::copy(
+                dir.join("../Studio/studio-audio.json"),
+                fixture.path().join("studio-audio.json"),
+            )?;
+            let (handle, commands, _) = engine::initial_room(fixture.path())?;
+            rt.state.live.as_mut().unwrap().handle = handle;
+            next = Box::new(move || commands.try_recv().ok().map(|cmd| cmd.command));
+        }
+        let desk = &rt.state.live.as_ref().unwrap().handle.studio_audio;
+        if demo.is_none() {
+            for item in desk
+                .catalog(Some(crate::studio_audio::Kind::Effect), "", 0, 8)
+                .items
+            {
+                desk.execute(Audio::SetSoundAdded {
+                    id: item.id,
+                    added: true,
+                })?;
+            }
+        }
+        let id = desk.room_sounds("", 0, 8).items[0].id.clone();
+        let pad = format!("sound-{id}");
+        desk.execute(Audio::MonitorSound { enabled: true })?;
+        let click = |rt: &mut rune::Runtime<Studio>, name: &str| {
+            let (x, y) = rt.find(name).unwrap_or_else(|| panic!("Missing {name}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        for &(edge, width, view) in &[
+            (Edge::Left, 180., PanelView::Auto),
+            (Edge::Left, 265., PanelView::Compact),
+            (Edge::Left, 340., PanelView::List),
+            (Edge::Bottom, 180., PanelView::Compact),
+            (Edge::Right, 0., PanelView::Expanded),
+        ] {
+            let live = rt.state.live.as_mut().unwrap();
+            let ws = &mut live.snapshot.project.workspace;
+            let panel = PanelId::Sound;
+            if width == 0. {
+                ws.apply(W::PlaceCenter {
+                    panel,
+                    index: Some(0),
+                })?;
+            } else {
+                ws.apply(W::Place {
+                    panel,
+                    edge,
+                    before: None,
+                })?;
+                ws.docks.get_mut(&edge).unwrap().size = width;
+            }
+            ws.apply(W::SetPanelView { panel, view })?;
+            settle(&mut rt);
+            let capture = |rt: &mut rune::Runtime<Studio>, view: &str| {
+                if let Some(dir) = &demo {
+                    test_capture::capture(
+                        rt,
+                        1320,
+                        810,
+                        &dir.join(format!("Sound-{edge:?}-{width}-{view}.png")),
+                    );
+                }
+            };
+            let bounds = |key: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|item| item.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("Missing {key}"))
+                    .rect
+            };
+            let [x, y, w, h] = bounds(&format!("dock-{}-sound", edge.key()));
+            for control in [
+                "sound-controls",
+                "sound-monitor",
+                "gain-Sound",
+                "stop-sounds",
+                "sound-library",
+                "import-sound",
+                "sound-search",
+                &pad,
+            ] {
+                let [cx, cy, cw, ch] = bounds(control);
+                assert!(
+                    cw >= 20.
+                        && ch >= 18.
+                        && cx >= x
+                        && cx + cw <= x + w + 0.5
+                        && cy >= y
+                        && cy + ch <= y + h + 0.5,
+                    "{control} {:?} outside {edge:?} {width} {:?}",
+                    [cx, cy, cw, ch],
+                    [x, y, w, h]
+                );
+            }
+            let old_y = bounds(&pad)[1];
+            capture(&mut rt, "Open");
+            click(&mut rt, "sound-controls");
+            for name in [
+                "gain-Sound",
+                "sound-monitor",
+                "sound-library",
+                "import-sound",
+                "sound-search",
+            ] {
+                assert!(rt.find(name).is_none(), "Still visible {name}");
+            }
+            assert!(rt.find(&pad).is_some());
+            assert!(
+                rt.elements()
+                    .into_iter()
+                    .find(|item| item.key.as_deref() == Some(&pad))
+                    .unwrap()
+                    .rect[1]
+                    <= old_y
+            );
+            capture(&mut rt, "Folded");
+            assert!(next().is_none());
+            click(&mut rt, &pad);
+            assert!(
+                matches!(next(), Some(RoomCommand::StudioAudio { command: Audio::Trigger { id: key, .. } }) if key == id)
+            );
+            click(&mut rt, "sound-controls");
+            click(&mut rt, "sound-monitor");
+            assert!(matches!(
+                next(),
+                Some(RoomCommand::StudioAudio {
+                    command: Audio::MonitorSound { enabled: false }
+                })
+            ));
+            assert!(next().is_none());
+        }
+        #[cfg(all(debug_assertions, target_os = "macos"))]
+        if let Some(dir) = &demo {
+            let live = rt.state.live.as_mut().unwrap();
+            let path = dir.join("../Studio");
+            live.snapshot.project = serde_json::from_slice(&std::fs::read(path.join("room.json"))?)?;
+            let second = live.clip_view.as_ref().unwrap().0.recent[1].id;
+            for (name, key) in [
+                ("Latest", None),
+                ("Selected", Some(format!("clip-select-{second}-0"))),
+            ] {
+                settle(&mut rt);
+                if let Some(key) = key {
+                    click(&mut rt, &key);
+                }
+                let start = Instant::now();
+                while !panels::clips::posters_ready(&rt.state)
+                    && start.elapsed() < Duration::from_secs(3)
+                {
+                    panels::clips::poll(&mut rt.state);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                settle(&mut rt);
+                assert!(rt.find("clip-play").is_some());
+                test_capture::capture(&mut rt, 1320, 810, &dir.join(format!("Review-{name}.png")));
+                click(&mut rt, "sound-controls");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dj_player_keeps_mix_local_and_transports_reachable() -> anyhow::Result<()> {
+        use crate::studio_audio::{Command as Audio, DeckId};
+        use crate::workspace::{PanelView, WorkspaceCommand as W};
+        let demo = std::env::var_os("PRODUCER_DJ_CAPTURE_DIR").map(PathBuf::from);
+        let mut p = crate::model::RoomProject::demo();
+        p.remember_scene_set();
+        for panel in p.workspace.panels.values_mut() {
+            panel.visible = false;
+        }
+        let clips = if let Some(dir) = &demo {
+            std::fs::create_dir_all(dir)?;
+            serde_json::from_slice(&std::fs::read(dir.join("../Studio/clip-library.json"))?)?
+        } else {
+            Vec::new()
+        };
+        let (_root, mut rt, next) = runtime(p, clips);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        let fixture = tempfile::tempdir()?;
+        if let Some(dir) = &demo {
+            std::fs::copy(
+                dir.join("../Studio/studio-audio.json"),
+                fixture.path().join("studio-audio.json"),
+            )?;
+            rt.state.live.as_mut().unwrap().handle = engine::initial_room(fixture.path())?.0;
+        }
+        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("Missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        for (width, dual, view) in [
+            (420., false, PanelView::Auto),
+            (180., true, PanelView::Auto),
+            (300., true, PanelView::Player),
+            (355., true, PanelView::Compact),
+            (0., true, PanelView::Expanded),
+        ] {
+            let live = rt.state.live.as_mut().unwrap();
+            let ws = &mut live.snapshot.project.workspace;
+            if width == 0. {
+                ws.apply(W::PlaceCenter {
+                    panel: PanelId::Dj,
+                    index: Some(0),
+                })?;
+            } else {
+                ws.apply(W::Place {
+                    panel: PanelId::Dj,
+                    edge: Edge::Right,
+                    before: None,
+                })?;
+                ws.docks.get_mut(&Edge::Right).unwrap().size = width;
+            }
+            ws.apply(W::SetPanelView {
+                panel: PanelId::Dj,
+                view,
+            })?;
+            let desk = &live.handle.studio_audio;
+            desk.execute(Audio::Mix { enabled: dual })?;
+            desk.execute(Audio::DuckMusic { enabled: true })?;
+            if demo.is_some() {
+                for deck in [DeckId::A, DeckId::B]
+                    .into_iter()
+                    .take(if dual { 2 } else { 1 })
+                {
+                    desk.execute(Audio::LoadDeck {
+                        deck,
+                        id: format!("local-track-{}", deck.index()),
+                        play: false,
+                    })?;
+                    let start = Instant::now();
+                    while desk.status().decks[deck.index()].loading.is_some()
+                        && start.elapsed() < Duration::from_secs(8)
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    desk.execute(Audio::SeekDeck {
+                        deck,
+                        seconds: if deck == DeckId::A { 9. } else { 15. },
+                    })?;
+                }
+                ws.apply(W::Place {
+                    panel: PanelId::Clips,
+                    edge: Edge::Left,
+                    before: None,
+                })?;
+                ws.docks.get_mut(&Edge::Left).unwrap().size = 253.;
+                let start = Instant::now();
+                #[cfg(all(debug_assertions, target_os = "macos"))]
+                while !panels::clips::posters_ready(&rt.state)
+                    && start.elapsed() < Duration::from_secs(2)
+                {
+                    panels::clips::poll(&mut rt.state);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            settle(&mut rt);
+            let face = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("dj-player"))
+                .unwrap()
+                .rect;
+            if !dual {
+                assert!(face[3] <= 106., "Player too tall {face:?}");
+            }
+            assert_eq!(
+                rt.find("play-1").is_some(),
+                dual && view != PanelView::Player
+            );
+            assert_eq!(rt.find("gain-Crossfade").is_some(), dual);
+            assert!(rt.find("dj-config").is_none());
+            assert!(rt.find("clip-scrub").is_none());
+            let capture = |rt: &mut rune::Runtime<Studio>, name: &str| {
+                if let Some(dir) = &demo {
+                    test_capture::capture(rt, 1320, 810, &dir.join(format!("{name}-{width}.png")));
+                }
+            };
+            capture(&mut rt, "Player");
+            click(&mut rt, "dj-mix-settings");
+            assert!(rt.find("dj-config").is_some());
+            assert!(rt.find("music-search").is_some());
+            let elements = rt.elements();
+            let [x, y, w, h] = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("dj-player"))
+                .unwrap()
+                .rect;
+            for id in [
+                "play-0",
+                "loop-0",
+                "gain-Music",
+                "music-monitor",
+                "music-mute",
+                "mix",
+                "duck-music",
+                "gain-Duck",
+                "dj-mix-settings",
+            ] {
+                let [l, t, r, b] = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(id))
+                    .unwrap()
+                    .rect;
+                assert!(
+                    l >= x && t >= y && l + r <= x + w + 1. && t + b <= y + h + 1. && r > 15.,
+                    "{width} {id} [{l} {t} {r} {b}] outside [{x} {y} {w} {h}]"
+                );
+            }
+            capture(&mut rt, "Mix");
+            click(&mut rt, "dj-mix-settings");
+            assert!(next().is_none());
+            assert!(rt.find("dj-config").is_none());
+            if demo.is_none() {
+                click(&mut rt, "loop-0");
+                assert!(matches!(
+                    next(),
+                    Some(RoomCommand::StudioAudio {
+                        command: Audio::LoopDeck {
+                            deck: DeckId::A,
+                            enabled: true
+                        }
+                    })
+                ));
+                click(&mut rt, "music-mute");
+                assert!(matches!(
+                    next(),
+                    Some(RoomCommand::StudioAudio {
+                        command: Audio::MuteMusic { .. }
+                    })
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_assistant_reclaims_space_and_keeps_history_and_unsent_text() {
         let mut project = crate::model::RoomProject::demo();
         project.remember_scene_set();
         let ws = &mut project.workspace;
@@ -90,34 +1124,10 @@ mod tests {
             .history
             .push(("assistant".into(), "Earlier reply".into()));
         settle(&mut rt);
-        let click = |rt: &mut rune::Runtime<Studio>, key: &str| {
-            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("Missing {key}"));
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            settle(rt);
-        };
-        let (x, y) = rt.find("assistant-quick").unwrap();
-        assert!(
-            (0.0..1320.).contains(&x) && (746.0..784.).contains(&y),
-            "Quick chat at {x} {y}"
-        );
-        assert!(rt.find("assistant-input").is_none());
-        click(&mut rt, "assistant-quick");
-        rt.paste("What shot should follow?");
-        settle(&mut rt);
-        click(&mut rt, "assistant-open");
         assert!(rt.find("assistant-quick").is_none());
-        for key in [
-            "assistant-message-0",
-            "assistant-input",
-            "assistant-attach",
-            "send-turn",
-        ] {
-            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("Missing {key}"));
-            assert!((0.0..1320.).contains(&x) && (0.0..810.).contains(&y));
-        }
-        click(&mut rt, "close-chat");
-        assert!(rt.find("assistant-quick").is_some());
+        assert!(rt.find("assistant-input").is_none());
+        assert!(rt.find("studio-chat-bar").is_none());
+        rt.state.chat.input = TextEdit::new("What shot should follow?");
         for (hidden, collapsed, maximized) in [
             (false, false, false),
             (true, false, false),
@@ -136,7 +1146,7 @@ mod tests {
             ws.layout.maximized = maximized;
             settle(&mut rt);
             let quick = hidden || collapsed || maximized;
-            assert_eq!(rt.find("assistant-quick").is_some(), quick);
+            assert!(rt.find("assistant-quick").is_none());
             assert_eq!(rt.find("assistant-input").is_some(), !quick);
             assert_eq!(rt.state.chat.input.text, "What shot should follow?");
             assert_eq!(rt.state.chat.history.len(), 1);
@@ -396,6 +1406,7 @@ mod tests {
             }
             if id == 0 {
                 click(&mut rt, &pick);
+                click(&mut rt, "clip-trim");
                 click(&mut rt, "clip-in");
             }
             click(&mut rt, draft);

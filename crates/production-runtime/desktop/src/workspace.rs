@@ -119,8 +119,23 @@ impl PanelId {
     pub fn views(self) -> &'static [PanelView] {
         use PanelView::*;
         match self {
-            Self::Clips => &[Auto, Compact, Gallery],
-            _ => &[Auto, Compact],
+            Self::Sources => &[Auto, Compact, Expanded, Tiles],
+            Self::Scenes => &[Auto, Compact, Expanded, Gallery],
+            Self::People => &[Auto, Compact, Expanded, Stage],
+            Self::Mixer => &[Auto, Compact, Expanded, Meters],
+            Self::Assistant => &[Auto, Compact, Expanded, Focus],
+            Self::Controls => &[Auto, Compact, Expanded, Director],
+            Self::Publish => &[Auto, Compact, Expanded, Calendar],
+            Self::Network => &[Auto, Compact, Expanded, Directory],
+            Self::Clips => &[Auto, Compact, Expanded, Gallery],
+            Self::QuickControls => &[Auto, Compact, Expanded, List],
+            Self::Sound => &[Auto, Compact, Expanded, List],
+            Self::Dj => &[Auto, Compact, Expanded, Player],
+            Self::Assets => &[Auto, Compact, Expanded, Filmstrip],
+            Self::Inspector => &[Auto, Compact, Expanded, Focus],
+            Self::Timeline => &[Auto, Compact, Expanded, Waveform],
+            Self::Monitor | Self::Monitor2 | Self::Monitor3 | Self::Monitor4 =>
+                &[Auto, Compact, Expanded, Clean],
         }
     }
     pub fn accepts(self, edge: Edge) -> bool {
@@ -139,6 +154,22 @@ pub enum QuickControl {
     SaveClip,
     Publish,
     Sound(String),
+}
+
+/// A shortcut can also issue a short sequence of explicit studio cues.
+/// No arbitrary commands or unattended publishing, streaming or device changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="camelCase")]
+pub enum Cue {
+    StopPads, PlayMusic, PauseMusic, StopMusic, SaveClip, Sound(String)
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all="camelCase",deny_unknown_fields)]
+pub struct ShortcutStyle {
+    pub icon: u8,
+    pub color: u8,
+    pub digit: u8,
+    pub cues: Vec<Cue>,
 }
 
 impl QuickControl {
@@ -196,6 +227,19 @@ pub enum PanelView {
     Auto,
     Compact,
     Gallery,
+    Expanded,
+    List,
+    Player,
+    Filmstrip,
+    Focus,
+    Waveform,
+    Clean,
+    Director,
+    Calendar,
+    Directory,
+    Tiles,
+    Meters,
+    Stage,
 }
 impl PanelView {
     fn is_default(&self) -> bool { *self == Self::Auto }
@@ -300,6 +344,8 @@ pub struct Workspace {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shortcut_sections: Vec<ShortcutSection>,
     pub shortcut_columns: ShortcutColumns,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shortcut_styles: Vec<(QuickControl,ShortcutStyle)>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     hidden_dock_controls: BTreeMap<String, std::collections::BTreeSet<DockControl>>,
 }
@@ -331,6 +377,8 @@ impl<'de> Deserialize<'de> for Workspace {
             shortcut_sections: Vec<ShortcutSection>,
             #[serde(default)]
             shortcut_columns: ShortcutColumns,
+            #[serde(default)]
+            shortcut_styles: Vec<(QuickControl,ShortcutStyle)>,
             #[serde(default)]
             hidden_dock_controls: BTreeMap<String, std::collections::BTreeSet<DockControl>>,
             sources: Option<bool>,
@@ -394,6 +442,7 @@ impl<'de> Deserialize<'de> for Workspace {
         });
         out.shortcut_sections = w.shortcut_sections;
         out.shortcut_columns = w.shortcut_columns;
+        out.shortcut_styles = w.shortcut_styles;
         out.validate().map_err(serde::de::Error::custom)?;
         Ok(out)
     }
@@ -464,6 +513,7 @@ impl Default for Workspace {
             quick_controls: QuickControl::defaults(),
             shortcut_sections: Vec::new(),
             shortcut_columns: ShortcutColumns::default(),
+            shortcut_styles: vec![],
             hidden_dock_controls: Default::default(),
         }
     }
@@ -486,6 +536,7 @@ pub enum WorkspaceCommand {
     SetPanelView { panel: PanelId, view: PanelView },
     SetDockControl { set: String, control: DockControl, visible: bool },
     SetShortcutColumns { columns: ShortcutColumns },
+    StyleShortcut {control:QuickControl, style:ShortcutStyle},
     PinControl { control: QuickControl },
     UnpinControl { control: QuickControl },
     MoveControl { control: QuickControl, before: QuickControl },
@@ -616,6 +667,16 @@ impl Workspace {
     pub fn validate(&self) -> Result<()> {
         self.validate_registry()?;
         self.layout.validate()?;
+        let mut styled = std::collections::HashSet::new();
+        let mut keys = std::collections::HashSet::new();
+        for (control,style) in &self.shortcut_styles {
+            if !self.shortcuts().any(|c| c==control) || !styled.insert(control)
+                || style.color>6 || style.icon>8 || style.cues.len()>6
+                || style.cues.iter().any(|c| matches!(c,Cue::Sound(id) if id.trim().is_empty() || id.len()>256))
+                || style.digit>9 || (style.digit>0 && !keys.insert(style.digit)) {
+                bail!("Invalid shortcut or key already assigned");
+            }
+        }
         let mut controls = std::collections::HashSet::new();
         for control in self.shortcuts() {
             if !controls.insert(control) {
@@ -777,9 +838,7 @@ impl Workspace {
         self.apply(command)
     }
     pub fn timeline_visible(&self) -> bool {
-        let panel = &self.panels[&PanelId::Timeline];
-        let dock = &self.docks[&panel.edge];
-        panel.visible && !dock.hidden && !dock.collapsed && (!self.layout.tabbed[panel.edge as usize] || dock.active==Some(PanelId::Timeline))
+        self.panel_mounted(PanelId::Timeline)
     }
     fn reconcile(&mut self) {
         for e in Edge::ALL {
@@ -824,12 +883,17 @@ impl Workspace {
                 }
             }
             WorkspaceCommand::SetShortcutColumns { columns } => next.shortcut_columns = columns,
+            WorkspaceCommand::StyleShortcut {control,style} => {
+                next.shortcut_styles.retain(|(c,_)|c!=&control);
+                if style!=ShortcutStyle::default(){next.shortcut_styles.push((control,style));}
+            }
             WorkspaceCommand::PinControl { control } => {
                 if !next.shortcuts().any(|pinned| pinned == &control) {
                     next.quick_controls.push(control);
                 }
             }
             WorkspaceCommand::UnpinControl { control } => {
+                next.shortcut_styles.retain(|(c,_)|c!=&control);
                 next.unpin_shortcut(&control);
             }
             WorkspaceCommand::MoveControl { control, before } => {
@@ -1162,9 +1226,9 @@ mod tests {
         layout.apply_studio(WorkspaceCommand::EditDesk { enabled:true }).unwrap();
         assert!(layout.timeline_visible());
         assert!(layout.visible(PanelId::Assets) && layout.visible(PanelId::Inspector));
-        assert!(layout.visible(PanelId::Assistant) && layout.docks[&Edge::Top].collapsed);
+        assert!(!layout.visible(PanelId::Assistant));
         let [left,right,top,bottom] = layout.extents(580.,446.);
-        assert_eq!(top,40.);
+        assert_eq!(top,0.);
         assert!(bottom >= 160. && left+right <= 348.01);
         assert!(layout.apply_studio(WorkspaceCommand::Move {panel: PanelId::Timeline,edge: Edge::Left}).is_err());
         layout.apply_studio(WorkspaceCommand::Move { panel:PanelId::Timeline, edge:Edge::Top }).unwrap();
@@ -1177,6 +1241,19 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_keys_are_unique_and_follow_pinned_actions() {
+        let mut ws=Workspace::default();
+        let style=ShortcutStyle{icon:4,color:2,digit:3,cues:vec![Cue::PlayMusic,Cue::Sound("wind-whoosh".into())]};
+        let control=QuickControl::Camera;
+        ws.apply(WorkspaceCommand::StyleShortcut{control:control.clone(),style:style.clone()}).unwrap();
+        assert!(ws.apply(WorkspaceCommand::StyleShortcut{control:QuickControl::Layouts,style:style.clone()}).is_err());
+        ws.apply(WorkspaceCommand::MoveControlToSection{control:control.clone(),section:None}).unwrap();
+        let mut reloaded:Workspace=serde_json::from_value(serde_json::to_value(&ws).unwrap()).unwrap();
+        assert_eq!(reloaded.shortcut_styles,vec![(control.clone(),style)]);
+        reloaded.apply(WorkspaceCommand::UnpinControl{control}).unwrap();
+        assert!(reloaded.shortcut_styles.is_empty());
+    }
+    #[test]
     fn panel_views_are_local_to_the_panel_and_desk() {
         use PanelView::*;
         let mut ws = Workspace::default();
@@ -1185,6 +1262,12 @@ mod tests {
         ws = serde_json::from_value(legacy).unwrap();
         for panel in PanelId::ALL {
             assert_eq!(ws.panels[&panel].view, Auto);
+            assert_eq!(panel.views().len(),4);
+            assert!(panel.views().starts_with(&[Auto,Compact,Expanded]));
+            for &view in panel.views(){
+                ws.apply(WorkspaceCommand::SetPanelView{panel,view}).unwrap();
+                assert_eq!(ws.panels[&panel].view,view);
+            }
             ws.apply(WorkspaceCommand::SetPanelView { panel, view: Compact }).unwrap();
             assert_eq!(ws.panels[&panel].header, HeaderMode::Standard);
         }

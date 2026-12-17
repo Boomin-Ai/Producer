@@ -23,9 +23,11 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         .fill(color(BG));
     let view = p.canvas.view;
     let minimal = s.compact_view(PanelId::Monitor);
-    let header = if minimal || middle_height < 190. { 32. } else { frame::BAR };
+    let clean=s.panel_view(PanelId::Monitor)==crate::workspace::PanelView::Clean;
+    let expanded=s.expanded_view(PanelId::Monitor);
+    let header = if clean {0.} else if minimal || middle_height < 190. { 32. } else { frame::BAR };
     let footer = header;
-    let source_h = if source_preview && middle_height >= 150. {
+    let source_h = if !clean && source_preview && middle_height >= 150. {
         48.
     } else {
         0.
@@ -145,9 +147,9 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
                     .frame_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT))
                     .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
             }
-            if private && !source_preview && !s.editing_docks {
+            if !clean && private && !source_preview && !s.editing_docks {
                 monitor = super::super::timeline::overlay(s, monitor, i == 1, width, frame_height);
-            } else if !private && !s.editing_docks && watched == 0 {
+            } else if !clean && !private && !s.editing_docks && watched == 0 {
                 monitor = source_tools::overlay(s, monitor, &layers, i, [width, frame_height]);
                 monitor = super::super::brand_review::monitor_tiles(
                     s,
@@ -160,7 +162,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
             picture = picture.child(monitor);
             monitor_x += width + gap;
         }
-        if pin_live || source_preview {
+        if pin_live || source_preview || clean {
             let label = if !private {
                 if snap.previewing {
                     "Preview"
@@ -182,6 +184,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         }
         body = body.child(picture);
     }
+    if clean {return body.child(restore_monitor(PanelId::Monitor,stage_width));}
     let mic = p_mic(snap);
     let camera = (0. ..1000.).contains(&snap.frame_age_ms[0]);
     let sharing = snap.frame_age_ms[1] >= 0.;
@@ -323,7 +326,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         // adjacent quality control already identifies the requested tier.
         if available >= 310. {
             let reading = s.nle.monitor_readout();
-            let compact = minimal || available < 615.;
+            let compact = minimal || (!expanded && available < 615.);
             let display = if compact {
                 reading.split(" · ").next().unwrap_or_default()
             } else { reading.as_str() };
@@ -344,6 +347,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
             };
             let spec = if view == CanvasView::Both { "Dual output".to_owned() }
                 else { format!("{} × {}", size.width, size.height) };
+            let spec=if let (true,Some(fps))=(expanded,l.performance.fps){format!("{spec} · {fps:.0} fps")}else{spec};
             bar = bar.child(title(spec, 11., 550., MUTED).key("program-format")
                 .help("Program canvas · Change orientation in Monitor settings"));
         }
