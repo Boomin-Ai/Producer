@@ -13,7 +13,7 @@ mod transition;
 pub(super) enum Target<'a> {
     Picture(bool),
     FullPicture(bool),
-    PreviewCache(bool, &'a Path),
+    PreviewCache(bool, &'a Path, bool),
     Held(bool, &'a Paths),
     Grading(bool, &'a Paths, &'a grade_frame::Frame),
     Audio,
@@ -332,7 +332,7 @@ pub(super) fn command(
         target,
         Target::Picture(true)
             | Target::FullPicture(true)
-            | Target::PreviewCache(true, _)
+            | Target::PreviewCache(true, _, _)
             | Target::Held(true, _)
             | Target::Grading(true, _, _)
             | Target::Movie(true, _)
@@ -598,11 +598,15 @@ pub(super) fn command(
         Target::Audio => {
             cmd.args(["-vn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"]);
         }
-        Target::PreviewCache(_, file) => {
+        Target::PreviewCache(_, file, hardware) => {
             ensure!(
                 file.is_absolute(),
                 "Use an absolute path for the private preview cache"
             );
+            if hardware {
+                cmd.args(["-an","-c:v","h264_mf","-hw_encoding","1","-g","1","-bf","0",
+                          "-b:v","48M","-pix_fmt","nv12","-f","mp4","-n"]).arg(file);
+            } else {
             cmd.args([
                 "-an", "-c:v", "libx264", "-preset", "veryfast", "-tune", "fastdecode",
                 "-g", "1", "-bf", "0", "-crf", "16", "-pix_fmt", "yuv420p",
@@ -611,6 +615,7 @@ pub(super) fn command(
                 "-f", "mp4", "-n",
             ])
             .arg(file);
+            }
         }
         Target::Movie(_, file) => {
             cmd.args([

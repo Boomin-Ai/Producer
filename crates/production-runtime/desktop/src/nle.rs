@@ -1152,6 +1152,8 @@ impl Session {
         self.motion_idle.update(&self.edit, self.position,
             idle && !self.player.direct.output_busy.load(Ordering::Acquire)
                 && matches!(self.preview_quality(), "Auto" | "540p"));
+        #[cfg(windows)]
+        { changed |= self.windows_lookahead(idle); }
         if idle {
             if let Some(next) = self.next_open_edit() {
                 self.player.direct.warm_neighbor(&self.edit, &self.paths, next);

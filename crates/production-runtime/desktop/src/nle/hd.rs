@@ -7,6 +7,9 @@ use std::{fs, process::Command, sync::atomic::AtomicBool};
 
 #[path="hd_store.rs"]
 mod store;
+#[cfg(windows)]
+#[path="windows_ranges.rs"]
+pub(super) mod ranges;
 
 const MIB: u64 = 1024 * 1024;
 const BUDGET: u64 = 384 * MIB;
@@ -207,6 +210,8 @@ impl Drop for Pending {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    #[cfg(windows)]
+    pub(super) window:ranges::Window,
     // Build at most once for an idle, short Motion edit. Respect Clear HD
     // and explicit cancellations until a different picture is requested.
     warm: Option<(std::sync::Weak<Edit>, CanvasView)>,
@@ -346,7 +351,7 @@ fn build_or_restore(studio: &Path, scope: Scope, active: impl Fn() -> bool, look
             paths,
             0,
             frames,
-            Target::PreviewCache(i == 1, &destination),
+            Target::PreviewCache(i == 1, &destination, false),
         )?;
         let result = render::execute(graph, &current);
         ensure!(
@@ -466,7 +471,7 @@ impl Session {
         if self.player.hd.warm.as_ref().is_some_and(|(old, view)| doc.ptr_eq(old) && self.view == *view) {
             return false;
         }
-        let restore_only = self.player.direct.ready(&self.edit, &self.paths)
+        let restore_only = cfg!(windows) || self.player.direct.ready(&self.edit, &self.paths)
             || self.player.direct.pending();
         let eligible = self.edit.duration() > 0
             && self.edit.duration() <= 30 * u64::from(self.edit.fps)
@@ -848,6 +853,7 @@ mod tests {
         let token = Arc::new(AtomicU64::new(42));
         let stats = Stats::default();
         let mut job = Adjustment {
+            #[cfg(windows)] piece: None,
             indexed_hold: false,
             display: None,
             direct: None,

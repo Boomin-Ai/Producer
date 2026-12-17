@@ -415,6 +415,7 @@ mod tests {
         edit.clips[0].transform.pan = 0.25;
         let token = Arc::new(AtomicU64::new(42));
         let mut job = Adjustment {
+            #[cfg(windows)] piece: None,
             indexed_hold: false,
             display: None,
             direct:None,

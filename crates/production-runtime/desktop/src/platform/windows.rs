@@ -22,7 +22,7 @@ use encoder::{Destination,Encoder,Track};
 mod capture;
 #[path = "windows_graph.rs"]
 mod graph;
-pub(crate) use graph::motion_world;
+pub(crate) use graph::{MotionShapes, motion_world};
 #[path = "movie.rs"]
 mod movie;
 pub(super) use capture::Input;

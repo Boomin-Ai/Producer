@@ -15,6 +15,9 @@ use wgpu::*;
 
 #[path = "windows_geometry.rs"]
 mod geometry;
+#[path = "motion_shapes.rs"]
+mod motion_shapes;
+pub(crate) use motion_shapes::MotionShapes;
 
 const COLOR: TextureFormat = TextureFormat::Bgra8Unorm;
 const FULLSCREEN: &str = r#"

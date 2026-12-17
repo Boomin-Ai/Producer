@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Studio,
     [Parameter(Mandatory)][string]$TestBinary,
-    [Parameter(Mandatory)][string]$AppDirectory
+    [Parameter(Mandatory)][string]$AppDirectory,
+    [switch]$Incremental
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $Studio).Path
@@ -19,6 +20,11 @@ if (!($doc.edit.titles | Where-Object { $_.style.motion })) { throw 'Include a P
 if (($doc.edit.clips | ForEach-Object { $_.start + $_.duration } | Measure-Object -Maximum).Maximum -gt 600) {
     throw 'Use a short timeline of up to 600 frames to exercise continuous playback.'
 }
+if ($Incremental) {
+    $end = ($doc.edit.clips + $doc.edit.titles | ForEach-Object { $_.start + $_.duration } | Measure-Object -Maximum).Maximum
+    if ($end -lt 180 -or $end -gt 15 * $doc.edit.fps) { throw 'Use 180 frames to 15 seconds for the playhead test.' }
+    if (!($doc.edit.titles | Where-Object { $_.kind -eq 'caption' })) { throw 'Include a caption to test invalidation.' }
+}
 $vars = @{
     LIVE_TEST_FFMPEG = Join-Path $app 'ffmpeg.exe'
     PRODUCER_MOTION_HOST = Join-Path $app 'ProducerMotion'
@@ -33,6 +39,9 @@ try {
         [Environment]::SetEnvironmentVariable($item.Key,$item.Value,'Process')
     }
     $cases = @('windows_timeline_seek_benchmark','prepared_seek_preserves_exact_cut_and_clears_on_drop','packaged_motion_renders_both_orientations')
+    if ($Incremental) {
+        $cases = @('windows_incremental_motion','windows_motion_shape_equivalence') + $cases[1..2]
+    }
     $tests = & $binary --ignored --list
     foreach ($case in $cases) {
         if (!($tests -match "::$case\b")) { throw "Test binary lacks $case" }

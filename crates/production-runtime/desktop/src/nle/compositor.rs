@@ -159,6 +159,8 @@ impl Input {
     }
 }
 struct Pass {
+    #[cfg(windows)]
+    shapes: crate::platform::MotionShapes,
     title: Title,
     world: Option<CString>,
     inputs: Vec<Input>,
@@ -199,6 +201,8 @@ impl Pass {
             }
         }
         Ok(Self {
+            #[cfg(windows)]
+            shapes: Default::default(),
             title: t.clone(),
             world,
             inputs,
@@ -207,6 +211,10 @@ impl Pass {
     fn pixels(&mut self, fps: u32, local: u64, w: u32, h: u32) -> Result<RgbaImage> {
         let t = &self.title;
         let frame = Frame::sample(t, fps, local, w, h)?;
+        #[cfg(windows)]
+        let mut dst = self.shapes.paint(&frame, w, h)
+            .or_else(|_| frame.pixels(w, h))?;
+        #[cfg(not(windows))]
         let mut dst = frame.pixels(w, h)?;
         if let Some(world) = self.world.as_ref() {
             let at = local.saturating_add_signed(t.style.motion.as_ref().unwrap().offset);

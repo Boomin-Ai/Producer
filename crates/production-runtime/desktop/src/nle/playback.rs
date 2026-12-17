@@ -138,6 +138,8 @@ struct Mailbox {
     wake: mpsc::SyncSender<()>,
 }
 struct Adjustment {
+    #[cfg(windows)]
+    piece: Option<Arc<hd::ranges::Piece>>,
     indexed_hold: bool,
     display: Option<Arc<PictureWake>>,
     direct:Option<Arc<direct::Pool>>,
@@ -423,6 +425,18 @@ fn worker(
             }
         }
         let mut source_path = missing.is_empty().then_some("Frame cache");
+        #[cfg(windows)]
+        if let Some(piece)=&job.piece {
+            missing.retain(|&i|{
+                let (w,h)=render::size(i==1,true);
+                let mut bytes=vec![0;w*h*3/2];
+                let (y,uv)=bytes.split_at_mut(w*h);
+                if !piece.read(i,job.at,y,uv){return true;}
+                results.push((i,Ok(Arc::from(bytes))));
+                source_path=Some("HD segment");
+                false
+            });
+        }
         if !active() || obsolete() {
             continue;
         }
@@ -981,6 +995,11 @@ impl Player {
             !self.original && !self.exact_scrub && self.direct.playable(&doc.0,&doc.1,at)
         }else{self.use_direct};
         let job = Adjustment {
+            #[cfg(windows)]
+            piece: if self.active_hd.is_none() && self.quality == quality::Quality::Hd && !self.exact_scrub
+                && !grading && (!hold || update.is_some()) {
+                    self.hd.window.at(&doc.0,view,at)
+                } else {None},
             display: self.display.clone(),
             direct:accelerated.then(||self.direct.clone()),
             token: self.token.load(Ordering::Acquire),
@@ -1098,7 +1117,15 @@ impl Player {
             1
         };
         let origin = Arc::new(clock::Transport::new(views, sound));
-        let backend = if self.active_hd.is_some() {
+        #[cfg(windows)]
+        let pieces=if self.active_hd.is_none() && self.quality==quality::Quality::Hd {
+            self.hd.window.snapshot(&edit,&paths,view)
+        } else {Vec::new()};
+        #[cfg(windows)]
+        let prefix=hd::ranges::prefix(&pieces,start);
+        #[cfg(not(windows))]
+        let prefix=0;
+        let backend = if prefix>0 {"HD segments"} else if self.active_hd.is_some() {
             "Prepared HD"
         } else if direct_play {
             if self.direct.ready(&edit,&paths) { "Source cache" } else { "Source reader" }
@@ -1106,7 +1133,7 @@ impl Player {
             "Decoder"
         };
         self.stats.telemetry.start(&origin, edit.fps, requested, backend);
-        let paired = direct_play && views == 2;
+        let paired = (direct_play || prefix > 0) && views == 2;
         let remaining = Arc::new(std::sync::atomic::AtomicUsize::new(if paired { 1 } else { views }));
         let companion_surface = paired.then(|| surfaces[1].clone());
         let mut first = true;
@@ -1127,6 +1154,8 @@ impl Player {
             let remaining = remaining.clone();
             let edit = edit.clone();
             let paths = video.clone();
+            #[cfg(windows)]
+            let pieces=pieces.clone();
             let prepared = self.active_hd.clone();
             let intra = self.intra.clone();
             let pool=self.direct.clone();
@@ -1239,6 +1268,10 @@ impl Player {
                             }
                             Ok(())
                     };
+                    #[cfg(windows)]
+                    if prefix>0 {
+                        return hd::ranges::play(&pieces,&edit,&paths,start,i,views,&active,present);
+                    }
                     if let Some((hd,d))=prepared.as_ref().and_then(|h|h.decoder(i).map(|d|(h,d))){
                         return buffered(|index| decode_planes(w, h, |y,uv| {
                             if d.read(start+index,y,uv){return Ok(())}
