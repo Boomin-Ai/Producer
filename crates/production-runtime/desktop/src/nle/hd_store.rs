@@ -34,6 +34,8 @@ pub(super) fn location(root:&Path,scope:&Scope)->Option<PathBuf>{
     let mut hash=Sha256::new();
     // Bump the directory namespace for changes to picture semantics. Account
     // for both source relinks and file replacements under an existing id.
+    #[cfg(windows)]
+    hash.update(b"windows-normalized-range-v1");
     hash.update([enabled(scope.view,0) as u8,enabled(scope.view,1) as u8]);
     for id in used {
         let a=picture.assets.get_mut(&id)?;

@@ -110,13 +110,17 @@ pub(super) fn picture(
     let mut filters = if stage.is_some_and(grade_frame::Frame::ready) {
         format!("setpts=PTS-STARTPTS+{local},setsar=1")
     } else {
+        // The Windows FFmpeg build otherwise negotiates one range from
+        // whichever camera is first in this graph. A seek or HD span can
+        // start on another camera. Convert the pixels before compositing.
+        let range = if cfg!(windows) { ":out_range=tv" } else { "" };
         let framing = if clip.transform.fit {
             "decrease:force_divisible_by=2:flags=bicubic".to_owned()
         } else {
             format!("increase:flags=bicubic,crop={w}:{h}")
         };
         let clock = picture_clock(fps, program);
-        format!("{clock},trim=start_pts={source}:end_pts={stop},setpts=PTS-STARTPTS+{local},crop=w='max(2,trunc(iw*{:.9}/2)*2)':h='max(2,trunc(ih*{:.9}/2)*2)':x=iw*{:.9}:y=ih*{:.9},scale={w}:{h}:force_original_aspect_ratio={framing},setsar=1",rect.w,rect.h,rect.x,rect.y,stop=source+length)
+        format!("{clock},trim=start_pts={source}:end_pts={stop},setpts=PTS-STARTPTS+{local},crop=w='max(2,trunc(iw*{:.9}/2)*2)':h='max(2,trunc(ih*{:.9}/2)*2)':x=iw*{:.9}:y=ih*{:.9},scale={w}:{h}{range}:force_original_aspect_ratio={framing},setsar=1",rect.w,rect.h,rect.x,rect.y,stop=source+length)
     };
     if stage.is_some_and(|f| !f.ready()) {
         filters += ",showinfo=checksum=0,split=2[ungraded][direct];[direct]null";

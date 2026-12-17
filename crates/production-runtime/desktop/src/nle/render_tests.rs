@@ -74,6 +74,29 @@ fn decode(
     Ok(output.stdout)
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires packaged ffmpeg via LIVE_TEST_FFMPEG"]
+fn mixed_camera_ranges_match_after_a_cut_and_seek() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (edit, paths) = fixture(
+        dir.path(),
+        [
+            "testsrc2=s=320x180:r=30,scale=out_range=pc,format=yuvj420p",
+            "testsrc2=s=320x180:r=30,scale=out_range=tv,format=yuv420p",
+        ],
+    )?;
+    for portrait in [false, true] {
+        let full = decode(&edit, &paths, 0, 18, Target::Picture(portrait))?;
+        let seek = decode(&edit, &paths, 15, 3, Target::Picture(portrait))?;
+        let (w, h) = size(portrait, false);
+        let stride = w * h * 3 / 2;
+        ensure!(full.len() == 18 * stride && seek.len() == 3 * stride);
+        ensure!(full[15 * stride..] == seek, "Camera range changed on seek");
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires packaged ffmpeg via LIVE_TEST_FFMPEG"]
 fn seek_matches_continuous_playback_through_grade_fade_and_transition() -> Result<()> {
