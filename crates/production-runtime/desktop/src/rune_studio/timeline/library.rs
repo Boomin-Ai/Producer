@@ -6,8 +6,9 @@ pub(super) mod motion;
 mod media;
 mod menus;
 mod preview;
-pub(super) fn transition_swatch(name: &'static str, w:f32,h:f32) -> El {
-    preview::swatch(name,w,h,8,false)
+mod transition;
+pub(super) fn transition_swatch(s:&Studio,name: &'static str, w:f32,h:f32) -> El {
+    transition::tile(s,name,w,h,true).unwrap_or_else(||preview::swatch(if name=="Blur" {"Blur Transition"} else {name},w,h,8,false))
 }
 pub(in crate::rune_studio) use dragging::{asset_overlay, cancel_asset_drag};
 pub(super) use dragging::{
@@ -197,6 +198,7 @@ pub(in crate::rune_studio) struct State {
     skim: Option<(String, f32)>,
     hover_preview: Option<(&'static str, Instant)>,
     hover_motion: Option<(String, Instant)>,
+    transition_demo: Option<transition::Preview>,
     motion_page: usize,
     selection: Vec<String>,
     drag: Option<dragging::Held>,
@@ -350,8 +352,7 @@ pub(super) fn browser(s: &Studio, width: f32, height: f32) -> El {
     );
     if is_media && bin.selection.len() > 1 {
         panel = panel.child(media::batch_actions(s));
-    } else if !n.status.is_empty() && height > 185. {
-        panel = panel.child(title(n.status.clone(), 11., 450., GRAY).help(n.status.clone()));
+
     }
     if matches!(bin.menu, Some(Menu::Tools)) {
         panel = panel.child(menus::tools(s, available));

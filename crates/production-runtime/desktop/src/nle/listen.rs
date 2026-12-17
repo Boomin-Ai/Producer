@@ -86,6 +86,77 @@ pub(super) fn play(
 const FRAME_BYTES: usize = 4;
 const BLOCK: usize = 480 * FRAME_BYTES; // 10 ms at 48 kHz
 
+// Brief previews go straight to the same private device as playback.
+// Read only the requested span, including gain, solo and transition handles.
+#[cfg(target_os = "macos")]
+pub(super) fn audition(
+    edit: &super::Edit,
+    paths: &super::Paths,
+    start: u64,
+    active: &impl Fn() -> bool,
+) -> Result<()> {
+    let frames = (u64::from(edit.fps) * 80).div_ceil(1000);
+    let end = (start + frames).min(edit.duration());
+    if start >= end {
+        return Ok(());
+    }
+    let mut bytes = Vec::with_capacity(BLOCK * 8);
+    let enqueue = |packet: Option<&[u8]>| -> Result<()> {
+        if let Some(data) = packet {
+            let count = (BLOCK * 8 - bytes.len()).min(data.len());
+            bytes.extend_from_slice(&data[..count]);
+        }
+        Ok(())
+    };
+    if let Some(mix) = pcm::Mix::open_until(edit, paths, start, end, active) {
+        mix.pump(active, enqueue)?;
+    } else if active() {
+        let graph = super::render::command(
+            edit, paths, start, end - start, super::render::Target::Audio,
+        )?;
+        pump(graph.cmd, active, enqueue)?;
+    }
+    if bytes.is_empty() || !active() {
+        return Ok(());
+    }
+    fade_scrub_edges(&mut bytes);
+    let meter = Meter::default();
+    let mut output = mac::Output::open(&meter)?;
+    for packet in bytes.chunks(BLOCK) {
+        if !active() {
+            return Ok(());
+        }
+        output.push(packet, active, &|_| true, &|_| {})?;
+    }
+    output.finish(active, &|_| true, &|_| {})
+}
+
+// Ramp 3 ms at either end of each grain to avoid discontinuity clicks.
+#[cfg(any(test, target_os = "macos"))]
+fn fade_scrub_edges(bytes: &mut [u8]) {
+    let samples = bytes.len() / FRAME_BYTES;
+    const RAMP: usize = 144;
+    for (i, stereo) in bytes.chunks_exact_mut(FRAME_BYTES).enumerate() {
+        let gain = i.min(samples - 1 - i);
+        if gain < RAMP {
+            for channel in stereo.chunks_exact_mut(2) {
+                let value = i16::from_le_bytes([channel[0], channel[1]]);
+                let sample = (i32::from(value) * gain as i32 / RAMP as i32) as i16;
+                channel.copy_from_slice(&sample.to_le_bytes());
+            }
+        }
+    }
+}
+
+#[test]
+fn scrub_fades_both_channels_without_changing_the_interior() {
+    let mut block = [0xff, 0x7f, 0x00, 0x80].repeat(480);
+    fade_scrub_edges(&mut block);
+    assert_eq!(&block[..4], &[0; 4]);
+    assert_eq!(&block[BLOCK - 4..], &[0; 4]);
+    assert_eq!(&block[960..964], &[0xff, 0x7f, 0x00, 0x80]);
+}
+
 #[cfg(unix)]
 fn pump(
     mut cmd: Command,

@@ -72,6 +72,8 @@ pub(in crate::rune_studio::timeline) fn cut_range(
 }
 
 pub(in crate::rune_studio::timeline) fn select_cut(s: &mut Studio, id: &str) {
+    tracks::groups::clear(s);
+    s.nle.ui.cut_menu = None;
     let n = &mut s.nle;
     if n.reviewed().is_some() {
         return;
@@ -170,11 +172,11 @@ fn types(s: &Studio, c: &Clip, t: Option<&Transition>, width: f32) -> El {
                     .focusable(true)
                     .label(name)
                     .help(hint)
-                    .fill(color(if active { 0x203b35 } else { 0x141619 }))
+                    .fill(color(if active { theme::TOOL_SELECTED } else { PANEL }))
                     .hover_fill(color(theme::ROW))
                     .border(1., color(if active { MINT } else { LINE }))
-                    .child(library::transition_swatch(name, w, h))
-                    .child(title(name, 10., 600., if active { MINT } else { TEXT }))
+                    .child(library::transition_swatch(s, name, w, h))
+                    .child(title(name, 10., 600., if active { MINT } else { TEXT }).max_w(w + 4.))
                     .on_press(move |s: &mut Studio| apply(s, name))
                     .disabled(!enabled),
             );
@@ -364,7 +366,7 @@ fn properties(s: &Studio, width: f32, c: &Clip, t: &Transition, h: CutHandles) -
     } else {
         "Audio crossfade · Off"
     };
-    body.child(curves).child(
+    let body = body.child(curves).child(
         chip(
             "transition-audio",
             label,
@@ -375,9 +377,9 @@ fn properties(s: &Studio, width: f32, c: &Clip, t: &Transition, h: CutHandles) -
             }),
         )
         .fill(color(if t.audio_crossfade {
-            0x29463e
+            theme::TOOL_SELECTED
         } else {
-            0x141619
+            PANEL
         }))
         .disabled(!available)
         .help(if available {
@@ -385,7 +387,12 @@ fn properties(s: &Studio, width: f32, c: &Clip, t: &Transition, h: CutHandles) -
         } else {
             "Audio crossfade needs sound on both clips"
         }),
-    )
+    );
+    if available && t.audio_crossfade {
+        body.child(audio::crossfade(s, c))
+    } else {
+        body
+    }
 }
 
 pub(super) fn panel(s: &Studio, width: f32, panel: El, c: &Clip, h: CutHandles) -> El {
@@ -408,7 +415,7 @@ pub(super) fn panel(s: &Studio, width: f32, panel: El, c: &Clip, h: CutHandles) 
                 chip("fx-cut", "Delete transition", false, |s| {
                     remove_transition(s);
                 })
-                .fill(color(0x141619))
+                .fill(color(PANEL))
                 .disabled(locked),
             );
     } else if h.before == 0 && h.after == 0 {
@@ -421,6 +428,9 @@ pub(super) fn panel(s: &Studio, width: f32, panel: El, c: &Clip, h: CutHandles) 
             )
             .wrap(),
         );
+    }
+    if s.nle.edit.audio_crossfade_available(c) && !t.is_some_and(|t| t.audio_crossfade) {
+        body = body.child(audio::controls(s, c, true).disabled(locked));
     }
     let kind = t
         .and_then(|t| {
@@ -440,7 +450,7 @@ pub(super) fn panel(s: &Studio, width: f32, panel: El, c: &Clip, h: CutHandles) 
                     chip("inspect-clip", "Back to clip", false, |s| {
                         s.nle.ui.transition = None
                     })
-                    .fill(color(0x303338)),
+                    .fill(color(theme::GRIP_HOVER)),
                 ),
         )
         .child(title(

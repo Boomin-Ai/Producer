@@ -336,7 +336,7 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         MCLayer *p = &params[i];
         const float *v = layers+i*16;
         for (unsigned j=0; j<16; j++) if (!isfinite(v[j]) || fabsf(v[j])>1e6f) return NO;
-        if (v[0]<0.f || v[0]>11.f || v[0]!=floorf(v[0]) || v[15]<0.f ||
+        if (v[0]<0.f || v[0]>13.f || v[0]!=floorf(v[0]) || v[15]<0.f ||
             fabsf(v[1])>4.f || fabsf(v[2])>4.f || fabsf(v[7])>10.f) return NO;
         p->kind = (uint)v[0];
         p->x = v[1] * frame.width;
@@ -353,9 +353,10 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         p->seed = seed + (uint32_t)v[15]*0x7f4a7c15u;
         p->unit = 1.f / side;
         p->angle = v[4] * .01745329252f;
-        if (p->kind==4) p->angle += fmodf(p->time,1.f)*6.283185307f;
+        if (p->kind==4 || p->kind==12) p->angle += fmodf(p->time,1.f)*6.283185307f;
         p->c = cosf(p->angle);
         p->s = sinf(p->angle);
+        p->span = .5f * (fabsf(p->c)*frame.width + fabsf(p->s)*frame.height) / side;
     }
     return YES;
 }

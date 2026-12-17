@@ -72,6 +72,17 @@ pub(crate) struct Part {
     pub speech: &'static str,
 }
 
+impl Part {
+    pub(crate) fn words(&self) -> &[Word] { &self.asset.words }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Quote {
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+}
+
 enum Event {
     Ready(Result<Part>),
     Words(u64, Result<Vec<Word>>),
@@ -304,6 +315,60 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
+    // A quote can cross a file boundary, never a hole in the recording.
+    // Keep frame positions in the same half-open space as window.cut().
+    pub(crate) fn draft_ranges(&self, draft: &Edit) -> Vec<(u64,u64)> {
+        // Match IDs, not just timestamps. A new take may reuse the same times.
+        let mut ranges = Vec::new();
+        for part in &self.parts {
+            for c in draft.clips.iter().filter(|c| c.asset == part.asset.id) {
+                let start = part.start.saturating_add(c.source_in);
+                let end = start.saturating_add(c.duration).min(part.end);
+                if end > start { ranges.push((start,end)); }
+            }
+        }
+        ranges
+    }
+
+    pub(crate) fn quotes(&self) -> Vec<Quote> {
+        let second = u64::from(self.fps.max(1));
+        let mut out: Vec<Quote> = Vec::new();
+        let mut previous = None;
+        for p in &self.parts {
+            let mut join = previous == Some(p.start);
+            previous = Some(p.end);
+            for word in p.words() {
+                let text = word.text.trim();
+                let start = p.start.saturating_add(word.start);
+                let end = p.start.saturating_add(word.end).min(p.end);
+                if text.is_empty() || end <= start { continue; }
+                if let Some(q) = out.last_mut() {
+                    if join && !q.text.ends_with(['.', '!', '?'])
+                        && start.saturating_sub(q.end) <= second / 2
+                        && end.saturating_sub(q.start) <= 12 * second
+                        && q.text.len() + text.len() < 320 {
+                        if !text.starts_with([',', '.', '?', '!', ';', ':']) { q.text.push(' '); }
+                        q.text.push_str(text);
+                        q.end = q.end.max(end);
+                        continue;
+                    }
+                }
+                out.push(Quote {start, end, text:text.to_owned()});
+                join = true;
+            }
+        }
+        out
+    }
+
+    pub(crate) fn mark_quote(&mut self, start: u64, end: u64) {
+        // A delayed click must not select an expired or replaced sentence.
+        if self.quotes().iter().any(|q| (q.start, q.end) == (start,end)) {
+            self.selection = Some((start,end));
+            self.first = Some(start.saturating_sub(u64::from(self.fps)) as f64);
+            self.seconds = Some(((end-start) as f64 / self.fps.max(1) as f64 + 2.).clamp(4.,120.));
+        }
+    }
+
     pub fn auto_adding(&self) -> bool {
         self.auto.is_some()
     }
@@ -897,6 +962,25 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[test]
+    fn live_quotes_cross_sealed_chunks_but_not_gaps_or_expiry() {
+        let mut c = Capture { fps: 30, ..Default::default() };
+        for (i, text) in [(0, "Here"), (30, "we"), (60, "go."), (90, "New"), (125, "take")] {
+            let mut p = synthetic_part(i,i+30,"speech");
+            Arc::make_mut(&mut p.asset).words.push(Word {text:text.into(),start:2,end:29});
+            c.parts.push_back(p);
+        }
+        let q = c.quotes();
+        assert_eq!(q.len(),3);
+        assert_eq!(q[0].text, "Here we go.");
+        c.mark_quote(2,89);
+        assert_eq!(c.range(), (2,89));
+        c.parts.pop_front();
+        c.selection = None;
+        c.mark_quote(2,89);
+        assert!(c.selection.is_none());
     }
 
     #[test]

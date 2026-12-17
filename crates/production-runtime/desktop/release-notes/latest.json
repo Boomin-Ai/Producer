@@ -1,17 +1,17 @@
 [
   {
     "icon": "studio",
-    "title": "Switch workspaces faster",
-    "description": "Move between desks while your show runs. Unapplied Q&A edits stay with you, and long questions fit narrow panels."
-  },
-  {
-    "icon": "camera",
-    "title": "Run the show from the rundown",
-    "description": "Play, pause and take the next segment in Set Controls. Select an input for the guest slot and check the picture in Program."
+    "title": "Start with your camera and mic",
+    "description": "Create a studio with a full-frame camera shot. Pick a layout for interviews, highlights or editing, and add a set whenever you want."
   },
   {
     "icon": "timeline",
-    "title": "Review clips with sound",
-    "description": "Play the latest clip or select another one in Clips. Use the Sound panel’s headphone control to hear pads without changing the audience mix."
+    "title": "Edit clips together",
+    "description": "Group clips across lanes to move them together. Refine the picture in the redesigned Inspector and choose a new desk theme."
+  },
+  {
+    "icon": "camera",
+    "title": "Record a voiceover",
+    "description": "Record directly on the timeline and duck music under your voice. Turn on transcription when you have a transcription adapter configured."
   }
 ]

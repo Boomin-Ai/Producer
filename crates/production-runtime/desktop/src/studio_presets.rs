@@ -88,6 +88,26 @@ impl Default for Setup {
 impl Setup {
     pub fn apply(self, project: &mut RoomProject) -> Result<()> {
         self.starter.apply(project)?;
+        // Keep Classic in the library. A new desk opens on the studio scene.
+        if self.starter == Starter::Classic {
+            project.mount_set(None, None)?;
+            let scene = project.room_scenes.get_mut(&project.active_scene)
+                .context("Missing starting scene")?;
+            // Keep the built-in input paths for live transforms. An inactive input
+            // must not reserve a column or shrink the host in either orientation.
+            for layout in scene.composition.layouts.values_mut() {
+                let root = &mut layout.root;
+                root.flow = Flow::Overlay;
+                for child in &mut root.children {
+                    child.flow = Flow::Overlay;
+                    child.frame = root.frame;
+                    for input in &mut child.children {
+                        input.frame = root.frame;
+                    }
+                }
+            }
+            scene.source_order = ["screen", "movie", "camera"].map(String::from).to_vec();
+        }
         project.workspace = self.layout.workspace()?;
         Ok(())
     }
@@ -155,38 +175,8 @@ impl Starter {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Clips => "Clips Studio",
-            Self::Classic => "Classic",
-            Self::AtmosphereAerie => "Atmosphere Aerie",
-            Self::Pilot => "Pilot Studio",
-            Self::GameShow => "Game Show",
-        }
-    }
-
     pub(crate) fn is_show(self) -> bool {
         matches!(self, Self::Classic | Self::GameShow)
-    }
-
-    pub(crate) fn description(self) -> &'static str {
-        match self {
-            Self::Clips => "Turn a shared window into portrait clips.",
-            Self::Classic => "Start with your camera, guests and screen share.",
-            Self::AtmosphereAerie => "Present from a mountain observatory.",
-            Self::Pilot => "Demo a project and shape a Set as you go.",
-            Self::GameShow => "Ask a Yes or No question and reveal the answer.",
-        }
-    }
-
-    pub(crate) fn art(self) -> &'static [u8] {
-        match self {
-            Self::Clips => include_bytes!("../starter-studios/clips.jpg"),
-            Self::Classic => include_bytes!("../starter-studios/classic.jpg"),
-            Self::AtmosphereAerie => include_bytes!("../starter-studios/atmosphere-aerie.jpg"),
-            Self::Pilot => include_bytes!("../starter-studios/pilot.jpg"),
-            Self::GameShow => include_bytes!("../starter-studios/game-show.jpg"),
-        }
     }
 
     pub(crate) fn workspace(self) -> Workspace {

@@ -38,6 +38,8 @@ All positions, durations, handles and fades count **integer frames on the edit c
 
 Lanes 1 through 8 take their type from their first placement. Picture clips keep linked sound. A sound-only placement makes the row an audio lane until it empties. Negative lanes −1 through −8 extract only audio from a source with sound. Each lane can have gaps. Same-lane overlap, duplicate clip IDs, unknown assets, nonpositive durations and out-of-source ranges fail validation. IDs for clips and assets begin with a lowercase ASCII letter and contain up to 64 lowercase letters, digits or hyphens. The names `constructor` and `prototype` are reserved.
 
+An optional document `groups` array links selections across lanes. Each member array contains at least two distinct clip or timed graphic IDs from this edit. An ID may appear in only one group. The desk creates and removes these groups locally. Splitting a grouped clip adds its new tail to the group. Deleting a member removes its ID and dissolves the group when fewer than two members remain. A wire transaction still targets named IDs individually.
+
 | Operation | Effect |
 | --- | --- |
 | `rename` | Change the edit name. |
@@ -50,7 +52,7 @@ Lanes 1 through 8 take their type from their first placement. Picture clips keep
 | `crop`, `linkCrop` | Supply normalized source coordinates `x,y,w,h` within the image. The minimum width and height are 0.01. The common crop applies to both orientations until a portrait override is set. Relinking clears the override. |
 | `grade` | Replace the grade. Exposure is in EV from −4 to +4. Contrast, saturation, warmth, tint and RGB offsets for shadows, midtones and highlights range from −1 to +1. Missing properties reset to neutral. |
 | `audio`, `fades` | Replace gain (−96 to +24 dB) and mute, or replace the pair of audio and pair of video fade lengths. Each pair's total must fit. |
-| `transform` | Replace a clip’s framing, animation, audio balance and ordered effect stack. Clip keys use source frames. |
+| `transform` | Replace a clip’s framing, animation, audio balance, fade shapes and ordered effect stack. Clip keys use source frames. |
 | `transition` | Set a positive length in frames and a `kind` of `dissolve`, `wipe`, `dip`, `slide`, `zoom`, `flash` or `blur` on the incoming clip. An adjacent preceding clip on the same video track is required. A null value removes the transition. |
 | `title`, `deleteTitle` | Place or replace a timed graphic with `value`. Remove it by `id`. |
 
@@ -67,13 +69,19 @@ Use `alignment` to place a transition relative to the picture cut. Let `n` be th
 
 Adjacent transitions cannot overlap. Keep the interval within the lengths of both adjacent clips on their respective sides of the cut. The edit duration and stored trim points stay unchanged. Audio uses the original cut by default. Use `Edit::cut_handles` and `CutHandles::limit` to check the available range.
 
-Set `audioCrossfade` to true to blend linked sound across the same interval. Both adjacent sources must have audio. The incoming source starts earlier by the number of frames before the cut and the outgoing source continues for the number of frames after it. A linear audio crossfade overrides the two touching edge fades while enabled. Setting it to false or removing the transition restores those fades. Other gain, pan and mute controls still apply.
+Set `audioCrossfade` to true to blend linked sound across the same interval. Both adjacent sources must have audio. The incoming source starts earlier by the number of frames before the cut and the outgoing source continues for the number of frames after it. The crossfade replaces the two touching fade lengths while enabled. Setting it to false or removing the transition restores those fades. Other gain, pan and mute controls still apply.
 
 Wipes and slides accept `direction` of `right` (default), `left`, `down` or `up`. All transitions accept a `curve` of `linear` (default) or `ease` for smooth acceleration and deceleration. Dip and Flash reveal the incoming picture from black or white. Blur and Zoom dissolve into a sharpening or scaling picture.
 
 ```json
 {"op":"transition","id":"answer","value":{"kind":"wipe","frames":12,"alignment":"center","direction":"up","curve":"ease"}}
 ```
+
+### Audio curves and split edits
+
+Optional `transform.fadeInCurve` and `transform.fadeOutCurve` fields accept `linear` (default), `smooth` (half-cosine) and `power` (equal-power sine). The audio inspector exposes the choices after a fade has a duration. A linked crossfade uses the outgoing clip’s end curve and incoming clip’s start curve. Changing its shape in the transition inspector updates both.
+
+**Detach audio** inserts the original sound on a free audio lane and mutes the picture clip. It preserves source timing, balance, gain keys and fades. **J cut** and **L cut** detach sound for an adjacent pair and roll only the shared audio edge, using up to half a second of real source handles. Roll the audio edge again for finer timing. The placement and roll share one undo step. Turn off linked crossfades before detaching.
 
 ### Tone curves
 
@@ -93,7 +101,7 @@ An omitted clip `transform` is the identity. The `transform` operation replaces 
 {"op":"transform","id":"opening","value":{"x":0.42,"scale":1.1,"effects":[{"kind":"warm","amount":0.3}],"keys":[{"property":"scale","at":90,"value":1.1,"easing":"ease"},{"property":"scale","at":164,"value":1.25}]}}
 ```
 
-Clip `keys` use absolute **source** frame numbers. At the playhead, compute `sourceIn + playhead - start`. Moving, trimming and splitting keep the curve anchored to the original footage. Graphic keys use **elapsed frames** from the graphic’s own start. Up to 64 keys per item are allowed, with each property and frame pair unique. Both support `x`, `y` and `opacity`. Clips also accept `rotation`, `scale`, `width`, `height`, `gainDb` (−96 to +24), `contrast` and `saturation` (−1 to 1). Gain and grade keys override their static values until the final key for a property is removed. Use `transform` to edit those curves, preserving other transform values. Graphics accept `size`. Outside a keyed span the end value holds. Each outgoing interval uses `linear` by default, `ease` for a smooth start and stop, or `hold` for a step. In Inspector, select the diamond to add or remove a key. Select **Fade**, **Rise** or **Pop** to replace a graphic’s opacity, vertical position or size curve with an editable intro. Adjusting a keyed property creates a point at the playhead. The arrows jump between points. On the Monitor, drag a selected graphic or turn on **Transform → Handles** for a video clip. Drag inside to move, use corners to resize, or drag the round handle to rotate footage.
+Clip `keys` use absolute **source** frame numbers. At the playhead, compute `sourceIn + playhead - start`. Moving, trimming and splitting keep the curve anchored to the original footage. Graphic keys use **elapsed frames** from the graphic’s own start. Up to 64 keys per item are allowed, with each property and frame pair unique. Both support `x`, `y` and `opacity`. Clips also accept `rotation`, `scale`, `width`, `height`, `gainDb` (−96 to +24), `contrast` and `saturation` (−1 to 1). Gain and grade keys override their static values until the final key for a property is removed. Use `transform` to edit those curves, preserving other transform values. Graphics accept `size`. Outside a keyed span the end value holds. Each outgoing interval uses `linear` by default, `ease` for a smooth start and stop, or `hold` for a step. A custom cubic uses `bezier-AAA-BBB`, where each three-digit integer is an ordinate from 000 through 999 divided by 999. Time handles are fixed at one third and two thirds. For example, `bezier-000-999` matches `ease`. Select **Curve** after adding two keyframes and drag either handle. **Lane** exposes the selected picture property on the clip. Drag a point to retime it, click it to seek, or double-click it to remove it. Drag gain points on the waveform vertically to adjust their levels. In Inspector, select the diamond to add or remove a key. Select **Fade**, **Rise** or **Pop** to replace a graphic’s opacity, vertical position or size curve with an editable intro. Adjusting a keyed property creates a point at the playhead. The arrows jump between points. On the Monitor, drag a selected graphic or turn on **Transform → Handles** for a video clip. Drag inside to move, use corners to resize, or drag the round handle to rotate footage.
 
 Title and caption `style` accepts `font` (`bold`, `sans`, `serif`, `mono` or `italic`), `align` (`left`, `center` or `right` anchor), `uppercase`, `stroke`, `shadow`, `opacity`, `backgroundColor` (six-digit RGB hex), `lineSpacing` (extra space between lines in multiples of the base font size from 0 to 1) and `keys`. The original `background` flag still controls whether the box is visible. Left and right anchors place the corresponding edge at `x`.
 

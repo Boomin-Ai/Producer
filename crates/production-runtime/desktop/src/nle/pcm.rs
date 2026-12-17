@@ -3,6 +3,7 @@
 use super::{BLOCK, FRAME_BYTES};
 use crate::nle::{Edit, Paths};
 use anyhow::Result;
+use producer_production_contract::editorial::{FadeCurve, Keyframe};
 use std::collections::BTreeMap;
 
 #[path = "pcm_index.rs"]
@@ -17,12 +18,34 @@ struct Span {
     source: u64,
     fade_in: u64,
     fade_out: u64,
+    in_curve: FadeCurve,
+    out_curve: FadeCurve,
     gain: [f32; 2],
+    envelope: Vec<Keyframe>,
+}
+
+impl Span {
+    // The keys and source position are both counted in 48 kHz samples.
+    // Hold end values just like editorial::Transform::sample and export.
+    fn level(&self, at: u64) -> f32 {
+        let i = self.envelope.partition_point(|k| k.at <= at);
+        let db = if i == 0 {
+            self.envelope[0].value
+        } else if let Some(next) = self.envelope.get(i) {
+            let prev = &self.envelope[i - 1];
+            let t = (at - prev.at) as f64 / (next.at - prev.at) as f64;
+            prev.value + (next.value - prev.value) * prev.interpolate(t)
+        } else {
+            self.envelope[i - 1].value
+        };
+        10f64.powf(db / 20.) as f32
+    }
 }
 
 pub(super) struct Mix {
     inputs: Vec<Source>,
     spans: Vec<Span>,
+    gain_step: u64,
     cursor: u64,
     end: u64,
 }
@@ -34,12 +57,22 @@ impl Mix {
         start: u64,
         active: &impl Fn() -> bool,
     ) -> Option<Self> {
+        Self::open_until(edit, paths, start, edit.duration(), active)
+    }
+
+    pub(super) fn open_until(
+        edit: &Edit,
+        paths: &Paths,
+        start: u64,
+        end: u64,
+        active: &impl Fn() -> bool,
+    ) -> Option<Self> {
         let fps = u64::from(edit.fps);
         if fps == 0 || 48000 % fps != 0 || edit.clips.len() > 256 {
             return None;
         }
         let samples = |frames: u64| frames * (48000 / fps);
-        let end = edit.duration();
+        let end = end.min(edit.duration());
         let mut clips: Vec<_> = edit.clips.iter().filter(|c| edit.audible(c)).collect();
         clips.sort_by_key(|c| (c.lane, c.start));
         let mut ids = BTreeMap::new();
@@ -53,10 +86,13 @@ impl Mix {
             if c.end() <= start || c.start >= end {
                 continue;
             }
-            // Keep the exact automation evaluator for keyframed audio.
-            if c.transform.keys.iter().any(|k| k.property == "gainDb") {
-                return None;
+            let mut envelope = c.transform.keys.iter()
+                .filter(|k| k.property == "gainDb")
+                .cloned().collect::<Vec<_>>();
+            for point in &mut envelope {
+                point.at = samples(point.at);
             }
+            envelope.sort_unstable_by_key(|k| k.at);
             let input = if let Some(i) = ids.get(&original.asset) {
                 *i
             } else {
@@ -69,14 +105,17 @@ impl Mix {
                 i
             };
             let pan = c.transform.pan;
-            let gain = 10_f64.powf(c.gain_db / 20.);
+            let gain = if envelope.is_empty() { 10_f64.powf(c.gain_db / 20.) } else { 1. };
             spans.push(Span {
                 input,
+                envelope,
                 start: samples(c.start),
                 end: samples(c.end()),
                 source: samples(c.source_in),
                 fade_in: samples(c.fade_in),
                 fade_out: samples(c.fade_out),
+                in_curve: c.transform.fade_in_curve,
+                out_curve: c.transform.fade_out_curve,
                 gain: [
                     (gain * (1. - pan.max(0.))) as f32,
                     (gain * (1. + pan.min(0.))) as f32,
@@ -86,6 +125,7 @@ impl Mix {
         Some(Self {
             inputs,
             spans,
+            gain_step: crate::nle::render::gain_step(edit.fps),
             cursor: samples(start),
             end: samples(end),
         })
@@ -116,14 +156,22 @@ impl Mix {
                 }
                 let pcm = &mut bytes[..(to - from) as usize * FRAME_BYTES];
                 self.inputs[span.input].read(span.source + (from - span.start), pcm)?;
+                let mut level = 1.;
+                let mut next = if span.envelope.is_empty() { to } else { from };
                 for (i, frame) in pcm.chunks_exact(FRAME_BYTES).enumerate() {
                     let at = from + i as u64;
-                    let mut fade = 1.;
+                    if at == next {
+                        let sample = span.source + at - span.start;
+                        let phase = sample % self.gain_step;
+                        level = span.level(sample - phase);
+                        next = at + self.gain_step - phase;
+                    }
+                    let mut fade = level;
                     if at - span.start < span.fade_in {
-                        fade *= (at - span.start) as f32 / span.fade_in as f32;
+                        fade *= span.in_curve.at((at - span.start) as f32 / span.fade_in as f32);
                     }
                     if span.end - at < span.fade_out {
-                        fade *= (span.end - at) as f32 / span.fade_out as f32;
+                        fade *= span.out_curve.at((span.end - at) as f32 / span.fade_out as f32);
                     }
                     let out = &mut mix[(at - self.cursor) as usize];
                     for (channel, sample) in frame.chunks_exact(2).enumerate() {
@@ -210,6 +258,31 @@ mod tests {
     }
 
     #[test]
+    fn short_scrub_mix_matches_the_playback_window_and_ignores_later_offline_media() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("scrub.wav");
+        std::fs::write(&path, wave())?;
+        let (mut doc, paths) = fixture(path);
+        let playback = collect(&doc, &paths, 0)?;
+        let mut missing = doc.assets["a"].clone();
+        missing.id = "missing".into();
+        doc.assets.insert("missing".into(), missing);
+        doc.clips.push(Clip {
+            id: "later".into(), asset: "missing".into(), lane: 1, start: 6, duration: 3,
+            ..Default::default()
+        });
+        let mut sample = Vec::new();
+        Mix::open_until(&doc, &paths, 2, 5, &|| true)
+            .unwrap()
+            .pump(&|| true, |block| {
+                sample.extend_from_slice(block.unwrap());
+                Ok(())
+            })?;
+        assert_eq!(sample, playback[2 * 1600 * 4..5 * 1600 * 4]);
+        Ok(())
+    }
+
+    #[test]
     fn monitor_mix_respects_position_gain_pan_fades_mute_and_cancel() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("monitor.wav");
@@ -250,7 +323,7 @@ mod tests {
 
     #[test]
     fn linked_crossfade_uses_both_source_handles_and_respects_solo() -> Result<()> {
-        use producer_production_contract::editorial::{Keyframe, Transition, TransitionAlignment};
+        use producer_production_contract::editorial::{Transition, TransitionAlignment};
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("monitor.wav");
         std::fs::write(&path, wave())?;
@@ -283,7 +356,41 @@ mod tests {
             value: -3.,
             easing: "linear".into(),
         });
-        assert!(Mix::open(&e, &paths, 0, &|| true).is_none());
+        let keyed = collect(&e, &paths, 4)?;
+        assert_eq!(&keyed[..2], &2500i16.to_le_bytes());
+        assert_eq!(&keyed[2..4], &(-708i16).to_le_bytes());
+        assert_eq!(keyed, collect(&e, &paths, 0)?[4 * 1600 * 4..]);
+        Ok(())
+    }
+
+    #[test]
+    fn cubic_gain_and_shaped_fades_are_stable_during_scrub() -> Result<()> {
+        use producer_production_contract::editorial::put_key;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("envelope.wav");
+        std::fs::write(&path, wave())?;
+        let (mut e, paths) = fixture(path);
+        let c = &mut e.clips[0];
+        c.fade_in = 2;
+        c.fade_out = 2;
+        c.transform.fade_in_curve = FadeCurve::Power;
+        c.transform.fade_out_curve = FadeCurve::Smooth;
+        put_key(&mut c.transform.keys, "gainDb", 2, -12.);
+        put_key(&mut c.transform.keys, "gainDb", 6, 0.);
+        c.transform.keys[0].easing = "bezier-000-000".into();
+        let mix = collect(&e, &paths, 0)?;
+        for (at, level, db) in [(2usize, std::f64::consts::FRAC_1_SQRT_2, -11.8125),
+                                (3, 1., -10.5), (5, 0.5, 0.)] {
+            let start = at * 1600 * 4;
+            let sample = i16::from_le_bytes([mix[start], mix[start+1]]);
+            let expected = ((at+1) as f64 * 1000. * level * 10f64.powf(db/20.)).round() as i16;
+            assert!((sample-expected).abs() <= 1);
+            assert_eq!(collect(&e, &paths, at as u64)?, mix[start..]);
+        }
+        for fps in [24, 25, 30, 48, 50, 60] {
+            let step = crate::nle::render::gain_step(fps);
+            assert_eq!(48_000 / fps as u64 % step, 0);
+        }
         Ok(())
     }
 

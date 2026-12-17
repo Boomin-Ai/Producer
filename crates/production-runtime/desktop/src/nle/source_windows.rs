@@ -21,6 +21,13 @@ pub(super) struct Plan<'a> {
     pub complete: bool,
 }
 
+// A photograph has one immutable sample even if several clips reference
+// different ranges. The clip's own clock still drives transforms and fades.
+pub(super) fn still(name: &str) -> bool {
+    Path::new(name).extension().and_then(|v| v.to_str()).is_some_and(|ext|
+        ["png","jpg","jpeg"].iter().any(|v|ext.eq_ignore_ascii_case(v)))
+}
+
 pub(super) fn plan(e: &Edit, position: u64) -> Plan<'_> {
     let position = position.min(e.duration().saturating_sub(1));
     let step = (u64::from(e.fps)*6).clamp(1,180);
@@ -33,6 +40,12 @@ pub(super) fn plan(e: &Edit, position: u64) -> Plan<'_> {
             complete=false;
             return;
         };
+        if still(&e.assets[id].name) {
+            let priority = if position < start {(1,start-position)}
+                else if position >= start+duration {(2,position-(start+duration))} else {(0,0)};
+            requests.push((priority,Window{id, first:0, end:1}));
+            return;
+        }
         let first = offset.min(last);
         let length = duration.saturating_sub(hold).max(1).min(last-first+1);
         let current = position.saturating_sub(start).saturating_sub(hold).min(length-1);
@@ -66,6 +79,18 @@ pub(super) fn plan(e: &Edit, position: u64) -> Plan<'_> {
     let mut budget=MAX_FRAMES;
     for (_,w) in requests {
         if windows.iter().any(|v|v.id==w.id && v.first<=w.first && v.end>=w.end) {continue}
+        // A short insert can occur before a longer use of the same take.
+        // Extend that reader instead of spending a second slot for the overlap.
+        if let Some(v)=windows.iter_mut().find(|v|v.id==w.id && v.first<w.end && w.first<v.end
+            && v.end.max(w.end)-v.first.min(w.first)<=step) {
+            let merged=Window{id:w.id,first:v.first.min(w.first),end:v.end.max(w.end)};
+            let extra=merged.len()-v.len();
+            if extra<=budget {
+                budget-=extra;
+                *v=merged;
+                continue;
+            }
+        }
         if windows.len()>=MAX_WINDOWS || w.len()>budget {complete=false; continue}
         budget-=w.len();
         windows.push(w);
@@ -87,6 +112,16 @@ mod tests {
                 duration,source_in:1200,..Default::default()});
         }
         e
+    }
+
+    #[test]
+    fn long_repeated_graphics_cost_one_sample() {
+        let mut e=shots(3,2400);
+        for c in &mut e.clips { c.asset="roll-0".into(); }
+        e.assets.get_mut("roll-0").unwrap().name="Logo.PNG".into();
+        let p=plan(&e,4000);
+        assert!(p.complete);
+        assert_eq!(p.windows, [Window{id:"roll-0",first:0,end:1}]);
     }
 
     #[test]
@@ -121,6 +156,17 @@ mod tests {
         let p=plan(&e,89);
         assert_eq!(p.windows[0],Window{id:"roll-0",first:1200,end:1300});
         assert_eq!(p.windows[1],Window{id:"roll-1",first:1190,end:1290});
+    }
+
+    #[test]
+    fn earlier_insert_shares_the_reader_with_a_longer_take() {
+        let mut e=shots(25,20);
+        e.clips[0].source_in=1215;
+        e.clips[1].asset="roll-0".into();
+        let p=plan(&e,0);
+        assert!(p.complete);
+        assert_eq!(p.windows.len(),MAX_WINDOWS);
+        assert_eq!(p.windows[0],Window{id:"roll-0",first:1200,end:1235});
     }
 
     #[test]

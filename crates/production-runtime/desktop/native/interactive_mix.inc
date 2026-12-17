@@ -8,16 +8,17 @@ typedef struct {
     const uint8_t *bytes;
     uint32_t width, height;
     uint64_t stamp;
+    uint32_t rgba;
 } ProducerMixSource;
-_Static_assert(sizeof(ProducerMixSource) == 24, "Interactive image ABI");
+_Static_assert(sizeof(ProducerMixSource) == 32, "Interactive image ABI");
 
 @interface ProducerMixSurface : NSObject {
 @public
     BOOL busy;
     NSMutableDictionary *scratch;
     id<MTLCommandQueue> queue;
-    id<MTLTexture> textures[12];
-    uint64_t stamps[12];
+    id<MTLTexture> textures[16];
+    uint64_t stamps[16];
     id<MTLBuffer> uniforms;
     id<MTLBuffer> output;
     id<MTLBuffer> motion;
@@ -183,7 +184,7 @@ const char *producer_interactive_mix_error(void) {
 static bool mixPlane(ProducerMixSurface *s, NSUInteger index, MTLPixelFormat format,
                      NSUInteger w, NSUInteger h, const uint8_t *data, NSUInteger stride, uint64_t stamp) {
     id<MTLTexture> texture = s->textures[index];
-    if (texture.width != w || texture.height != h) {
+    if (texture.width != w || texture.height != h || texture.pixelFormat != format) {
         texture = mixTexture(format,w,h);
         if (!texture) return false;
         s->textures[index] = texture;
@@ -241,7 +242,7 @@ int32_t producer_interactive_submit(const char *shader, const void *params, size
         if ((!dst && !result) || !clips || !overlays || len != 36128) return 0;
         const uint32_t *counts = params;
         const NSUInteger w = counts[0], h = counts[1], n = counts[2];
-        if (n > 4 || counts[3] > 8 || n > counts[3] || ((w|h)&1) || !w || !h) return 0;
+        if (n > 6 || counts[3] > 8 || n > counts[3] || ((w|h)&1) || !w || !h) return 0;
         const NSUInteger bytes = w * h * 3 / 2;
         const unsigned view=h>w;
         ProducerMixSurface *s = mixClaim(view);
@@ -265,21 +266,26 @@ int32_t producer_interactive_submit(const char *shader, const void *params, size
             if (!s->uniforms || (!result && !s->output)) return 0;
             // Only layers requested by the draw are read by the shader.
             memcpy(s->uniforms.contents, params, 32 + 4512 * counts[3]);
-            for (NSUInteger i=0; i<4; ++i) {
+            for (NSUInteger i=0; i<6; ++i) {
                 if (i<n) {
                     ProducerMixSource v = clips[i];
                     NSUInteger iw = v.width, ih = v.height;
-                    if (!mixPlane(s,i,MTLPixelFormatR8Unorm,iw,ih,v.bytes,iw,v.stamp) ||
-                        !mixPlane(s,i+4,MTLPixelFormatRG8Unorm,iw/2,ih/2,v.bytes+iw*ih,iw,v.stamp)) return 0;
+                    if (v.rgba) {
+                        if (!mixPlane(s,i,MTLPixelFormatRGBA8Unorm,iw,ih,v.bytes,iw*4,v.stamp)) return 0;
+                        s->textures[i+6] = nil;
+                    } else if (!mixPlane(s,i,MTLPixelFormatR8Unorm,iw,ih,v.bytes,iw,v.stamp) ||
+                        !mixPlane(s,i+6,MTLPixelFormatRG8Unorm,iw/2,ih/2,v.bytes+iw*ih,iw,v.stamp)) return 0;
                 } else {
                     s->textures[i] = nil;
-                    s->textures[i+4] = nil;
+                    s->textures[i+6] = nil;
                 }
+            }
+            for (NSUInteger i=0; i<4; ++i) {
                 ProducerMixSource a = overlays[i];
                 if (a.bytes) {
-                    if (!mixPlane(s,i+8,MTLPixelFormatRGBA8Unorm,a.width,a.height,a.bytes,a.width*4,a.stamp)) return 0;
+                    if (!mixPlane(s,i+12,MTLPixelFormatRGBA8Unorm,a.width,a.height,a.bytes,a.width*4,a.stamp)) return 0;
                 } else {
-                    s->textures[i+8] = nil;
+                    s->textures[i+12] = nil;
                 }
             }
             id<MTLCommandBuffer> cb = [s->queue commandBuffer];
@@ -319,10 +325,10 @@ int32_t producer_interactive_submit(const char *shader, const void *params, size
             [enc setBuffer:motion ? s->motion : s->uniforms offset:0 atIndex:2];
             [enc setBytes:&hasMotion length:sizeof(hasMotion) atIndex:3];
             if(result){
-                [enc setTexture:CVMetalTextureGetTexture((__bridge CVMetalTextureRef)yPlane) atIndex:12];
-                [enc setTexture:CVMetalTextureGetTexture((__bridge CVMetalTextureRef)uvPlane) atIndex:13];
+                [enc setTexture:CVMetalTextureGetTexture((__bridge CVMetalTextureRef)yPlane) atIndex:16];
+                [enc setTexture:CVMetalTextureGetTexture((__bridge CVMetalTextureRef)uvPlane) atIndex:17];
             } else [enc setBuffer:s->output offset:0 atIndex:1];
-            for (NSUInteger i=0; i<12; ++i) [enc setTexture:s->textures[i] ?: mixEmpty atIndex:i];
+            for (NSUInteger i=0; i<16; ++i) [enc setTexture:s->textures[i] ?: mixEmpty atIndex:i];
             [enc dispatchThreads:MTLSizeMake(w/2,h/2,1)
                   threadsPerThreadgroup:MTLSizeMake(16,8,1)];
             [enc endEncoding];

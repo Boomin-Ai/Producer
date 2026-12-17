@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 pub type MotionKey = Keyframe;
 pub const MOTION_KINDS: &[&str] = &[
-    "fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain",
+    "fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain","turbine","mercury",
 ];
 pub const MOTION_PROPERTIES: &[&str] = &["x","y","size","angle","opacity","width","speed","detail"];
 
@@ -24,7 +24,7 @@ pub struct Composition {
 pub struct MotionLayer {
     #[schemars(regex(pattern="^[a-zA-Z0-9_-]{1,32}$"))]
     pub id:String,
-    #[schemars(extend("enum"=["fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain"]))]
+    #[schemars(extend("enum"=["fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain","turbine","mercury"]))]
     pub kind:String,
     #[schemars(regex(pattern="^#[0-9a-fA-F]{6}$"))]
     pub color:String,
@@ -75,7 +75,7 @@ impl MotionLayer {
           && MOTION_KINDS.contains(&self.kind.as_str()) && crate::validate::color(&self.color)
           && crate::validate::color(&self.accent) && MOTION_PROPERTIES.iter().all(|p|valid(p,self.base(p)))
           && self.keys.len()<=64 && self.keys.iter().all(|k|k.at<frames && valid(&k.property,k.value)
-              && matches!(&*k.easing,"hold"|"ease"|"linear") && keys.insert((&k.property,k.at)))
+              && k.valid_easing() && keys.insert((&k.property,k.at)))
     }
 }
 impl Composition {

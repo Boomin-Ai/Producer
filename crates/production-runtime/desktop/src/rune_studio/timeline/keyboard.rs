@@ -3,11 +3,6 @@
 use super::*;
 use rune::{Key, KeyEvent};
 
-pub(super) enum Item {
-    Clip(Clip),
-    Text(Title),
-}
-
 // Do not let a stray Space repeat the last button (e.g. pressing Delete).
 // For everything else Rune first routes to sliders, fields and focused controls.
 pub(in crate::rune_studio) fn preview_key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -16,13 +11,17 @@ pub(in crate::rune_studio) fn preview_key(s: &mut Studio, event: &KeyEvent, tx: 
         tx.cancel_pointer();
         return true;
     }
-    if event.key == Key::Escape && cancel_asset_drag(s) { tx.cancel_pointer(); return true; }
+    if event.key == Key::Escape && cancel_asset_drag(s) {
+        tx.cancel_pointer();
+        return true;
+    }
     if event.key == Key::Escape
         && (s.nle.ui.revision.is_some()
             || s.nle.ui.drop_hint.is_some()
             || s.nle.ui.gesture.is_some()
             || s.nle.ui.text_gesture.is_some())
     {
+        s.nle.ui.stop_precision();
         tx.cancel_pointer();
         return true;
     }
@@ -34,8 +33,9 @@ fn owns_focus(s: &Studio, tx: &Tx) -> bool {
         || s.updates.open
         || s.slot_picker.is_some()
         || s.activity
-        || s.desk_ui.menu || s.desk_ui.monitor_menu.is_some()
-        || s.nle.ui.lane_menu.is_some_and(|m|m.current(s))
+        || s.desk_ui.menu
+        || s.desk_ui.monitor_menu.is_some()
+        || s.nle.ui.lane_menu.is_some_and(|m| m.current(s))
         || s.people_settings
         || s.clip_settings
         || s.compact_control.is_some()
@@ -90,10 +90,37 @@ fn owns_focus(s: &Studio, tx: &Tx) -> bool {
     workspace.editing() && matches!(tx.focused(), None | Some("edit-desk"))
 }
 
+pub(super) fn menu_open(s: &Studio) -> bool {
+    let n = &s.nle;
+    n.reviewed().is_none()
+        && (n.ui.view_menu
+            || n.ui
+                .cut_menu
+                .as_ref()
+                .is_some_and(|(_, rev)| *rev == n.edit.revision)
+            || tracks::groups::menu_open(s))
+}
+
 pub(in crate::rune_studio) fn key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // The context menu owns the action until it closes. In particular, a
+    // Delete or Space here must not leak to the clip underneath.
+    if menu_open(s) {
+        if event.key == Key::Escape {
+            tracks::groups::dismiss_menu(s);
+            s.nle.ui.view_menu = false;
+            s.nle.ui.cut_menu = None;
+            return true;
+        }
+        let menu_focus = tx.focus_within("timeline-context")
+            || tx.focus_within("timeline-display-options")
+            || tx.focus_within("cut-menu");
+        return event.mods.cmd
+            || event.mods.ctrl
+            || matches!(event.key, Key::Delete | Key::Backspace)
+            || (!menu_focus && matches!(&event.key, Key::Text(value) if value == " "));
+    }
     let m = event.mods;
-    if m.alt
-        || (m.ctrl && cfg!(target_os = "macos"))
+    if (m.ctrl && cfg!(target_os = "macos"))
         || (m.logo && !cfg!(target_os = "macos"))
         || !owns_focus(s, tx)
     {
@@ -103,6 +130,20 @@ pub(in crate::rune_studio) fn key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx)
         Key::Text(t) if !m.cmd => t.as_str(),
         _ => "",
     };
+    // On US Mac layouts Option-comma and Option-period produce ≤ and ≥.
+    if m.alt {
+        if m.shift
+            || m.cmd
+            || s.nle.source_preview()
+            || s.nle.reviewed().is_some()
+            || s.nle.ui.shortcuts
+            || !matches!(text, "," | "." | "≤" | "≥")
+        {
+            return false;
+        }
+        precision::slide(s, if matches!(text, "," | "≤") { -1 } else { 1 });
+        return true;
+    }
     if s.nle.reviewed().is_none() && (text == "?" || (m.shift && text == "/")) {
         if !tx.key_repeat() {
             toggle_help(s);
@@ -192,6 +233,9 @@ pub(in crate::rune_studio) fn key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx)
         (_, "\\") => fit(s),
         (_, "Z" | "z") if m.shift => fit(s),
         (_, "," | ".") if !m.shift => nudge(s, if text == "," { -1 } else { 1 }),
+        (_, "," | "." | "<" | ">") if m.shift => {
+            precision::slip(s, if matches!(text, "," | "<") { -1 } else { 1 })
+        }
         // Destructive, modal and toggle actions must wait for a new key press.
         _ if tx.key_repeat() => return false,
         (Key::Command('b' | 'k'), _) if !m.shift => split(s),
@@ -200,13 +244,26 @@ pub(in crate::rune_studio) fn key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx)
         (Key::Command('z'), _) => s.nle.undo(),
         (Key::Command('y'), _) if !m.shift => s.nle.redo(),
         (Key::Backspace | Key::Delete, _) if !m.cmd => remove(s, m.shift),
-        (Key::Command('c' | 'x'), _) if !m.shift => copy(s, event.key == Key::Command('x')),
-        (Key::Command('v'), _) if !m.shift => paste(s),
+        (Key::Command('c' | 'x'), _) if !m.shift => {
+            tracks::groups::copy(s, event.key == Key::Command('x'));
+        }
+        (Key::Command('v'), _) if !m.shift => {
+            tracks::groups::paste(s);
+        }
         (Key::Command('i'), _) if !m.shift => s.nle.import(),
         (Key::Command('s'), _) if m.shift => s.nle.save_as(),
+        (Key::Command('a'), _) if !m.shift => tracks::groups::select_all(s),
+        (Key::Command('g'), _) if m.shift => tracks::groups::ungroup(s),
+        (Key::Command('g'), _) => tracks::groups::group(s),
+        (Key::Command('d'), _) if !m.shift => tracks::groups::duplicate(s),
+        (_, "q" | "w") if !m.shift => precision::ripple(s, text == "q"),
+        (_, "h" | "H") if m.shift => precision::toggle_audio(s),
+        (_, "h") => precision::toggle_skim(s),
         (_, "n") if !m.shift => s.nle.ui.free ^= true,
         (_, "d") if !m.shift => select_at_playhead(s),
         (Key::Escape, _) if !m.cmd => {
+            precision::leave(s);
+            tracks::groups::clear(s);
             s.nle.selected = None;
             s.nle.ui.title = None;
             s.nle.ui.transition = None;
@@ -227,6 +284,7 @@ fn fit(s: &mut Studio) {
 }
 
 fn select_at_playhead(s: &mut Studio) {
+    tracks::groups::clear(s);
     let n = &mut s.nle;
     n.ui.title = None;
     n.ui.transition = None;
@@ -244,6 +302,9 @@ fn select_at_playhead(s: &mut Studio) {
 }
 
 fn nudge(s: &mut Studio, delta: i64) {
+    if tracks::groups::nudge(s, delta) {
+        return;
+    }
     let op = if let Some(t) = titles::selected(s) {
         let Some(start) = t.start.checked_add_signed(delta) else {
             return;
@@ -266,112 +327,6 @@ fn nudge(s: &mut Studio, delta: i64) {
     s.nle.apply(vec![op]);
 }
 
-fn copy(s: &mut Studio, cut: bool) {
-    let item = if let Some(t) = titles::selected(s) {
-        Item::Text(t.clone())
-    } else if let Some(c) = selected(s) {
-        Item::Clip(c.clone())
-    } else {
-        return;
-    };
-    if cut {
-        let revision = s.nle.edit.revision;
-        remove(s, false);
-        if s.nle.edit.revision == revision {
-            return;
-        }
-    }
-    s.nle.ui.clipboard = Some(item);
-    s.nle.status = if cut {
-        "Cut to timeline clipboard"
-    } else {
-        "Copied to timeline clipboard"
-    }
-    .into();
-}
-
-fn paste(s: &mut Studio) {
-    let n = &mut s.nle;
-    let Some(item) = &n.ui.clipboard else {
-        return;
-    };
-    let id = new_id(&n.edit);
-    let start = n.position;
-    let mut clip = match item {
-        Item::Text(t) => {
-            n.apply(vec![Op::Title {
-                value: Title {
-                    id: id.clone(),
-                    start,
-                    ..t.clone()
-                },
-            }]);
-            titles::select(s, &id);
-            return;
-        }
-        Item::Clip(c) => c.clone(),
-    };
-    // Preserve the original lane when possible. Otherwise choose an available
-    // lane of the same type, like placing a new item from the Assets panel.
-    let Some(lane) =
-        std::iter::once(clip.lane)
-            .chain((1..=8).map(|i| i * clip.lane.signum()))
-            .find(|&lane| {
-                !n.edit.lane(lane).locked && (lane<0 || !n.edit.clips.iter().any(|c|c.lane==lane)
-                    || n.edit.assets.get(&clip.asset).is_some_and(|a| n.edit.audio_lane(lane)!=a.video))
-                    && !n.edit.clips.iter().any(|c| {
-                        c.lane == lane && c.start < start + clip.duration && start < c.end()
-                    })
-            })
-    else {
-        n.status = "No unlocked track has room at the playhead.".into();
-        return;
-    };
-    clip.id = id.clone();
-    // A transition belongs to the old cut and depends on another clip.
-    // The copied source's grade, framing, gain and fades travel together.
-    let mut ops = vec![
-        Op::Insert {
-            id: id.clone(),
-            asset: clip.asset.clone(),
-            start,
-            source_in: clip.source_in,
-            duration: clip.duration,
-            lane,
-        },
-        Op::Crop {
-            id: id.clone(),
-            value: clip.crop,
-            portrait: false,
-        },
-        Op::Grade {
-            id: id.clone(),
-            value: clip.grade.clone(),
-        },
-        Op::Audio {
-            id: id.clone(),
-            gain_db: clip.gain_db,
-            muted: clip.muted,
-        },
-    ];
-    ops.push(fades(&clip));
-    if let Some(value) = clip.portrait {
-        ops.push(Op::Crop {
-            id: id.clone(),
-            value,
-            portrait: true,
-        });
-    }
-    let revision = n.edit.revision;
-    n.apply(ops);
-    if n.edit.revision != revision {
-        n.ui.title = None;
-    n.ui.transition = None;
-        n.selected = Some(id);
-        n.seek(start);
-    }
-}
-
 pub(super) fn toggle_help(s: &mut Studio) {
     s.nle.ui.shortcuts ^= true;
 }
@@ -380,7 +335,10 @@ pub(super) fn keys_label(label: &str) -> String {
     if cfg!(target_os = "macos") {
         label.to_owned()
     } else {
-        label.replace('⌘', "Ctrl+").replace('⇧', "Shift+")
+        label
+            .replace('⌘', "Ctrl+")
+            .replace('⇧', "Shift+")
+            .replace('⌥', "Alt+")
     }
 }
 
@@ -414,9 +372,18 @@ pub(super) fn guide() -> El {
         ("Delete / ⇧Delete", "Delete or ripple delete on this track"),
         (
             "⌘C / ⌘X / ⌘V",
-            "Copy, cut or paste a clip or title at the playhead",
+            "Copy, cut or paste the selection at the playhead",
         ),
         (", / .", "Nudge selection one frame left or right"),
+        (
+            "⇧, / ⇧.",
+            "Slip the source one frame without moving the clip",
+        ),
+        ("⌥, / ⌥.", "Slide between two neighbors by one frame"),
+        ("Q / W", "Ripple trim from the start or end to the playhead"),
+        ("H / ⇧H", "Toggle hover skimming or private scrub audio"),
+        ("⌘A / ⌘D", "Select all or duplicate the selection"),
+        ("⌘G / ⇧⌘G", "Group or ungroup the selection"),
         ("⌘Z / ⇧⌘Z", "Undo or redo"),
         ("N", "Toggle snapping"),
         ("− / +", "Zoom out or in around the playhead"),

@@ -244,3 +244,100 @@ fn auxiliary_timeline_transport_receives_nle_keys_while_live_controls_do_not() {
     press(&mut rt, Key::Command('b'), false);
     assert_eq!(rt.state.nle.edit.clips.len(), 2);
 }
+
+#[test]
+fn precision_keys_and_scrub_preferences_stay_private() {
+    let mut rt = fixture();
+    focus(&mut rt, "sequence");
+    assert!(!precision::skim(&rt.state));
+    assert!(!precision::audio(&rt.state));
+    press(&mut rt, Key::Text("h".into()), false);
+    assert!(precision::skim(&rt.state));
+    let rect = rt.presented("tile-one-false").unwrap().0;
+    rt.pointer_move(rect[0] + rect[2] * 0.30, rect[1] + rect[3] * 0.35);
+    rt.frame(0.);
+    assert!(precision::hover_frame(&rt.state).is_some());
+    assert_eq!(rt.state.nle.position, 60);
+    assert_eq!(rt.state.nle.edit.revision, 0);
+    rt.pointer_move(0., 0.);
+    rt.frame(0.);
+    assert_eq!(precision::hover_frame(&rt.state), None);
+    focus(&mut rt, "sequence");
+    press(&mut rt, Key::Text("H".into()), true);
+    assert!(precision::audio(&rt.state));
+    assert!(precision::skim(&rt.state));
+    rt.update(|s, _| {
+        s.nle.monitor(false);
+        precision::hover(s, 10);
+    });
+    assert_eq!(precision::hover_frame(&rt.state), None);
+    assert!(!rt.state.nle.private());
+    assert_eq!(rt.state.nle.position, 60);
+}
+
+#[test]
+fn slip_and_ripple_are_undoable_single_edits() {
+    let mut rt = fixture();
+    focus(&mut rt, "sequence");
+    press(&mut rt, Key::Text(">".into()), true);
+    let c = &rt.state.nle.edit.clips[0];
+    assert_eq!((c.source_in, c.start, c.duration), (21, 0, 120));
+    press(&mut rt, Key::Text("q".into()), false);
+    let c = &rt.state.nle.edit.clips[0];
+    assert_eq!((c.source_in, c.start, c.duration), (81, 0, 60));
+    assert_eq!(rt.state.nle.position, 0);
+    press(&mut rt, Key::Command('z'), false);
+    assert_eq!(rt.state.nle.edit.clips[0].duration, 120);
+    rt.update(|s, _| s.nle.seek(75));
+    press(&mut rt, Key::Text("w".into()), false);
+    let c = &rt.state.nle.edit.clips[0];
+    assert_eq!((c.source_in, c.start, c.duration), (21, 0, 75));
+    assert_eq!(rt.state.nle.position, 75);
+}
+
+#[test]
+fn group_shortcuts_move_and_delete_as_one_and_block_single_clip_edits() {
+    let mut rt = fixture();
+    focus(&mut rt, "sequence");
+    press(&mut rt, Key::Text("s".into()), false);
+    press(&mut rt, Key::Command('a'), false);
+    assert!(tracks::groups::multiple(&rt.state));
+    press(&mut rt, Key::Command('g'), false);
+    assert_eq!(rt.state.nle.edit.groups.len(), 1);
+    let rev = rt.state.nle.edit.revision;
+    press(&mut rt, Key::Text(">".into()), true);
+    assert_eq!(rt.state.nle.edit.revision, rev);
+    press(&mut rt, Key::Text(".".into()), false);
+    let clips = &rt.state.nle.edit.clips;
+    assert_eq!((clips[0].start, clips[1].start), (1, 61));
+    press(&mut rt, Key::Delete, false);
+    assert!(rt.state.nle.edit.clips.is_empty());
+    assert!(rt.state.nle.edit.groups.is_empty());
+    press(&mut rt, Key::Command('z'), false);
+    assert_eq!(rt.state.nle.edit.groups.len(), 1);
+    assert_eq!(rt.state.nle.edit.clips.len(), 2);
+    press(&mut rt, Key::Command('a'), false);
+    press(&mut rt, Key::Command('g'), true);
+    assert!(rt.state.nle.edit.groups.is_empty());
+}
+
+#[test]
+fn display_and_cut_menus_protect_the_edit_and_escape_closes_without_deselecting() {
+    let mut rt = fixture();
+    focus(&mut rt, "sequence");
+    for cut in [false, true] {
+        rt.update(|s, _| {
+            if cut {
+                s.nle.ui.cut_menu = Some(("one".into(), s.nle.edit.revision));
+            } else {
+                s.nle.ui.view_menu = true;
+            }
+        });
+        assert!(menu_open(&rt.state));
+        press(&mut rt, Key::Command('b'), false);
+        assert_eq!(rt.state.nle.edit.revision, 0);
+        press(&mut rt, Key::Escape, false);
+        assert!(!menu_open(&rt.state));
+        assert_eq!(rt.state.nle.selected.as_deref(), Some("one"));
+    }
+}

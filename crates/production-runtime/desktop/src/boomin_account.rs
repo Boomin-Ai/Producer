@@ -551,10 +551,7 @@ pub fn prepare_room(
         .filter(|t| !t.is_empty())
         .unwrap_or("Studio")
         .into();
-    match setup {
-        Some(setup) => setup.apply(&mut project)?,
-        None => crate::studio_presets::Starter::Classic.apply(&mut project)?,
-    }
+    setup.unwrap_or_default().apply(&mut project)?;
     project.compile()?;
     save_json(&tmp.path().join("room.json"), &project)?;
     save_json(
@@ -630,7 +627,7 @@ mod tests {
             serde_json::from_slice(&fs::read(first.join("room.json")).unwrap()).unwrap();
         assert_eq!(project.room, room.id.to_string());
         assert_eq!(project.production.id, format!("room-{}", room.id));
-        assert_eq!(project.mounted_set.as_deref(), Some("classic"));
+        assert!(project.mounted_set.is_none());
         project.production.title = "My local edit".into();
         save_json(&first.join("room.json"), &project).unwrap();
         assert_eq!(first, prepare_room(root.path(), "brand-a", "brand-a", &room, None).unwrap());

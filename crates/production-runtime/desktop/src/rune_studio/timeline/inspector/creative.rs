@@ -1,6 +1,7 @@
 //! Keep all creative operations on the same path as Assistant, including
 //! live private previews, revision checks and one undo step per drag.
 use super::*;
+mod easing;
 use producer_production_contract::editorial::{put_key, Effect, Keyframe, Transform};
 
 #[derive(Clone)]
@@ -183,6 +184,7 @@ fn animated_controls(
         .saturating_sub(timing.start)
         .min(timing.duration - 1);
     let at = timing.source + local;
+    let mut first = None;
     for &(name, label, min, max, default) in properties {
         let curve = target.keys().iter().any(|k| k.property == name);
         let static_clip = if !curve && matches!(name, "contrast" | "saturation" | "gainDb") {
@@ -236,25 +238,7 @@ fn animated_controls(
             format!("{:.1}%", 100. * current)
         };
         let base = target.clone();
-        let field = slider(
-            s,
-            // Keep the original travel for the wide -96..+24 dB range.
-            // Its short label leaves room for the keyframe button.
-            if name == "gainDb" { width } else { width - 27. },
-            label,
-            current,
-            min,
-            max,
-            if rotate {
-                1.
-            } else if name == "gainDb" {
-                0.1
-            } else {
-                0.005
-            },
-            default,
-            value,
-            move |v| {
+        let write = move |v| {
                 if let Some(c) = &static_clip {
                     if name == "gainDb" {
                         return Op::Audio {
@@ -277,22 +261,44 @@ fn animated_controls(
                 let mut next = base.clone();
                 next.set(name, at, v);
                 next.op()
-            },
-        );
+            };
+        let geometry = matches!(target, Target::Clip(..))
+            && matches!(name, "x"|"y"|"width"|"height"|"rotation"|"scale"|"opacity");
+        let paired = geometry && width >= 262. && match name {
+            "x" | "y" => !target.keys().iter().any(|k| matches!(k.property.as_str(), "x" | "y")),
+            "width" | "height" => !target.keys().iter().any(|k| matches!(k.property.as_str(), "width" | "height")),
+            _ => false,
+        };
+        let field = if geometry {
+            let caption = match name {
+                "x" if paired => "X", "y" if paired => "Y",
+                "width" if paired => "W", "height" if paired => "H",
+                "rotation" if width < 270. => "Angle",
+                _ => label,
+            };
+            geometry::number(s,label,label,caption,current,min,max,
+                if rotate { 0.1 } else { 0.001 },default, if rotate { 1. } else { 100. },
+                if rotate { format!("{current:.1}°") } else { value },write.clone())
+        } else {
+            slider(s, if name == "gainDb" { width } else { width - 27. },
+                label,current,min,max, if rotate { 1. } else if name == "gainDb" { 0.1 } else { 0.005 },
+                default,value,write.clone())
+        };
         let can_key = (timing.start..timing.start + timing.duration).contains(&s.nle.position);
         let limit = point.is_none() && target.keys().len() >= 64;
-        body = body.child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(2.)
+        let parameter = row().w_full().items_center().gap(2.)
                 .child(col().w(0.).min_w(0.).grow(1.).child(field.disabled(curve && limit)))
                 .child(
                     chip(
                         &format!("key-{name}"),
                         if point.is_some() { "◆" } else { "◇" },
                         point.is_some(),
-                        commit(toggle),
+                        move |s| {
+                            if matches!(&toggle, Target::Clip(..)) {
+                                s.nle.ui.key_lane = Some(name.to_owned());
+                            }
+                            s.nle.apply(vec![toggle.clone().op()]);
+                        },
                     )
                     .help(if !can_key {
                         "Move playhead onto this item"
@@ -302,8 +308,31 @@ fn animated_controls(
                         "Add keyframe"
                     })
                     .disabled(!can_key || limit),
-                ),
-        );
+                );
+        if paired && matches!(name, "x" | "width") {
+            first = Some(parameter);
+            continue;
+        }
+        if let Some(left) = first.take() {
+            body = body.child(geometry::pair(left, parameter));
+        } else if geometry && rotate {
+            let mut stops = row().w_full().gap(3.);
+            for (text,degrees) in [("−90°",-90.),("0°",0.),("+90°",90.)] {
+                let apply = write.clone();
+                stops = stops.child(chip(&format!("rotation-{text}"),text,current == degrees,
+                    move |s| s.nle.apply(vec![apply(degrees)])).grow(1.).px(3.).h(21.).disabled(curve && limit));
+            }
+            let ring = geometry::dial(s,current,write).disabled(curve && limit);
+            if width >= 245. {
+                body = body.child(row().items_center().gap(8.).w_full().child(ring)
+                    .child(col().w(0.).grow(1.).min_w(0.).gap(2.).child(parameter).child(stops)));
+            } else {
+                body = body.child(parameter).child(row().w_full().items_center().gap(4.).child(ring)
+                    .child(col().w(0.).grow(1.).min_w(0.).child(stops)));
+            }
+        } else {
+            body = body.child(parameter);
+        }
         let visible = target
             .keys()
             .iter()
@@ -333,6 +362,18 @@ fn animated_controls(
                 .help("Jump to keyframe"),
             );
         }
+        if matches!(&target, Target::Clip(..)) && name != "gainDb" {
+            let show = s.nle.ui.key_lane.as_deref() == Some(name);
+            options = options.child(chip(&format!("rail-{name}"), "Lane", show, move |s| {
+                s.nle.ui.key_lane = (!show).then(|| name.to_owned());
+            }).help("Show keyframes on the selected clip · Drag to retime"));
+        }
+        let open = s.nle.ui.curve_editor.as_deref() == Some(name);
+        if visible.len() > 1 {
+            options = options.child(chip(&format!("ease-{name}-graph"), "Curve", open, move |s| {
+                s.nle.ui.curve_editor = (!open).then(|| name.to_owned());
+            }).help("Shape the easing between adjacent keyframes"));
+        }
         if let Some(i) = point {
             for (ease, text) in [("linear", "Linear"), ("ease", "Ease"), ("hold", "Hold")] {
                 let mut next = target.clone();
@@ -345,6 +386,9 @@ fn animated_controls(
             options = options.child(title(format!("{} keys", visible.len()), 10., 500., MINT));
         }
         body = body.child(options);
+        if open && visible.len() > 1 {
+            body = body.child(easing::panel(s, target.clone(), name, at, timing, width));
+        }
     }
     body
 }
@@ -434,40 +478,23 @@ pub(super) fn motion(s: &Studio, c: &Clip, width: f32) -> El {
             commit(Target::Clip(c.id.clone(), next)),
         ));
     }
-    controls = controls.child(framing).child(
-        row()
-            .w_full()
-            .gap(3.)
-            .scroll_x()
-            .child(chip(
-                "transform-handles",
-                "Handles",
-                s.nle.ui.motion_handles,
-                |s| {
-                    s.nle.ui.motion_handles ^= true;
-                    s.nle.ui.crop_handles = false;
-                },
-            ))
-            .child(chip(
-                "transform-flip-x",
-                "Flip X",
-                c.transform.flip_x,
-                commit(Target::Clip(c.id.clone(), flip_x)),
-            ))
-            .child(chip(
-                "transform-flip-y",
-                "Flip Y",
-                c.transform.flip_y,
-                commit(Target::Clip(c.id.clone(), flip_y)),
-            ))
-            .child(chip(
-                "transform-reset",
-                "Reset",
-                false,
-                commit(Target::Clip(c.id.clone(), reset)),
-            )),
-    );
-    controls
+    let handles = chip("transform-handles", "Handles", s.nle.ui.motion_handles, |s| {
+        s.nle.ui.motion_handles ^= true;
+        s.nle.ui.crop_handles = false;
+    }).help("Move and resize in the monitor");
+    let flip_x = chip("transform-flip-x", "Flip X", c.transform.flip_x,
+        commit(Target::Clip(c.id.clone(), flip_x))).help("Flip horizontally");
+    let flip_y = chip("transform-flip-y", "Flip Y", c.transform.flip_y,
+        commit(Target::Clip(c.id.clone(), flip_y))).help("Flip vertically");
+    let reset = chip("transform-reset", "Reset", false,
+        commit(Target::Clip(c.id.clone(), reset))).help("Reset transform and its keyframes");
+    controls = controls.child(framing);
+    if width < 229. {
+        controls.child(geometry::pair(handles, reset)).child(geometry::pair(flip_x, flip_y))
+    } else {
+        controls.child(row().w_full().gap(2.)
+            .child(handles.grow(1.)).child(flip_x.grow(1.)).child(flip_y.grow(1.)).child(reset.grow(1.)))
+    }
 }
 
 pub(super) fn balance(s: &Studio, c: &Clip, width: f32) -> El {

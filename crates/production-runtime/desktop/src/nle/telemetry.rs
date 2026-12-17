@@ -385,6 +385,34 @@ impl Session {
 
     // One short readout while editing. For dual output show the slower view.
     // Keep formatting and quantile work out of the render callback.
+    pub(crate) fn drawn_preview_height(&self) -> Option<u32> {
+        let mode = self.monitor_mode();
+        let state = self.player.stats.telemetry.0.try_lock().ok()?;
+        let mut lowest = u32::MAX;
+        for i in indices(self.view) {
+            let (_, _, height) = state.monitors[i].draws.last.filter(|v| v.0 == mode)?;
+            lowest = lowest.min(height);
+        }
+        Some(lowest)
+    }
+
+    pub(crate) fn preview_badge(&self) -> String {
+        if let Some(proxy) = self.held_quality() { return proxy.into(); }
+        let request = self.preview_quality();
+        match self.drawn_preview_height() {
+            Some(h) if request == "Auto" || (request == "1080p" && h < 1080) =>
+                format!("{request} → {h}p"),
+            _ => request.into(),
+        }
+    }
+
+    // A paused still is normally full resolution. Pausing does not constitute
+    // a playback quality recovery. Wait for a real play or scrub submission.
+    pub(crate) fn moving_preview_height(&self) -> Option<u32> {
+        if !matches!(self.monitor_mode(), Mode::Play | Mode::Scrub) { return None; }
+        self.drawn_preview_height()
+    }
+
     pub(crate) fn monitor_readout(&self) -> String {
         let mode = self.monitor_mode();
         let state = self.player.stats.telemetry.0.lock().unwrap();

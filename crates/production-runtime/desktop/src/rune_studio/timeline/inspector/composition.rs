@@ -91,6 +91,8 @@ fn name(kind: &str) -> &'static str {
         "waves" => "Waves",
         "ridge" => "Ridge",
         "grain" => "Grain",
+        "turbine" => "Turbine",
+        "mercury" => "Mercury",
         _ => "Layer",
     }
 }
@@ -103,16 +105,18 @@ fn new_layer(kind: &str) -> MotionLayer {
         accent: "#FFF3D8".into(),
         size: match kind {
             "flare" => 0.025,
+            "turbine" => 0.43,
             "trail" | "burst" | "ring" | "particle" => 0.32,
             "disc" | "box" => 0.16,
             _ => 1.,
         },
         width: match kind {
             "ring" => 0.04,
+            "turbine" => 0.22,
             "disc" => 1.,
             _ => 0.5,
         },
-        speed: if kind == "trail" { 0.12 } else { 1. },
+        speed: if matches!(kind, "trail" | "turbine") { 0.12 } else { 1. },
         opacity: if kind == "grain" { 0.22 } else { 1. },
         ..Default::default()
     }
@@ -449,6 +453,12 @@ fn parameter(kind: &str, property: &str) -> Option<&'static str> {
         (_, "y") => "Position Y",
         (_, "opacity") => "Opacity",
         ("fill", "size") => "Span",
+        ("turbine", "width") => "Bore",
+        ("turbine", "detail") => "Teeth",
+        ("turbine", "speed") => "Turns/s",
+        ("mercury", "size") => "Wavelength",
+        ("mercury", "width") => "Progress",
+        ("mercury", "detail") => "Ripple",
         ("sky" | "waves" | "ridge" | "grain", "size") => "Scale",
         ("flare", "size") => "Core",
         (_, "size") => "Radius",

@@ -1,6 +1,7 @@
 //! Editorial documents and the private viewer belong to a studio. Only an
 //! explicit, revision-checked take may move a rendered edit onto Program.
 mod analysis;
+pub(crate) mod voice;
 mod clock;
 #[cfg(all(debug_assertions,target_os="macos"))]
 pub(crate) mod motion_bench;
@@ -19,6 +20,7 @@ pub(crate) mod live;
 pub(crate) mod motion;
 mod package;
 mod playback;
+pub(crate) use playback::inspect::{Inspection, ScrubAudio};
 pub(crate) use playback::decoder::DecoderShutdown;
 mod project;
 mod render;
@@ -68,6 +70,7 @@ pub(crate) fn ffmpeg() -> PathBuf {
 }
 pub(crate) enum Dialog {
     Import,
+    TimelineImport(String),
     Relink(String),
     ImportCaptions(u64),
     ExportCaptions(u64),
@@ -76,16 +79,17 @@ pub(crate) enum Dialog {
     Export,
 }
 enum Message {
-    Probed(u64, PathBuf, Result<Asset>),
+    Probed(u64, PathBuf, Result<Asset>, Option<String>),
     Data(u64, String, analysis::Analysis),
     Loaded(u64, PathBuf, Result<project::Loaded>),
     Collected(PathBuf),
+    Exported(std::sync::Weak<Edit>, [PathBuf; 2]),
     Saved(u64, Result<()>),
     Notice(String),
     Output(Result<String>),
 }
 enum Job {
-    Import(u64, PathBuf, u32, Option<(String, String)>),
+    Import(u64, PathBuf, u32, Option<(String, String)>, Option<String>),
     Analyze(u64, PathBuf, Asset, u32),
     Open(u64, PathBuf),
 }
@@ -97,8 +101,10 @@ enum Output {
 
 pub(crate) struct Session {
     pub edit: Arc<Edit>,
+    pub(crate) voice:voice::Recorder,
     pub(crate) capture: live::Capture,
     review_media: live::Window,
+    pub(crate) review_ranges: Vec<(u64,u64)>,
     pub ui: Ui,
     pub visible: bool,
     pub selected: Option<String>,
@@ -106,6 +112,10 @@ pub(crate) struct Session {
     pub playing: bool,
     shuttle_clock: Option<(Instant, u64, i8)>,
     pub status: String,
+    pub(crate) preview_issue: Option<String>,
+    // Private, session-only. A new document, relink or edit invalidates the
+    // suggestion without holding the previous media graph alive.
+    latest_export: Option<(std::sync::Weak<Edit>, [PathBuf; 2])>,
     pub dialog: Option<Dialog>,
     pub surfaces: [NativeSurface; 2],
     monitor_waker: Option<rune::Waker>,
@@ -147,8 +157,10 @@ impl Default for Session {
         let (tx, rx) = mpsc::sync_channel(128);
         let session = Self {
             edit: Default::default(),
+            voice: voice::Recorder::configured(),
             capture: Default::default(),
             review_media: Default::default(),
+            review_ranges: Vec::new(),
             ui: Default::default(),
             visible: false,
             selected: None,
@@ -156,6 +168,8 @@ impl Default for Session {
             playing: false,
             shuttle_clock: None,
             status: String::new(),
+            preview_issue: None,
+            latest_export: None,
             dialog: None,
             surfaces: std::array::from_fn(|_| NativeSurface::new()),
             monitor_waker: None,
@@ -205,6 +219,11 @@ impl Drop for Session {
 }
 
 impl Session {
+    #[cfg(all(test, debug_assertions, target_os="macos"))]
+    pub(crate) fn disable_fixture_saves(&mut self) {
+        self.read_only = true;
+        self.saves = None;
+    }
     pub(crate) fn clip_writable(&self) -> bool {
         !self.read_only
     }
@@ -341,7 +360,7 @@ impl Session {
                     break;
                 }
                 match job {
-                    Job::Import(epoch, path, fps, relink) => {
+                    Job::Import(epoch, path, fps, relink, target) => {
                         let res = storage::probe(&ffmpeg(), &path, fps).and_then(|mut a| {
                             if let Some((id, hash)) = relink {
                                 anyhow::ensure!(
@@ -352,7 +371,7 @@ impl Session {
                             }
                             Ok(a)
                         });
-                        if reply.send(Message::Probed(epoch, path, res)).is_err() {
+                        if reply.send(Message::Probed(epoch, path, res, target)).is_err() {
                             break;
                         }
                     }
@@ -406,12 +425,11 @@ impl Session {
             .retain(|id, _| self.edit.assets.contains_key(id));
         self.peaks.retain(|id, _| self.edit.assets.contains_key(id));
         for (id, a) in &self.edit.assets {
-            if !self.paths.get(id).is_some_and(|p| p.is_file()) {
-                self.status = format!("Offline · Relink {}", a.name);
-            }
             if let Some(path) = self.paths.get(id) {
-                if let Ok(m) = path.metadata() {
+                if let Some(m) = path.metadata().ok().filter(|m| m.is_file()) {
                     self.sizes.insert(id.clone(), m.len());
+                } else {
+                    self.status = format!("Offline · Relink {}", a.name);
                 }
                 self.job(Job::Analyze(
                     self.epoch.load(Ordering::Acquire),
@@ -467,7 +485,15 @@ impl Session {
         self.future.clear();
     }
     pub fn apply(&mut self, ops: Vec<Op>) {
-        match self.edit.apply(self.edit.revision, &ops) {
+        self.commit_edit(self.edit.apply(self.edit.revision, &ops));
+    }
+    pub(crate) fn arrange(&mut self, ops: &[Op], groups: Option<Vec<Vec<String>>>) {
+        if self.review.is_none() && (!ops.is_empty() || groups.as_ref().is_some_and(|g| *g != self.edit.groups)) {
+            self.commit_edit(self.edit.arrange(ops, groups));
+        }
+    }
+    fn commit_edit(&mut self, result: std::result::Result<Edit, String>) {
+        match result {
             Ok(next) => {
                 self.remember();
                 self.edit = Arc::new(next);
@@ -546,24 +572,21 @@ impl Session {
         if edit.is_some() {
             self.end_source();
         }
+        self.review_ranges.clear();
+        if let Some(draft) = edit.as_ref().filter(|draft| !Arc::ptr_eq(draft, &self.edit)) {
+            // Diff once per review. The draw loop only sees a sorted list of marks.
+            let clips: BTreeMap<_,_> = self.edit.clips.iter().map(|c|(&c.id,c)).collect();
+            let titles: BTreeMap<_,_> = self.edit.titles.iter().map(|t|(&t.id,t)).collect();
+            self.review_ranges.extend(draft.clips.iter()
+                .filter(|c| clips.get(&c.id) != Some(c)).map(|c|(c.start,c.end())));
+            self.review_ranges.extend(draft.titles.iter()
+                .filter(|t| titles.get(&t.id) != Some(t)).map(|t|(t.start,t.end())));
+            self.review_ranges.sort_unstable();
+            self.review_ranges.dedup();
+        }
         if edit.is_some() && self.review.is_none() {
             self.saved_position = self.position;
-            self.position = edit
-                .as_ref()
-                .and_then(|e| {
-                    e.clips
-                        .iter()
-                        .filter(|c| !self.edit.clips.contains(c))
-                        .map(|c| c.start)
-                        .chain(
-                            e.titles
-                                .iter()
-                                .filter(|t| !self.edit.titles.contains(t))
-                                .map(|t| t.start),
-                        )
-                        .min()
-                })
-                .unwrap_or(0);
+            self.position = self.review_ranges.first().map_or(0, |range| range.0);
         }
         if self.review.is_some() && edit.is_none() {
             self.position = self.saved_position;
@@ -653,6 +676,7 @@ impl Session {
             .clone()
     }
     fn refresh(&mut self) {
+        self.ui.stop_precision();
         self.player.stop();
         self.player.stats.telemetry.scope(self);
         self.player.stats.telemetry.input(telemetry::Mode::Hold, Instant::now());
@@ -661,7 +685,13 @@ impl Session {
         self.dirty = true;
         self.due = Instant::now();
     }
+    pub(crate) fn retry_preview(&mut self) {
+        if self.private() && self.preview_issue.is_some() && !self.playing {
+            self.refresh();
+        }
+    }
     pub fn seek(&mut self, frame: u64) {
+        self.ui.stop_precision();
         // Keep the last requested skim alive on pointer-up. Immediately
         // canceling it leaves the previous clip visible during a cold seek.
         if self.player.skimming() && !self.playing && !self.player.original {
@@ -795,6 +825,12 @@ impl Session {
     pub fn save_as(&mut self) {
         self.dialog = Some(Dialog::Save)
     }
+    pub(crate) fn export_files(&self) -> Option<&[PathBuf; 2]> {
+        let (edit, files) = self.latest_export.as_ref()?;
+        (self.review.is_none() && std::ptr::eq(edit.as_ptr(), Arc::as_ptr(&self.edit)))
+            .then_some(files)
+    }
+
     pub fn export(&mut self) {
         if self.edit.duration() == 0 {
             self.status = "Add a clip before exporting".into();
@@ -837,12 +873,15 @@ impl Session {
         self.intent = Some(Output::Return);
     }
     pub fn import_path(&mut self, path: PathBuf) {
+        self.queue_import(path, None);
+    }
+    pub(crate) fn queue_import(&mut self, path: PathBuf, target: Option<String>) {
         self.status = "Reading media…".into();
         self.job(Job::Import(
             self.epoch.load(Ordering::Acquire),
             path,
             self.edit.fps,
-            None,
+            None, target,
         ));
     }
     pub fn relink_path(&mut self, id: &str, path: PathBuf) {
@@ -852,7 +891,7 @@ impl Session {
                 self.epoch.load(Ordering::Acquire),
                 path,
                 self.edit.fps,
-                Some((id.to_owned(), a.hash.clone())),
+                Some((id.to_owned(), a.hash.clone())), None,
             ));
         }
     }
@@ -907,10 +946,14 @@ impl Session {
                         }
                         (p, res)
                     } else {
-                        let res = render::pair(&edit, &paths, &dest, || true).map(|_| ());
+                        let res = render::pair(&edit, &paths, &dest, || true).map(|files| {
+                            let _ = tx.send(Message::Exported(Arc::downgrade(&edit), files));
+                        });
                         (dest, res)
                     };
                     let _ = tx.send(Message::Notice(match result {
+                        Ok(()) if matches!(action, Dialog::Export) =>
+                            format!("Export ready · {}", dest.display()),
                         Ok(()) => format!("Saved · {}", dest.display()),
                         Err(e) => format!("Save failed · {e}"),
                     }));
@@ -993,8 +1036,13 @@ impl Session {
                     Err(e) => self.status = format!("Could not save timeline · {e}"),
                 }
             }
+            Message::Exported(source, files) => {
+                if std::ptr::eq(source.as_ptr(), Arc::as_ptr(&self.edit)) {
+                    self.latest_export = Some((source, files));
+                }
+            }
             Message::Notice(n) => self.status = n,
-            Message::Probed(epoch, path, res) if epoch == self.epoch.load(Ordering::Acquire) => {
+            Message::Probed(epoch, path, res, target) if epoch == self.epoch.load(Ordering::Acquire) => {
                 let asset = match res {
                     Ok(a) => a,
                     Err(e) => {
@@ -1012,13 +1060,38 @@ impl Session {
                     self.status = e;
                     return;
                 }
+                let mut status = format!("Imported · {}", asset.name);
+                if let Some(tab) = target {
+                    if self.timeline_id() == tab && self.review.is_none() && !self.read_only && !self.voice.active() {
+                        let lane = (1..=8).map(|i| if asset.video {i} else {-i})
+                            .find(|&l| !next.lane(l).locked && (!asset.video || !next.audio_lane(l)));
+                        if let Some(lane) = lane {
+                            let start = next.duration();
+                            let clip = format!("import-{}", uuid::Uuid::new_v4().simple());
+                            let op = Op::Insert {asset:id.clone(), id:clip.clone(), start, duration:asset.frames, source_in:0, lane};
+                            match next.apply(next.revision, &[op]) {
+                                Ok(edit) => {
+                                    next = edit;
+                                    self.selected = Some(clip);
+                                    self.position = start;
+                                    self.ui.first = 0.;
+                                    self.ui.zoom = 0.;
+                                    self.ui.track_y = 0.;
+                                    self.focus_timeline();
+                                    status = format!("Added to timeline · {}", asset.name);
+                                }
+                                Err(e) => status = format!("Assets only · {e}"),
+                            }
+                        } else {status = "Assets only · unlock a compatible lane".into();}
+                    } else {status = "Assets only · timeline changed or busy".into();}
+                }
                 self.remember();
                 if let Ok(m) = path.metadata() {
                     self.sizes.insert(id.clone(), m.len());
                 }
                 Arc::make_mut(&mut self.paths).insert(id, path.clone());
                 self.edit = Arc::new(next);
-                self.status = format!("Imported · {}", asset.name);
+                self.status = status;
                 self.changed();
                 self.job(Job::Analyze(
                     epoch,
@@ -1100,7 +1173,7 @@ impl Session {
         if self.root != handle.root {
             self.attach(&handle.root);
         }
-        let mut changed = false;
+        let mut changed = self.ui.poll_precision() | self.poll_voice();
         let visible = snapshot.project.workspace.timeline_visible();
         let aux = snapshot.project.workspace.aux_monitors()
             .filter(|(_, route)| route.target == crate::workspace::MonitorTarget::Timeline)
@@ -1177,11 +1250,9 @@ impl Session {
                     self.due = Instant::now();
                 }
             }
-            if let Some(err) = err {
-                self.status = err;
-            } else if self.status.starts_with("Preview unavailable · ") {
-                self.status.clear();
-            }
+            // Transport failures remain actionable even if an unrelated
+            // import or edit updates the ordinary status string.
+            self.preview_issue = err;
             // Rune wakes on every published surface even when the surrounding
             // desk can be reused. Under pressure coalesce only the HUD refresh;
             // the playhead model, both pictures and audio always run at rate.
@@ -1285,4 +1356,35 @@ mod rehearsal;
 pub(crate) fn motion_swatch(t:&producer_production_contract::editorial::Title,fps:u32,local:u64,portrait:bool)->anyhow::Result<image::RgbaImage>{
     let (w,h)=if portrait {(360,640)}else{(640,360)};
     compositor::swatch(t,fps,local,w,h)
+}
+
+#[cfg(test)]
+#[test]
+fn timeline_import_targets_only_the_requesting_tab() {
+    let mut s = Session::default();
+    let tab = s.timeline_id().to_owned();
+    let epoch = s.epoch.load(Ordering::Acquire);
+    let import = |s: &mut Session, target: Option<String>, video: bool| {
+        let name = if video { "sample.mp4" } else { "sample.wav" };
+        let hash = if video { "a" } else { "b" }.repeat(64);
+        let asset = Asset {
+            id: format!("media-{}", &hash[..40]), hash, name: name.into(),
+            frames: 30, video, audio: true, words: vec![],
+            width: if video { 1920 } else { 0 }, height: if video { 1080 } else { 0 },
+        };
+        s.event(Message::Probed(epoch, name.into(), Ok(asset), target));
+    };
+    import(&mut s, None, true);
+    assert_eq!(s.edit.assets.len(), 1, "{}", s.status);
+    assert!(s.edit.clips.is_empty());
+    import(&mut s, Some("other".into()), false);
+    assert!(s.edit.clips.is_empty());
+    import(&mut s, Some(tab.clone()), true);
+    assert_eq!(s.edit.duration(), 30, "{}", s.status);
+    assert_eq!(s.edit.clips[0].lane, 1);
+    import(&mut s, Some(tab), false);
+    assert_eq!(s.edit.duration(), 60, "{}", s.status);
+    assert!(s.edit.clips.iter().any(|c|c.lane == -1 && c.start == 30));
+    s.undo();
+    assert_eq!(s.edit.duration(), 30);
 }

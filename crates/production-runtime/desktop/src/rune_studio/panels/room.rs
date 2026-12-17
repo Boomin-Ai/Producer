@@ -9,10 +9,213 @@ pub(super) fn set_layout(s: &mut Studio, layout: RoomLayout) {
 pub(super) fn inside(r: DockRect, x: f32, y: f32) -> bool {
     x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
 }
-pub(super) fn editing_area(mut r: DockRect) -> DockRect {
-    r.y += 36.;
-    r.h = (r.h - 36.).max(1.);
-    r
+// Empty docks do not reserve an imaginary strip of workspace. Small
+// targets inside the center serve both the add button and a drag release.
+pub(super) fn edge_target(
+    ws: &Workspace,
+    bounds: crate::workspace::RoomBounds,
+    edge: Edge,
+) -> Option<DockRect> {
+    let r = bounds.docks[edge as usize];
+    if r.w > 0. && r.h > 0. {
+        return None;
+    }
+    let mut c = bounds.center;
+    let (cells, _) = ws.center_grid().geometry(c);
+    let compact = compact_center(&cells);
+    if compact {
+        c.y += 28.;
+        c.h = (c.h - 28.).max(1.);
+    }
+    let w = 78_f32.min((c.w * 0.42).max(1.));
+    let h = 26_f32.min(c.h.max(1.));
+    let mut x = match edge {
+        Edge::Left => c.x + 5.,
+        Edge::Right => c.x + c.w - w - 5.,
+        _ => c.x + (c.w - w) * 0.5,
+    };
+    let mut y = match edge {
+        Edge::Top => c.y + 5.,
+        Edge::Bottom => c.y + (c.h - h - 41.).max(0.),
+        _ => c.y + (c.h - h) * 0.5,
+    };
+    // A centered empty-edge target can sit over the settings and close
+    // buttons of an adjoining grid cell. Shift along its edge to clear them.
+    if !compact {
+        for (_, cell) in cells {
+            if x < cell.x + cell.w
+                && x + w > cell.x + cell.w - 54.
+                && y < cell.y + 31.
+                && y + h > cell.y
+            {
+                if edge.side() {
+                    y = (cell.y - h - 5.).max(c.y + 35.);
+                } else {
+                    x = (cell.x + cell.w - w - 56.).max(c.x + 5.);
+                }
+            }
+        }
+    }
+    if edge.side() && c.w < 325. {
+        y = c.y + 35.;
+    }
+    Some(DockRect { x, y, w, h })
+}
+
+fn compact_center(cells: &[(PanelId, DockRect)]) -> bool {
+    cells.len() > 1 && cells.iter().any(|(_, r)| r.w < 194. || r.h < 122.)
+}
+
+fn edge_name(edge: Edge) -> &'static str {
+    match edge {
+        Edge::Left => "Left",
+        Edge::Right => "Right",
+        Edge::Top => "Top",
+        Edge::Bottom => "Bottom",
+    }
+}
+
+// The same visible spans drive painting, frosted tiles, drop targets and
+// placement menus. A tab occupies the entire dock below the tab strip.
+pub(super) fn spans(ws: &Workspace, edge: Edge, length: f32) -> Vec<(PanelId, f32, f32)> {
+    let ids = ws.at(edge);
+    let dock = &ws.docks[&edge];
+    if ids.len() > 1 {
+        if ws.layout.tabbed[edge as usize] && !dock.collapsed {
+            let current = dock.active.filter(|p| ids.contains(p)).unwrap_or(ids[0]);
+            return vec![(current, 0., length)];
+        }
+        // A collapsed shelf hides the Timeline unless it is the only panel.
+        if dock.collapsed && ids.contains(&PanelId::Timeline) {
+            let mut visible = ws.clone();
+            visible.panels.get_mut(&PanelId::Timeline).unwrap().visible = false;
+            return visible.panel_spans(edge, length, false);
+        }
+    }
+    ws.panel_spans(edge, length, false)
+}
+
+pub(super) fn edit_edges(
+    mut body: El,
+    s: &Studio,
+    ws: &Workspace,
+    bounds: crate::workspace::RoomBounds,
+    viewport: [f32; 2],
+) -> El {
+    let placement = s
+        .drag_tile
+        .and_then(|(panel, [x, y])| panel_placement(ws, panel, x, y, viewport[0], viewport[1]));
+    for edge in Edge::ALL {
+        let ids = ws.at(edge);
+        let insert = match &placement {
+            Some(WorkspaceCommand::Place {
+                edge: target,
+                before,
+                ..
+            }) if *target == edge => Some(*before),
+            _ => None,
+        };
+        let dock = &ws.docks[&edge];
+        if let Some(r) = edge_target(ws, bounds, edge) {
+            let empty = ids.is_empty();
+            let hidden = dock.hidden && !(edge.side() && dock.collapsed);
+            let label = if empty {
+                format!("+ {}", edge_name(edge))
+            } else {
+                format!("Show {}", edge.key())
+            };
+            body = body.child(
+                button(
+                    format!("add-panel-{}", edge.key()),
+                    label,
+                    insert.is_some(),
+                    move |s| {
+                        if empty {
+                            open_picker(s, PanelTarget::Dock(edge));
+                        } else if hidden {
+                            s.commit_resize(WorkspaceCommand::HideDock {
+                                edge,
+                                hidden: false,
+                            });
+                        } else {
+                            s.commit_resize(WorkspaceCommand::Collapse {
+                                edge,
+                                collapsed: false,
+                            });
+                        }
+                    },
+                )
+                .absolute(r.x, r.y - 48.)
+                .size(r.w, r.h)
+                .px(3.)
+                .border(
+                    1.,
+                    color(if insert.is_some() {
+                        MINT
+                    } else {
+                        theme::TRANSPORT_BORDER
+                    }),
+                ),
+            );
+            continue;
+        }
+        let r = bounds.docks[edge as usize];
+        let tabbed = ws.layout.tabbed[edge as usize] && ids.len() > 1 && !dock.collapsed;
+        let spans = spans(ws, edge, r.length(edge));
+        for (i, &(id, offset, span)) in spans.iter().enumerate() {
+            let mut cell = if edge.side() {
+                DockRect {
+                    y: r.y + offset,
+                    h: span,
+                    ..r
+                }
+            } else {
+                DockRect {
+                    x: r.x + offset,
+                    w: span,
+                    ..r
+                }
+            };
+            if tabbed {
+                cell.y += 28.;
+                cell.h = (cell.h - 28.).max(1.);
+            }
+            let mut tile = edit_tile(s, id, PanelTarget::Dock(edge), cell.w, viewport)
+                .absolute(cell.x, cell.y - 48.)
+                .size(cell.w, cell.h)
+                .clip_rounded(6.);
+            let tail = insert == Some(None) && i + 1 == spans.len();
+            if insert == Some(Some(id)) || tail {
+                let marker = el().key("dock-insertion-mark").fill(color(MINT));
+                tile = tile.child(if edge.side() {
+                    marker
+                        .absolute(0., if tail { cell.h - 3. } else { 0. })
+                        .size(cell.w, 3.)
+                } else {
+                    marker
+                        .absolute(if tail { cell.w - 3. } else { 0. }, 0.)
+                        .size(3., cell.h)
+                });
+            }
+            body = body.child(tile);
+        }
+        let width = (r.w - 8.).clamp(1., if ids.len() > 1 { 224. } else { 180. });
+        let x = if r.h < 75. {
+            r.x + 4.
+        } else {
+            r.x + (r.w - width) * 0.5
+        };
+        body = body.child(
+            dock_controls(ws, edge, width, ids.len())
+                .key(format!("edit-tools-{}", edge.key()))
+                .absolute(x, r.y + r.h - 48. - 34.)
+                .size(width, 30.)
+                .radius(6.)
+                .fill(color(PANEL).alpha(0.92))
+                .border(1., color(theme::SEAM)),
+        );
+    }
+    body
 }
 
 fn open_picker(s: &mut Studio, target: PanelTarget) {
@@ -24,29 +227,12 @@ fn open_picker(s: &mut Studio, target: PanelTarget) {
     s.panel_menu = Some(target);
 }
 
-pub(super) fn dock_controls(
-    ws: &Workspace,
-    edge: Edge,
-    width: f32,
-    length: f32,
-    count: usize,
-) -> El {
+pub(super) fn dock_controls(ws: &Workspace, edge: Edge, width: f32, count: usize) -> El {
     let side = edge.side();
     let layout = ws.layout;
 
-    let empty = count == 0;
-    let mut group = if side && width >= 145. || empty && !side {
-        row().h(28.)
-    } else {
-        col().w(76.)
-    };
-    group = group.items_center().justify_center().gap(3.);
-    let name = match edge {
-        Edge::Left => "Left",
-        Edge::Right => "Right",
-        Edge::Top => "Top",
-        Edge::Bottom => "Bottom",
-    };
+    let group = row().items_center().justify_center().gap(3.);
+    let name = edge_name(edge);
     let add = button(
         format!("add-panel-{}", edge.key()),
         format!("+ {name}"),
@@ -57,7 +243,13 @@ pub(super) fn dock_controls(
     .px(5.)
     .label(format!("Add panel to {name} dock"))
     .help(format!("Add panel to {name} dock"));
-    let span_label = if side { "Full height" } else { "Full width" };
+    let span_label = if width < 188. && count > 1 {
+        "Full"
+    } else if side {
+        "Full height"
+    } else {
+        "Full width"
+    };
     let full = layout.spans(edge);
     let span = button(format!("span-{}", edge.key()), span_label, full, move |s| {
         let mut next = layout;
@@ -90,19 +282,32 @@ pub(super) fn dock_controls(
         });
         group = group.child(control);
     }
-    if side {
-        if width >= 145. {
-            group.w_full().scroll_x()
-        } else {
-            group
-                .h((if empty { 56_f32 } else { 84. }).min(length))
-                .scroll(Default::default())
-        }
-    } else if empty {
-        group.max_w((width - 5.).max(1.)).scroll_x()
-    } else {
-        group.h_full().scroll(Default::default())
+    group.scroll_x()
+}
+
+fn center_cell(
+    s: &Studio,
+    ws: &Workspace,
+    id: PanelId,
+    r: DockRect,
+    viewport: [f32; 2],
+    body: El,
+) -> El {
+    let content = surface(s, ws, id, r, viewport);
+    if !s.editing_docks {
+        return body.child(content);
     }
+    let selected = s
+        .drag_tile
+        .is_some_and(|(p, [x, y])| p != id && ws.centered(p) && inside(r, x, y));
+    let mut tile = edit_tile(s, id, PanelTarget::Center, r.w, viewport)
+        .absolute(r.x, r.y - 48.)
+        .size(r.w, r.h)
+        .clip_rounded(6.);
+    if selected {
+        tile = tile.border(2., color(MINT));
+    }
+    body.child(content.inert()).child(tile)
 }
 
 pub(super) fn center(
@@ -116,21 +321,55 @@ pub(super) fn center(
     let grid = ws.center_grid();
     let n = grid.len();
     let editing = s.editing_docks;
-    if layout.maximized && !editing {
-        return body.child(viewer::panel(s, area.w, area.h, layout).absolute(area.x, area.y - 48.));
+    if layout.maximized {
+        let monitor = viewer::panel(s, area.w, area.h, layout).absolute(area.x, area.y - 48.);
+        if !editing {
+            return body.child(monitor);
+        }
+        return body.child(monitor.inert()).child(
+            theme::edit_frost(el())
+                .key("edit-maximized")
+                .absolute(area.x, area.y - 48.)
+                .size(area.w, area.h)
+                .center()
+                .child(button(
+                    "layout-restore-monitor",
+                    "Restore layout",
+                    true,
+                    move |s| {
+                        set_layout(
+                            s,
+                            RoomLayout {
+                                maximized: false,
+                                ..layout
+                            },
+                        );
+                    },
+                )),
+        );
     }
-    let region = if editing { editing_area(area) } else { area };
+    let region = area;
     let (cells, lines) = grid.geometry(region);
+    let mut tools = None;
     if editing {
+        let width = (area.w - 8.).clamp(
+            1.,
+            match n {
+                2 | 3 => 324.,
+                1 => 174.,
+                _ => 100.,
+            },
+        );
         let mut bar = row()
             .key("center-tools")
-            .absolute(area.x + 2., area.y - 46.)
-            .size((area.w - 4.).max(1.), 32.)
+            .absolute(area.x + (area.w - width) * 0.5, area.y + area.h - 84.)
+            .size(width, 32.)
             .items_center()
             .gap(5.)
             .px(6.)
-            .fill(color(PANEL))
+            .fill(color(PANEL).alpha(0.92))
             .radius(6.)
+            .border(1., color(theme::SEAM))
             .child(title("Center", 12., 620., TEXT))
             .child(title(format!("{n} / 4"), 11., 500., MUTED))
             .child(el().grow(1.));
@@ -163,7 +402,7 @@ pub(super) fn center(
                 .label("Add panel to center"),
             );
         }
-        body = body.child(bar.scroll_x());
+        tools = Some(bar.scroll_x());
     }
     if n == 0 {
         let empty = col()
@@ -181,7 +420,7 @@ pub(super) fn center(
                 .label("Add panel to center"),
             );
         body = body.child(empty);
-    } else if !editing && n > 1 && cells.iter().any(|(_, r)| r.w < 194. || r.h < 122.) {
+    } else if compact_center(&cells) {
         // Keep every panel accessible at small window sizes without changing
         // the saved split or drawing two monitors.
         let active = s
@@ -213,32 +452,26 @@ pub(super) fn center(
             h: (region.h - 28.).max(1.),
             ..region
         };
-        return body.child(tabs).child(surface(s, ws, active, r, viewport));
+        body = center_cell(s, ws, active, r, viewport, body.child(tabs));
     } else {
         for (id, r) in cells {
-            if editing {
-                let selected = s
-                    .drag_tile
-                    .is_some_and(|(p, [x, y])| p != id && ws.centered(p) && inside(r, x, y));
-                let mut tile = edit_tile(s, id, PanelTarget::Center, (r.w - 4.).max(1.), viewport)
-                    .absolute(r.x + 2., r.y - 46.)
-                    .size((r.w - 4.).max(1.), (r.h - 4.).max(1.))
-                    .clip_rounded(6.);
-                if selected {
-                    tile = tile.border(2., color(MINT));
-                }
-                body = body.child(tile);
-            } else {
-                body = body.child(surface(s, ws, id, r, viewport));
-            }
+            body = center_cell(s, ws, id, r, viewport, body);
         }
         for (edge, rect) in lines {
             body = body.child(split_handle(layout, grid, edge, rect, region));
         }
     }
+    if let Some(bar) = tools {
+        body = body.child(bar);
+    }
     if editing {
         if let Some((id, [x, y])) = s.drag_tile {
-            if !ws.centered(id) && inside(area, x, y) && n < 4 {
+            if !ws.centered(id)
+                && matches!(
+                    panel_placement(ws, id, x, y, viewport[0], viewport[1]),
+                    Some(WorkspaceCommand::PlaceCenter { .. })
+                )
+            {
                 let mut preview = ws.clone();
                 if preview
                     .apply(WorkspaceCommand::PlaceCenter {
@@ -259,7 +492,10 @@ pub(super) fn center(
                                     if new { 2. } else { 1. },
                                     color(if new { MINT } else { theme::TAB_BORDER }),
                                 )
-                                .fill(color(if new { theme::TOOL_SELECTED } else { PANEL }))
+                                .fill(
+                                    color(if new { theme::TOOL_SELECTED } else { PANEL })
+                                        .alpha(0.65),
+                                )
                                 .child(title(
                                     panel.label(),
                                     14.,
@@ -351,8 +587,16 @@ pub(super) fn zoom(layout: RoomLayout) -> El {
 pub(super) fn maximize(layout: RoomLayout) -> El {
     tool(
         "monitor-maximize",
-        if layout.maximized { "monitor-restore" } else { "monitor-expand" },
-        if layout.maximized { "Restore Monitor" } else { "Maximize Monitor" },
+        if layout.maximized {
+            "monitor-restore"
+        } else {
+            "monitor-expand"
+        },
+        if layout.maximized {
+            "Restore Monitor"
+        } else {
+            "Maximize Monitor"
+        },
         layout.maximized,
         move |s| {
             if s.editing_docks {
@@ -367,7 +611,12 @@ pub(super) fn maximize(layout: RoomLayout) -> El {
             );
         },
     )
-    .size(26., 23.).help(if layout.maximized {"Restore Monitor"}else{"Maximize Monitor"})
+    .size(26., 23.)
+    .help(if layout.maximized {
+        "Restore Monitor"
+    } else {
+        "Maximize Monitor"
+    })
 }
 
 fn split_handle(
@@ -443,6 +692,120 @@ fn split_handle(
 mod tests {
     use super::*;
     use crate::rune_studio::test_capture;
+    #[test]
+    fn frost_preserves_maximized_collapsed_tabbed_and_actual_size_layouts() {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, commands, _) = engine::initial_room(root.path()).unwrap();
+        let mut snapshot = handle.snapshot();
+        snapshot.project.canvas.view = CanvasView::Landscape;
+        let ws = &mut snapshot.project.workspace;
+        ws.apply(WorkspaceCommand::SelectDesk { id: 1 }).unwrap();
+        ws.apply(WorkspaceCommand::Move {
+            panel: PanelId::People,
+            edge: Edge::Right,
+        })
+        .unwrap();
+        ws.apply(WorkspaceCommand::Collapse {
+            edge: Edge::Bottom,
+            collapsed: true,
+        })
+        .unwrap();
+        ws.apply(WorkspaceCommand::HideDock {
+            edge: Edge::Left,
+            hidden: true,
+        })
+        .unwrap();
+        ws.layout.actual_size = true;
+        ws.layout.tabbed[Edge::Right as usize] = true;
+        let mut s = Studio::new(root.path().into());
+        s.live = Some(Live {
+            handle,
+            snapshot,
+            performance: StudioPerformance::new(0),
+            clip_view: Some(Default::default()),
+            broadcast_view: Default::default(),
+            surfaces: std::array::from_fn(|_| NativeSurface::new()),
+            guest_thumbnail: NativeSurface::new(),
+            worker: None,
+            reviewing: Default::default(),
+            previewing: Default::default(),
+            guest_view: Default::default(),
+            updated: Instant::now(),
+        });
+        s.page = Page::Studio;
+        s.nle.monitor(true);
+        let mut rt = rune::Runtime::new(
+            s,
+            |s, _| workspace(s, 1320., 820.),
+            (1320., 820.),
+            rune::Env::default(),
+        );
+        let settle = |rt: &mut rune::Runtime<Studio>| {
+            rt.frame(0.02);
+            rt.settle_all();
+            rt.frame(0.02);
+        };
+        settle(&mut rt);
+        rt.update(|_, tx| tx.focus("monitor-program", false));
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("monitor-program"));
+        let original = [
+            "monitor-0",
+            "monitor-panel",
+            "studio-dock-right",
+            "dock-right-guests",
+            "tab-inspector",
+            "studio-dock-bottom",
+            "dock-bottom-timeline",
+        ]
+        .map(|key| {
+            (
+                key,
+                rt.presented(key)
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .0,
+            )
+        });
+        rt.update(|s, _| toggle_docks(s));
+        settle(&mut rt);
+        assert_ne!(rt.presented_focus_key(), Some("monitor-program"));
+        for (key, rect) in original {
+            assert_eq!(
+                rt.presented(key).unwrap().0,
+                rect,
+                "{key} moved during edit"
+            );
+        }
+        for (key, cover) in [
+            ("dock-right-guests", "panel-placeholder-guests"),
+            ("dock-bottom-timeline", "panel-placeholder-timeline"),
+        ] {
+            assert_eq!(rt.presented(key).unwrap().0, rt.presented(cover).unwrap().0);
+        }
+        assert!(rt.presented("panel-placeholder-inspector").is_none());
+        assert!(rt.presented("panel-placeholder-assets").is_none());
+        assert!(rt.presented("add-panel-left").is_some());
+        rt.update(|s, _| {
+            toggle_docks(s);
+            s.live
+                .as_mut()
+                .unwrap()
+                .snapshot
+                .project
+                .workspace
+                .layout
+                .maximized = true;
+        });
+        settle(&mut rt);
+        let monitor = rt.presented("monitor-panel").unwrap().0;
+        rt.update(|s, _| toggle_docks(s));
+        settle(&mut rt);
+        assert_eq!(rt.presented("monitor-panel").unwrap().0, monitor);
+        assert_eq!(rt.presented("edit-maximized").unwrap().0, monitor);
+        assert!(rt.presented("layout-restore-monitor").is_some());
+        assert!(rt.presented("add-panel-left").is_none());
+        assert!(commands.try_recv().is_err());
+    }
     #[test]
     fn arrange_center_on_the_desk_and_reopen_without_touching_program() {
         let root = tempfile::tempdir().unwrap();
@@ -549,6 +912,43 @@ mod tests {
                 .clone()
         };
         assert!(rt.find("room-layout").is_none());
+        // The live content stays mounted. Entering layout mode must not
+        // steal any pixels for add controls, even when the top is empty.
+        rt.update(|s, _| s.editing_docks = false);
+        update(&mut rt);
+        snap(&mut rt, "before-frost");
+        let normal = [
+            "studio-dock-left",
+            "studio-dock-right",
+            "studio-dock-bottom",
+            "monitor-panel",
+            "timeline-assets",
+        ]
+        .map(|key| (key, rt.presented(key).unwrap().0));
+        let program = rt.find("monitor-program").unwrap();
+        let private = rt.state.nle.private();
+        rt.update(|s, _| s.editing_docks = true);
+        update(&mut rt);
+        for (key, rect) in normal {
+            assert_eq!(
+                rt.presented(key).unwrap().0,
+                rect,
+                "{key} shifted in layout mode"
+            );
+        }
+        let monitor = rt.presented("monitor-panel").unwrap().0;
+        let frost = rt.presented("panel-placeholder-monitor").unwrap().0;
+        assert_eq!(monitor, frost);
+        assert!(rt.presented("panel-grip-monitor").is_some());
+        rt.pointer_move(program.0, program.1);
+        rt.pointer_down(program.0, program.1);
+        rt.pointer_up(program.0, program.1);
+        update(&mut rt);
+        assert_eq!(
+            rt.state.nle.private(),
+            private,
+            "the covered Monitor accepted input"
+        );
         snap(&mut rt, "default");
         click(&mut rt, "span-bottom");
         assert!(ws(&rt).layout.spans(Edge::Bottom));
@@ -590,8 +990,34 @@ mod tests {
             "panel-placeholder-inspector",
         );
         assert_eq!(ws(&rt).center_grid().index(PanelId::Monitor), Some(1));
+        for target in ["add-panel-top", "add-panel-left", "add-panel-right"] {
+            let [x, y, w, h] = rt.presented(target).unwrap().0;
+            for panel in ["inspector", "assets", "assistant", "monitor"] {
+                for action in ["move", "hide"] {
+                    let [a, b, c, d] = rt.presented(&format!("{action}-{panel}")).unwrap().0;
+                    assert!(
+                        x + w <= a || a + c <= x || y + h <= b || b + d <= y,
+                        "{target} overlaps {action}-{panel}"
+                    );
+                }
+            }
+        }
         snap(&mut rt, "four");
+        let cells = [
+            "monitor-panel",
+            "center-inspector",
+            "center-assets",
+            "center-assistant",
+        ]
+        .map(|key| (key, rt.presented(key).unwrap().0));
         click(&mut rt, "edit");
+        for (key, rect) in cells {
+            assert_eq!(
+                rt.presented(key).unwrap().0,
+                rect,
+                "{key} shifted leaving layout mode"
+            );
+        }
         assert!(rt.find("monitor-panel").is_some());
         assert!(rt.find("timeline-assets").is_some());
         assert!(rt.find("center-assistant").is_some());

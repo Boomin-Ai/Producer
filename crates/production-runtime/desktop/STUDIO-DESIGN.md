@@ -67,7 +67,7 @@ Group controls into **Device**, **Lighting & color**, and **System effects**. Ha
 
 Every dock panel uses the Rune panel frame for its outer bounds and surface. All twelve panels use its pinned heading. Panel actions remain available in Hidden mode. In Edit dock layout (⌘E), open a panel’s ⋯ menu to choose Standard, Compact or Hidden. In Hidden mode, People settings and Close Timeline remain available. Collapsed docks retain their feature-specific strips.
 
-Choose Edit (⌘E) → Desk theme in the top bar to switch between Classic and Orbital Green. This saves `workspace.theme` per studio. Agents can apply `{"op":"workspace","command":{"action":"setTheme","theme":"orbitalGreen"}}`. Desk paint is resolved only in the operator view.
+Choose Edit (⌘E) → Desk theme in the top bar to choose Workbench (Classic), Orbital Green, Pink, White or the experimental Walnut finish. Walnut uses a cached grain tile on the desk bar. This saves `workspace.theme` per studio. Agents can apply `{"op":"workspace","command":{"action":"setTheme","theme":"orbitalGreen"}}`. Desk paint is resolved only in the operator view.
 
 The header command is `{"op":"workspace","command":{"action":"setHeader","panel":"guests","mode":"compact"}}`. Inspect a panel’s `headerMode` and `headerModes` before proposing a change. Older workspaces default to Standard.
 

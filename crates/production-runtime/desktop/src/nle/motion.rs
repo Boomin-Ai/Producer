@@ -34,6 +34,23 @@ fn root() -> PathBuf {
     crate::workspace_root().join("MotionCache")
 }
 
+const MIB: u64 = 1024 * 1024;
+const MAX_PNG: u64 = 1_500_000;
+const SPACE_INTERVAL: u64 = 16;
+
+// A cached still needs no writes. For misses, bound the next block of PNGs,
+// including allocation rounding and a safety margin. Movies, Program and
+// prepared previews retain the existing 2 GiB admission policy.
+fn check_space(free: Option<u64>, interactive: bool, remaining: u64) -> Result<()> {
+    let available = free.context("Motion couldn’t check free space on the studio drive.")?;
+    let block = remaining.min(SPACE_INTERVAL) * (MAX_PNG + 4096);
+    let minimum = if interactive { 512 * MIB + block } else { 2048 * MIB };
+    ensure!(available > minimum,
+        "Motion paused · {} MiB free on the studio drive. Free at least {} MiB, then retry.",
+        available / MIB, (minimum - available.min(minimum)) / MIB + 1);
+    Ok(())
+}
+
 fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
     use std::io::Read;
     #[cfg(test)]
@@ -66,19 +83,26 @@ fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
     let result=(|| -> Result<()> {
         child.stdin.take().unwrap().write_all(&json)?;
         let mut out=child.stdout.take().unwrap();
+        let mut remaining = jobs.iter().map(|(_, j)| j.count).sum::<u64>();
+        let mut written = 0;
         for (path,job) in jobs {
             fs::create_dir_all(path)?;
             for frame in job.first..job.first+job.count {
+                if written > 0 && written % SPACE_INTERVAL == 0 {
+                    check_space(analysis::proxy_cache::free(path), true, remaining)?;
+                }
                 let mut size=[0;4];
                 out.read_exact(&mut size).context("Motion canvas stopped before this frame.")?;
                 let size=u32::from_be_bytes(size) as usize;
-                ensure!((24..=1_500_000).contains(&size),"Unexpected Motion frame size");
+                ensure!((24..=MAX_PNG as usize).contains(&size),"Unexpected Motion frame size");
                 let mut png=vec![0;size];
                 out.read_exact(&mut png)?;
                 ensure!(png.starts_with(b"\x89PNG\r\n\x1a\n"),"Invalid Motion image");
                 let mut tmp=tempfile::NamedTempFile::new_in(path)?;
                 tmp.write_all(&png)?;
                 tmp.persist(path.join(format!("{frame:06}.png")))?;
+                remaining -= 1;
+                written += 1;
             }
         }
         Ok(())
@@ -92,7 +116,7 @@ fn paint(jobs:&[(PathBuf,Paint)]) -> Result<()> {
 
 /// All pictures, scrubs, HD renders and exports consume the same transparent
 /// 1080p frames. Never use preview media as an input to a delivery render.
-pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64)->Result<BTreeMap<usize,PathBuf>> {
+pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64,interactive:bool)->Result<BTreeMap<usize,PathBuf>> {
     static LOCK:std::sync::Mutex<()> = std::sync::Mutex::new(());
     let mut paths=BTreeMap::new();
     if !e.titles.iter().any(|t|t.style.motion.is_some() && !compositor::composition(t) && t.start<start+frames && t.end()>start) {return Ok(paths)}
@@ -118,8 +142,8 @@ pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64)->Result<BTreeM
     for batch in jobs.chunks(12) {
         let cache = root();
         fs::create_dir_all(&cache)?;
-        let reserve = 2 * 1024 * 1024 * 1024u64;
-        ensure!(analysis::proxy_cache::free(&cache).is_some_and(|n| n > reserve), "Motion needs 2 GB of free working space");
+        let count = batch.iter().map(|(_, job)| job.count).sum();
+        check_space(analysis::proxy_cache::free(&cache), interactive, count)?;
         paint(batch)?;
     }
     Ok(paths)
@@ -130,6 +154,17 @@ pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64)->Result<BTreeM
 mod tests {
     use super::*;
     use producer_production_contract::editorial::MotionScene;
+    #[test]
+    fn motion_budget_distinguishes_interactive_frames_and_delivery() {
+        assert!(check_space(Some(1024 * MIB), true, 1).is_ok());
+        assert!(check_space(Some(1024 * MIB), true, 7200).is_ok());
+        assert!(check_space(Some(1024 * MIB), false, 1).is_err());
+        assert!(check_space(Some(2049 * MIB), false, 1).is_ok());
+        assert!(check_space(None, true, 1).is_err());
+        assert!(check_space(Some(513 * MIB), true, 1).unwrap_err().to_string().contains("513 MiB free"));
+        assert!(check_space(Some(524 * MIB), true, 16).is_err());
+    }
+
     fn cue() -> Title {
         let mut t=Title { id:"reveal".into(),text:"Move closer".into(),duration:25,..Default::default() };
         t.style.motion=Some(MotionScene{beats:vec![0,10],..Default::default()});
@@ -198,7 +233,7 @@ mod tests {
         let dir=PathBuf::from(std::env::var_os("PRODUCER_MOTION_PROOF").context("Choose proof directory")?);
         let (e,_,_)=storage::load_project(&dir)?.context("No project")?;
         for portrait in [false,true] {
-            let layers=prepare(&e,portrait,0,e.duration())?;
+            let layers=prepare(&e,portrait,0,e.duration(),false)?;
             ensure!(!layers.is_empty() || e.titles.iter().any(compositor::composition));
             for t in e.titles.iter().filter(|t|compositor::composition(t)){motion_swatch(t,e.fps,t.duration/2,portrait)?;}
             for (idx,path) in layers {

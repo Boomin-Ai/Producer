@@ -137,6 +137,100 @@ mod tests {
         rt.frame(0.);
     }
 
+    /// Optional private GPU proof. All indexing and output stay in a disposable
+    /// room. No layout or theme command goes to the operator's studio.
+    #[test]
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    #[ignore = "requires a GPU, PRODUCER_TEST_ROAD_TRIP, PRODUCER_ROAD_TIMELINE_PNG and LIVE_TEST_FFMPEG"]
+    fn private_road_desk_palettes() -> anyhow::Result<()> {
+        use crate::workspace::DeskTheme;
+        use rune::render::{Gpu, Offscreen, Renderer, OFFSCREEN_FORMAT};
+        let src = PathBuf::from(std::env::var_os("PRODUCER_TEST_ROAD_TRIP").unwrap());
+        let out = PathBuf::from(std::env::var_os("PRODUCER_ROAD_TIMELINE_PNG").unwrap());
+        let mut project = crate::model::RoomProject::demo();
+        project.production.title = "Timeline Lab · Road trip".into();
+        project.workspace.apply_studio(WorkspaceCommand::EditDesk { enabled: true })?;
+        let (root, rt, next) = runtime(project, vec![]);
+        let dir = root.path().join("Editorial");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::copy(src.join("Editorial/current.json"), dir.join("current.json"))?;
+        let mut s = rt.state;
+        s.page = Page::Studio;
+        timeline::setup(Arc::new(|| {}));
+        s.nle.attach(root.path());
+        assert!(s.nle.edit.clips.len() >= 2);
+        s.nle.selected = Some(s.nle.edit.clips[1].id.clone());
+        s.nle.seek(s.nle.edit.clips[1].start + 5);
+        let mut rt = rune::Runtime::new(s, view, (1480., 880.), rune::Env::new(true, 1.));
+        let gpu = Gpu::headless();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, 1480, 880);
+        let start = Instant::now();
+        loop {
+            let s = &mut rt.state;
+            let l = s.live.as_ref().unwrap();
+            s.nle.tick(l.handle.clone(), &l.snapshot);
+            settle(&mut rt);
+            if timeline::posters_ready(&rt.state) && rt.state.nle.surfaces[0].latest().is_some()
+                && start.elapsed() > Duration::from_secs(4) { break; }
+            anyhow::ensure!(start.elapsed() < Duration::from_secs(75), "Waiting for source and poster frames · {}", rt.state.nle.status);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let original = rt.state.nle.edit.clone();
+        theme::TEST_GLASS.set(true);
+        for desk in DeskTheme::ALL {
+            rt.state.live.as_mut().unwrap().snapshot.project.workspace.theme = desk;
+            for (editing, suffix) in [(false, ""), (true, "-edit")] {
+                rt.state.editing_docks = editing;
+                settle(&mut rt);
+                for _ in 0..12 { rt.frame(0.04); }
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+                let file = out.join(format!("Desk-{desk:?}{suffix}.png"));
+                rune::render::write_png(&file, 1480, 880, &target.read(&gpu.device))?;
+                assert_eq!(rt.state.nle.edit, original);
+            }
+        }
+        // Exercise the actual title bar and palette picker, then check that
+        // only a local workspace command was produced.
+        for key in ["layout-theme", "desk-theme-pink"] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("Missing {key}"));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(&mut rt);
+            if key == "layout-theme" {
+                for _ in 0..12 { rt.frame(0.04); }
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+                rune::render::write_png(&out.join("Themes.png"), 1480, 880, &target.read(&gpu.device))?;
+            }
+        }
+        // The menu must be legible over the Monitor even in a short dock.
+        rt.update(|s, _| {
+            s.studio_settings = None;
+            s.editing_docks = false;
+            s.live.as_mut().unwrap().snapshot.project.workspace.theme = DeskTheme::Pink;
+            timeline::select_all_for_rehearsal(s);
+        });
+        settle(&mut rt);
+        let clip = format!("tile-{}-false", original.clips[1].id);
+        let (x, y) = rt.find(&clip).expect("second clip in the road cut");
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        settle(&mut rt);
+        for _ in 0..12 { rt.frame(0.04); }
+        assert!(rt.find("timeline-context").is_some());
+        assert_eq!(rt.state.nle.edit, original);
+        renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+        rune::render::write_png(&out.join("Desk-Pink-menu.png"), 1480, 880, &target.read(&gpu.device))?;
+        theme::TEST_GLASS.set(false);
+        assert!(matches!(next(), Some(RoomCommand::Workspace {
+            command: WorkspaceCommand::SetTheme { theme: DeskTheme::Pink }
+        })));
+        assert!(next().is_none());
+        Ok(())
+    }
+
     #[test]
     fn rapid_desk_presses_keep_the_latest_geometry_and_unsent_question() -> anyhow::Result<()> {
         let mut project = crate::model::RoomProject::demo();

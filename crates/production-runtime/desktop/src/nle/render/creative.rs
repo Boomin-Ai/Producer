@@ -22,7 +22,15 @@ pub(super) fn curve(keys: &[Keyframe], property: &str, fallback: f64, frame: &st
         let interpolation = match a.easing.as_str() {
             "hold" => format!("gte({frame},{})", b.at),
             "ease" => format!("({t}*{t}*(3-2*{t}))"),
-            _ => t,
+            _ => match a.bezier() {
+                Some((y1, y2)) => format!(
+                    "((({:.12}*{t}+({:.12}))*{t}+{:.12})*{t})",
+                    1. - 3. * y2 + 3. * y1,
+                    3. * y2 - 6. * y1,
+                    3. * y1
+                ),
+                None => t,
+            },
         };
         result += &format!("+({:.9})*{interpolation}", b.value - a.value);
     }

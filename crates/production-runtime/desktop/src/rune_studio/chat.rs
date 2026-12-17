@@ -1189,6 +1189,30 @@ fn proposal_card(s: &Studio, w: f32, h: f32) -> Option<El> {
     Some(card.child(controls.scroll_x()))
 }
 
+/// Use the same revision checks and approval path as the Assistant dock.
+pub(super) fn timeline_review(s: &Studio) -> El {
+    let mut bar = row().key("timeline-review").w_full().items_center().px(8.).h(35.).gap(6.).scroll_x()
+        .child(title("Private preview", 12., 600., MINT));
+    let Some(Proposal::Timeline(edit)) = &s.chat.proposal else { return bar };
+    let after = s.nle.reviewed().is_some_and(|draft| std::ptr::eq(draft, edit.draft.as_ref()));
+    bar = bar.child(action("draft-before", "Before", !after, |s| {
+        s.nle.review(Some(s.nle.edit.clone()));
+    })).child(action("draft-after", "After", after, |s| { s.chat.review(&mut s.nle); }))
+      .child(action("draft-accept", edit.label(), true, apply).disabled(!after || s.chat.busy()))
+      .child(action("draft-dismiss", "Cancel", false, |s| s.chat.dismiss_review(&mut s.nle)));
+    if after && !s.nle.review_ranges.is_empty() {
+        let position = s.nle.position;
+        let ranges = &s.nle.review_ranges;
+        let index = ranges.partition_point(|r| r.0 <= position) % ranges.len();
+        let at = ranges[index].0;
+        bar = bar.child(action("draft-next", "Next change", false, move |s| s.nle.seek(at)));
+    }
+    for line in edit.changes.iter() {
+        bar = bar.child(title(line.clone(), 11., 500., MUTED));
+    }
+    bar
+}
+
 fn apply(s: &mut Studio) {
     if let Some(Proposal::Timeline(edit)) = &s.chat.proposal {
         if s.chat.busy() || !s.chat.room_reviewed ||

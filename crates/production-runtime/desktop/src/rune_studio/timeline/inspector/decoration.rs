@@ -128,7 +128,7 @@ pub(in crate::rune_studio::timeline::inspector) fn plate_panel(
                 has_plate,
                 commit(Target::Graphic(next)),
             )
-            .fill(color(0x141619)),
+            .fill(color(PANEL)),
         );
     let Some(plate) = &t.style.plate else {
         return body.child(

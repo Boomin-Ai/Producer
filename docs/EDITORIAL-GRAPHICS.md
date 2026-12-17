@@ -12,6 +12,8 @@ Drag a design from **Assets → Graphics** into the Timeline, or click it to pla
 
 ## Producer Motion on Apple Silicon (Beta)
 
+For a standalone Codex or Claude Code workflow, [author a private story without rebuilding Producer](PRODUCER-STORY.md). The example reuses one transparent composition in the edit and as a manually confirmed Program cue.
+
 Select a plain title or caption, then open **Inspector → Text → Producer Motion**. **Wind** draws a swaying seed head and individually reveals the letters. **Orbit** draws a moving constellation above the text. **Spoken** highlights the current word. **Still** removes the Motion design. A plate and a Motion scene are mutually exclusive.
 
 The text, start, duration, and portrait placement stay editable on the timeline. Use **Accent** to change the graphic color. Select **1080p** in the Monitor and let the timeline sit idle for HD preparation on sequences up to 30 seconds. If preparation stops, use **Prepare HD**. The graphics cache and prepared HD movie are separate. Delivery uses the original media and the same transparent graphic frames as preview.

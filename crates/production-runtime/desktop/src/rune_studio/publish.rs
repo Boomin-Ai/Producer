@@ -1062,6 +1062,48 @@ fn select_default(p: &mut Publish) {
         }
     }
 }
+// This opens the existing editor. No channel request, upload, queue job or
+// schedule is created here. Never replace an operator's draft or attachment.
+fn attach_export(s: &mut Studio, expected: &Path, aspect: usize, popout: bool) {
+    if !s.publish.can_open_composer() || !s.publish.files.is_empty() { return; }
+    if !s.nle.export_files().is_some_and(|pair| pair.get(aspect).is_some_and(|p| p == expected)) {
+        s.nle.status = "Timeline changed · Export again to draft a post".into();
+        return;
+    }
+    if !expected.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+        let message = "Export unavailable · Reconnect the drive or export again";
+        s.nle.status = message.into();
+        s.publish.notice = message.into();
+        return;
+    }
+    if popout {
+        if s.publish.scheduled || !s.publish.caption.text.is_empty() || s.publish.composing { return; }
+        s.activity = false;
+        super::quick_controls::open_publish(s, Some(expected.into()));
+    } else {
+        s.publish.attach_clip(expected.into());
+    }
+}
+
+pub(super) fn export_choices(s: &Studio, popout: bool) -> Option<El> {
+    let files = s.nle.export_files()?;
+    let p = &s.publish;
+    if !p.can_open_composer() || !p.files.is_empty() ||
+        (popout && (p.scheduled || !p.caption.text.is_empty() || p.composing)) { return None; }
+    let mut choose = row().w_full().gap(4.).scroll_x();
+    for (i, label) in ["16:9", "9:16"].into_iter().enumerate() {
+        let path = files[i].clone();
+        choose = choose.child(button(format!("use-export-{popout}-{i}"), label, false,
+            move |s| attach_export(s, &path, i, popout))
+            .help(if i == 0 { "Attach landscape export to draft" } else { "Attach portrait export to draft" })
+            .grow(1.).h(25.));
+    }
+    Some(col().w_full().gap(4.)
+        .child(title(if popout { "Draft a post" } else { "Attach export" }, 11., 600., TEXT))
+        .child(title(s.nle.edit.name.clone(), 11., 500., MUTED).shrink())
+        .child(choose))
+}
+
 pub(super) fn new_post(s: &mut Studio) {
     let p = &mut s.publish;
     if p.staging.is_some() { return; }
@@ -1191,6 +1233,7 @@ fn composer_media(s: &Studio, mut b: El, wide: bool) -> El {
         .child(row().px(8.).py(3.).justify_end()
             .child(title(format!("{count} / {limit}"), 10., 500.,
                 if count > limit { 0xff8b89 } else { MUTED }))));
+    if let Some(row) = export_choices(s, false) { b = b.child(row); }
     let upload_label = if p.files.is_empty() { "Upload" } else { "Upload more" };
     let choose = el()
         .key("publish-file").role("button").label(upload_label)
@@ -2147,6 +2190,46 @@ mod tests {
         assert_eq!(posts[0].schedule.as_deref(), Some(schedule_utc("2099-12-01 11:00").unwrap().as_str()));
         assert!(s.chat.voice.status.contains("Queued for scheduled delivery"));
         assert!(voice::run(&mut s, "publish_draft", &json!({"revision":revision}), "again").is_err());
+    }
+
+    #[test]
+    #[ignore = "needs the bundled FFmpeg for a real dual export"]
+    fn paired_export_to_private_post_requires_current_cut_and_empty_draft() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut s = Studio::new(scratch.path().into());
+        s.publish.scope = Some(("studio".into(), "test".into()));
+        let edit = Arc::make_mut(&mut s.nle.edit);
+        edit.name = "Draft test".into();
+        edit.titles.push(producer_production_contract::editorial::Title {
+            id:"sample".into(),text:"First cut".into(),start:0,duration:3,..Default::default()
+        });
+        s.nle.folder(crate::nle::Dialog::Export, scratch.path().to_owned());
+        let start = Instant::now();
+        while s.nle.export_files().is_none() {
+            s.nle.pump_import();
+            assert!(start.elapsed() < Duration::from_secs(30) && !s.nle.status.contains("failed"), "{}",s.nle.status);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let pair = s.nle.export_files().unwrap().clone();
+        assert!(pair[0].ends_with("Landscape.mp4") && pair[1].ends_with("Portrait.mp4"));
+        assert!(export_choices(&s, true).is_some());
+        s.publish.caption = TextEdit::new("Keep this");
+        attach_export(&mut s, &pair[1], 1, true);
+        assert!(s.publish.files.is_empty());
+        s.publish.caption = TextEdit::default();
+        attach_export(&mut s, &pair[1], 1, true);
+        assert_eq!(s.publish.files, [pair[1].clone()]);
+        assert!(s.publish.composing && s.publish.staging.is_none() && s.publish.outbox.is_empty());
+        attach_export(&mut s, &pair[0], 0, false);
+        assert_eq!(s.publish.files, [pair[1].clone()]);
+        s.publish.set_files(vec![]);
+        attach_export(&mut s, &pair[0], 0, false);
+        assert_eq!(s.publish.files, [pair[0].clone()]);
+        s.publish.set_files(vec![]);
+        Arc::make_mut(&mut s.nle.edit).revision += 1;
+        assert!(s.nle.export_files().is_none());
+        attach_export(&mut s, &pair[0], 0, false);
+        assert!(s.publish.files.is_empty() && s.publish.outbox.is_empty());
     }
 
     #[test]

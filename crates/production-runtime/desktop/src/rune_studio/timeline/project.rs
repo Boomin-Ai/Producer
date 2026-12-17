@@ -3,14 +3,18 @@ use super::*;
 
 pub(super) fn tabs(s: &Studio) -> El {
     let n = &s.nle;
-    let mut line = row()
+    let rail = if theme::current() == crate::workspace::DeskTheme::Walnut {
+        theme::bar_surface(row())
+    } else {
+        row().fill(color(theme::ROW))
+    };
+    let mut line = rail
         .key("sequence-tabs")
         .h(29.)
         .w_full()
         .items_center()
         .px(6.)
         .gap(4.)
-        .fill(color(0x17191c))
         .scroll_x();
     for (key, name, hidden) in n.tabs() {
         if hidden {
@@ -48,11 +52,11 @@ pub(super) fn tabs(s: &Studio) -> El {
                 .radius(5.)
                 .hover_group()
                 .fill(if active {
-                    color(0x373a3d)
+                    color(theme::TOOL_SELECTED)
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover_fill(color(0x2c3032))
+                .hover_fill(color(theme::GRIP_HOVER))
                 .child(tab)
                 .child(options),
         );
@@ -307,7 +311,7 @@ pub(super) fn meter(s: &Studio, height: f32) -> El {
     let mut strip = el()
         .key("timeline-stereo")
         .size(45., height)
-        .fill(color(0x141618))
+        .fill(color(PANEL))
         .clip_rounded(0.)
         .role("button")
         .label("Reset private stereo peaks")
@@ -331,7 +335,7 @@ pub(super) fn meter(s: &Studio, height: f32) -> El {
             .child(
                 el().absolute(x, 7.)
                     .size(7., run)
-                    .fill(color(0x282e31))
+                    .fill(color(theme::SEAM))
                     .radius(2.),
             )
             .child(title(*label, 9., 600., GRAY).absolute(x, height - 13.));

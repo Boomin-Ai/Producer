@@ -77,7 +77,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
             .clip_rounded(0.)
             .instant_changes();
         let fit_height = ((pane_width - gap - 8.).max(1.) / total).min((pane_height - 8.).max(1.));
-        let actual = layout.actual_size && !s.editing_docks;
+        let actual = layout.actual_size;
         let heights = [
             p.canvas.landscape.height as f32,
             p.canvas.vertical.height as f32,
@@ -139,8 +139,15 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
                 .label(label)
                 .absolute(monitor_x, monitor_y)
                 .size(width, frame_height)
-                .fill(Color::BLACK)
-                .native_surface(surface, SurfaceFit::Fit);
+                .fill(Color::BLACK);
+            if private {
+                if let Some(preview) = timeline::precision::picture(s, i, width, frame_height) {
+                    picture = picture.child(monitor.child(preview));
+                    monitor_x += width + gap;
+                    continue;
+                }
+            }
+            monitor = monitor.native_surface(surface, SurfaceFit::Fit);
             if !private && s.resize.is_none() && !s.editing_docks && !actual {
                 monitor = monitor
                     .animated_changes()

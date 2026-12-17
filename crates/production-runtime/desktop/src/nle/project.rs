@@ -237,7 +237,7 @@ impl Session {
         self.selected = v
             .selected
             .filter(|id| self.edit.clips.iter().any(|c| &c.id == id));
-        self.ui = Ui::default();
+        self.ui.reset_for_tab();
         let u = &mut self.ui;
         u.zoom = v.zoom.clamp(0., 1e6);
         u.first = v.first.clamp(0., self.edit.duration() as f64);

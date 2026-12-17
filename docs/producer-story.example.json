@@ -1,0 +1,78 @@
+{
+  "name": "Relay · After dark",
+  "fps": 30,
+  "cues": [
+    {
+      "id": "night",
+      "design": "composition",
+      "text": "Harbor at dusk",
+      "start": 0,
+      "duration": 180,
+      "seed": 73,
+      "layers": [
+        {"id":"indigo","kind":"fill","color":"#0D1333","accent":"#522640"},
+        {"id":"mist","kind":"particle","color":"#A9C8FF","accent":"#FFB198","width":1,"detail":0.3,"speed":0.8},
+        {"id":"tide","kind":"waves","color":"#172545","accent":"#905975","y":0.82,"detail":0.5,"speed":0.7}
+      ]
+    },
+    {
+      "id": "intro",
+      "design": "title",
+      "text": "AFTER DARK",
+      "color": "#FFC5A9",
+      "font": "mono",
+      "start": 0,
+      "duration": 50,
+      "size": 0.046,
+      "animation": {"enter":{"kind":"rise","frames":13},"exit":{"kind":"fade","frames":10}}
+    },
+    {
+      "id": "relay",
+      "design": "composition",
+      "text": "Relay signal",
+      "start": 40,
+      "duration": 110,
+      "seed": 12,
+      "y": 0.41,
+      "portrait": {"x":0.5,"y":0.38,"size":0.08},
+      "animation": {"enter":{"kind":"fade","frames":12},"exit":{"kind":"fade","frames":18}},
+      "layers": [
+        {
+          "id":"pulse","kind":"ring","color":"#FF856A","accent":"#FFD393","width":0.012,"detail":1,"speed":0.12,
+          "keys":[
+            {"property":"size","at":0,"value":0.045,"easing":"ease"},
+            {"property":"size","at":78,"value":0.43},
+            {"property":"opacity","at":0,"value":0.9},
+            {"property":"opacity","at":78,"value":0}
+          ]
+        },
+        {"id":"dial","kind":"ring","color":"#D3FAFF","accent":"#6C9DFF","size":0.178,"width":0.017,"detail":0.73,"speed":-0.11},
+        {"id":"arc","kind":"ring","color":"#FFB396","accent":"#FF5062","size":0.141,"width":0.048,"detail":0.46,"speed":0.24},
+        {"id":"lamp","kind":"flare","size":0.011,"width":0.46,"detail":0.85,"color":"#FF7556","accent":"#FFE9B3","speed":1.6}
+      ]
+    },
+    {
+      "id": "masthead",
+      "design": "title",
+      "text": "R E L A Y",
+      "font": "serif",
+      "color": "#FFEAD8",
+      "start": 65,
+      "duration": 95,
+      "size": 0.065,
+      "y": 0.68,
+      "animation": {"enter":{"kind":"rise","frames":12},"exit":{"kind":"fade","frames":12}}
+    },
+    {
+      "id": "spoken",
+      "design": "spoken",
+      "text": "Pass the signal.",
+      "start": 90,
+      "duration": 76,
+      "beats": [0, 17, 30],
+      "accent": "#FFAF90",
+      "size": 0.041,
+      "y": 0.83
+    }
+  ]
+}

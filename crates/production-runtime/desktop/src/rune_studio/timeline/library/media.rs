@@ -158,7 +158,7 @@ fn folder(
         .px(6.)
         .gap(7.)
         .radius(6.)
-        .fill(color(0x191f21))
+        .fill(color(SURFACE))
         .hover_fill(color(theme::GRIP_HOVER))
         .role("button")
         .focusable(true)
@@ -222,11 +222,12 @@ pub(super) fn rows(s: &Studio, g: Geometry, filter: &str) -> El {
             .map(|(k, v)| (*k, v.clone()))
             .collect();
         let keys: Vec<_> = groups.iter().map(|(key, _)| *key).collect();
+        let palette = theme::current();
         return body.key("recording-folders").growth(rune::GrowthSpec::default()).virtual_rows(
             groups.len(),
             52.,
             move |_: &Studio, i| format!("take-row-{}", keys[i]).into(),
-            move |s: &Studio, i| {
+            move |s: &Studio, i| theme::with(palette, || {
                 let (stamp, ids) = &groups[i];
                 let duration = ids
                     .iter()
@@ -247,7 +248,7 @@ pub(super) fn rows(s: &Studio, g: Geometry, filter: &str) -> El {
                     Some(*stamp),
                     cover,
                 ))
-            },
+            }),
         );
     }
     if !listing.takes.is_empty() {
@@ -271,6 +272,9 @@ pub(super) fn rows(s: &Studio, g: Geometry, filter: &str) -> El {
 }
 
 fn file_rows(g: Geometry, ids: Arc<Vec<String>>) -> El {
+    // Virtual rows are built after the workspace view returns. Carry the
+    // same palette into lazy content, including rows revealed by scrolling.
+    let palette = theme::current();
     let row_keys = ids.clone();
     let row_height = g.height + 7.;
     col()
@@ -281,7 +285,7 @@ fn file_rows(g: Geometry, ids: Arc<Vec<String>>) -> El {
             ids.len().div_ceil(g.cols),
             row_height,
             move |_: &Studio, i| format!("media-row-{}", row_keys[i * g.cols]).into(),
-            move |s: &Studio, i| {
+            move |s: &Studio, i| theme::with(palette, || {
                 let mut line = row().w_full().h(row_height).gap(7.);
                 for id in ids.iter().skip(i * g.cols).take(g.cols) {
                     if let Some(a) = s.nle.edit.assets.get(id) {
@@ -289,7 +293,7 @@ fn file_rows(g: Geometry, ids: Arc<Vec<String>>) -> El {
                     }
                 }
                 line
-            },
+            }),
         )
 }
 
@@ -403,7 +407,7 @@ fn badge(label: &str, ink: u32) -> El {
     el().h(15.)
         .px(4.)
         .center()
-        .fill(color(0x090b0d).alpha(0.87))
+        .fill(color(BG).alpha(0.92))
         .radius(3.)
         .child(title(label, 10., 600., ink))
 }
@@ -413,7 +417,7 @@ pub(super) fn image(s: &Studio, a: &Asset, w: f32, h: f32, strip: bool, skim: Op
         .size(w, h)
         .clip_rounded(5.)
         .center()
-        .fill(color(0x1e2227));
+        .fill(color(SURFACE));
     if a.video {
         let samples = if strip && kind(a) != Filter::Images {
             (w / (h * 1.6)).ceil().clamp(1., 18.) as u64
@@ -468,7 +472,7 @@ pub(super) fn image(s: &Studio, a: &Asset, w: f32, h: f32, strip: bool, skim: Op
             frame = frame.child(
                 el().absolute(0., if a.video { h - wh } else { (h - wh) * 0.5 })
                     .size(w, wh)
-                    .fill(color(0x11262a).alpha(0.78))
+                    .fill(color(theme::TRACK).alpha(0.78))
                     .pixels_fit(&wave, SurfaceFit::Fill),
             );
         } else if !a.video {
@@ -543,7 +547,7 @@ fn card(s: &Studio, a: &Asset, g: Geometry, ordered: Arc<Vec<String>>) -> El {
         let x = (g.image_w - 10. - length.len() as f32 * 6.25).max(0.);
         head = head.child(badge(&length, WHITE).absolute(x, g.image_h - 19.));
         if is_offline {
-            head = head.child(badge(offline_label, 0xffcc94).absolute(4., 4.));
+            head = head.child(badge(offline_label, if theme::light() { 0x924c00 } else { 0xffcc94 }).absolute(4., 4.));
         } else if !a.words.is_empty() {
             head = head.child(badge("CC", WHITE).absolute(4., 4.));
         }
@@ -613,7 +617,7 @@ fn card(s: &Studio, a: &Asset, g: Geometry, ordered: Arc<Vec<String>>) -> El {
             meta,
             10.,
             450.,
-            if is_offline { 0xffcc94 } else { GRAY },
+            if is_offline { if theme::light() { 0x924c00 } else { 0xffcc94 } } else { GRAY },
         )))
     } else {
         card.child(label)

@@ -38,7 +38,7 @@ use crate::{
     engine::{self, Handle, RoomCommand, Snapshot},
     model::CanvasView,
     platform::Frame,
-    studio_presets::{Starter, Setup},
+    studio_presets::Setup,
     workspace::{Edge, PanelId, WorkspaceCommand},
 };
 use rune::{
@@ -355,7 +355,8 @@ struct Studio {
     channels: channels::Channels,
     show_tour: bool,
     controller_window: second_controller::Launcher,
-    starter_images: Option<[rune::Image; Starter::ALL.len()]>,
+    first_studio: bool,
+    choose_layout: bool,
     pending_link: Option<(crate::room_share::LinkKind, Option<PanelId>, String)>,
     activity: bool,
     switch_notice: Option<&'static str>,
@@ -396,6 +397,7 @@ struct Studio {
     controller_folds: std::collections::BTreeSet<String>,
     pending_controller_text: std::collections::BTreeMap<String, (String, mpsc::Receiver<serde_json::Value>)>,
     controller_edits: std::collections::BTreeMap<String, TextEdit>,
+    motion_pickers: std::collections::BTreeMap<String, String>,
     folded_global_controls: std::collections::BTreeSet<String>,
     compact_control: Option<(String, crate::workspace::DockControl)>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
@@ -493,7 +495,8 @@ impl Studio {
             channels: Default::default(),
             show_tour: true,
             controller_window: Default::default(),
-            starter_images: None,
+            first_studio: false,
+            choose_layout: false,
             pending_link: None,
             activity: false,
             switch_notice: None,
@@ -534,6 +537,7 @@ impl Studio {
             controller_folds: Default::default(),
             controller_edits: Default::default(),
             pending_controller_text: Default::default(),
+            motion_pickers: Default::default(),
             folded_global_controls: Default::default(),
             expanded_layout_controls: Default::default(),
             compact_control: None,
@@ -733,8 +737,6 @@ impl Studio {
         if crate::CHROMIUM_DEV_BUILD || std::env::var_os("PRODUCER_DEV_OPEN_LOCAL_ROOM").is_some() {
             self.open(self.dev_startup_studio());
         }
-        let images = rune::ImageCache::new(wake.clone());
-        self.starter_images = Some(Starter::ALL.map(|starter| images.load(starter.art())));
         self.set_library.setup(wake.clone());
         timeline::setup(wake.clone());
         self.settings.restore(self.base.clone(), wake.clone());
@@ -873,7 +875,9 @@ impl Studio {
                 } else { 0 },
                 Ordering::Release,
             );
-            self.desk_ui.observe(&self.nle.status);
+            let notice = if self.error.is_empty() { l.snapshot.error.as_deref() } else { Some(self.error.as_str()) };
+            accounts |= self.desk_ui.observe(&self.nle, &project.canvas, l.snapshot.recording,
+                channels::health(&l.broadcast_view.0).0, self.activity, notice);
 
             if let Some(dialog) = self.nle.dialog.take() {
                 let root = l.handle.root.clone();
@@ -889,13 +893,15 @@ impl Studio {
                             _ => (),
                         }
                     });
-                }else if matches!(dialog, crate::nle::Dialog::Import | crate::nle::Dialog::Relink(_)) {
+                }else if matches!(dialog, crate::nle::Dialog::Import | crate::nle::Dialog::TimelineImport(_) | crate::nle::Dialog::Relink(_)) {
                     tx.open_files(rune::FileDialogOptions::default().filter("Media", &["mov","mp4","m4v","mkv","webm","wav","mp3","m4a","flac","aac","aiff","jpg","jpeg","png"]), move |s:&mut Studio,result,_| {
                         if !s.live.as_ref().is_some_and(|l| l.handle.root == root) { return; }
                         match result {
                             Ok(Some(paths)) => if let crate::nle::Dialog::Relink(id)=&dialog {
                                 if paths.len()==1 {s.nle.relink_path(id,paths[0].clone());}
                                 else {s.nle.status="Choose one original file to relink".into();}
+                            } else if let crate::nle::Dialog::TimelineImport(tab)=&dialog {
+                                for path in paths {s.nle.queue_import(path, Some(tab.clone()));}
                             } else {for path in paths { s.nle.import_path(path); }},
                             Err(err) => s.nle.status = err.to_string(),
                             _ => (),

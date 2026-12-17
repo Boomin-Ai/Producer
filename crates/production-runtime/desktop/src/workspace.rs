@@ -290,6 +290,13 @@ pub enum DeskTheme {
     #[default]
     Classic,
     OrbitalGreen,
+    Pink,
+    White,
+    Walnut,
+}
+
+impl DeskTheme {
+    pub const ALL: [Self; 5] = [Self::Classic, Self::OrbitalGreen, Self::Pink, Self::White, Self::Walnut];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

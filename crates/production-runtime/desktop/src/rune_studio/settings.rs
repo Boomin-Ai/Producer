@@ -428,40 +428,69 @@ fn detail(label: &str, value: &str, compact: bool) -> El {
         .child(el().w_full().h(1.).fill(color(theme::SEAM)))
 }
 
-fn layout_preferences(s: &Studio) -> El {
-    let body = col().w_full().padding(16.).gap(8.);
+fn theme_card(preset: crate::workspace::DeskTheme, selected:bool) -> El {
     use crate::workspace::DeskTheme;
-    let Some(live) = &s.live else { return body };
-    let current = live.snapshot.project.workspace.theme;
-    let mut choices = row().w_full().gap(8.);
-    for (key, label, preset) in [
-        ("classic", "Workbench", DeskTheme::Classic),
-        ("orbital", "Orbital Green", DeskTheme::OrbitalGreen),
-    ] {
-        let selected = current == preset;
-        let preview = theme::with(preset, || {
-            let sidebar = || col().w(20.).h_full().gap(3.)
-                .child(el().w_full().h(5.).radius(2.).fill(color(theme::SLIDER_VALUE)))
-                .child(el().w_full().grow(1.).radius(2.).fill(color(SURFACE)));
-            row().w_full().h(46.).padding(6.).gap(4.).radius(5.).fill(color(BG))
+    let (key,label) = match preset {
+        DeskTheme::Classic => ("classic","Workbench"),
+        DeskTheme::OrbitalGreen => ("orbital","Orbital Green"),
+        DeskTheme::Pink => ("pink","Pink"),
+        DeskTheme::White => ("white","White"),
+        DeskTheme::Walnut => ("walnut","Walnut"),
+    };
+    let preview = theme::with(preset, || {
+        let line = |width| el().w(width).h(3.).radius(1.5).fill(color(MUTED));
+        let sidebar = || col().w(34.).h_full().padding(4.).gap(4.).radius(3.)
+            .fill(color(PANEL)).child(line(19.)).child(line(13.)).child(line(17.));
+        col().w_full().h(72.).clip_rounded(5.).fill(color(BG))
+            .border(1.,color(theme::SEAM))
+            .child(theme::bar_surface(row()).w_full().h(15.).px(6.).items_center().gap(3.)
+                .child(el().size(4.,4.).radius(2.).fill(color(MINT)))
+                .child(line(23.)).child(el().grow(1.))
+                .child(el().size(15.,5.).radius(2.).fill(color(TEXT))))
+            .child(row().w_full().grow(1.).padding(4.).gap(4.)
                 .child(sidebar())
-                .child(el().grow(1.).h_full().radius(2.).fill(color(PANEL)).border(1., color(theme::TRANSPORT_BORDER)))
-                .child(sidebar())
-        });
-        let mut footer = row().items_center().gap(4.)
-            .child(title(label, 12., 600., TEXT).grow(1.));
-        if selected { footer = footer.child(title("✓", 13., 650., TEXT)); }
-        choices = choices.child(col().key(format!("desk-theme-{key}"))
-            .role("button").label(label).focusable(true).focus_selected(selected)
-            .w(0.).min_w(0.).grow(1.).padding(7.).gap(5.).radius(7.)
-            .fill(color(SURFACE)).hover_fill(color(theme::SELECTED_HOVER))
-            .border(1., color(if selected { theme::SLIDER_VALUE } else { theme::TRANSPORT_BORDER }))
-            .child(preview).child(footer)
-            .on_press(move |s: &mut Studio| s.send(RoomCommand::Workspace {
-                command: WorkspaceCommand::SetTheme { theme: preset },
-            })));
+                .child(col().grow(1.).h_full().gap(3.)
+                    .child(el().w_full().grow(1.).radius(2.).fill(color(SURFACE)).center()
+                        .child(el().size(8.,8.).radius(4.).border(2.,color(MINT))))
+                    .child(row().w_full().h(6.).gap(2.)
+                        .child(el().grow(2.).radius(2.).fill(color(MINT)))
+                        .child(el().grow(1.).radius(2.).fill(color(theme::GRIP)))))
+                .child(sidebar()))
+    });
+    let mut footer = row().w_full().h(18.).items_center().gap(5.)
+        .child(title(label,12.,600.,TEXT));
+    if preset == DeskTheme::Walnut {
+        footer=footer.child(title("Experimental",10.,500.,MUTED));
     }
-    body.child(choices).child(title("Saved for this studio", 11., 450., MUTED))
+    footer=footer.child(el().grow(1.));
+    if selected {footer=footer.child(title("✓",13.,650.,MINT));}
+    col().key(format!("desk-theme-{key}"))
+        .role("button").label(label).focusable(true).focus_selected(selected)
+        .focus_ring(2.,1.,color(MINT))
+        .w(0.).min_w(0.).grow(1.).padding(7.).gap(5.).radius(7.)
+        .fill(color(if selected {theme::TOOL_SELECTED} else {theme::ROW}))
+        .hover_fill(color(theme::GRIP_HOVER))
+        .border(1., color(if selected {MINT} else {theme::SEAM}))
+        .child(preview).child(footer)
+        .on_press(move|s:&mut Studio|s.send(RoomCommand::Workspace{
+            command:WorkspaceCommand::SetTheme{theme:preset},
+        }))
+}
+
+fn layout_preferences(s:&Studio, width:f32)->El {
+    use crate::workspace::DeskTheme;
+    let mut body=col().w_full().px(14.).py(10.).gap(8.);
+    let Some(live)=&s.live else { return body };
+    let current=live.snapshot.project.workspace.theme;
+    let cols=if width<388. {1} else {2};
+    for presets in DeskTheme::ALL.chunks(cols) {
+        let mut line=row().w_full().gap(8.);
+        for &preset in presets {
+            line=line.child(theme_card(preset,current==preset));
+        }
+        body=body.child(line);
+    }
+    body.child(title("Saved for this studio · Program output stays unchanged",11.,450.,MUTED).wrap())
 }
 
 fn profile(s: &Studio) -> El {
@@ -557,15 +586,15 @@ pub(super) fn quick_settings(s: &Studio, width: f32, height: f32) -> El {
 }
 
 pub(super) fn theme_overlay(s: &Studio, width: f32, height: f32) -> El {
-    let w = (width - 24.).clamp(1., 420.);
-    let h = (height - 40.).clamp(1., 200.);
+    let w = (width - 24.).clamp(1., 488.);
+    let h = (height - 40.).clamp(1., if w<388. {690.} else {452.});
     el().key("studio-theme-backdrop").absolute(0., 0.).w_full().h_full().fill(Color::BLACK.alpha(0.56))
         .child(col().key("studio-theme-sheet").absolute((width-w)/2., (height-h)/2.).size(w,h)
             .radius(12.).clip_rounded(12.).border(1., color(theme::TRANSPORT_BORDER))
             .role("dialog").label("Desk theme").focus_return("layout-theme").fill(color(PANEL))
             .child(row().h(44.).px(12.).items_center().child(title("Desk theme", 16., 650., TEXT).grow(1.))
                 .child(button("close-studio-settings", "Done", false, |s| s.studio_settings = None)))
-            .child(col().h(0.).grow(1.).min_h(0.).child(layout_preferences(s)).scroll(Default::default())))
+            .child(col().h(0.).grow(1.).min_h(0.).child(layout_preferences(s,w)).scroll(Default::default())))
 }
 
 pub(super) fn shell(s: &Studio, width: f32, height: f32) -> El {
@@ -777,6 +806,7 @@ mod tests {
     #[test]
     fn studio_card_opens_from_its_padding_and_menu_click_stays_in_catalog() {
         let scratch = tempfile::tempdir().unwrap();
+        catalog::create_room(scratch.path(), "Saved studio", crate::studio_presets::Setup::default()).unwrap();
         let studio = Studio::new(scratch.path().into());
         let mut rt = rune::Runtime::new(studio, |s, _| shell(s, 980., 640.),
             (980., 640.), rune::Env::default());

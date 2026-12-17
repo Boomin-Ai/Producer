@@ -170,6 +170,12 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
             .size(w.max(1.), h)
             .clip_rounded(0.)
             .fill(Color::BLACK);
+        if timeline {
+            if let Some(preview) = timeline::precision::picture(s, i, w.max(1.), h) {
+                body = body.child(picture.child(preview));
+                continue;
+            }
+        }
         let surface = if timeline {
             Some(s.nle.surfaces[i].clone())
         } else {
@@ -205,9 +211,7 @@ pub(super) fn panel(s: &Studio, id: PanelId, width: f32, height: f32) -> El {
         if s.expanded_view(id) && width>=415. {bar=bar.child(title(s.nle.monitor_readout(),11.,550.,MUTED));}
         if !minimal && width >= 290. {
             bar = bar.child(el().grow(1.)).child(title(
-                s.nle
-                    .held_quality()
-                    .unwrap_or_else(|| s.nle.preview_quality()),
+                s.nle.preview_badge(),
                 11.,
                 550.,
                 MUTED,

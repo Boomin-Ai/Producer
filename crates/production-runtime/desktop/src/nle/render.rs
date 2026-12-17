@@ -157,6 +157,16 @@ pub(super) fn picture(
     filters += &format!(",setpts=PTS-STARTPTS+{offset}");
     filters
 }
+// Keep 48 kHz gain automation phase-locked across continuous playback,
+// frame seeks and short scrub windows, including 24 and 60 fps.
+pub(super) fn gain_step(fps: u32) -> u64 {
+    let fps = u64::from(fps.max(1));
+    if 48_000 % fps != 0 {
+        return 64;
+    }
+    (1..=64).rev().find(|n| (48_000 / fps) % n == 0).unwrap()
+}
+
 fn sound(clip: &Clip, fps: u32, local: u64, offset: u64, length: u64) -> String {
     let at = |f: u64| f as f64 / fps as f64;
     // afade evaluates the sample PTS. Decimal seconds can truncate one
@@ -167,8 +177,9 @@ fn sound(clip: &Clip, fps: u32, local: u64, offset: u64, length: u64) -> String 
         let frame = format!("t*{fps}+{}", clip.source_in);
         let envelope = creative::curve(&clip.transform.keys, "gainDb", clip.gain_db, &frame);
         // Bound gain steps to 1.33 ms, without padding or moving a cut.
+        let step = gain_step(fps);
         chain +=
-            &format!(",asetnsamples=n=64:p=0,volume=volume='pow(10,({envelope})/20)':eval=frame");
+            &format!(",asetnsamples=n={step}:p=0,volume=volume='pow(10,({envelope})/20)':eval=frame");
     } else {
         chain += &format!(",volume={:.5}dB", clip.gain_db);
     }
@@ -180,8 +191,15 @@ fn sound(clip: &Clip, fps: u32, local: u64, offset: u64, length: u64) -> String 
             1. + pan.min(0.)
         );
     }
+    use producer_production_contract::editorial::FadeCurve;
+    let curve = |shape| match shape {
+        FadeCurve::Linear => "",
+        FadeCurve::Smooth => ":curve=hsin",
+        FadeCurve::Power => ":curve=qsin",
+    };
     if clip.fade_in > local {
         chain += &format!(",afade=t=in:st=0:d={:.9}", at(clip.fade_in));
+        chain += curve(clip.transform.fade_in_curve);
     }
     if clip.fade_out > 0 {
         chain += &format!(
@@ -189,6 +207,7 @@ fn sound(clip: &Clip, fps: u32, local: u64, offset: u64, length: u64) -> String 
             at(clip.duration - clip.fade_out),
             at(clip.fade_out)
         );
+        chain += curve(clip.transform.fade_out_curve);
     }
     let samples = (offset * 48000 + u64::from(fps) / 2) / u64::from(fps);
     chain += &format!(",asetpts=PTS-STARTPTS,adelay={samples}S:all=1");
@@ -500,7 +519,8 @@ pub(super) fn command(
             base = format!("adjust{idx}");
         }
         failure = compositor::attach(e,paths,start,frames,w as u32,h as u32,&mut cmd,&mut graph,&mut index,&mut base)?;
-        let scenes = super::motion::prepare(e, portrait, start, frames)?;
+        let interactive = matches!(target, Target::Picture(_) | Target::FullPicture(_) | Target::Held(..) | Target::Grading(..));
+        let scenes = super::motion::prepare(e, portrait, start, frames, interactive)?;
         for (idx, t) in
             e.titles.iter().enumerate().filter(|(_, t)| {
                 t.kind != "adjustment" && !compositor::composition(t) && t.start < start + frames && t.end() > start

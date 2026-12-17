@@ -20,7 +20,8 @@ use motion_job::NativeMotion;
 pub(super) static SCHEDULED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 const SHADER: &str = concat!(include_str!("../../native/interactive_mix.metal"), "\0");
-const SOURCES: usize = 4;
+const SOURCES: usize = 6;
+const OVERLAYS: usize = 4;
 const LAYERS: usize = 8;
 
 #[repr(C)]
@@ -30,9 +31,10 @@ struct Source {
     width: u32,
     height: u32,
     stamp: u64,
+    rgba: u32,
 }
 
-const _: () = assert!(size_of::<Source>() == 24);
+const _: () = assert!(size_of::<Source>() == 32);
 
 impl Source {
     const EMPTY: Self = Self {
@@ -40,6 +42,7 @@ impl Source {
         width: 0,
         height: 0,
         stamp: 0,
+        rgba: 0,
     };
 
     fn image(bytes: &[u8], width: usize, height: usize, nv12: bool) -> Option<Self> {
@@ -59,6 +62,7 @@ impl Source {
             width: width as u32,
             height: height as u32,
             stamp: 0,
+            rgba: u32::from(!nv12),
         })
     }
 }
@@ -180,7 +184,7 @@ impl Frame {
             return 0;
         }
         let first = &self.layers[0];
-        if videos == 0 || (videos == 1 && first.neutral()) {
+        if self.layers[..videos as usize].iter().all(Layer::neutral) {
             return 1;
         }
         if videos == 1 && !graphics && first.flags[1] == 0 && first.flags[2] == 0 {
@@ -538,10 +542,10 @@ pub(super) fn submit(
 ) -> Option<Submission> {
     let offset = usize::from(scheduled.is_some());
     if scheduled.is_some_and(|m| m.size != render::size(portrait, full) || !motion.is_empty()) ||
-        clips.len() > SOURCES || motion.len() + text.len() + offset > SOURCES {
+        clips.len() > SOURCES || motion.len() + text.len() + offset > OVERLAYS {
         return None;
     }
-    let mut stamps = [0; 2 * SOURCES];
+    let mut stamps = [0; SOURCES + OVERLAYS];
     let mut video = Vec::with_capacity(clips.len());
     let mut overlays = Vec::with_capacity(motion.len() + text.len());
     {
@@ -635,7 +639,7 @@ pub(super) fn mix(
         full,
         clips,
         overlays,
-        [0; 2 * SOURCES],
+        [0; SOURCES + OVERLAYS],
         dst,
         std::ptr::null_mut(),
         None,
@@ -650,7 +654,7 @@ fn mix_into(
     full: bool,
     clips: &[(&Clip, &[u8], usize, usize)],
     overlays: &[(&[u8], usize, usize, f32)],
-    stamps: [u64; 2 * SOURCES],
+    stamps: [u64; SOURCES + OVERLAYS],
     out: &mut [MaybeUninit<u8>],
     surface:*mut *mut std::ffi::c_void,
     job: Option<&NativeMotion>,
@@ -658,7 +662,7 @@ fn mix_into(
 ) -> bool {
     let (w, h) = render::size(portrait, full);
     let offset = usize::from(job.is_some());
-    if clips.len() > SOURCES || overlays.len() + offset > SOURCES || (surface.is_null() && out.len() < w * h * 3 / 2) {
+    if clips.len() > SOURCES || overlays.len() + offset > OVERLAYS || (surface.is_null() && out.len() < w * h * 3 / 2) {
         return false;
     }
     // SAFETY: the entire uniform block consists of f32 and u32 arrays.
@@ -666,7 +670,10 @@ fn mix_into(
     frame.counts = [w as u32, h as u32, clips.len() as u32, clips.len() as u32];
     let mut video = [Source::EMPTY; SOURCES];
     for (i, &(clip, bytes, iw, ih)) in clips.iter().enumerate() {
-        let Some(image) = Source::image(bytes, iw, ih, true) else {
+        // Direct pictures are tightly packed. The bitmap path preserves
+        // straight alpha. Video is always a pair of NV12 planes.
+        let rgba = iw.checked_mul(ih).and_then(|n|n.checked_mul(4)) == Some(bytes.len());
+        let Some(image) = Source::image(bytes, iw, ih, !rgba) else {
             return false;
         };
         video[i] = image;
@@ -674,6 +681,7 @@ fn mix_into(
         if !frame.layers[i].picture(clip, image, portrait, at, w, h) {
             return false;
         }
+        if rgba { frame.layers[i].flags[3] |= 4; }
     }
     for title in e.titles.iter().filter(|t| {
         t.kind == "adjustment"
@@ -691,7 +699,7 @@ fn mix_into(
         layer.grade[3] = title.style.opacity as f32;
         frame.counts[3] += 1;
     }
-    let mut graphics = [Source::EMPTY; SOURCES];
+    let mut graphics = [Source::EMPTY; OVERLAYS];
     if job.is_some() {
         graphics[0].stamp = stamps[SOURCES];
         frame.opacity[0] = 1.;
@@ -884,6 +892,35 @@ mod tests {
             assert_eq!(sample(&c, &pixels), initial);
             Arc::make_mut(&mut pixels)[..4].fill(initial[0] + 20);
             assert_eq!(sample(&c, &pixels)[0], initial[0] + 20);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a Metal device"]
+    fn metal_still_alpha_transform_and_same_size_video_switch() {
+        assert!(warm());
+        let edit=Edit::default();
+        let mut clip=Clip { duration: 30, ..Default::default() };
+        let nv12=[100,100,100,100,128,128];
+        let white=[255,255,255,128].repeat(4);
+        let transparent=[255,0,100,0].repeat(4);
+        for portrait in [true,false] {
+            let (w,h)=render::size(portrait,false);
+            let mut out=vec![0;w*h*3/2];
+            let video=(&clip,&nv12[..],2,2);
+            let clear=(&clip,&transparent[..],2,2);
+            let overlay=(&clip,&white[..],2,2);
+            assert!(mix(&edit,0,portrait,false,&[video,clear,clear,clear,overlay],&[],&mut out));
+            assert!(out[0].abs_diff(168)<=1);
+            assert!(mix(&edit,1,portrait,false,&[overlay],&[],&mut out));
+            assert_eq!(out[0],126);
+            assert!(mix(&edit,2,portrait,false,&[video],&[],&mut out));
+            assert_eq!(out[0],100);
+            clip.transform.scale=0.5;
+            assert!(mix(&edit,3,portrait,false,&[(&clip,&white,2,2)],&[],&mut out));
+            assert_eq!(out[0],16);
+            assert_eq!(out[w*h/2+w/2],126);
+            clip.transform.scale=1.;
         }
     }
 

@@ -20,6 +20,7 @@ typedef struct {
     float opacity, width, time, detail;
     float c, s, unit;
     uint seed, kind, stationary;
+    float span;
 } MCLayer;
 
 static inline float sq(float x) { return x*x; }
@@ -245,13 +246,76 @@ static inline float4 terrain(float4 dst, float2 pos, float unit, MC_DATA MCLayer
     return over(dst,ink,a*sat(.5f+depth/unit));
 }
 
+// Two softboxes, a black flag and a colored rim reflected across polished steel.
+static inline float3 mcChrome(float t, MC_DATA MCLayer *p) {
+    float dome=.07f+.44f*smooth01(.5f+t*1.6f);
+    float strip=peak((t-.34f)*12.f)+.64f*peak((t+.56f)*25.f);
+    float3 body=mix(RGB(.91f),p->color,.59f)*(dome+strip);
+    return body*(1.f-.9f*smooth01((t-.53f)*14.f))
+           +p->accent*(.91f*peak((t+.31f)*16.f)+.48f*peak((t-.91f)*9.f))
+           +RGB(.94f*peak((t-.82f)*38.f));
+}
+
+// Polar distance fields for tooth flanks, a swept blade cage and the bore.
+// All machined cuts rotate together while reflections stay in studio space.
+static inline float4 mcTurbine(float4 dst,float2 pt,float unit,MC_DATA MCLayer *p) {
+    float r=sqrt(dot(pt,pt));
+    float bore=min(.52f,max(.09f,p->width));
+    if (r>1.f+unit || r<max(.0001f,bore-unit)) return dst;
+    float turn=atan2(pt.y,pt.x)*.159154943f;
+    float teeth=12.f+floor(p->detail*30.f+.5f);
+    float tooth=fabs(fract(turn*teeth+.5f)-.5f);
+    float flank=(.17f+(.995f-r)*2.54f-tooth)*5.2f/teeth;
+    float outer=min(1.f-r,max(.911f-r,flank));
+    float hub=bore+.118f;
+    float blade=fract(turn*15.f-.92f*r);
+    float opening=min(r-hub,.786f-r);
+    float slot=max(-opening,(.274f-fabs(blade-.5f))*r*.38f);
+    float edge=min(min(outer,r-bore),slot);
+    if(edge < -unit) return dst;
+    float incidence=(pt.x*(p->c*.54f-p->s*.84f)-pt.y*(p->s*.54f+p->c*.84f))/max(.0001f,r);
+    float brushed=sin(r*1104.f)*.046f*sat(2.f-410.f*unit);
+    float face=2.f*incidence*incidence-1.f;
+    float normal=mix(face,blade*1.92f-.93f+.29f*incidence,smooth01(opening*94.f));
+    float bevel=1.f-smooth01(edge*60.f);
+    float3 steel=mcChrome(normal+brushed,p);
+    float bounce=incidence*(edge==outer?1.f:-1.f)+bevel*.89f-.4f;
+    steel=mix(steel,mcChrome(bounce,p)+RGB(.14f),bevel);
+    // Recessed grooves with a bright lip and etched indexing ticks.
+    float line=min(fabs(r-.887f),min(fabs(r-.808f),fabs(r-bore-.038f)));
+    float tick=fabs(fract(turn*120.f+.5f)-.5f);
+    float lengthMark=.015f+.025f*sat(2.f-fabs(fract(turn*24.f+.5f)-.5f)*12.f);
+    float etch=sat((.874f-r)/unit)*sat((r-.874f+lengthMark)/unit)*sat((.096f-tick)*.045f/unit);
+    steel*=1.f-.81f*max(etch,peak(line/max(unit,.004f)));
+    steel+=RGB(.59f*peak((line-.006f)/max(unit,.0016f))+.55f*peak(edge/max(unit,.002f)));
+    float bolt=fabs(fract(turn*10.f+.5f)-.5f)*r*.628319f;
+    float hole=sqrt(sq(bolt)+sq(r-bore-.076f));
+    steel=mix(steel,RGB(.034f)+p->accent*peak((hole-.022f)*320.f),smooth01((.029f-hole)/unit));
+    return over(dst,steel,p->opacity*sat(.5f+edge/unit));
+}
+
+// Use the frame projection along the wipe axis so one width curve traverses
+// both orientations. Size controls ripple wavelength, never screen coverage.
+static inline float4 mcMercury(float4 dst,float2 uv,MC_DATA MCLayer *p) {
+    if (p->width<=0.f) return dst;
+    float t=p->time*2.2f;
+    float y=uv.y/p->size;
+    float bend=.13f*sin(6.f*y+t)+.047f*sin(19.f*y-t)+.016f*sin(49.f*y+t);
+    float d=(2.f*p->width-1.f)*(p->span+.21f)-uv.x+bend*p->detail;
+    if(d < -p->unit && p->width<1.f) return dst;
+    float fold=sin(7.f*y+3.f*d+t)+.38f*sin(13.f*d-t+9.f*y);
+    float surface=sin(fold*1.78f+4.1f*d+.34f*t+1.68f*peak(16.f*d));
+    float3 liquid=mcChrome(surface,p)+RGB(.85f*peak(d*200.f))+p->accent*peak((d-.031f)*128.f);
+    return over(dst,liquid,p->opacity*(p->width>=1.f?1.f:sat(.5f+d/p->unit)));
+}
+
 // Constant masks let Metal inline only the operations present in the scene.
 // In particular the terrain shader should not reserve registers for sky,
 // trails and shockwaves on frames where those layers are absent.
 enum {
     MC_PAINT = (1u<<0)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11),
     MC_ORBIT = (1u<<2)|(1u<<4)|(1u<<11),
-    MC_ALL = (1u<<12)-1u,
+    MC_ALL = (1u<<14)-1u,
 };
 static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint kinds) {
     float a = p->opacity;
@@ -311,6 +375,10 @@ static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint
             float k=sat(.5f+(f-.5f)*(.5f+1.9f*p->detail));
             return over(dst,mix(p->color,p->accent,k),a*p->width);
         }
+        case 12:
+            return (kinds&(1u<<12)) ? mcTurbine(dst,pt,unit,p) : dst;
+        case 13:
+            return (kinds&(1u<<13)) ? mcMercury(dst,local,p) : dst;
         default: return dst;
     }
 }

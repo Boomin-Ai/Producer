@@ -117,13 +117,14 @@ pub(super) fn panel(s: &Studio, subject: Subject<'_>, width: f32) -> El {
     };
     let mut header = tabs();
     for (i, (name, _)) in CHANNELS.iter().enumerate() {
-        header = header.child(tab(&format!("curve-{name}"), name, index == i, move |s| {
+        let caption = if width < 206. { ["Y", "R", "G", "B"][i] } else { name };
+        header = header.child(tab(&format!("curve-{name}"), caption, index == i, move |s| {
             if live {
                 s.source_tools.curve_channel = i;
             } else {
                 s.nle.ui.curve_channel = i;
             }
-        }));
+        }).label(*name).help(*name));
     }
     let mut grade = subject.grade().clone();
     let current = channel(&mut grade, index);
@@ -135,6 +136,7 @@ pub(super) fn panel(s: &Studio, subject: Subject<'_>, width: f32) -> El {
     let side = (width - 26.).clamp(112., 320.);
     let size = side - 2. * PAD;
     let (name, ink) = CHANNELS[index];
+    let ink = if theme::light() { [0x232f41, 0xb92637, 0x087342, 0x185dba][index] } else { ink };
     let revision = s.nle.edit.revision;
     let mut plot = el()
         .key("tone-curve")
@@ -142,14 +144,14 @@ pub(super) fn panel(s: &Studio, subject: Subject<'_>, width: f32) -> El {
         .label(format!("{name} curve"))
         .size(side, side)
         .radius(5.)
-        .fill(color(0x17181a))
+        .fill(color(theme::ROW))
         .cursor(Cursor::Grab)
         .help("Click to add · Drag to shape · Double-click a point to remove");
     for j in 0..=4 {
         let at = PAD + size * j as f32 / 4.;
         plot = plot
-            .child(el().absolute(PAD, at).size(size, 1.).fill(color(0x303236)))
-            .child(el().absolute(at, PAD).size(1., size).fill(color(0x303236)));
+            .child(el().absolute(PAD, at).size(size, 1.).fill(color(theme::SEAM)))
+            .child(el().absolute(at, PAD).size(1., size).fill(color(theme::SEAM)));
     }
     plot = plot.child(
         el().absolute(PAD, PAD)
@@ -166,7 +168,7 @@ pub(super) fn panel(s: &Studio, subject: Subject<'_>, width: f32) -> El {
             .radius(4.)
             .fill(color(ink))
             .center()
-            .child(el().size(4., 4.).radius(2.).fill(color(0x17181a))),
+            .child(el().size(4., 4.).radius(2.).fill(color(theme::ROW))),
         );
     }
     let base = subject.operation();

@@ -268,7 +268,7 @@ fn swatch(t: &Title, fps: u32, w: f32, h: f32, hover: Option<Instant>) -> El {
     let mut pane = el()
         .size(w, h)
         .clip_rounded(5.)
-        .fill(color(0x172431))
+        .fill(color(SURFACE))
         .child(el().size(w, h).pixels_fit(&photo, SurfaceFit::Fill));
     if t.style.motion.as_ref().is_some_and(|m| m.world.is_some()) {
         pane = pane.child(

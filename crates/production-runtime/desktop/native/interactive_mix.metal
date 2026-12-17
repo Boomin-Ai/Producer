@@ -107,11 +107,11 @@ kernel void interactive_mix(
     device uchar *dst [[buffer(1)]],
     const device uchar4 *motion [[buffer(2)]],
     constant uint &hasMotion [[buffer(3)]],
-    array<texture2d<float>, 4> y [[texture(0)]],
-    array<texture2d<float>, 4> uv [[texture(4)]],
-    array<texture2d<float>, 4> graphics [[texture(8)]],
-    texture2d<float, access::write> outY [[texture(12),function_constant(useSurface)]],
-    texture2d<float, access::write> outUV [[texture(13),function_constant(useSurface)]],
+    array<texture2d<float>, 6> y [[texture(0)]],
+    array<texture2d<float>, 6> uv [[texture(6)]],
+    array<texture2d<float>, 4> graphics [[texture(12)]],
+    texture2d<float, access::write> outY [[texture(16),function_constant(useSurface)]],
+    texture2d<float, access::write> outUV [[texture(17),function_constant(useSurface)]],
     uint2 block [[thread_position_in_grid]])
 {
     constexpr sampler bilinear(coord::normalized, address::clamp_to_edge, filter::linear);
@@ -119,7 +119,7 @@ kernel void interactive_mix(
     const uint2 origin = block * 2u;
     const float2 canvas = float2(size);
     float2 chroma = 0.f;
-    const uint videos = singleGrade ? 1u : (neutral ? min(f.counts.z, 1u) : f.counts.z);
+    const uint videos = singleGrade ? 1u : f.counts.z;
     for (uint sub = 0; sub < 4; ++sub) {
         uint2 xy = origin + uint2(sub & 1u, sub >> 1u);
         float2 pixel = float2(xy) + 0.5f;
@@ -129,23 +129,32 @@ kernel void interactive_mix(
             constant Layer &l = f.layers[i];
             float2 pos = normalized;
             float3 src;
+            const bool bitmap = (l.flags.w & 4u) != 0u;
+            float alpha = l.grade.w;
             if (l.flags.w == 2u) {
                 src = float3(y[i].read(xy).r, uv[i].read(block).rg);
             } else {
                 pos = (pixel - l.destination.xy) * l.destination.zw;
                 if (any(pos < 0.f) || any(pos >= 1.f)) continue;
-                if (l.flags.w && dot(pos,l.reveal.xy) + l.reveal.z >= l.reveal.w) continue;
+                if ((l.flags.w & 1u) && dot(pos,l.reveal.xy) + l.reveal.z >= l.reveal.w) continue;
                 float2 d = (pos-0.5f) * l.rotation.zw;
                 float2 inv = d * l.rotation.x + float2(d.y, -d.x) * l.rotation.y;
                 pos = (inv / l.rotation.zw) * l.flip.xy + 0.5f;
                 if (any(pos < 0.f) || any(pos >= 1.f)) continue;
                 float2 at = l.source.xy + pos * l.source.zw;
-                src = float3(y[i].sample(bilinear,at).r, uv[i].sample(bilinear,at).rg);
+                if (bitmap) {
+                    float4 rgba = y[i].sample(bilinear,at);
+                    if (rgba.a == 0.f) continue;
+                    src = yuv(rgba.rgb);
+                    alpha *= rgba.a;
+                } else {
+                    src = float3(y[i].sample(bilinear,at).r, uv[i].sample(bilinear,at).rg);
+                }
             }
-            src = (src * 255.f - float3(16.f,128.f,128.f)) / float3(219.f,224.f,224.f);
+            if (!bitmap) src = (src * 255.f - float3(16.f,128.f,128.f)) / float3(219.f,224.f,224.f);
             if (!neutral) src = adjust(src,l,pos,l.rotation.zw);
             src = mix(float3(l.flip.w,0.f,0.f),src,l.flip.z);
-            base = mix(base,src,l.grade.w);
+            base = mix(base,src,alpha);
         }
         if (!neutral && !singleGrade) for (uint i=f.counts.z; i<f.counts.w; ++i) {
             constant Layer &l = f.layers[i];

@@ -193,31 +193,8 @@ fn layout_card(layout: StudioLayout, chosen: bool, width: f32) -> El {
         .on_press(move |s: &mut Studio| s.setup.layout = layout)
 }
 
-fn set_card(s: &Studio, starter: Starter, index: usize, width: f32) -> El {
-    let chosen = starter == s.setup.starter;
-    let mut art = el().w_full().h((width * 0.48).round()).fill(color(BG));
-    if let Some(images) = &s.starter_images {
-        art = art.pixels_fit(images[index].pixels(), SurfaceFit::Fill);
-    }
-    option(starter.key(), starter.name(), chosen, width)
-        .child(art)
-        .child(
-            col()
-                .w_full()
-                .padding(9.)
-                .child(label(starter.name(), chosen)),
-        )
-        .help(starter.description())
-        .on_press(move |s: &mut Studio| {
-            if s.name.text == s.setup.starter.name() {
-                s.name = TextEdit::new(starter.name());
-            }
-            s.setup.starter = starter;
-        })
-}
-
 pub(super) fn picker(s: &Studio, width: f32) -> El {
-    let w = (width - 44.).clamp(160., 944.);
+    let w = (width - 44.).clamp(160., if s.choose_layout { 880. } else { 560. });
     let busy = s.creating.is_some();
     let on = s.show_tour;
     let name = s.name.text.trim();
@@ -239,7 +216,16 @@ pub(super) fn picker(s: &Studio, width: f32) -> El {
                     false,
                     |s| s.page = Page::Studios,
                 ))
-                .child(title("New studio", 25., 700., TEXT)),
+                .child(title(
+                    if s.first_studio {
+                        "Your first studio"
+                    } else {
+                        "New studio"
+                    },
+                    25.,
+                    700.,
+                    TEXT,
+                )),
         )
         .child(
             col()
@@ -254,63 +240,75 @@ pub(super) fn picker(s: &Studio, width: f32) -> El {
                         .on_submit(|s: &mut Studio, _| s.create()),
                 ),
         );
-    let cols = if w >= 760. {
-        4
-    } else if w >= 280. {
-        2
-    } else {
-        1
-    };
-    let cw = (w + 12.) / cols as f32 - 12.;
-    let mut layouts = col()
-        .w_full()
-        .gap(10.)
-        .role("radiogroup")
-        .label("Starting layout")
-        .child(title("Starting layout", 17., 650., TEXT));
-    for chunk in StudioLayout::ALL.chunks(cols) {
-        let mut cards = row().gap(12.);
-        for &layout in chunk {
-            cards = cards.child(layout_card(layout, s.setup.layout == layout, cw));
+    let hint = match s.setup.layout {
+        StudioLayout::Live => {
+            "Start with your camera and microphone. Add a set later or keep the shot simple."
         }
-        layouts = layouts.child(cards);
-    }
-    page = page.child(layouts);
-    let cols = if w >= 832. {
-        5
-    } else if w >= 510. {
-        3
-    } else if w >= 326. {
-        2
-    } else {
-        1
-    };
-    let cw = (w + 12.) / cols as f32 - 12.;
-    let mut sets = col()
-        .w_full()
-        .gap(9.)
-        .role("radiogroup")
-        .label("Starting set")
-        .child(title("Starting set", 17., 650., TEXT));
-    for (r, chunk) in Starter::ALL.chunks(cols).enumerate() {
-        let mut cards = row().gap(12.);
-        for (i, &starter) in chunk.iter().enumerate() {
-            cards = cards.child(set_card(s, starter, r * cols + i, cw));
+        StudioLayout::Interview => {
+            "Invite a guest from People and check both microphones in the mixer."
         }
-        sets = sets.child(cards);
-    }
-    let desc = if s.setup.layout == StudioLayout::Editor {
-        "Your set will be ready on the Live desk. You’ll start in Editor."
-    } else {
-        s.setup.starter.description()
+        StudioLayout::Highlights => "Keep Clips beside the monitor to save moments as they happen.",
+        StudioLayout::Editor => "Start on the timeline. Import footage or record a voiceover.",
     };
-    page = page.child(
-        sets.child(
-            text(desc)
+    if s.choose_layout {
+        let cols = if w >= 760. {
+            4
+        } else if w >= 348. {
+            2
+        } else {
+            1
+        };
+        let cw = (w + 12.) / cols as f32 - 12.;
+        let mut layouts = col()
+            .w_full()
+            .gap(10.)
+            .role("radiogroup")
+            .label("What are you making?")
+            .child(title("What are you making?", 17., 650., TEXT));
+        for chunk in StudioLayout::ALL.chunks(cols) {
+            let mut cards = row().gap(12.);
+            for &layout in chunk {
+                cards = cards.child(layout_card(layout, s.setup.layout == layout, cw));
+            }
+            layouts = layouts.child(cards);
+        }
+        page = page.child(layouts);
+    }
+    let mut summary = col()
+        .w_full()
+        .gap(8.)
+        .padding(14.)
+        .radius(10.)
+        .fill(color(SURFACE))
+        .child(title(
+            if !s.choose_layout {
+                "Camera & microphone"
+            } else {
+                "Inside your studio"
+            },
+            14.,
+            650.,
+            TEXT,
+        ))
+        .child(
+            text(hint)
                 .font(TextStyle::new(13., 450.))
                 .color(color(MUTED))
                 .wrap(),
-        ),
+        );
+    if !s.choose_layout {
+        summary = summary.child(button(
+            "choose-layout",
+            "Explore other layouts",
+            false,
+            |s| s.choose_layout = true,
+        ));
+    }
+    page = page.child(summary).child(
+        text("Recording and streaming stay off until you start them.")
+            .font(TextStyle::new(12., 450.))
+            .color(color(MUTED))
+            .wrap(),
     );
     let rail = row()
         .size(32., 18.)
@@ -338,7 +336,7 @@ pub(super) fn picker(s: &Studio, width: f32) -> El {
         Studio::create,
     )
     .disabled(!valid || s.settings.busy());
-    let footer = if w >= 288. {
+    let footer = if w >= 320. {
         row()
             .w_full()
             .items_center()
@@ -366,11 +364,12 @@ pub(super) fn picker(s: &Studio, width: f32) -> El {
         .grow(1.)
         .w_full()
         .items_center()
+        .justify_center()
         .child(
             col()
                 .key("starters-scroll")
                 .min_h(0.)
-                .grow(1.)
+                .shrink()
                 .w_full()
                 .items_center()
                 .py(14.)
@@ -414,7 +413,7 @@ fn steps(s: &Studio, w: f32, h: f32) -> Vec<Step> {
     use PanelId::*;
     let project = &s.live.as_ref().unwrap().snapshot.project;
     let ws = &project.workspace;
-    let bounds = ws.bounds(w,h,s.editing_docks);
+    let bounds = ws.bounds(w, h, s.editing_docks);
     let panel = |id: PanelId| -> Option<DockRect> {
         if ws.layout.maximized {
             return (id == Monitor).then_some(bounds.center);
@@ -470,7 +469,7 @@ fn steps(s: &Studio, w: f32, h: f32) -> Vec<Step> {
         add(Inspector,"Shape the picture","Select a clip to see its controls. Try Adjust for color, or Animate for movement. Your original file stays intact.");
         add(Monitor,"Check the cut privately","Choose Timeline preview to check your edit. Export saves a video file. Live program shows the studio feed separately.");
     } else {
-        add(Sources,"Start with a camera","Use + to add an input. Open the gear beside a camera to check the device. A set controls how its sources are arranged.");
+        add(Sources,"Start with a camera","Check your camera and microphone in Sources. Use the gear beside an input to change devices.");
         add(Monitor,"Check what goes out","Live program is the picture you record or stream. Check the framing here before you start. This guide stays off the output.");
         if panel(Clips).is_some() {
             add(Clips,"Save the moment","Turn on Clips before the action. Use Save last to keep the recent seconds, then mark In and Out and choose Add to timeline.");
@@ -619,6 +618,7 @@ pub(super) fn guide(s: &Studio, w: f32, h: f32, index: usize) -> El {
 mod tests {
     use super::*;
     use crate::model::RoomProject;
+    use crate::studio_presets::Starter;
     use std::fs;
     fn click(rt: &mut rune::Runtime<Studio>, key: &str) {
         rt.settle_all();
@@ -649,7 +649,11 @@ mod tests {
             for layout in StudioLayout::ALL {
                 let mut p = RoomProject::demo();
                 Setup { layout, starter }.apply(&mut p)?;
-                assert_eq!(p.mounted_set, baseline.mounted_set);
+                if starter == Starter::Classic {
+                    assert!(p.mounted_set.is_none() && p.mounted_layout.is_none());
+                } else {
+                    assert_eq!(p.mounted_set, baseline.mounted_set);
+                }
                 assert_eq!(p.canvas.view, baseline.canvas.view);
                 assert_eq!(
                     serde_json::to_value(&p.production)?,
@@ -683,7 +687,16 @@ mod tests {
         let read = |p: PathBuf| -> anyhow::Result<RoomProject> {
             Ok(serde_json::from_slice(&fs::read(p.join("room.json"))?)?)
         };
-        assert_eq!(read(path)?.workspace, setup.layout.workspace()?);
+        let saved = read(path)?;
+        assert_eq!(saved.workspace, setup.layout.workspace()?);
+        assert!(saved.mounted_set.is_none());
+        let scene = &saved.room_scenes[&saved.active_scene];
+        assert!(scene.mounted_set.is_none() && scene.mounted_show.is_none());
+        for key in ["landscape", "vertical"] {
+            let root = &scene.composition.layouts[key].root;
+            let host = root.children.iter().find(|n| n.id == "camera").unwrap();
+            assert_eq!(host.frame, root.frame);
+        }
         let room = serde_json::from_value(
             json!({"id":"71111111-2222-4333-8444-555555555555","title":"First","is_default":true}),
         )?;
@@ -698,12 +711,27 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn another_studio_opens_layouts_without_a_tour() {
+        let root = tempfile::tempdir().unwrap();
+        catalog::create_room(root.path(), "Original", Setup::default()).unwrap();
+        let mut s = Studio::new(root.path().into());
+        s.rooms = catalog::catalog(root.path()).unwrap();
+        let mut rt = rune::Runtime::new(s, view, (1100., 720.), rune::Env::default());
+        rt.frame(0.);
+        rt.frame(0.05);
+        click(&mut rt, "new");
+        assert_eq!(rt.state.name.text, "Studio 2");
+        assert!(!rt.state.show_tour);
+        click(&mut rt, "layout-editor");
+        assert_eq!(rt.state.setup.layout, StudioLayout::Editor);
+        capture(&mut rt, 1100., 720., "Another");
+    }
+
+    #[test]
     fn picker_keeps_custom_names_and_the_tour_is_optional() {
         for (w, h) in [(1300., 800.), (720., 540.), (410., 350.)] {
             let root = tempfile::tempdir().unwrap();
-            let mut s = Studio::new(root.path().into());
-            let images = rune::ImageCache::new(Arc::new(|| {}));
-            s.starter_images = Some(Starter::ALL.map(|starter| images.load(starter.art())));
+            let s = Studio::new(root.path().into());
             let mut rt = rune::Runtime::new(s, view, (w, h), rune::Env::default());
             rt.frame(0.);
             rt.frame(0.05);
@@ -718,12 +746,16 @@ mod tests {
             click(&mut rt, "tour-choice");
             assert!(!rt.state.show_tour);
             click(&mut rt, "tour-choice");
+            assert_eq!(rt.state.name.text, "My studio");
+            assert!(rt.find("classic").is_none());
+            capture(&mut rt, w, h, &format!("First-{w}"));
             if w > 1000. {
+                click(&mut rt, "choose-layout");
                 click(&mut rt, "layout-interview");
-                click(&mut rt, "pilot");
-                assert_eq!(rt.state.name.text, "Pilot Studio");
+
                 rt.update(|s, _| s.name = TextEdit::new("The Morning Show"));
-                click(&mut rt, "classic");
+                click(&mut rt, "layout-live");
+                click(&mut rt, "layout-interview");
                 assert_eq!(rt.state.setup.layout, StudioLayout::Interview);
                 assert_eq!(rt.state.name.text, "The Morning Show");
             }

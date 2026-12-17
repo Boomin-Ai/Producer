@@ -35,7 +35,7 @@ pub(super) fn with<T>(theme: DeskTheme, view: impl FnOnce() -> T) -> T {
 }
 pub(super) fn orbital() -> bool { CURRENT.get() == DeskTheme::OrbitalGreen }
 
-pub(super) fn color(token: u32) -> Color {
+fn base_rgb(token: u32) -> u32 {
     let rgb = if orbital() {
         match token {
             BG => 0x060f10,
@@ -91,12 +91,105 @@ pub(super) fn color(token: u32) -> Color {
             value => value,
         }
     };
+    rgb
+}
+
+pub(super) fn current() -> DeskTheme { CURRENT.get() }
+pub(super) fn light() -> bool { CURRENT.get() == DeskTheme::White }
+
+pub(super) fn color(token: u32) -> Color {
+    // Resolve legacy aliases once, then apply a coherent desk palette.
+    // Never reinterpret arbitrary inks from a title or pixels on Program.
+    let base = base_rgb(token);
+    let rgb = match CURRENT.get() {
+        DeskTheme::Classic | DeskTheme::OrbitalGreen => base,
+        desk => {
+            let ink = |pink, white, walnut| match desk {
+                DeskTheme::Pink => pink,
+                DeskTheme::White => white,
+                _ => walnut,
+            };
+            match base {
+                0x08090a | 0x090a0b => ink(0x170f18, 0xedeff3, 0x100d0b),
+                0x101214 | 0x0e1012 | 0x131517 | 0x141619 | 0x121315 =>
+                    ink(0x211721, 0xffffff, 0x211b17),
+                0x16181b | 0x17181a | 0x171819 | 0x15181a =>
+                    ink(0x2a1e2a, 0xf7f8fa, 0x29211c),
+                0x1c1f22 | 0x1b1d20 | 0x1b1c1e | 0x22292d | 0x22262a | 0x24262a =>
+                    ink(0x352536, 0xeceff3, 0x352b25),
+                0x2a2e32 | 0x292b2e | 0x303236 | 0x34373a => ink(0x503749, 0xd8dce2, 0x514238),
+                0x2e3338 => ink(0x543448, 0xdde4ed, 0x584334),
+                0x363c42 | 0x203b35 | 0x29463e | 0x303338 | 0x313335 =>
+                    ink(0x64324c, 0xd0e4f8, 0x654226),
+                0x40464b | 0x41464b | 0x414346 | 0x404346 => ink(0x795469, 0xb2bcc9, 0x745b45),
+                0x4b5156 => ink(0x79405c, 0xbcd4ec, 0x795234),
+                0x747474 | 0x838383 => ink(0x9c7089, 0x677385, 0x947c66),
+                0xaaaaaa | 0xa6a8aa | 0xb9b9b9 => ink(0xd6b7c9, 0x505968, 0xd0bba3),
+                0xcecece | 0xc8cbce => ink(0xf4cee3, 0x384655, 0xe7d3be),
+                0xf2f2f2 | 0xf3f3f4 => ink(0xfff5fb, 0x19212d, 0xfff7ed),
+                MINT => ink(0xff9bcc, 0x075699, 0xffc078),
+                0xffadb3 | 0xff747b | 0xff6672 | 0xf27a78 if light() => 0xaf223d,
+                0xe9b666 | 0xf4bd68 | 0xffbc5c | 0xf5b761 if light() => 0x864704,
+                value => value,
+            }
+        }
+    };
     let channel = |v: u32| rune::color::srgb_decode((v & 255) as f32 / 255.);
     Color { r: channel(rgb >> 16), g: channel(rgb >> 8), b: channel(rgb), a: 1. }
 }
 
+// Periodic grain follows the long edge of the desk. Tiny pores and two
+// bands of bent fibres give warm walnut a matte finish. The only allocation
+// is a single tile per UI thread, shared by the picker and the desk.
+fn walnut() -> rune::Pixels {
+    thread_local! {
+        static TILE: rune::Pixels = {
+            const W: u32 = 512;
+            const H: u32 = 128;
+            let mut bytes = Vec::with_capacity((W*H*4) as usize);
+            let mut seed = 109u32;
+            for y in 0..H {
+                let v = y as f32 * std::f32::consts::TAU / H as f32;
+                for x in 0..W {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let u = x as f32 * std::f32::consts::TAU / W as f32;
+                    let z = v + 0.17*(u + 1.6*v.sin()).sin() + 0.04*(3.*u-v).sin();
+                    let fibres = 7.*(11.*z).sin() + 4.*(37.*z+u).cos();
+                    let pores = (seed >> 24) as f32 / 32. - 4.;
+                    let grain = fibres + pores + 9.*(3.*z).sin();
+                    bytes.extend([(72.+grain) as u8,(45.+0.68*grain) as u8,(32.+0.44*grain) as u8,255]);
+                }
+            }
+            let pixels = rune::Pixels::new();
+            pixels.set(W, H, bytes);
+            pixels
+        };
+    }
+    TILE.with(Clone::clone)
+}
+
+pub(super) fn bar_surface(container: El) -> El {
+    if CURRENT.get() == DeskTheme::Walnut {
+        container.pixels_tile(&walnut(), [384., 96.])
+    } else {
+        container.fill(color(PANEL))
+    }
+}
+
+pub(super) fn edit_frost(container: El) -> El {
+    if opaque_controls() { return container.fill(color(PANEL)); }
+    container.backdrop_blur(18.).fill(color(PANEL).alpha(if light() { 0.70 } else { 0.63 }))
+}
+
+// AppKit defaults to opaque on worker threads. Only the opt-in GPU test
+// enables transparency here. Shipping views always use the OS preference.
+#[cfg(test)]
+thread_local! { pub(super) static TEST_GLASS: Cell<bool> = const { Cell::new(false) }; }
+
 // A room can rebuild at video cadence. Sample the live AppKit preference at most once a second.
 fn opaque_controls() -> bool {
+    #[cfg(test)]
+    if TEST_GLASS.get() { return false; }
     use std::time::{Duration, Instant};
     thread_local! { static SAMPLE: Cell<Option<(Instant, bool)>> = const { Cell::new(None) }; }
     if let Some((sampled, opaque)) = SAMPLE.get() {
@@ -155,5 +248,34 @@ mod tests {
             }
             assert_ne!(color(MINT), color(TOOL_SELECTED));
         });
+    }
+
+    #[test]
+    fn every_studio_palette_preserves_legibility_and_survives_a_round_trip() {
+        for preset in DeskTheme::ALL {
+            let json = serde_json::to_string(&preset).unwrap();
+            assert_eq!(serde_json::from_str::<DeskTheme>(&json).unwrap(), preset);
+            with(preset, || {
+                assert_eq!(current(), preset);
+                assert_eq!(light(), preset == DeskTheme::White);
+                for (ink, paper) in [(TEXT, SURFACE), (MUTED, SURFACE), (MINT, PANEL)] {
+                    let a = color(ink).luminance();
+                    let b = color(paper).luminance();
+                    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(ratio >= 4.5, "{preset:?} {ink:x} {paper:x}: {ratio}");
+                }
+                with(DeskTheme::White, || assert_eq!(color(PANEL).hex(), "#ffffffff"));
+                assert_eq!(current(), preset);
+            });
+        }
+    }
+
+    #[test]
+    fn walnut_uses_opaque_textured_grain() {
+        walnut().with_rgba(|w, h, pixels| {
+            assert_eq!((w, h), (512, 128));
+            assert!(pixels.chunks_exact(4).any(|p| p[0] != pixels[0]));
+            assert!(pixels.chunks_exact(4).all(|p| p[3] == 255 && p[0] > p[1] && p[1] > p[2]));
+        }).unwrap();
     }
 }

@@ -54,6 +54,12 @@ pub(in crate::rune_studio::timeline) fn drop_controls(s: &Studio) -> El {
             .help(ui.drop_mode.hint()),
         )
         .child(
+            chip("timeline-magnet", "Magnetic", ui.groups.magnetic, |s| {
+                s.nle.ui.groups.magnetic ^= true;
+            })
+            .help("Reorder V1 without gaps · Keep titles and upper layers with their shot"),
+        )
+        .child(
             chip("roll-mode", "Roll", ui.roll, |s| s.nle.ui.roll ^= true)
                 .help("Trim both sides of a cut together"),
         )

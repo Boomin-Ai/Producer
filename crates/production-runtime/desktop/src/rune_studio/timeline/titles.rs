@@ -51,7 +51,7 @@ fn title_id() -> String {
     format!("text-{}", uuid::Uuid::new_v4().simple())
 }
 
-fn graphic(text: String, start: u64, duration: u64, caption: bool) -> Title {
+pub(super) fn graphic(text: String, start: u64, duration: u64, caption: bool) -> Title {
     Title {
         id: title_id(),
         text,

@@ -81,6 +81,139 @@ fn handle(id: &str, view: View, x: f32, h: f32, left: bool) -> El {
         .on_drag(move |s: &mut Studio, d, tx| resize(s, &id, d, tx, view, left))
 }
 
+fn dismiss(s: &mut Studio) {
+    s.nle.ui.cut_menu = None;
+}
+
+// Mount once above all lanes. An overlay inside a strip inherits its clip and
+// silently loses its lower hit targets, even when anchored to the window.
+pub(super) fn decorate(s: &Studio, canvas: El) -> El {
+    let Some((id, revision)) = &s.nle.ui.cut_menu else {
+        return canvas;
+    };
+    if *revision != s.nle.edit.revision || s.nle.reviewed().is_some() || s.nle.ui.gesture.is_some()
+    {
+        return canvas;
+    }
+    match s.nle.edit.clips.iter().find(|c| &c.id == id) {
+        Some(c) => canvas.child(popup(s, c)),
+        None => canvas,
+    }
+}
+
+fn popup(s: &Studio, c: &Clip) -> El {
+    let locked = s.nle.edit.lane(c.lane).locked;
+    let anchor = format!("transition-{}", c.id);
+    let title_text = c.transition.as_ref().map_or_else(
+        || "Picture cut".to_owned(),
+        |t| format!("{} · {}f", t.kind, t.frames),
+    );
+    let action = |key: &str, label: &str, enabled: bool, op: fn(&mut Studio, &str)| {
+        let id = c.id.clone();
+        let revision = s.nle.edit.revision;
+        chip(&format!("cut-menu-{key}"), label, false, move |s| {
+            let valid = s
+                .nle
+                .ui
+                .cut_menu
+                .as_ref()
+                .is_some_and(|(target, rev)| target == &id && revision == *rev)
+                && s.nle.edit.revision == revision
+                && s.nle.reviewed().is_none();
+            dismiss(s);
+            if valid {
+                op(s, &id);
+            }
+        })
+        .w_full()
+        .disabled(!enabled)
+    };
+    let shell = col()
+        .key("cut-menu")
+        .role("dialog")
+        .label("Transition actions")
+        .instant_changes()
+        .w(188.)
+        .radius(7.)
+        .fill(color(SURFACE))
+        .border(1., color(theme::TRANSPORT_BORDER))
+        .anchored_fit(&anchor, rune::Side::Right, rune::Align::Start, 2.)
+        .modal(true, dismiss);
+    let mut body = col()
+        .w_full()
+        .padding(6.)
+        .gap(3.)
+        .child(title(title_text, 11., 550., GRAY).h(17.))
+        .child(action(
+            "inspect",
+            "Open in Inspector",
+            true,
+            inspector::select_cut,
+        ));
+    if let Some(t) = &c.transition {
+        body = body.child(action("remove", "Remove transition", !locked, |s, id| {
+            s.nle.apply(vec![Op::Transition {
+                id: id.to_owned(),
+                value: None,
+            }]);
+            if s.nle.ui.transition.as_deref() == Some(id) {
+                s.nle.ui.transition = None;
+            }
+        }));
+        if s.nle.edit.audio_crossfade_available(c) {
+            body = body.child(action(
+                "crossfade",
+                if t.audio_crossfade {
+                    "Remove audio crossfade"
+                } else {
+                    "Crossfade audio"
+                },
+                !locked,
+                |s, id| {
+                    if let Some(mut t) = s
+                        .nle
+                        .edit
+                        .clips
+                        .iter()
+                        .find(|c| c.id == id)
+                        .and_then(|c| c.transition.clone())
+                    {
+                        t.audio_crossfade = !t.audio_crossfade;
+                        s.nle.apply(vec![Op::Transition {
+                            id: id.to_owned(),
+                            value: Some(t),
+                        }]);
+                        inspector::select_cut(s, id);
+                    }
+                },
+            ));
+        }
+    } else {
+        let available = s
+            .nle
+            .edit
+            .cut_handles(c)
+            .is_some_and(|h| h.before > 0 || h.after > 0);
+        body = body.child(action(
+            "dissolve",
+            "Add dissolve",
+            available && !locked,
+            |s, id| {
+                inspector::select_cut(s, id);
+                inspector::apply_preset(s, "Dissolve");
+            },
+        ));
+    }
+    shell.child(
+        col()
+            .w_full()
+            .min_h(0.)
+            .shrink()
+            .child(body)
+            .scroll(Default::default()),
+    )
+}
+
 fn marker(s: &Studio, c: &Clip, view: View, height: f32, mut strip: El) -> El {
     let n = &s.nle;
     let active = n.ui.transition.as_ref() == Some(&c.id) && n.selected.as_ref() == Some(&c.id);
@@ -138,6 +271,7 @@ fn marker(s: &Studio, c: &Clip, view: View, height: f32, mut strip: El) -> El {
         "Select cut to add transition".into()
     };
     let id = c.id.clone();
+    let target = c.id.clone();
     let quiet = t.is_none() && !active && view.x(c.end()) - cut < 72.;
     strip = strip.child(
         el().absolute(center - w / 2., 3.)
@@ -155,15 +289,28 @@ fn marker(s: &Studio, c: &Clip, view: View, height: f32, mut strip: El) -> El {
                     .fill(if active {
                         color(MINT)
                     } else {
-                        color(0x1c2427).alpha(0.94)
+                        color(SURFACE).alpha(0.94)
                     })
                     .border(
                         1.,
                         color(selected).alpha(if t.is_some() { 0.86 } else { 0.48 }),
                     )
-                    .hover_fill(if active { color(MINT) } else { color(0x455659) })
+                    .hover_fill(if active {
+                        color(MINT)
+                    } else {
+                        color(theme::GRIP_HOVER)
+                    })
                     .center()
                     .child(title(label, 10., 650., if active { CANVAS } else { WHITE }))
+                    .on_secondary_press(move |s: &mut Studio, _, tx| {
+                        if s.nle.reviewed().is_some() {
+                            return;
+                        }
+                        tx.focus("sequence", false);
+                        groups::clear(s);
+                        s.nle.ui.lane_menu = None;
+                        s.nle.ui.cut_menu = Some((target.clone(), s.nle.edit.revision));
+                    })
                     .on_press(move |s: &mut Studio| inspector::select_cut(s, &id)),
             ),
     );
@@ -174,6 +321,30 @@ fn marker(s: &Studio, c: &Clip, view: View, height: f32, mut strip: El) -> El {
         }
         if right <= view.width && t.alignment != TransitionAlignment::End {
             strip = strip.child(handle(&c.id, view, right + margin, h, false));
+        }
+    }
+    if let Some(t) = t.filter(|_| matches!(&n.ui.changing,Some(Op::Transition{id,..}) if id==&c.id))
+    {
+        let width = 108_f32.min(view.width);
+        if height >= 42. && width >= 92. {
+            strip = strip.child(
+                el().key("transition-duration")
+                    .absolute((center - width * 0.5).clamp(0., view.width - width), h + 5.)
+                    .size(width, 17.)
+                    .radius(4.)
+                    .fill(color(CANVAS).alpha(0.95))
+                    .center()
+                    .child(title(
+                        format!(
+                            "{}f · {:.2} s",
+                            t.frames,
+                            t.frames as f64 / f64::from(n.edit.fps)
+                        ),
+                        11.,
+                        600.,
+                        MINT,
+                    )),
+            );
         }
     }
     strip

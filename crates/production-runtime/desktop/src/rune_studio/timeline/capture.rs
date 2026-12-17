@@ -79,7 +79,7 @@ fn follow(c: &Capture, view: View) -> El {
         },
     )
     .fill(if on && c.running {
-        color(0x23473d)
+        color(theme::TOOL_SELECTED)
     } else {
         color(SURFACE)
     })
@@ -99,7 +99,7 @@ fn auto_add(s: &Studio) -> El {
         |s| s.nle.toggle_auto_add(),
     )
     .fill(if active {
-        color(0x23473d)
+        color(theme::TOOL_SELECTED)
     } else {
         color(SURFACE)
     })
@@ -226,7 +226,7 @@ pub(super) fn lane(s: &Studio, width: f32, h: f32, tracks_h: f32) -> El {
         .key("program-recording-strip")
         .size(w, h - 4.)
         .clip_rounded(4.)
-        .fill(color(0x0b1012))
+        .fill(color(CANVAS))
         .instant_changes()
         .label("Recorded Program range")
         .help("Scroll to browse. Pinch to zoom. Drag to mark a highlight. Red is still recording.")
@@ -335,7 +335,7 @@ pub(super) fn lane(s: &Studio, width: f32, h: f32, tracks_h: f32) -> El {
         let mut frame = el()
             .absolute(left, top)
             .size(size + 0.5, picture)
-            .fill(color(0x1d4542));
+            .fill(color(theme::TRACK_SELECTED));
         if let Some(image) = part.cover.clone().and_then(tracks::decoded_thumb) {
             frame = frame.pixels_fit(&image, SurfaceFit::Fill);
         }
@@ -359,6 +359,27 @@ pub(super) fn lane(s: &Studio, width: f32, h: f32, tracks_h: f32) -> El {
                     .size(1., picture)
                     .fill(color(0x78393a)),
             );
+        }
+    }
+    if let Some(draft) = n.reviewed() {
+        for (from,to) in c.draft_ranges(draft) {
+            if x(to)>x(from) {
+                strip = strip.child(el().absolute(x(from), top).size(x(to)-x(from), picture)
+                    .fill(color(0x9273e8).alpha(0.28)).border(2., color(0xc8aaff))
+                    .help("Assistant highlight in this take"));
+            }
+        }
+    }
+    if full && !n.ui.stories.open && n.reviewed().is_none() {
+        for quote in c.quotes() {
+            let pos = x(quote.start);
+            if quote.start as f64 >= first && pos + 7. <= w {
+                strip = strip.child(el().key(format!("quote-{}", quote.start))
+                    .absolute(pos, top).size(7., 10.).radius(2.).fill(color(MINT))
+                    .role("button").label(quote.text.clone()).help(quote.text)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut Studio| s.nle.capture.mark_quote(quote.start,quote.end)));
+            }
         }
     }
     if c.selection.is_some() && x(b) > x(a) {
@@ -397,7 +418,7 @@ pub(super) fn lane(s: &Studio, width: f32, h: f32, tracks_h: f32) -> El {
                     el().absolute(offset, 2.)
                         .size(thumb, 4.)
                         .radius(2.)
-                        .fill(color(0x697578)),
+                        .fill(color(theme::GRIP)),
                 )
                 .on_drag(move |s: &mut Studio, d, _| {
                     if d.phase == Phase::Down {
@@ -422,7 +443,7 @@ pub(super) fn lane(s: &Studio, width: f32, h: f32, tracks_h: f32) -> El {
         .h(h)
         .items_center()
         .clip_rounded(0.)
-        .fill(color(0x151b1d))
+        .fill(color(PANEL))
         .child(label.on_wheel(move |s: &mut Studio, e, _| {
             tracks::scroll_lanes(s, tracks_h, e.dy);
             true

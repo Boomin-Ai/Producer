@@ -11,6 +11,8 @@ pub(super) mod decoder;
 pub(super) mod direct;
 #[path = "hd.rs"]
 mod hd;
+#[path = "inspect.rs"]
+pub(super) mod inspect;
 #[path = "intra.rs"]
 mod intra;
 #[path = "linear.rs"]
@@ -397,7 +399,12 @@ fn worker(
         if !active() || obsolete() {
             continue;
         }
-        if let Some(pool)=job.direct.as_ref().filter(|_|job.prepared.is_none() && tier==0) {
+        if let Some(pool)=job.direct.as_ref().filter(|pool| {
+            if missing.is_empty() || job.prepared.is_some() || tier!=0 {return false}
+            if !job.hold {return true}
+            if job.update.is_none() {return pool.playable(&job.doc.0,&job.doc.1,job.at)}
+            pool.held_playable(&job.doc.0,&job.doc.1,job.at,active)
+        }) {
             let draw=|i:usize|pool.render(&job.doc.0,job.at,i==1,job.full);
             let pictures=match missing.as_slice() {
                 [a, b] => {
@@ -941,9 +948,9 @@ impl Player {
     ) {
         let mode = telemetry::Mode::still(hold, update.is_some());
         let report_prepared = mode != telemetry::Mode::Edit && self.active_hd.is_some();
-        let accelerated=if hold {
-            !self.original && !self.exact_scrub && self.direct.playable(&doc.0,&doc.1,at)
-        }else{self.use_direct};
+        // Resolve readiness on the worker after cache lookup. The original
+        // may still be opening when the UI first enqueues this frame.
+        let accelerated=if hold {!self.original && !self.exact_scrub}else{self.use_direct};
         let job = Adjustment {
             display: self.display.clone(),
             direct:accelerated.then(||self.direct.clone()),
@@ -1047,7 +1054,10 @@ impl Player {
         self.stats.startup_ms.store(0, Ordering::Relaxed);
         self.meter = Default::default();
 
-        self.use_direct=!self.original && self.direct.playable(&edit,&paths,start);
+        let ready=!self.original && self.direct.playable(&edit,&paths,start);
+        let opening=!ready && !self.original && self.active_hd.is_none()
+            && self.direct.opening_still(&edit,&paths,start);
+        self.use_direct=ready || opening;
         let direct_play=self.use_direct && self.active_hd.is_none();
         let video = self.motion_paths(&paths, view, false);
         let full = self.full_motion;
@@ -1214,6 +1224,12 @@ impl Player {
                         }).map(|frame| (DisplayFrame::Bytes(frame), None)),frames,w,h,views,&active,present);
                     }
                     if direct_play {
+                        if opening {
+                            // Only the render worker waits. Cancellation can
+                            // interrupt this before the first picture is ready.
+                            pool.wait_reader(&edit,&paths,start,active,Duration::from_millis(600));
+                            if !active() { return Ok(()); }
+                        }
                         let mut worker = None;
                         let submit = |index| {
                             let at = start + index;

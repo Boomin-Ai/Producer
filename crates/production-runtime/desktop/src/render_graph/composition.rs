@@ -114,6 +114,28 @@ mod tests {
     }
 
     #[test]
+    fn machine_primitives_seek_and_cover_both_formats() -> Result<()> {
+        for (w,h) in [(320,180),(180,320)] {
+            let mut f = Frame { seed:7, seconds:0., count:1, layers:[[0.;16];16] };
+            f.layers[0] = [12.,0.5,0.5,0.43,0.,1.,0.22,0.12,0.6,0.6,0.7,0.9,1.,0.3,0.,0.];
+            let start = f.pixels(w,h)?;
+            assert_eq!(start.get_pixel(w/2,h/2)[3],0);
+            assert_eq!(start.get_pixel(w/2+65,h/2)[3],255);
+            f.seconds = 0.1;
+            assert_ne!(start,f.pixels(w,h)?);
+            f.seconds = 0.;
+            assert_eq!(start,f.pixels(w,h)?);
+            f.layers[0][0] = 13.;
+            f.layers[0][4] = 35.;
+            for (progress,alpha) in [(0.,0),(1.,255)] {
+                f.layers[0][6] = progress;
+                assert!(f.pixels(w,h)?.pixels().all(|p|p[3]==alpha));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn motion_frame_seeks_and_blends(){
         let t:Title=serde_json::from_value(serde_json::json!({"kind":"title","text":"Orbit","id":"foo","x":0.5,"y":0.5,"size":0.1,"start":20,"duration":90,"style":{"motion":{"design":"composition","composition":{"layers":[{"id":"thing","kind":"disc","width":1.0,"opacity":0.5,"size":0.14,"keys":[{"property":"x","at":0,"value":0.5},{"property":"x","at":80,"value":0.85}]}]}}}})).unwrap();
         let sample=|f|Frame::sample(&t,30,f,320,180).unwrap().pixels(320,180).unwrap();

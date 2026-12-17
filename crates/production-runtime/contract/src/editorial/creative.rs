@@ -45,8 +45,65 @@ pub struct Keyframe {
     pub value: f64,
     /// Interpolation to the next point, with constant end values.
     #[serde(default = "linear")]
-    #[schemars(extend("enum" = ["linear","hold","ease"]))]
+    #[schemars(extend("pattern" = "^(linear|hold|ease|bezier-[0-9]{3}-[0-9]{3})$"))]
     pub easing: String,
+}
+
+impl Keyframe {
+    /// Cubic ordinates quantized to the integer range 0..999.
+    /// The handles sit at one and two thirds of the distance between
+    /// keys, so x(t) = t. This is exact in both FFmpeg and the monitor.
+    pub fn bezier(&self) -> Option<(f64, f64)> {
+        let data = self.easing.strip_prefix("bezier-")?.as_bytes();
+        if data.len() != 7 || data[3] != b'-' {
+            return None;
+        }
+        let ordinate = |v: &[u8]| {
+            v.iter().all(u8::is_ascii_digit).then(|| {
+                v.iter().fold(0., |n, b| n * 10. + f64::from(*b - b'0')) / 999.
+            })
+        };
+        Some((ordinate(&data[..3])?, ordinate(&data[4..])?))
+    }
+
+    pub(super) fn valid_easing(&self) -> bool {
+        matches!(self.easing.as_str(), "linear" | "hold" | "ease") || self.bezier().is_some()
+    }
+
+    pub fn interpolate(&self, t: f64) -> f64 {
+        let t = t.clamp(0., 1.);
+        match self.easing.as_str() {
+            "hold" => if t < 1. { 0. } else { 1. },
+            "ease" => t * t * (3. - 2. * t),
+            _ => match self.bezier() {
+                Some((a, b)) => 3. * (1. - t) * t * ((1. - t) * a + t * b) + t * t * t,
+                None => t,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum FadeCurve {
+    #[default]
+    Linear,
+    Smooth,
+    Power,
+}
+
+impl FadeCurve {
+    fn linear(&self) -> bool {
+        *self == Self::Linear
+    }
+    pub fn at(self, t: f32) -> f32 {
+        let t = t.clamp(0., 1.);
+        match self {
+            Self::Linear => t,
+            Self::Smooth => 0.5 - 0.5 * (t * std::f32::consts::PI).cos(),
+            Self::Power => (t * std::f32::consts::FRAC_PI_2).sin(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -72,6 +129,10 @@ pub struct Transform {
     pub opacity: f64,
     #[schemars(range(min = -1.0, max = 1.0))]
     pub pan: f64,
+    #[serde(skip_serializing_if = "FadeCurve::linear")]
+    pub fade_in_curve: FadeCurve,
+    #[serde(skip_serializing_if = "FadeCurve::linear")]
+    pub fade_out_curve: FadeCurve,
     pub flip_x: bool,
     pub flip_y: bool,
     #[schemars(length(max = 8))]
@@ -93,6 +154,8 @@ impl Default for Transform {
             rotation: 0.,
             opacity: 1.,
             pan: 0.,
+            fade_in_curve: FadeCurve::Linear,
+            fade_out_curve: FadeCurve::Linear,
             flip_x: false,
             flip_y: false,
             effects: vec![],
@@ -257,7 +320,7 @@ fn keys_valid(keys: &[Keyframe], frames: u64, graphic: bool) -> bool {
             bounds.contains(&k.value)
                 && k.at < frames
                 && points.insert((&k.property, k.at))
-                && matches!(k.easing.as_str(), "linear" | "hold" | "ease")
+                && k.valid_easing()
         })
 }
 
@@ -287,11 +350,7 @@ pub(super) fn sample(keys: &[Keyframe], property: &str, at: u64, default: f64) -
     match (left, right) {
         (Some(a), Some(b)) => {
             let t = (at - a.at) as f64 / (b.at - a.at) as f64;
-            let mix = match a.easing.as_str() {
-                "hold" => 0.,
-                "ease" => t * t * (3. - 2. * t),
-                _ => t,
-            };
+            let mix = a.interpolate(t);
             a.value + (b.value - a.value) * mix
         }
         (Some(k), _) | (_, Some(k)) => k.value,
@@ -505,4 +564,37 @@ pub enum TransitionCurve {
     #[default]
     Linear,
     Ease,
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+
+    #[test]
+    fn cubic_keys_roundtrip_and_reject_malformed_handles() {
+        let mut t = Transform::default();
+        put_key(&mut t.keys, "gainDb", 0, -12.);
+        put_key(&mut t.keys, "gainDb", 20, 0.);
+        t.keys[0].easing = "bezier-000-000".into();
+        assert!(t.valid(21));
+        assert_eq!(sample(&t.keys, "gainDb", 10, 0.), -10.5);
+        let json = serde_json::to_string(&t).unwrap();
+        assert!(!json.contains("fadeInCurve"));
+        assert_eq!(serde_json::from_str::<Transform>(&json).unwrap(), t);
+        for bad in ["bezier-10-123", "bezier-333-9é", "bezier-0.5-000", "bezier-000-000)"] {
+            t.keys[0].easing = bad.into();
+            assert!(!t.valid(21));
+        }
+    }
+
+    #[test]
+    fn complementary_power_fades_have_unit_energy() {
+        let power = FadeCurve::Power;
+        for i in 0..=10 {
+            let t = i as f32 / 10.;
+            let sum = power.at(t).powi(2) + power.at(1. - t).powi(2);
+            assert!((sum - 1.).abs() < 0.00001);
+        }
+        assert!(FadeCurve::Smooth.at(0.25) < FadeCurve::Linear.at(0.25));
+    }
 }

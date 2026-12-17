@@ -118,7 +118,7 @@ impl Desk {
         self.frame();
     }
     fn slider(&mut self, label: &str) {
-        self.drag(&format!("adjust-{label}"), 32., 0.);
+        self.drag(&format!("adjust-{label}"), if label == "Opacity" { -32. } else { 32. }, 0.);
     }
     fn drag(&mut self, key: &str, dx: f32, dy: f32) {
         // Cancel once and commit once. A frame between every move exposes
@@ -269,7 +269,8 @@ fn landscape_and_portrait_crop_use_independent_controls_and_relink() {
                 "crop-landscape"
             });
             let original = d.clip().crop;
-            d.slider(label);
+            let field = match label { "Width" => "Crop width", "Height" => "Crop height", _ => label };
+            d.slider(field);
             let read = |d: &Desk| {
                 if portrait {
                     d.clip().portrait.unwrap()
@@ -287,7 +288,7 @@ fn landscape_and_portrait_crop_use_independent_controls_and_relink() {
             if portrait {
                 assert_eq!(d.clip().crop, original);
             }
-            d.click(&format!("reset-{label}"));
+            d.click(&format!("reset-{field}"));
             assert_eq!(value(read(&d)), value(Crop::default()));
             d.click("reset-frame");
             assert_eq!(d.clip().portrait, None);
@@ -843,8 +844,11 @@ fn tabs_follow_selection_and_preserve_video_audio_text_and_cut_context() {
             .audio = false
     });
     d.frame();
+    // A video-only asset goes straight to its edit pages. No one-option switch.
     assert!(d.ui.find("inspect-audio").is_none());
-    assert!(d.ui.find("inspect-video").is_some());
+    assert!(d.ui.find("inspect-video").is_none());
+    assert!(d.ui.find("inspect-animate").is_some());
+    assert!(d.ui.find("clip-animate").is_some());
     d.ui.update(|s, _| {
         Arc::make_mut(&mut s.nle.edit)
             .assets
@@ -1501,4 +1505,160 @@ fn capture_motion(d:&mut Desk, name:&str) {
         d.frame();
         crate::rune_studio::test_capture::capture(&mut d.ui,776,680,&std::path::PathBuf::from(dir).join(format!("motion-{name}.png")));
     }
+}
+
+#[test]
+fn key_curve_drag_round_trips_and_only_commits_on_release() {
+    let mut d = Desk::new(6);
+    d.click("key-scale");
+    d.ui.update(|s, _| s.nle.seek(100));
+    d.frame();
+    d.slider("Scale");
+    assert_eq!(d.ui.state.nle.ui.key_lane.as_deref(), Some("scale"));
+    d.click("ease-scale-graph");
+    d.drag("bezier-scale", -20., -20.);
+    assert!(d.clip().transform.keys[0].bezier().is_some());
+    assert_eq!(d.clip().transform.keys[1].easing, "linear");
+    d.click("bezier-scale-ease");
+    assert_eq!(d.clip().transform.keys[0].easing, "ease");
+}
+
+#[test]
+fn audio_curves_and_split_edits_are_individually_undoable() {
+    use producer_production_contract::editorial::FadeCurve;
+    let mut d = Desk::new(1);
+    d.slider("Audio in");
+    d.click("fade-true-Power");
+    assert_eq!(d.clip().transform.fade_in_curve, FadeCurve::Power);
+    let saved = d.doc().clips.clone();
+    d.click("roll-audio-J");
+    assert_eq!(d.doc().clips.len(), 4);
+    assert!(d.clip().muted);
+    let sound = d
+        .doc()
+        .clips
+        .iter()
+        .find(|c| c.lane < 0 && c.end() == 420)
+        .unwrap();
+    assert_eq!(sound.start, 48);
+    assert_eq!(sound.transform.fade_in_curve, FadeCurve::Power);
+    d.undo();
+    assert_eq!(d.doc().clips, saved);
+}
+
+#[test]
+fn transition_secondary_click_edits_only_the_selected_cut() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut s = Studio::new(folder.path().into());
+    s.nle.edit = Arc::new(sequence());
+    let mut ui = Runtime::new(
+        s,
+        |s, _| {
+            super::super::menus(s, col()
+                .size(980., 450.)
+                .child(el().h(240.))
+                .child(super::super::tracks::canvas(s, 980., 210.)))
+        },
+        (980., 450.),
+        rune::Env::default(),
+    );
+    ui.frame(0.);
+    for key in ["dissolve", "crossfade", "remove"] {
+        let (x, y) = ui.find("transition-focus").unwrap();
+        ui.pointer_move(x, y);
+        ui.secondary_down(x, y);
+        ui.secondary_up(x, y);
+        ui.settle_all();
+        ui.frame(0.05);
+        let (x, y) = ui.find(&format!("cut-menu-{key}")).unwrap();
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.settle_all();
+        ui.frame(0.05);
+        assert!(ui.state.nle.ui.cut_menu.is_none());
+        let t = ui.state.nle.edit.clips[1].transition.as_ref();
+        match key {
+            "dissolve" => assert_eq!(t.unwrap().kind, "dissolve"),
+            "crossfade" => assert!(t.unwrap().audio_crossfade),
+            _ => assert!(t.is_none()),
+        }
+    }
+}
+
+#[test]
+fn geometry_exact_entry_is_guarded_and_keyable() {
+    let mut d = Desk::new(6);
+    let enter = |d: &mut Desk, text: &str, key: Key| {
+        d.click("number-Position X");
+        d.ui.key(KeyEvent::from(Key::Command('a')));
+        d.ui.key(KeyEvent::from(Key::Text(text.to_owned())));
+        d.frame();
+        d.ui.key(KeyEvent::from(key));
+        d.frame();
+    };
+    enter(&mut d, "63,2", Key::Enter);
+    assert_eq!(d.clip().transform.x, 0.632);
+    assert_eq!(d.doc().revision, 1);
+    enter(&mut d, "7", Key::Escape);
+    assert_eq!(d.doc().revision, 1);
+    enter(&mut d, "120", Key::Enter);
+    assert_eq!(d.doc().revision, 1);
+    assert!(d.ui.find("type-Position X").is_some());
+    d.ui.key(KeyEvent::from(Key::Escape));
+    d.frame();
+    d.click("key-x");
+    enter(&mut d, "40", Key::Enter);
+    assert_eq!(d.clip().transform.keys[0].value, 0.4);
+    d.undo();
+    assert_eq!(d.clip().transform.keys[0].value, 0.632);
+    d.drag("rotation-ring", 25., 0.);
+    assert_eq!(d.clip().transform.rotation, 25.);
+    d.click("rotation-−90°");
+    assert_eq!(d.clip().transform.rotation, -90.);
+}
+
+#[test]
+fn responsive_geometry_and_grade_inspector() {
+    fn check<const WIDTH: u32>() {
+        let width = WIDTH;
+        let folder = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new(folder.path().into());
+        studio.nle.edit = Arc::new(sequence());
+        studio.nle.selected = Some("focus".into());
+        studio.nle.seek(72);
+        let w = width as f32;
+        let mut rt = Runtime::new(studio,
+            |s, _| theme::with(crate::workspace::DeskTheme::Pink, || {
+                let w = WIDTH as f32;
+                el().size(w,780.).fill(color(PANEL)).child(inspector(s,w,780.))
+            }),
+            (w,780.),rune::Env::default());
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        for page in [0,1] {
+            rt.update(|s,_| s.nle.ui.inspect_page = page);
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(1./60.);
+            if page == 0 {
+                let xy = ["number-Position X","number-Position Y"].map(|key| rt.find(key).unwrap());
+                assert_eq!(xy[0].1 == xy[1].1, width >= 262);
+                for key in ["key-x", "key-y", "rotation-ring", "number-Scale", "reset-Height", "key-opacity"] {
+                    let (x,y) = rt.find(key).unwrap();
+                    assert!(x > 0. && x < w && y < 780., "{key} at {x},{y} for {width}");
+                }
+            }
+            if let Some(dir) = std::env::var_os("PRODUCER_INSPECTOR_TEST_PNG_DIR") {
+                let dir = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                crate::rune_studio::test_capture::capture(
+                    &mut rt, width, 780, &dir.join(format!("inspector-{width}-{page}.png")));
+            }
+        }
+    }
+    check::<180>();
+    check::<246>();
+    check::<276>();
+    check::<320>();
+    check::<540>();
 }

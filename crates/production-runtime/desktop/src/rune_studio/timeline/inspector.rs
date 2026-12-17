@@ -3,7 +3,10 @@
 use super::*;
 pub(super) mod creative;
 pub(super) use creative::composition::MotionState;
+mod audio;
+pub(super) use audio::detach_audio;
 mod curves;
+pub(super) mod geometry;
 mod live;
 pub(in crate::rune_studio) use live::live_panel;
 use crate::live_sources::Hit;
@@ -64,7 +67,7 @@ fn reset_click(d: &rune::Drag) -> bool {
     d.clicks >= 2 && d.dx.abs() < 3. && d.dy.abs() < 3.
 }
 
-fn adjust(s: &mut Studio, drag: &rune::Drag, revision: u64, op: Op) {
+pub(super) fn adjust(s: &mut Studio, drag: &rune::Drag, revision: u64, op: Op) {
     let n = &mut s.nle;
     if drag.phase == Phase::Down {
         n.ui.revision = Some(revision);
@@ -138,13 +141,13 @@ fn control(
             el().absolute(5., 10.)
                 .size(w - 10., 3.)
                 .radius(1.5)
-                .fill(color(0x404346)),
+                .fill(color(theme::TRANSPORT_BORDER)),
         )
         .child(
             el().absolute(5., 10.)
                 .size(x, 3.)
                 .radius(1.5)
-                .fill(color(0xc8cbce)),
+                .fill(color(theme::TOOL_ICON)),
         )
         .child(
             el().absolute(x, 6.)
@@ -177,7 +180,11 @@ fn control(
         .gap(4.)
         .items_center()
         .h(25.)
-        .child(title(caption, 11., 500., WHITE).grow(1.).w(0.))
+        .child(title(match (caption, width < 185.) {
+            ("Contrast", true) => "Cont.",
+            ("Saturation", true) => "Sat.",
+            _ => caption,
+        }, 11., 500., WHITE).grow(1.).w(0.).help(caption))
         .child(track)
         .child(
             el().key(format!("reset-{caption}"))
@@ -186,8 +193,8 @@ fn control(
                 .help(format!("Reset {caption}"))
                 .size(53., 21.)
                 .center()
-                .fill(color(0x1b1c1e))
-                .hover_fill(color(0x313335))
+                .fill(color(SURFACE))
+                .hover_fill(color(theme::GRIP_HOVER))
                 .radius(4.)
                 .child(title(display, 11., 500., WHITE))
                 .on_press(move |s: &mut Studio| op(s, None, default)),
@@ -230,6 +237,7 @@ fn fade_controls(s: &Studio, c: &Clip, width: f32, audio: bool) -> El {
     } else {
         (c.video_in, c.video_out)
     };
+    let mut fade_in_field = None;
     for (label, value, other, rising) in [
         (
             if audio { "Audio in" } else { "Video in" },
@@ -283,20 +291,11 @@ fn fade_controls(s: &Studio, c: &Clip, width: f32, audio: bool) -> El {
         let id = c.id.clone();
         let (fade_in, fade_out, video_in, video_out) =
             (c.fade_in, c.fade_out, c.video_in, c.video_out);
-        body = body.child(slider(
-            s,
-            width,
-            label,
-            value as f64,
-            0.,
-            c.duration
+        let max = c.duration
                 .saturating_sub(other)
                 .min((fps * 5.) as u64)
-                .max(value) as f64,
-            1.,
-            0.,
-            format!("{:.2}s", value as f64 / fps),
-            move |v| Op::Fades {
+                .max(value) as f64;
+        let write = move |v| Op::Fades {
                 id: id.clone(),
                 fade_in: if audio && rising { v as u64 } else { fade_in },
                 fade_out: if audio && !rising { v as u64 } else { fade_out },
@@ -306,8 +305,20 @@ fn fade_controls(s: &Studio, c: &Clip, width: f32, audio: bool) -> El {
                 } else {
                     video_out
                 },
-            },
-        ));
+            };
+        if audio {
+            body = body.child(slider(s,width,label,value as f64,0.,max,1.,0.,
+                format!("{:.2}s", value as f64 / fps), write));
+        } else {
+            let field = geometry::number(s,label,label,if rising { "In" } else { "Out" },
+                value as f64,0.,max,1.,0.,1./fps,format!("{:.2}s",value as f64 / fps),write);
+            if width >= 238. && rising { fade_in_field = Some(field); }
+            else if let Some(left) = fade_in_field.take() { body = body.child(geometry::pair(left, field)); }
+            else { body = body.child(field); }
+        }
+        if audio && value > 0 {
+            body = body.child(audio::shape(c, rising));
+        }
     }
     if audio {
         body = body.child(creative::mix_curve(s, c, width, "gainDb", "Gain"));
@@ -411,7 +422,9 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
     thread_local! { static RING: rune::Pixels = ring(); }
     let grade = subject.grade();
     let revision = s.nle.edit.revision;
-    let d = ((width - 36.) / 3.).clamp(32., 70.);
+    // Narrow docks need all three wheels within reach above the scroll fold.
+    let compact = width < 320.;
+    let d = ((width - 36.) / 3.).clamp(32., if compact { 70. } else { 144. });
     let mut wheels = row().w_full().items_center();
     for (idx, (label, rgb)) in [
         ("Shadows", grade.shadows),
@@ -423,10 +436,40 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
     {
         let base = subject.operation();
         let grade = grade.clone();
-        let x = ((rgb[2] - rgb[1]) / 3f64.sqrt()).clamp(-1., 1.) as f32;
-        let y = ((rgb[1] + rgb[2] - 2. * rgb[0]) / 3.).clamp(-1., 1.) as f32;
+        let x = ((rgb[2] - rgb[1]) / 3f64.sqrt()) as f32;
+        let y = ((rgb[1] + rgb[2] - 2. * rgb[0]) / 3.) as f32;
         let mid = d / 2.;
         let radius = mid - 5.;
+        // Project imported triplets onto the dial without rewriting their actual values.
+        let scale = radius / x.hypot(y).max(1.);
+        let changed = rgb != [0.; 3];
+        let mut caption = row()
+            .h(19.)
+            .w_full()
+            .center()
+            .gap(3.)
+            .child(title(label, 10., 550., if changed { MINT } else { GRAY }));
+        if changed {
+            let reset = base.clone();
+            let mut cleared = grade.clone();
+            match idx {
+                0 => cleared.shadows = [0.; 3],
+                1 => cleared.midtones = [0.; 3],
+                _ => cleared.highlights = [0.; 3],
+            }
+            if width >= 240. {
+                caption = caption.child(glyph("undo", 10., MINT));
+            }
+            caption = caption
+                .key(format!("reset-wheel-{idx}"))
+                .role("button")
+                .focusable(true)
+                .label(format!("Reset {label}"))
+                .help(format!("Reset {label} only"))
+                .radius(4.)
+                .hover_fill(color(SURFACE))
+                .on_press(move |s: &mut Studio| reset.write(s, None, revision, cleared.clone()));
+        }
         let wheel = el()
             .key(format!("wheel-{idx}"))
             .role("slider")
@@ -434,17 +477,17 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
             .size(d, d)
             .cursor(Cursor::Grab)
             .radius(mid)
-            .fill(color(0x17181a))
+            .fill(color(theme::ROW))
             .help("Drag to balance color · Double-click to reset")
             .child(
                 el().absolute(mid, 4.)
                     .size(1., d - 8.)
-                    .fill(color(0x333537)),
+                    .fill(color(theme::SEAM)),
             )
             .child(
                 el().absolute(4., mid)
                     .size(d - 8., 1.)
-                    .fill(color(0x333537)),
+                    .fill(color(theme::SEAM)),
             )
             .child(RING.with(|p| {
                 el().absolute(0., 0.)
@@ -452,10 +495,11 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
                     .pixels_fit(p, SurfaceFit::Fit)
             }))
             .child(
-                el().absolute(mid - 3. + x * radius, mid - 3. + y * radius)
-                    .size(6., 6.)
-                    .radius(3.)
-                    .fill(color(WHITE)),
+                el().absolute(mid - 4.5 + x * scale, mid - 4.5 + y * scale)
+                    .size(9., 9.)
+                    .radius(4.5)
+                    .fill(color(WHITE))
+                    .border(1.5, color(BG)),
             )
             .on_drag(move |s: &mut Studio, drag, _| {
                 let rgb = if reset_click(drag) {
@@ -479,38 +523,28 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
                 .grow(1.)
                 .w(0.)
                 .items_center()
-                .gap(4.)
+                .gap(2.)
                 .child(wheel)
-                .child(title(label, 10., 500., GRAY)),
+                .child(caption),
         );
     }
-    let mut body = col().w_full().gap(2.).child(wheels);
-    for (label, value, range) in [
-        ("Exposure", grade.exposure, 4.),
-        ("Contrast", grade.contrast, 1.),
-        ("Saturation", grade.saturation, 1.),
-        ("Temp", grade.warmth, 1.),
-        ("Tint", grade.tint, 1.),
-    ] {
+    let field = |label: &'static str, value: f64, width: f32| {
         if let Subject::Clip(c) = subject {
-            if matches!(label, "Contrast" | "Saturation") {
-                body = body.child(creative::mix_curve(
-                    s,
-                    c,
-                    width,
-                    if label == "Contrast" {
-                        "contrast"
-                    } else {
-                        "saturation"
-                    },
-                    label,
-                ));
-                continue;
+            match label {
+                "Contrast" => return creative::mix_curve(s, c, width, "contrast", label),
+                "Saturation" => return creative::mix_curve(s, c, width, "saturation", label),
+                _ => {}
             }
         }
+        let range = if label == "Exposure" { 4. } else { 1. };
+        let display = match label {
+            "Exposure" => format!("{value:+.2} EV"),
+            "Temp" | "Tint" => format!("{:+.0}%", value * 100.),
+            _ => format!("{value:+.2}"),
+        };
         let grade = grade.clone();
         let base = subject.operation();
-        body = body.child(control(
+        control(
             width,
             label,
             value,
@@ -518,7 +552,7 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
             range,
             0.01,
             0.,
-            format!("{value:+.2}"),
+            display,
             move |s, drag, v| {
                 let mut value = grade.clone();
                 match label {
@@ -530,13 +564,42 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
                 }
                 base.write(s, drag, revision, value)
             },
-        ));
-    }
+        )
+    };
+    // Reserve space for the keyframe button as well as the numeric readout.
+    // Animated controls can expand below their slider, so align pairs at the top.
+    let pair = |a: &'static str, av: f64, b: &'static str, bv: f64| {
+        if width < 500. {
+            return col().w_full().gap(2.)
+                .child(field(a, av, width))
+                .child(field(b, bv, width));
+        }
+        let cell = (width - 12.) * 0.5;
+        row().w_full().gap(12.)
+            .child(col().w(0.).grow(1.).min_w(0.).child(field(a, av, cell)))
+            .child(col().w(0.).grow(1.).min_w(0.).child(field(b, bv, cell)))
+    };
+    let rule = || el().w_full().h(1.).fill(color(LINE));
+    let balance = col().w_full().gap(if compact { 2. } else { 5. })
+        .child(pair("Exposure", grade.exposure, "Contrast", grade.contrast))
+        .child(rule())
+        .child(pair("Temp", grade.warmth, "Tint", grade.tint))
+        .child(field("Saturation", grade.saturation, width));
+    let body = if compact {
+        col().w_full().gap(3.).child(wheels).child(rule()).child(balance)
+    } else {
+        col().w_full().gap(6.)
+            .child(title("Balance", 11., 600., WHITE))
+            .child(balance)
+            .child(rule())
+            .child(title("Color wheels", 11., 600., WHITE))
+            .child(wheels)
+    };
     let target = subject.operation();
     let GradeTarget::Timeline(op) = target else {
         return body.child(chip("reset-grade", "Reset grade", false, move |s| {
             target.write(s, None, revision, Grade::default())
-        }));
+        }).help("Reset live grade and curves, keeping the input conversion"));
     };
     let mut ops = vec![change_grade(&op, Grade::default())];
     if let Subject::Clip(c) = subject {
@@ -551,9 +614,14 @@ fn grade(s: &Studio, subject: Subject<'_>, width: f32) -> El {
             });
         }
     }
+    let reset_help = if ops.len() > 1 {
+        "Reset grade and curves, including contrast and saturation keyframes"
+    } else {
+        "Reset grade and curves"
+    };
     body.child(chip("reset-grade", "Reset grade", false, move |s| {
         s.nle.apply(ops.clone())
-    }))
+    }).help(reset_help))
 }
 
 pub(super) fn layer(s: &Studio, t: &Title, width: f32) -> El {
@@ -625,28 +693,11 @@ fn crop(s: &Studio, c: &Clip, width: f32) -> El {
     } else {
         c.crop
     };
-    let mut body = col()
-        .gap(2.)
-        .w_full()
-        .child(chip(
-            "enable-crop",
-            "Edit in viewer",
-            s.nle.ui.crop_handles,
-            |s| {
-                s.nle.ui.crop_handles ^= true;
-                s.nle.ui.motion_handles = false;
-            },
-        ))
-        .child(
-            row()
-                .gap(2.)
-                .child(chip("crop-landscape", "Landscape", !portrait, |s| {
-                    s.nle.ui.portrait = false
-                }))
-                .child(chip("crop-portrait", "Portrait", portrait, |s| {
-                    s.nle.ui.portrait = true
-                })),
-        );
+    let mut body = col().gap(4.).w_full().child(
+        tabs().child(tab("crop-landscape", "Landscape", !portrait, |s| s.nle.ui.portrait = false))
+            .child(tab("crop-portrait", "Portrait", portrait, |s| s.nle.ui.portrait = true))
+    );
+    let mut left = None;
     for (label, value, min, max, default) in [
         ("Width", crop.w, 0.01, 1., 1.),
         ("Height", crop.h, 0.01, 1., 1.),
@@ -654,15 +705,9 @@ fn crop(s: &Studio, c: &Clip, width: f32) -> El {
         ("Top", crop.y, 0., 1. - crop.h, 0.),
     ] {
         let id = c.id.clone();
-        body = body.child(slider(
-            s,
-            width,
-            label,
-            value,
-            min,
-            max.max(min),
-            0.001,
-            default,
+        let id_name = match label { "Width" => "Crop width", "Height" => "Crop height", _ => label };
+        let field = geometry::number(
+            s, id_name, id_name, label, value, min, max.max(min), 0.001, default, 100.,
             format!("{:.1}%", 100. * value),
             move |v| {
                 let mut value = crop;
@@ -680,10 +725,18 @@ fn crop(s: &Studio, c: &Clip, width: f32) -> El {
                     portrait,
                 }
             },
-        ));
+        );
+        if width < 256. { body = body.child(field); }
+        else if let Some(first) = left.take() { body = body.child(geometry::pair(first,field)); }
+        else { left = Some(field); }
     }
     let id = c.id.clone();
-    body.child(chip(
+    let actions = if width >= 280. { row().w_full() } else { col().w_full() };
+    body.child(actions.gap(2.).child(chip(
+        "enable-crop", "Edit in viewer", s.nle.ui.crop_handles, |s| {
+            s.nle.ui.crop_handles ^= true;
+            s.nle.ui.motion_handles = false;
+        }).grow(1.)).child(chip(
         "reset-frame",
         if portrait {
             "Link to landscape"
@@ -702,7 +755,7 @@ fn crop(s: &Studio, c: &Clip, width: f32) -> El {
                 }
             }]);
         },
-    ))
+    ).grow(1.)))
 }
 
 fn tabs() -> El {
@@ -729,7 +782,7 @@ fn video_tabs(s: &Studio, c: &Clip, a: &Asset) -> El {
             s.nle.ui.motion_handles = false;
         }));
     }
-    head = head.child(media);
+    if a.video && a.audio && c.lane > 0 { head = head.child(media); }
     if !audio {
         let mut sub = row().w_full().gap(2.).scroll_x();
         for (page, name, key) in [
@@ -774,7 +827,12 @@ fn clip_body(s: &Studio, width: f32, c: &Clip, asset: &Asset) -> El {
             list,
             1,
             if c.muted { "Audio · Muted" } else { "Audio" },
-            || fade_controls(s, c, width, true).child(creative::balance(s, c, width)),
+            || {
+                let body = fade_controls(s, c, width, true).child(creative::balance(s, c, width));
+                if c.lane > 0 && asset.video {
+                    body.child(audio::controls(s, c, false))
+                } else { body }
+            },
         );
         return group(s, list, 5, "Transcript", || transcript(s, c, asset));
     }
@@ -1035,7 +1093,7 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
                 15.,
                 GRAY,
             ))
-            .child(title(asset.name.clone(), 13., 600., TEXT).grow(1.))
+            .child(title(asset.name.clone(), 13., 600., TEXT).grow(1.).min_w(0.).shrink().help_when_truncated(asset.name.clone()))
             .child(title(timecode(c.duration, s.nle.edit.fps), 10., 450., GRAY)),
     );
     if s.nle.edit.lane(c.lane).locked {

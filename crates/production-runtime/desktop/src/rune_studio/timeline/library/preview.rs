@@ -65,7 +65,9 @@ pub(super) fn presets(s: &Studio, g: Geometry, filter: &str) -> El {
             let step = hover.map_or(8, |(_, start)| {
                 ((start.elapsed().as_millis() % 1580).saturating_sub(160) / 60).min(20) as u8
             });
-            let art = swatch(name, g.image_w, g.image_h, step, hover.is_some());
+            let art = if *category == "Transitions" {
+                super::transition::tile(s,name,g.image_w,g.image_h,false)
+            } else { None }.unwrap_or_else(|| swatch(name, g.image_w, g.image_h, step, hover.is_some()));
             let star = n.favorite(name);
             let mut label = row()
                 .h(21.)
@@ -147,7 +149,7 @@ pub(super) fn swatch(name: &'static str, w: f32, h: f32, step: u8, hover: bool) 
     let tile = el()
         .size(w, h)
         .clip_rounded(5.)
-        .fill(color(0x24262a))
+        .fill(color(SURFACE))
         .center();
     match name {
         "Aerie" | "Meridian" | "Orbit" | "Beacon" | "Chapter" => {
@@ -199,7 +201,7 @@ pub(super) fn swatch(name: &'static str, w: f32, h: f32, step: u8, hover: bool) 
                     .items_center()
                     .gap(accent * 1.5)
                     .pr(accent * 2.)
-                    .fill(color(0x0b2226))
+                    .fill(color(theme::TRACK))
                     .radius(2.)
                     .child(el().size(accent, font * 1.95).fill(color(MINT)))
                     .child(title("Speaker name", font, 650., WHITE)),

@@ -24,6 +24,8 @@ pub(super) fn location(root:&Path,scope:&Scope)->Option<PathBuf>{
         c.fade_in=0;
         c.fade_out=0;
         c.transform.pan=0.;
+        c.transform.fade_in_curve=Default::default();
+        c.transform.fade_out_curve=Default::default();
         c.transform.keys.retain(|k|k.property!="gainDb");
         if let Some(t)=&mut c.transition { t.audio_crossfade=false; }
     }

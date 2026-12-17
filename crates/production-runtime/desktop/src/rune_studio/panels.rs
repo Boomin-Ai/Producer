@@ -168,52 +168,13 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     if let Some(c) = &s.resize {
         let _ = ws.apply(c.clone());
     }
-    let bounds = ws.bounds(w, h, s.editing_docks);
+    let bounds = ws.bounds(w, h, false);
     let layout = ws.layout;
-    let maximized = layout.maximized && !s.editing_docks;
+    let maximized = layout.maximized;
     let streaming = l.broadcast_view.0.active;
-    let narrow_toolbar = w < if s.editing_docks { 940. } else { 740. };
     let room_title = p.production.title.as_str();
     let notice = if !s.error.is_empty() { Some(s.error.as_str()) } else { snap.error.as_deref() };
-    let chrome = row()
-        .key("studio-titlebar").w_full().fill(color(PANEL))
-        .h(47.)
-        .px(10.)
-        .gap(if narrow_toolbar { 1. } else { 4. })
-        .items_center()
-        .child(el().w(if cfg!(target_os = "macos") { 64. } else { 0. }).h_full().window_drag())
-        .child(tool("studios", "back", "Back to Studios", false, |s| {
-            s.page = Page::Studios;
-            s.desk_ui=Default::default();
-        }).size(28.,28.))
-        .child(desks::tabs(s,&ws,w))
-        .child(if s.editing_docks {
-            tool("panels-menu", "panels", "Add or hide panels", false, |s| {
-                s.studio_panels = !s.studio_panels;
-                s.panel_menu = None;
-                s.moving_panel = None;
-            })
-        } else { el().size(0., 0.) })
-        .child(if s.editing_docks {
-            button("layout-theme", "Desk theme", false, super::settings::open_theme)
-        } else { el().size(0., 0.) })
-        .child(tool("studio-settings","settings","Studio settings",s.studio_settings.is_some(),super::settings::open_studio).size(28.,28.))
-        .child(row().key("titlebar-drag-space").grow(1.).shrink().h_full().items_center()
-            .justify_center().window_drag()
-            .child(title(room_title, 14., 600., TEXT).shrink().help_when_truncated(room_title)))
-        .child(tool("studio-browser", "browser", "Studio browser", s.browser_visible, |s| {
-            if let Some(live) = &s.live { live.handle.monkey.open_browser(false); }
-        }))
-        .child(tool("studio-invite", "profile", "Invite a guest", false, |s| {
-            copy_link(s, crate::room_share::LinkKind::Guest, None, "studio-invite");
-        }).disabled(s.people.busy()))
-        .child(super::channels::indicators(s, w))
-        .child(tool("channels", "channels", "Open channels", false, |s| {
-            super::channels::Channels::open(s, true)
-        }))
-        .child(el().w(1.).h(18.).fill(color(0x263443)))
-        .child(record_button("record", snap.recording, narrow_toolbar))
-        .child(broadcast_button(streaming));
+    let chrome = desks::titlebar(s, &ws, w, room_title, snap.recording, streaming);
     // The host window also serves the translucent out-of-room sidebar. Paint this
     // entire room before laying out docks, including resize handles and unoccupied seams.
     let shell = col().key("studio-shell").w_full().h_full().fill(color(BG));
@@ -225,7 +186,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         body = body.child(dock(s, edge, rect.w, rect.length(edge), &ws, [w, h], rect.h)
             .key(format!("studio-dock-{}", edge.key()))
             .absolute(rect.x, rect.y - 48.).size(rect.w, rect.h).clip_rounded(0.));
-        if !s.editing_docks {
+        {
             let line = rect.divider(edge, 1.);
             body = body.child(el().key(format!("dock-divider-{}", edge.key()))
                 .absolute(line.x, line.y - 48.).size(line.w, line.h).fill(color(theme::SEAM)));
@@ -233,6 +194,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
     }
     let expanded = s.studio_settings == Some(super::settings::StudioSheet::Preferences);
     body = room::center(body, s, &ws, bounds.center, [w,h]);
+    if s.editing_docks && !layout.maximized {
+        body = room::edit_edges(body, s, &ws, bounds, [w,h]);
+    }
     let mode = if cfg!(debug_assertions) { "Native Dev" } else { "Producer" };
     let fps = l.performance.fps.map_or_else(|| "— fps".into(), |v| format!("{v:.0} fps"));
     let fps = if s.nle.private() { format!("Program {fps}") } else { fps };
@@ -273,7 +237,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             .child(title(health, 10., 550., ink)),
     );
     let mut completed = completed;
-    if !s.editing_docks && !maximized {
+    if !maximized {
         for edge in Edge::ALL {
             let size = bounds.extents[edge as usize];
             if size > 0. {
@@ -285,7 +249,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
             }
         }
     }
-    if s.source.is_none() && s.source_tools.popup && !panel_visible(s, &ws, bounds.center, PanelId::Inspector) {
+    if !s.editing_docks && s.source.is_none() && s.source_tools.popup && !panel_visible(s, &ws, bounds.center, PanelId::Inspector) {
         if let Some(hit) = super::source_tools::selected(s) {
             // Leave the opposite side of Program clickable, especially the
             // selected source's handles. This is deliberately non-modal.
@@ -306,7 +270,7 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
         // Leave the room title bar and the floating transport accessible on short windows.
         let height = (h - bounds.extents[Edge::Bottom as usize] - 132.).clamp(110., 390.);
         completed = completed.child(theme::overlay_surface(col()).key("expanded-quick-controller")
-            .anchored_fit("studio-settings", rune::Side::Bottom, rune::Align::Start, 6.)
+            .anchored_fit("studio-settings", rune::Side::Bottom, rune::Align::End, 6.)
             .role("dialog").label("Studio settings").focus_return("studio-settings")
             .w(width).h(height).radius(12.).clip_rounded(12.)
             .continuous_corners()
@@ -345,6 +309,9 @@ pub(super) fn workspace(s: &Studio, w: f32, h: f32) -> El {
                 );
             }
         }
+    }
+    if !s.editing_docks && panel_visible(s, &ws, bounds.center, PanelId::Timeline) {
+        completed = super::timeline::menus(s, completed);
     }
     if let Some(ghost) = super::timeline::asset_overlay(s,w,h) { completed = completed.child(ghost); }
     let completed = if let Some((panel, [x, y])) = s.drag_tile {
@@ -1750,9 +1717,6 @@ fn dock(
     viewport: [f32; 2],
     height: f32,
 ) -> El {
-    if s.editing_docks {
-        return edit_dock(s, ws, edge, length, width, viewport);
-    }
     let ids = ws.at(edge);
     if ws.layout.tabbed[edge as usize] && ids.len()>1 && !ws.docks[&edge].collapsed {
         let current=ws.docks[&edge].active.filter(|id|ids.contains(id)).unwrap_or(ids[0]);
@@ -1768,16 +1732,7 @@ fn dock(
         return theme::dock_surface(col()).child(tabs).child(dock(s,edge,width,if edge.side(){h}else{length},&single,viewport,h).size(width,h));
     }
     let mut list = theme::dock_surface(if edge.side() { col() } else { row() });
-    let mut visible = ws.clone();
-    // A collapsed shelf reserves the timeline's space for the active controls.
-    // Expanding the shelf reveals its transport. A dedicated timeline shelf keeps it.
-    if ws.docks[&edge].collapsed
-        && ws.at(edge).len() > 1
-        && ws.panels[&PanelId::Timeline].edge == edge
-    {
-        visible.panels.get_mut(&PanelId::Timeline).unwrap().visible = false;
-    }
-    let spans = visible.panel_spans(edge, length, false);
+    let spans = room::spans(ws, edge, length);
     for (index, &(id, _, span)) in spans.iter().enumerate() {
         if index > 0 {
             let (first, _, before) = spans[index - 1];
@@ -1791,6 +1746,9 @@ fn dock(
         }
         let frame = &ws.panels[&id];
         let mut panel = super::panel_frame::surface(id, frame);
+        // Continue painting the exact working panel at its usual size. No
+        // controls beneath the editor can receive focus, clicks or drops.
+        if s.editing_docks {panel = panel.inert();}
         let panel_w=if edge.side(){width}else{span};
         let panel_h=if edge.side(){span}else{height};
         let expanded = s.expanded_view(id) && !ws.docks[&edge].collapsed && panel_h>=162. && !id.is_monitor() && !matches!(id, PanelId::Dj | PanelId::Sound | PanelId::Controls | PanelId::Network | PanelId::Publish);
@@ -2549,6 +2507,11 @@ fn set_controls_body(s: &Studio, edge: Edge, width: f32, section: Option<DockCon
             shots = shots.child(layout_buttons(s, snap, &target, shot_area, LayoutPlacement::Panel));
         }
         let mut sources = super::set_sources::rows(s,key,pair,&slots);
+        if on {
+            if let Some(picker) = super::motion_cue::picker(s, key) {
+                sources = col().gap(8.).min_w(0.).child(picker).child(sources);
+            }
+        }
         if let Some(cues) = super::show_cues::rows(key, set, on, snap) {
             let owner = key.clone();
             let open = !s.folded_global_controls.contains(key);
@@ -3463,6 +3426,11 @@ pub(super) fn guest_stage(s: &Studio) -> El {
 }
 fn toggle_docks(s: &mut Studio) {
     s.editing_docks = !s.editing_docks;
+    s.studio_settings = None;
+    s.desk_ui.menu = false;
+    s.desk_ui.monitor_menu = None;
+    s.slot_picker = None;
+    s.compact_control = None;
     s.drag_tile = None;
     s.studio_panels = false;
     s.panel_menu = None;
@@ -3480,11 +3448,19 @@ fn panel_placement(
     w: f32,
     h: f32,
 ) -> Option<WorkspaceCommand> {
-    let bounds = ws.bounds(w, h, true);
+    let bounds = ws.bounds(w, h, false);
+    if ws.layout.maximized {return None;}
+    for edge in Edge::ALL {
+        if let Some(r) = room::edge_target(ws, bounds, edge) {
+            if room::inside(r,x,y) {
+                return panel.accepts(edge).then_some(WorkspaceCommand::Place{panel,edge,before:None});
+            }
+        }
+    }
     if room::inside(bounds.center, x, y) {
         let grid = ws.center_grid();
         let index = if grid.index(panel).is_some() {
-            let slots = grid.geometry(room::editing_area(bounds.center)).0;
+            let slots = grid.geometry(bounds.center).0;
             Some(slots.iter().position(|(_, r)| room::inside(*r, x, y))?)
         } else {
             if grid.len() >= 4 {
@@ -3503,7 +3479,8 @@ fn panel_placement(
     Some(WorkspaceCommand::Place {
         panel,
         edge,
-        before: ws.insertion_before(panel, edge, coord, length),
+        before: room::spans(ws, edge, length).into_iter().filter(|(id,_,_)|*id!=panel)
+            .find(|(_,offset,size)| coord < offset + size*0.5).map(|v|v.0),
     })
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3519,21 +3496,19 @@ fn edit_tile(
     tile_width: f32,
     [w, h]: [f32; 2],
 ) -> El {
-    let mut tile = el()
-        .key(format!("panel-placeholder-{}", id.key()))
-        .min_h(0.)
-        .min_w(0.)
-        .radius(6.)
-        .fill(color(PANEL))
-        .border(1., color(0x263443))
+    let mut tile = theme::edit_frost(el())
+        .key(format!("panel-placeholder-{}",id.key()))
+        .label(format!("Move {}",id.label())).role("group")
+        .instant_changes().min_h(0.).min_w(0.).radius(6.)
+        .border(1.,color(theme::SLIDER_VALUE).alpha(0.55))
         .center()
-        .child(
-            row()
-                .items_center()
-                .gap(6.)
-                .child(title("⠿", 14., 500., MUTED))
-                .child(title(id.label(), 14., 500., TEXT)),
-        )
+        .child(row().key(format!("panel-grip-{}",id.key()))
+            .max_w((tile_width - 10.).max(1.)).h(30.).px(9.)
+            .radius(7.).fill(color(PANEL).alpha(0.93))
+            .border(1.,color(theme::TRANSPORT_BORDER))
+            .items_center().gap(7.)
+            .child(title("⠿",15.,550.,MUTED))
+            .child(title(id.label(),14.,620.,TEXT).min_w(0.).shrink()))
         .help(format!("Drag {} to the center or a dock", id.label()))
         .cursor(rune::Cursor::Grab)
         .on_drag(move |s: &mut Studio, d, _| {
@@ -3556,8 +3531,8 @@ fn edit_tile(
         });
     if s.drag_tile.is_some_and(|(dragged, _)| dragged == id) {
         tile = tile
-            .fill(color(theme::TOOL_SELECTED))
-            .border(1., color(theme::SLIDER_VALUE));
+            .fill(color(theme::TOOL_SELECTED).alpha(0.52))
+            .border(1., color(MINT));
     }
 
     let actions = row()
@@ -3595,89 +3570,6 @@ fn edit_tile(
 
     tile.child(actions)
 }
-fn edit_dock(
-    s: &Studio,
-    ws: &crate::workspace::Workspace,
-    edge: Edge,
-    length: f32,
-    width: f32,
-    [w, h]: [f32; 2],
-) -> El {
-    let side = edge.side();
-
-    let mut content = if side { col() } else { row() }
-        .padding(2.)
-        .min_w(0.)
-        .min_h(0.)
-        .fill(color(PANEL));
-    let placement = s
-        .drag_tile
-        .and_then(|(panel, [x, y])| panel_placement(ws, panel, x, y, w, h));
-    let insert_before = match placement {
-        Some(WorkspaceCommand::Place {
-            edge: target,
-            before,
-            ..
-        }) if target == edge => Some(before),
-        _ => None,
-    };
-    let insertion_mark = || {
-        let line = el()
-            .key("dock-insertion-mark")
-            .absolute(0., 0.)
-            .fill(color(theme::SLIDER_VALUE));
-        if side {
-            line.w_full().h(3.)
-        } else {
-            line.w(3.).h_full()
-        }
-    };
-    let spans = ws.panel_spans(edge, length, true);
-    for (index, &(id, _, span)) in spans.iter().enumerate() {
-        if index > 0 {
-            let (prev, _, a) = spans[index - 1];
-            content = content.child(split_handle(
-                edge,
-                prev,
-                id,
-                a / (a + span).max(1.),
-                (a + span).max(1.),
-            ));
-        }
-        let mut tile = edit_tile(
-            s,
-            id,
-            PanelTarget::Dock(edge),
-            if side { width - 4. } else { span },
-            [w, h],
-        )
-        .grow(ws.panels[&id].weight);
-        tile = if side { tile.h(0.) } else { tile.w(0.) };
-        if insert_before == Some(Some(id)) {
-            tile = tile.child(insertion_mark());
-        }
-        content = content.child(tile);
-    }
-    let add = room::dock_controls(ws, edge, width, length, spans.len());
-    let add = if insert_before == Some(None) && !spans.is_empty() {
-        add.child(insertion_mark())
-    } else {
-        add
-    };
-    if spans.is_empty() {
-        content = content.center().border(1., color(0x14202a));
-    } else {
-        content = content.child(if side {
-            el().h(4.).w_full()
-        } else {
-            el().w(4.).h_full()
-        });
-    }
-    if insert_before.is_some() {
-        content = content.border(1., color(theme::SLIDER_VALUE));
-    }
-    content.child(add)
-}
 fn dock_picker(
     s: &Studio,
     ws: &crate::workspace::Workspace,
@@ -3691,7 +3583,7 @@ fn dock_picker(
             .label("Studio panels")
             .focus_return("panels-menu")
             .modal(true, |s: &mut Studio| s.studio_panels = false)
-            .absolute(8., 48.)
+            .anchored_fit("panels-menu", rune::Side::Bottom, rune::Align::Start, 6.)
             .w(260.)
             .max_h((h - 100.).max(64.))
             .padding(8.)
@@ -3771,8 +3663,7 @@ fn dock_picker(
         r[2] = 258_f32.min((w - 12.).max(1.));
         let rect = bounds.docks[edge as usize];
         let length = rect.length(edge);
-        if let Some((_, offset, span)) = ws
-            .panel_spans(edge, length, true)
+        if let Some((_, offset, span)) = room::spans(ws, edge, length)
             .into_iter()
             .find(|(p, _, _)| *p == id)
         {
@@ -3795,7 +3686,7 @@ fn dock_picker(
         let (x, y) = if let Some(id) = s.moving_panel {
             let cell = ws
                 .center_grid()
-                .geometry(room::editing_area(c))
+                .geometry(c)
                 .0
                 .into_iter()
                 .find(|(p, _)| *p == id)?

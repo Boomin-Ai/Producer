@@ -9,6 +9,18 @@ pub fn glyph(name: &str) -> &'static rune::Icon {
             name: "monitor-restore", view: 24.,
             body: r#"<path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>"#,
         },
+        "splice" => &rune::Icon {
+            name: "splice", view: 24.,
+            body: r#"<path d="M9 4H5v16h4m6-16h4v16h-4M12 2v20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+        },
+        "remove-item" => &rune::Icon {
+            name: "remove-item", view: 24.,
+            body: r#"<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15m-9 4v7m4-7v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+        },
+        "skim" => &rune::Icon {
+            name: "skim", view: 24.,
+            body: r#"<path d="M4 6h4m8 0h4M4 18h4m8 0h4M12 3v18M8 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+        },
         "undo" => &rune::Icon {
             name: "undo", view: 24.,
             body: r#"<path d="M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>"#,

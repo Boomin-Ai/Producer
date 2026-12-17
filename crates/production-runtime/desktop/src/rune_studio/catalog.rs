@@ -61,7 +61,10 @@ impl Destination {
     }
 }
 pub(super) fn catalog(root: &Path) -> Result<Vec<RoomEntry>> {
-    let mut paths = vec![root.to_path_buf()];
+    let mut paths = Vec::new();
+    if root.join("room.json").exists() || root.join("Editorial/current.json").exists() {
+        paths.push(root.to_path_buf());
+    }
     let dir = root.join("rooms");
     if dir.exists() {
         for entry in fs::read_dir(dir)? {
@@ -244,19 +247,28 @@ pub(super) fn studios(s: &Studio, width: f32) -> El {
         let tile = tile.child(open);
         tiles.push(if let Some(manage) = manage { tile.child(manage) } else { tile });
     }
+    let new_label = if tiles.is_empty() { "Create your first studio" } else { "New studio" };
     tiles.push(
         interactive_card(studio_card(tile_width))
             .key("new")
             .justify_center()
-            .label("New Studio")
+            .label(new_label)
             .focusable(true)
             .child(title("+", 17., 550., TEXT))
-            .child(title("New Studio", 16., 600., TEXT))
+            .child(title(new_label, 16., 600., TEXT))
             .on_press(|s: &mut Studio| {
                 s.settings.reference = uuid::Uuid::new_v4().to_string();
                 s.page = Page::Starters;
                 s.setup = Setup::default();
-                s.name = TextEdit::new(s.setup.starter.name());
+                let count = destinations(s).len();
+                s.first_studio = count == 0;
+                s.choose_layout = !s.first_studio;
+                s.show_tour = s.first_studio;
+                s.name = TextEdit::new(if s.first_studio {
+                    "My studio".to_owned()
+                } else {
+                    format!("Studio {}", count + 1)
+                });
                 s.error.clear();
                 s.switch_notice = None;
             }),
@@ -430,15 +442,15 @@ mod tests {
             ui.pointer_up(x, y);
             ui.frame(0.05);
         };
-        click(&mut ui, "manage-studio-1");
+        click(&mut ui, "manage-studio-0");
         click(&mut ui, "delete-studio");
         click(&mut ui, "cancel-studio-action");
         assert!(room.join("room.json").is_file());
-        click(&mut ui, "manage-studio-1");
+        click(&mut ui, "manage-studio-0");
         click(&mut ui, "delete-studio");
         click(&mut ui, "confirm-delete-studio");
         assert!(!room.exists());
-        assert_eq!(catalog(root.path()).unwrap().len(), 1);
-        assert!(ui.find("room-1").is_none());
+        assert_eq!(catalog(root.path()).unwrap().len(), 0);
+        assert!(ui.find("room-0").is_none());
     }
 }

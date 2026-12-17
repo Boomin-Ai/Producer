@@ -76,6 +76,8 @@ fn same_picture(a: &Edit, b: &Edit) -> bool {
             a.audio_crossfade = b.audio_crossfade;
         }
         old.transform.pan = next.transform.pan;
+        old.transform.fade_in_curve = next.transform.fade_in_curve;
+        old.transform.fade_out_curve = next.transform.fade_out_curve;
         if old.transform.keys != next.transform.keys {
             let picture_keys =
                 |k: &&producer_production_contract::editorial::Keyframe| k.property != "gainDb";

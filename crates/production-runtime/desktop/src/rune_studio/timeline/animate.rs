@@ -144,6 +144,7 @@ impl Preview {
 
 impl Ui {
     pub(in crate::rune_studio) fn tick_motion_preview(&self, tx: &mut Tx) {
+        self.assets.tick_transition(tx);
         if let Some(preview) = &self.motion_preview {
             preview.update(tx.clock());
             tx.wake_after(Duration::from_millis(16));
@@ -238,7 +239,7 @@ pub(super) fn panel(s: &Studio, width: f32) -> El {
             .radius(7.)
             .clip_rounded(7.)
             .center()
-            .fill(color(0x22262a))
+            .fill(color(SURFACE))
             .border(
                 if active { 2. } else { 1. },
                 color(if active { MINT } else { LINE }),
@@ -263,7 +264,7 @@ pub(super) fn panel(s: &Studio, width: f32) -> El {
             picture = match thumb.as_ref().filter(|p| p.size().0 > 0) {
                 Some(p) => picture.pixels_fit(p, SurfaceFit::Fill),
                 None => picture
-                    .gradient(color(0x435773), color(0x172431))
+                    .gradient(color(0x435773), color(SURFACE))
                     .center()
                     .child(title("Aa", height * 0.46, 650., WHITE).group_opacity(0., 1.)),
             };

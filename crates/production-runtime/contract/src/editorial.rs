@@ -26,6 +26,9 @@ pub struct Edit {
     pub clips: Vec<Clip>,
     #[serde(default)]
     pub titles: Vec<Title>,
+    /// Disjoint linked selections. IDs refer to clips or timed overlays in this edit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Vec<String>>,
     #[serde(default)]
     pub lanes: BTreeMap<i32, Lane>,
     pub name: String,
@@ -397,6 +400,7 @@ impl Default for Edit {
             assets: BTreeMap::new(),
             clips: Vec::new(),
             titles: Vec::new(),
+            groups: Vec::new(),
             lanes: BTreeMap::new(),
             name: "Main".into(),
         }
@@ -682,6 +686,12 @@ impl Edit {
                 }
             }
         }
+        let mut grouped = std::collections::BTreeSet::new();
+        for group in &self.groups {
+            if group.len() < 2 || group.iter().any(|id| !ids.contains(id.as_str()) || !grouped.insert(id.as_str())) {
+                return Err("Groups require two or more distinct items in this timeline".into());
+            }
+        }
         let mut ordered: Vec<_> = self.clips.iter().collect();
         ordered.sort_unstable_by_key(|item| (item.lane, item.start));
         let mut previous = None;
@@ -711,13 +721,30 @@ impl Edit {
         crate::wire::Scratch::default()
             .serialize(ops, crate::COMMAND_BYTES)
             .map_err(|e| e.to_string())?;
+        self.arrange(ops, None)
+    }
+
+    /// Local editing can touch many more items than the wire command limit.
+    /// Use the same lock checks, boundary validation and single commit as apply.
+    pub fn arrange(&self, ops: &[Op], groups: Option<Vec<Vec<String>>>) -> Result<Edit, String> {
         let mut next = self.clone();
-        next.revision = expected
+        if let Some(groups) = groups {
+            next.groups = groups;
+        }
+        next.revision = self.revision
             .checked_add(1)
             .ok_or("Timeline revision exhausted")?;
         for (index, op) in ops.iter().enumerate() {
             next.change(op)
                 .map_err(|e| format!("Edit {}: {e}", index + 1))?;
+        }
+        if !next.groups.is_empty() {
+            let live = next.clips.iter().map(|c| &c.id)
+                .chain(next.titles.iter().map(|t| &t.id)).collect::<std::collections::BTreeSet<_>>();
+            next.groups.retain_mut(|group| {
+                group.retain(|id| live.contains(id));
+                group.len() >= 2
+            });
         }
         // A group move or roll may temporarily overlap. Validate the complete
         // proposal before any part of it becomes visible to playback or history.
@@ -838,6 +865,9 @@ impl Edit {
                 clip.fade_out = 0;
                 clip.video_out = 0;
                 self.add(tail)?;
+                if let Some(group) = self.groups.iter_mut().find(|group| group.contains(id)) {
+                    group.push(right.clone());
+                }
             }
             Op::Trim {
                 id,

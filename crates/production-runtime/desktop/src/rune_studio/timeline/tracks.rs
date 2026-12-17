@@ -3,6 +3,8 @@
 use super::*;
 mod cuts;
 mod editing;
+mod envelopes;
+pub(crate) mod groups;
 mod lanes;
 mod navigation;
 pub(super) use editing::{drop_controls, DropMode};
@@ -74,6 +76,7 @@ fn seek(s: &mut Studio, tx: &mut Tx, view: View, x: f32, finished: bool) {
         s.nle.seek(frame);
     } else {
         s.nle.scrub(frame);
+        precision::audition(s, frame);
     }
 }
 
@@ -123,35 +126,57 @@ fn ruler(s: &Studio, view: View) -> El {
     while (major as f64) < view.delta(89.) {
         major *= 2;
     }
-    let minor = (major / 5).max(1);
+    let minor = if major % 5 == 0 {
+        major / 5
+    } else if major % 2 == 0 {
+        major / 2
+    } else {
+        major
+    };
     let mut f = (view.first as u64 / major) * major;
     while view.x(f) < view.width {
         let x = view.x(f);
         rail = rail
-            .child(el().absolute(x, 13.).size(1., 10.).fill(color(0x626469)))
+            .child(el().absolute(x, 13.).size(1., 10.).fill(color(theme::GRIP)))
             .child(title(timecode(f, n.edit.fps), 10., 500., GRAY).absolute(x + 4., 2.));
         for sub in (minor..major).step_by(minor as usize) {
             rail = rail.child(
                 el().absolute(view.x(f + sub), 19.)
                     .size(1., 4.)
-                    .fill(color(0x3b3c3e)),
+                    .fill(color(theme::SEAM)),
             );
         }
         f += major;
     }
-    let px = view.x(n.position);
-    rail = rail
-        .child(
-            el().absolute(px - 5., 2.)
-                .size(11., 11.)
-                .radius(4.)
-                .fill(color(HEAD)),
-        )
-        .child(
-            el().absolute(px, 10.)
-                .size(1., RULER - 10.)
+    if n.reviewed().is_some() {
+        for &(a, b) in &n.review_ranges {
+            let x = view.x(a).max(0.);
+            let w = view.x(b).min(view.width) - x;
+            if w > 0. {
+                rail = rail.child(
+                    el().absolute(x, RULER - 3.)
+                        .size(w.max(1.), 3.)
+                        .fill(color(MINT)),
+                );
+            }
+        }
+    }
+    let px = view.x(n.voice.recording().map_or(n.position, |r|r.2));
+    // Keep the needle exact, but keep the grip visible at both ends.
+    let grip = (px - 5.).clamp(0., (view.width - 11.).max(0.));
+    if px >= 0. && px <= view.width {
+        rail = rail.child(
+            el().absolute(grip, 1.)
+                .size(11., 9.)
+                .radius(3.)
                 .fill(color(HEAD)),
         );
+    }
+    rail = rail.child(
+        el().absolute(px, 10.)
+            .size(1., RULER - 10.)
+            .fill(color(HEAD)),
+    );
     row()
         .w_full()
         .h(RULER)
@@ -176,8 +201,9 @@ pub(super) fn any_expanded(s: &Studio) -> bool {
         return ui.expand_audio;
     }
     let doc = display(s);
-    doc.clips.iter().any(|c| expanded_audio(s, c.lane) && !doc.audio_lane(c.lane)
-        && doc.assets[&c.asset].audio)
+    doc.clips
+        .iter()
+        .any(|c| expanded_audio(s, c.lane) && !doc.audio_lane(c.lane) && doc.assets[&c.asset].audio)
 }
 
 // Row order is different above and below the video/audio boundary. Linked
@@ -191,6 +217,7 @@ fn lane_rows(s: &Studio) -> Vec<(i32, bool)> {
     visible.extend(1..=n.ui.video_tracks);
     visible.extend((1..=n.ui.audio_tracks).map(|i| -i));
     visible.extend(doc.lanes.keys().copied());
+    if let Some((lane,_,_))=n.voice.recording(){visible.insert(lane);}
     visible.extend(doc.clips.iter().map(|c| c.lane));
     if visible.is_empty() && doc.titles.is_empty() {
         visible.insert(1);
@@ -320,19 +347,106 @@ fn playhead(s: &Studio, view: View, height: f32, key: String) -> El {
         )
 }
 
+fn row_height(s: &Studio, lane: i32, auto: f32) -> f32 {
+    s.nle.ui.lane_heights.get(&lane).copied().unwrap_or(auto)
+}
+
+fn vertical_layout(
+    s: &Studio,
+    height: f32,
+    overlays: usize,
+    rows: &[(i32, bool)],
+    scrollable: bool,
+) -> (Vertical, f32) {
+    let (mut v, auto) = Vertical::new(
+        s.nle.ui.track_y,
+        height,
+        overlays,
+        rows.len(),
+        scrollable,
+        s.panel_view(PanelId::Timeline),
+    );
+    let content = v.overlays + rows.iter().map(|r| row_height(s, r.0, auto)).sum::<f32>();
+    v.limit = (content - v.viewport).max(0.);
+    v.offset = s.nle.ui.track_y.clamp(0., v.limit);
+    (v, auto)
+}
+
+fn row_geometry(s: &Studio, view: View) -> Vec<((i32, bool), f32, f32)> {
+    let rows = lane_rows(s);
+    let v = view.vertical;
+    let (_, auto) = Vertical::new(
+        0.,
+        v.viewport + RULER,
+        (v.overlays / TEXT_ROW).round() as usize,
+        rows.len(),
+        false,
+        s.panel_view(PanelId::Timeline),
+    );
+    let mut y = v.overlays;
+    rows.into_iter()
+        .map(|r| {
+            let h = row_height(s, r.0, auto);
+            y += h;
+            (r, y - h, h)
+        })
+        .collect()
+}
+
+fn target_lane(
+    s: &Studio,
+    view: View,
+    rows: &[(i32, bool)],
+    from: (i32, bool),
+    y: f32,
+    height: f32,
+) -> i32 {
+    if s.nle.ui.lane_heights.is_empty() {
+        return drop_lane(rows, from, y, height);
+    }
+    let geometry = row_geometry(s, view);
+    let Some((_, top, _)) = geometry.iter().find(|r| r.0 == from) else {
+        return from.0;
+    };
+    let at = top + y;
+    if at < view.vertical.overlays {
+        return rows[0].0.max(0) + 1;
+    }
+    geometry
+        .iter()
+        .find(|(_, top, h)| at < top + h)
+        .map(|r| r.0 .0)
+        .unwrap_or_else(|| (rows[rows.len() - 1].0 - 1).min(-1))
+}
+
 pub(super) fn scroll_lanes(s: &mut Studio, height: f32, dy: f32) {
-    if dy == 0. { return; }
+    if dy == 0. {
+        return;
+    }
     let doc = display(s);
     let scrollable = height >= 86. && pan_limit(doc.duration(), span(doc, s.nle.ui.zoom)) > 0.;
-    let (v, _) = Vertical::new(s.nle.ui.track_y, height, text_rows(doc).len(), lane_rows(s).len(), scrollable, s.panel_view(PanelId::Timeline));
+    let (v, _) = vertical_layout(s, height, text_rows(doc).len(), &lane_rows(s), scrollable);
     s.nle.ui.track_y = (v.offset - dy).clamp(0., v.limit);
+}
+
+// Mount outside the dock clip. Only the trigger lives in the track, so the
+// last commands remain usable even in a shallow bottom dock.
+pub(super) fn menus(s: &Studio, root: El) -> El {
+    if s.nle.reviewed().is_some() || s.nle.source_preview() || s.nle.ui.shortcuts {
+        return root;
+    }
+    if s.nle.ui.view_menu { return root.child(super::view_options(s)); }
+    if let Some(menu) = lanes::popup(s) { return root.child(menu); }
+    groups::show_menu(s, cuts::decorate(s, root))
 }
 
 pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
     let n = &s.nle;
     let doc = display(s);
-    let end = doc.duration();
-    let span = span(doc, n.ui.zoom);
+    let recording=n.voice.recording();
+    let end = recording.map_or(doc.duration(),|(_,_,tail)|doc.duration().max(tail));
+    let mut span = span(doc, n.ui.zoom);
+    if recording.is_some() {span=span.max((doc.fps*10) as f64).max(end as f64*1.035);}
     let max_first = pan_limit(end, span);
     let mut first = n.ui.first.min(max_first);
     if n.playing && !(first..first + span).contains(&(n.position as f64)) {
@@ -344,14 +458,7 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
     let lanes = lane_rows(s);
     let overlays = text_rows(doc);
     let scrollable = height >= 86. && max_first > 0.;
-    let (vertical, h) = Vertical::new(
-        n.ui.track_y,
-        height,
-        overlays.len(),
-        lanes.len(),
-        scrollable,
-        s.panel_view(PanelId::Timeline),
-    );
+    let (vertical, h) = vertical_layout(s, height, overlays.len(), &lanes, scrollable);
     let view = View {
         vertical,
         first,
@@ -370,8 +477,8 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
     if doc.duration() == 0 && n.reviewed().is_some() {
         return body.child(title("This draft contains no clips.", 12., 450., GRAY));
     }
-    if doc.duration() == 0 && doc.lanes.is_empty() {
-        return body.data((0i32, view)).on_drop_files(import_files).child(
+    if doc.duration() == 0 && doc.lanes.is_empty() && !n.voice.active() {
+        return body.data((0i32, view)).on_drop_files(import_to_timeline).child(
             col()
                 .w_full()
                 .grow(1.)
@@ -379,21 +486,29 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
                 .gap(6.)
                 .child(title("Add media from Assets", 14., 550., WHITE))
                 .child(button("timeline-import", "Import media", false, |s| {
-                    s.nle.import()
+                    s.nle.dialog=Some(crate::nle::Dialog::TimelineImport(s.nle.timeline_id().to_owned()))
                 })),
         );
     }
+    let preview = groups::Preview::new(s);
     let mut tracks = col().key("track-content").instant_changes();
     for (index, items) in overlays.iter().enumerate() {
-        tracks = tracks.child(text_row(s, items, view, index));
+        tracks = tracks.child(text_row(s, items, view, index, &preview));
     }
     for &(lane, audio) in &lanes {
-        tracks = tracks.child(track(s, lane, audio, view, h, &lanes));
+        tracks = tracks.child(track(
+            s,
+            lane,
+            audio,
+            view,
+            row_height(s, lane, h),
+            &lanes,
+            &preview,
+        ));
     }
     body = body.child(vertical.wrap(tracks, width));
-    if let Some(menu) = lanes::popup(s) {
-        body = body.child(menu);
-    }
+    body = navigation::skim_line(s, view, body);
+    body = groups::decorate(s, body, view);
     if !scrollable {
         return body;
     }
@@ -415,13 +530,13 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
                 el().key("edit-scroll")
                     .size(view.width, 10.)
                     .radius(5.)
-                    .fill(color(0x171819))
+                    .fill(color(theme::ROW))
                     .cursor(Cursor::Grab)
                     .child(
                         el().absolute(at, 2.)
                             .size(thumb, 6.)
                             .radius(3.)
-                            .fill(color(0x65666a)),
+                            .fill(color(theme::GRIP)),
                     )
                     .on_drag(move |s: &mut Studio, d, _| {
                         if d.phase == Phase::Down {
@@ -441,13 +556,21 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
     )
 }
 
-fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(i32, bool)]) -> El {
+fn track(
+    s: &Studio,
+    lane: i32,
+    audio: bool,
+    view: View,
+    height: f32,
+    lanes: &[(i32, bool)],
+    preview: &groups::Preview,
+) -> El {
     let n = &s.nle;
     let doc = display(s);
     let flags = doc.lane(lane);
     let sound = doc.audio_lane(lane);
     let empty = !doc.clips.iter().any(|c| c.lane == lane);
-    let label = if empty {
+    let label = if n.voice.recording().is_some_and(|r|r.0==lane) {format!("A{}",lane.abs())} else if empty {
         format!("{}", lane.abs())
     } else if sound {
         format!("A{}", lane.abs())
@@ -470,14 +593,18 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
         .items_center()
         .px(3.)
         .gap(1.)
-        .fill(color(0x121315));
+        .fill(color(PANEL));
     left = left.child(title(label, 11., 600., WHITE).w(if audio && linked { 33. } else { 23. }));
     let mut buttons = Vec::with_capacity(4);
     if !audio && !empty {
         buttons.push(("Hide", "Hide video", flags.hidden));
     }
     if audio || combined {
-        buttons.push(("M", if flags.muted { "Unmute" } else { "Mute" }, flags.muted));
+        buttons.push((
+            "M",
+            if flags.muted { "Unmute" } else { "Mute" },
+            flags.muted,
+        ));
         if flags.solo {
             buttons.push(("S", "Turn off solo", true));
         }
@@ -525,21 +652,21 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
     if !audio || sound {
         left = left.child(lanes::button(s, lanes::Row::Media(lane)));
     } else {
-        left = left.child(chip(&format!("combine-{lane}"), "Join", false, move |s| {
-            s.nle.ui.expanded_lanes ^= 1 << lane;
-        }).px(3.).help("Combine audio and video on this lane"));
+        left = left.child(
+            chip(&format!("combine-{lane}"), "Join", false, move |s| {
+                s.nle.ui.expanded_lanes ^= 1 << lane;
+            })
+            .px(3.)
+            .help("Combine audio and video on this lane"),
+        );
     }
     let mut strip = el()
         .key(prefix)
-        .on_drop_files(import_files)
+        .on_drop_files(import_to_timeline)
         .data((lane, view))
         .size(view.width, height)
-        .clip_rounded(0.)
-        .on_drag(move |s: &mut Studio, d, tx| {
-            if !d.cancelled() {
-                seek(s, tx, view, d.x, d.phase == Phase::Up);
-            }
-        });
+        .clip_rounded(0.);
+    strip = groups::gap(strip, groups::Row::Media(lane, audio), view);
     // Index only linked cuts once per visible lane. Avoid rescanning the
     // entire edit for every waveform on long, zoomed-out sequences.
     let crossfades: std::collections::BTreeMap<_, _> = n
@@ -560,7 +687,8 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
         if audio && !asset.audio {
             continue;
         }
-        if view.x(c.end()) < 0. || view.x(c.start) > view.width {
+        let grabbed = n.ui.gesture.as_ref().is_some_and(|(_, p)| p.id == c.id);
+        if !grabbed && (view.x(c.end()) < 0. || view.x(c.start) > view.width) {
             continue;
         }
         strip = strip.child(tile(
@@ -573,13 +701,26 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
             crossfades.get(&c.end()).copied(),
         ));
     }
+    if let Some((_,at,end))=n.voice.recording().filter(|r|r.0==lane){
+        let x=view.x(at).max(0.);
+        let w=(view.x(end).min(view.width)-x).max(2.);
+        let h=(height-4.).max(2.);
+        let mut take=el().absolute(x,2.).size(w,h).radius(4.).fill(color(0x652334)).clip_rounded(4.);
+        let bars=((w/3.) as usize).clamp(1,480);
+        for (i,v) in n.voice.waveform(bars).into_iter().enumerate(){
+            let y=(v*h*0.94).max(1.);
+            take=take.child(el().absolute(i as f32*w/bars as f32,(h-y)/2.).size(2.,y).fill(color(0xffadbc)));
+        }
+        strip=strip.child(take).child(el().absolute(x+w-2.,1.).size(2.,height-2.).fill(color(0xff5269)));
+    }
+    strip = preview.media(lane, view, strip, height);
     if let Some((original, dest)) = moving(s) {
         let source = original.unwrap_or(dest);
         let new_row = (dest.lane > lanes[0].0 && (lane, audio) == lanes[0])
             || (dest.lane < lanes[lanes.len() - 1].0 && (lane, audio) == lanes[lanes.len() - 1]);
         if new_row || (dest.lane == lane && (!audio || lane < 0 || doc.assets[&source.asset].audio))
         {
-            let reason = editing::plan(doc, original, dest, n.ui.drop_mode).err();
+            let reason = preview.reason;
             let ink = if reason.is_some() { 0xff896f } else { MINT };
             left = left.fill(color(ink).alpha(0.17));
             strip = strip.fill(color(ink).alpha(0.08));
@@ -633,10 +774,12 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
                     && (time == 0
                         || time == n.position
                         || doc.clips.iter().any(|other| {
-                            other.id != dest.id
-                                && other.lane == dest.lane
-                                && (other.start == time || other.end() == time)
-                        }))
+                            other.id != dest.id && (other.start == time || other.end() == time)
+                        })
+                        || doc
+                            .titles
+                            .iter()
+                            .any(|t| t.start == time || t.end() == time))
                 {
                     strip = strip.child(
                         el().key(format!("snap-{lane}-{audio}-{time}"))
@@ -653,7 +796,7 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
                 let lead = if new_row { "+ " } else { "" };
                 format!(
                     "{lead}{lane_label} · {} · {}",
-                    n.ui.drop_mode.label(),
+                    groups::label(s, original, dest),
                     timecode(dest.start, doc.fps)
                 )
             };
@@ -689,7 +832,13 @@ fn track(s: &Studio, lane: i32, audio: bool, view: View, height: f32, lanes: &[(
         .w_full()
         .h(height)
         .min_h(height)
-        .child(left.disabled(n.reviewed().is_some()))
+        .child(
+            left.on_secondary_press(move |s: &mut Studio, _, _| {
+                lanes::open(s, lanes::Row::Media(lane))
+            })
+            .child(lanes::grip(lane, audio, height))
+            .disabled(n.reviewed().is_some()),
+        )
         .child(strip)
         .child(
             el().absolute(0., height - 1.)
@@ -710,12 +859,23 @@ fn tile(
 ) -> El {
     let n = &s.nle;
     let doc = display(s);
-    let selected = n.selected.as_ref() == Some(&clip.id);
+    let selected = groups::contains(s, &clip.id);
+    let grabbed = n.ui.gesture.as_ref().is_some_and(|(_, p)| p.id == clip.id);
+    let ink = if selected {
+        MINT
+    } else {
+        super::super::theme::TRANSPORT_BORDER
+    };
     let rolled = editing::neighbor(s, doc, clip);
     let c =
         n.ui.gesture
             .as_ref()
-            .filter(|(rev, c)| *rev == doc.revision && c.id == clip.id && c.lane == clip.lane)
+            .filter(|(rev, c)| {
+                *rev == doc.revision
+                    && c.id == clip.id
+                    && c.lane == clip.lane
+                    && !(n.ui.groups.duplicate && n.ui.drop_hint.is_some())
+            })
             .map(|(_, c)| c)
             .or(rolled.as_ref())
             .or_else(|| {
@@ -737,14 +897,25 @@ fn tile(
         .radius(5.)
         .clip_rounded(5.)
         .cursor(Cursor::Grab)
-        .fill(color(if audio { 0x171819 } else { 0x22292d }))
+        .fill(color(if selected {
+            super::super::theme::TRACK_SELECTED
+        } else {
+            super::super::theme::TRACK
+        }))
         .help(format!(
-            "{}  ·  Drag to move or trim either edge",
+            "{} · Drag to move · ⌥ drag to copy · ⇧ / ⌘ click to select",
             asset.name
         ))
         .on_drag(move |s: &mut Studio, d, tx| {
             edit_drag(s, tx, &id, d, view, height, Drag::Move(audio))
         });
+    tile = groups::context(
+        tile,
+        groups::Row::Media(clip.lane, audio),
+        Some(clip.id.clone()),
+        view,
+        x,
+    );
     if n.ui
         .gesture
         .as_ref()
@@ -768,13 +939,16 @@ fn tile(
     };
     let picture_h = h - wave_h;
     if !audio && show_strip(s) {
-        let w = (picture_h * 1.5).clamp(44., 114.);
-        for i in 0..(width / w).ceil() as usize {
-            let at = i as f32 * w;
+        // Anchor the filmstrip to the source, not the viewport. Horizontal
+        // scrolling now slides existing thumbnails instead of resampling them.
+        let w = (picture_h * 16. / 9.).clamp(44., 180.);
+        let offscreen = (-view.x(c.start)).max(0.);
+        let first = (offscreen / w).floor();
+        let lead = first * w - offscreen;
+        for i in 0..((width - lead) / w).ceil() as usize {
+            let at = lead + i as f32 * w;
             let frame = c.source_in
-                + view
-                    .frame(x + at)
-                    .saturating_sub(c.start)
+                + (view.delta((first + i as f32) * w).round() as u64)
                     .min(c.duration.saturating_sub(1));
             if let Some(p) = thumbnail(s, &c.asset, frame) {
                 tile = tile.child(
@@ -787,10 +961,16 @@ fn tile(
     }
     let outgoing = outgoing.filter(|_| c.end() == clip.end());
     if audio || embedded {
-        let mut band = el()
-            .absolute(0., picture_h)
-            .size(width, wave_h)
-            .fill(color(if doc.audible(c) { 0x16232e } else { 0x242428 }));
+        let mut band =
+            el().absolute(0., picture_h)
+                .size(width, wave_h)
+                .fill(color(if !doc.audible(c) {
+                    super::super::theme::TRACK
+                } else if selected {
+                    super::super::theme::TRACK_SELECTED
+                } else {
+                    0x16232e
+                }));
         if embedded {
             band = band.key(format!("tile-{}-true", clip.id));
         }
@@ -825,15 +1005,22 @@ fn tile(
     } else {
         asset.name.clone()
     };
-    if width > 32. {
+    if width > 32. && (audio || picture_h >= 16.) {
         tile = tile.child(
             row()
                 .absolute(0., 0.)
                 .size(width, 16.)
                 .items_center()
                 .px(7.)
-                .fill(Color::BLACK.alpha(0.56))
-                .child(title(text, 10., 550., WHITE)),
+                .fill(if selected {
+                    color(super::super::theme::TOOL_SELECTED).alpha(0.92)
+                } else {
+                    color(BG).alpha(if theme::light() { 0.91 } else { 0.74 })
+                })
+                .child(
+                    title(text, 10., 550., if selected { MINT } else { WHITE })
+                        .w((width - 14.).max(1.)),
+                ),
         );
     }
     if n.reviewed().is_some() || doc.lane(clip.lane).locked {
@@ -842,6 +1029,9 @@ fn tile(
             move |s: &mut Studio, d, tx| {
                 if d.phase == Phase::Down && s.nle.reviewed().is_none() {
                     s.nle.end_source();
+                    if !groups::begin(s, &id, tx.mods()) {
+                        return;
+                    }
                     let n = &mut s.nle;
                     if n.selected.as_ref() != Some(&id) {
                         n.ui.transcript_page = 0;
@@ -858,9 +1048,10 @@ fn tile(
         );
     }
     for (start, drag, pos) in [(true, Drag::Left, 0.), (false, Drag::Right, width - 5.)] {
-        if width < 14.
-            || (start && view.x(c.start) < 0.)
-            || (!start && view.x(c.end()) > view.width)
+        if !grabbed
+            && (width < 14.
+                || (start && view.x(c.start) < 0.)
+                || (!start && view.x(c.end()) > view.width))
         {
             continue;
         }
@@ -869,7 +1060,14 @@ fn tile(
             el().absolute(pos, 0.)
                 .size(5., h)
                 .key(format!("trim-{id}-{audio}-{start}"))
-                .hover_fill(color(WHITE))
+                .hover_fill(color(MINT).alpha(0.88))
+                .child(
+                    el().absolute(1.5, (h * 0.28).round())
+                        .size(2., (h * 0.44).min(26.))
+                        .radius(1.)
+                        .fill(color(MINT))
+                        .group_opacity(if selected { 1. } else { 0. }, 1.),
+                )
                 .cursor(Cursor::ResizeEw)
                 .help(if n.ui.roll {
                     "Roll shared cut"
@@ -893,22 +1091,37 @@ fn tile(
             - x)
             .clamp(12., width - 12.);
         if right - left > 5. {
-            tile = tile.child(
-                el().key(format!("gain-{id}"))
-                    .absolute(left, line - 3.)
-                    .size(right - left, 6.)
-                    .cursor(Cursor::ResizeRow)
-                    .hover_fill(color(WHITE).alpha(0.22))
-                    .help("Drag up or down to change gain")
-                    .child(
-                        el().absolute(0., 3.)
-                            .size(right - left, 1.)
-                            .fill(color(WHITE).alpha(0.24)),
-                    )
-                    .on_drag(move |s: &mut Studio, d, tx| {
-                        edit_drag(s, tx, &id, d, view, wave_h + 4., Drag::Gain)
-                    }),
-            );
+            tile =
+                tile.child(
+                    el().key(format!("gain-{id}"))
+                        .absolute(left, line - 3.)
+                        .size(right - left, 6.)
+                        .cursor(Cursor::ResizeRow)
+                        .hover_fill(color(WHITE).alpha(0.22))
+                        .help("Drag to change gain · Option-click to add or remove a gain key")
+                        .child(el().absolute(0., 3.).size(right - left, 1.).fill(
+                            color(WHITE).alpha(
+                                if c.transform.keys.iter().any(|k| k.property == "gainDb") {
+                                    0.0
+                                } else {
+                                    0.24
+                                },
+                            ),
+                        ))
+                        .on_drag(move |s: &mut Studio, d, tx| {
+                            if d.phase == Phase::Down && tx.mods().alt {
+                                d.data = -2.;
+                            }
+                            if d.data == -2. {
+                                if d.phase == Phase::Up && !d.cancelled() {
+                                    tx.focus("sequence", false);
+                                    envelopes::toggle_gain(s, &id, view.frame(x + left + d.x));
+                                }
+                                return;
+                            }
+                            edit_drag(s, tx, &id, d, view, wave_h + 4., Drag::Gain)
+                        }),
+                );
         }
         for (mode, pt, linked) in [
             (Drag::FadeIn, c.start + c.fade_in, incoming.is_some()),
@@ -928,7 +1141,14 @@ fn tile(
             let id = clip.id.clone();
             tile = tile.child(
                 el().key(format!("fade-{id}-{mode:?}"))
-                    .group_opacity(if width < 70. && !selected { 0. } else { 1. }, 1.)
+                    .group_opacity(
+                        if selected || pt != c.start && pt != c.end() {
+                            1.
+                        } else {
+                            0.
+                        },
+                        1.,
+                    )
                     .absolute(pos.clamp(8., width - 8.) - 4., line - 4.)
                     .size(8., 8.)
                     .radius(4.)
@@ -941,10 +1161,15 @@ fn tile(
             );
         }
     }
-    tile.child(el().absolute(0., 0.).size(width, h).radius(5.).border(
-        if selected { 1.5 } else { 1. },
-        color(if selected { WHITE } else { 0x414346 }),
-    ))
+    tile = envelopes::paint(
+        s, c, view, x, width, picture_h, wave_h, audio, selected, tile,
+    );
+    tile.child(
+        el().absolute(0., 0.)
+            .size(width, h)
+            .radius(5.)
+            .border(if selected { 1.5 } else { 1. }, color(ink)),
+    )
 }
 
 // Native decoding happens on Rune's loader threads. Keep a small working set
@@ -1004,6 +1229,7 @@ fn level_db(height: f32, y: f32) -> f64 {
 
 #[derive(PartialEq)]
 struct WaveKey {
+    wave_rgb: [u8; 3],
     hash: String,
     at: u64,
     len: u64,
@@ -1011,6 +1237,8 @@ struct WaveKey {
     h: usize,
     fade_in: u64,
     fade_out: u64,
+    fade_in_curve: producer_production_contract::editorial::FadeCurve,
+    fade_out_curve: producer_production_contract::editorial::FadeCurve,
     start: u64,
     duration: u64,
     gain: u64,
@@ -1037,7 +1265,16 @@ pub(super) fn waveform(
 ) -> rune::Pixels {
     let w = width.ceil().clamp(1., 4096.) as usize;
     let h = height.ceil().clamp(1., 128.) as usize;
+    // Pixels outlive a palette change. Include their actual ink in the cache key.
+    let wave_rgb = match theme::current() {
+        crate::workspace::DeskTheme::Classic => [222, 228, 230],
+        crate::workspace::DeskTheme::OrbitalGreen => [117, 235, 177],
+        crate::workspace::DeskTheme::Pink => [255, 160, 207],
+        crate::workspace::DeskTheme::White => [33, 91, 145],
+        crate::workspace::DeskTheme::Walnut => [248, 198, 140],
+    };
     let key = WaveKey {
+        wave_rgb,
         hash: asset.hash.clone(),
         at: source,
         len: count,
@@ -1045,6 +1282,8 @@ pub(super) fn waveform(
         h,
         fade_in: c.fade_in,
         fade_out: c.fade_out,
+        fade_in_curve: c.transform.fade_in_curve,
+        fade_out_curve: c.transform.fade_out_curve,
         start: c.source_in,
         duration: c.duration,
         gain: c.gain_db.to_bits(),
@@ -1086,7 +1325,10 @@ pub(super) fn waveform(
                     (t as f32 / len as f32).min(1.)
                 }
             };
-            let amount = fade(t, c.fade_in) * fade(c.duration.saturating_sub(t), c.fade_out);
+            let amount = key.fade_in_curve.at(fade(t, c.fade_in))
+                * key
+                    .fade_out_curve
+                    .at(fade(c.duration.saturating_sub(t), c.fade_out));
             let (db, gain) = if key.gain_keys.is_empty() {
                 (c.gain_db, static_gain)
             } else {
@@ -1099,7 +1341,8 @@ pub(super) fn waveform(
             let last = previous.unwrap_or(y);
             let mut paint = |row: usize, alpha: u8| {
                 let i = (w * row + x) * 4;
-                rgba[i..i + 4].copy_from_slice(&[222, 228, 230, alpha]);
+                rgba[i..i + 3].copy_from_slice(&wave_rgb);
+                rgba[i + 3] = alpha;
             };
             for row in (h - size)..h {
                 paint(row, if audible { 172 } else { 55 });
@@ -1138,10 +1381,26 @@ enum Drag {
 }
 
 fn nearest(edit: &Edit, c: &Clip, at: u64, hint: u64, tolerance: u64) -> u64 {
+    nearest_except(edit, at, hint, tolerance, |id| id == c.id)
+}
+
+fn nearest_except(
+    edit: &Edit,
+    at: u64,
+    hint: u64,
+    tolerance: u64,
+    exclude: impl Fn(&str) -> bool,
+) -> u64 {
     edit.clips
         .iter()
-        .filter(|other| other.id != c.id && other.lane == c.lane)
+        .filter(|other| !exclude(&other.id))
         .flat_map(|item| [item.start, item.end()])
+        .chain(
+            edit.titles
+                .iter()
+                .filter(|t| !exclude(&t.id))
+                .flat_map(|t| [t.start, t.end()]),
+        )
         .chain([0, hint])
         .filter(|value| value.abs_diff(at) <= tolerance)
         .min_by_key(|value| value.abs_diff(at))
@@ -1182,14 +1441,21 @@ fn edit_drag(
     if d.phase == Phase::Down {
         s.nle.end_source();
         d.data = view.first as f32;
+        if !groups::begin(s, id, tx.mods()) {
+            d.data = -1.;
+        }
     }
+    if d.data < 0. {
+        return;
+    }
+    let use_magnet = groups::magnetic(s);
     let destination = if let Drag::Move(audio) = mode {
         let Some(from) = s.nle.edit.clips.iter().find(|c| c.id == id) else {
             return;
         };
         let rows = lane_rows(s);
         let source = (from.lane, audio);
-        let target = drop_lane(&rows, source, d.y + 2., height);
+        let target = target_lane(s, view, &rows, source, d.y + 2., height);
         // Keep the grab point attached to the same source frame as the viewport
         // pans. Purely vertical lifts never shift clip timing near the edges.
         if d.phase != Phase::Down && d.phase != Phase::Up && !d.cancelled() {
@@ -1202,16 +1468,23 @@ fn edit_drag(
                 }
             };
             if d.dx.abs() >= 3. {
-                let px = view.x(from.start).max(0.) + d.start_x + d.dx;
+                let original_view = View {
+                    first: f64::from(d.data),
+                    ..view
+                };
+                let px = original_view.x(from.start).max(0.) + d.start_x + d.dx;
                 s.nle.ui.first = (view.first + view.delta(edge_delta(px, view.width)))
                     .clamp(0., pan_limit(view.end, view.span));
             }
             if let Some(index) = rows.iter().position(|&r| r == source) {
                 let v = view.vertical;
-                let y = v.overlays + index as f32 * height + d.y + 2. - v.offset;
+                let y = row_geometry(s, view)[index].1 + d.y + 2. - v.offset;
                 if d.dy.abs() > 3. {
                     s.nle.ui.track_y = (v.offset + edge_delta(y, v.viewport)).clamp(0., v.limit);
                 }
+            }
+            if s.nle.ui.first != view.first || s.nle.ui.track_y != view.vertical.offset {
+                tx.drag_repeat_after(Duration::from_millis(30));
             }
         }
         Some(target)
@@ -1219,6 +1492,9 @@ fn edit_drag(
         None
     };
     let n = &mut s.nle;
+    if d.phase != Phase::Move || d.cancelled() {
+        n.ui.stop_precision();
+    }
     n.ui.drop_hint = None;
     if d.phase == Phase::Down {
         tx.focus("sequence", false);
@@ -1235,6 +1511,9 @@ fn edit_drag(
         n.ui.gesture = None;
     }
     if d.cancelled() || n.reviewed().is_some() {
+        if d.cancelled() {
+            n.ui.first = f64::from(d.data);
+        }
         n.ui.gesture = None;
         return;
     }
@@ -1251,7 +1530,22 @@ fn edit_drag(
     let Some(mut c) = n.edit.clips.iter().find(|c| c.id == id).cloned() else {
         return;
     };
-    if d.dx.abs() < 2. && d.dy.abs() < 2. {
+    let trim_pan = if matches!(mode, Drag::Left | Drag::Right) {
+        navigation::trim_pan(&mut n.ui, view, &c, mode == Drag::Left, d, tx)
+    } else {
+        0.
+    };
+    if d.dx.abs() < 2. && d.dy.abs() < 2. && trim_pan.abs() < 0.5 {
+        // A drag crossing the original cut still owns the comparison.
+        // Do not flash the normal viewer on every pass through zero.
+        if d.phase == Phase::Move
+            && matches!(mode, Drag::Left | Drag::Right)
+            && n.ui.gesture.is_some()
+        {
+            n.ui.gesture = Some((n.edit.revision, c));
+            precision::preview_trim(s, mode == Drag::Left);
+            return;
+        }
         n.ui.gesture = None;
         if d.phase == Phase::Up {
             if matches!(mode, Drag::Move(_)) {
@@ -1271,12 +1565,20 @@ fn edit_drag(
     } else {
         0.
     };
-    let delta = (view.delta(d.dx) + pan).round() as i64;
+    let delta = (view.delta(d.dx) + pan + trim_pan).round() as i64;
     let snap = |at| {
         if n.ui.free {
             at
         } else {
-            nearest(&n.edit, &c, at, n.position, view.delta(5.).round() as u64)
+            nearest_except(
+                &n.edit,
+                at,
+                n.position,
+                view.delta(5.).round() as u64,
+                |other| {
+                    other == c.id || (destination.is_some() && n.ui.groups.moves_with(&c.id, other))
+                },
+            )
         }
     };
     let media_end = c.start + n.edit.assets[&c.asset].frames - c.source_in;
@@ -1293,6 +1595,9 @@ fn edit_drag(
                 } else {
                     start
                 };
+            }
+            if use_magnet && c.lane == 1 {
+                c.start = groups::magnet_start(&n.edit, &c);
             }
             Op::Move {
                 id,
@@ -1362,24 +1667,18 @@ fn edit_drag(
     if d.phase == Phase::Up {
         n.ui.gesture = None;
         if destination.is_some() {
-            let Some(source) = n.edit.clips.iter().find(|clip| clip.id == c.id) else {
-                return;
-            };
-            if source == &c {
-                return;
-            }
-            match editing::plan(&n.edit, Some(source), &c, n.ui.drop_mode) {
-                Ok(ops) => n.apply(ops),
-                Err(reason) => n.status = format!("{} · {reason}", lane_name(c.lane)),
-            }
+            groups::finish(s, c);
             return;
         }
-        n.apply(vec![op]);
+        groups::adjust(s, mode, c, op);
     } else {
         if destination.is_some() {
             n.ui.drop_hint = Some((c.lane, c.start, c.end()));
         }
         n.ui.gesture = Some((n.edit.revision, c));
+        if matches!(mode, Drag::Left | Drag::Right) {
+            precision::preview_trim(s, mode == Drag::Left);
+        }
     }
 }
 
@@ -1451,7 +1750,7 @@ pub(super) fn asset_drag(s: &mut Studio, id: &str, d: &rune::Drag, tx: &mut Tx) 
                 )
             };
             let (source_in, duration) = n.marked_range(&asset.id);
-            let dest = Clip {
+            let mut dest = Clip {
                 id: new_id(&n.edit),
                 asset: id,
                 start: at,
@@ -1460,13 +1759,18 @@ pub(super) fn asset_drag(s: &mut Studio, id: &str, d: &rune::Drag, tx: &mut Tx) 
                 duration,
                 ..Default::default()
             };
-            let planned = editing::plan(&n.edit, None, &dest, n.ui.drop_mode);
+            if n.ui.groups.magnetic && lane == 1 {
+                dest.start = groups::magnet_start(&n.edit, &dest);
+            }
+            let at = dest.start;
+            let planned = groups::plan(s, None, &dest);
+            let n = &mut s.nle;
             if released {
                 match planned {
                     Ok(ops) => {
                         n.end_source();
                         let revision = n.edit.revision;
-                        n.apply(ops);
+                        n.arrange(&ops, None);
                         if n.edit.revision != revision {
                             n.selected = Some(dest.id);
                             n.ui.title = None;
@@ -1481,8 +1785,8 @@ pub(super) fn asset_drag(s: &mut Studio, id: &str, d: &rune::Drag, tx: &mut Tx) 
                 let x = hit.local()[0];
                 let edge = (x - 18.).min(0.).max(-14.) + (x - view.width + 18.).max(0.).min(14.);
                 if edge != 0. {
-                    n.ui.first = (view.first + view.delta(edge))
-                        .clamp(0., pan_limit(view.end, view.span));
+                    n.ui.first =
+                        (view.first + view.delta(edge)).clamp(0., pan_limit(view.end, view.span));
                     if n.ui.first != view.first {
                         tx.drag_repeat_after(Duration::from_millis(30));
                     }
@@ -1618,12 +1922,293 @@ mod tests {
         studio.nle.seek(44);
         let mut ui = rune::Runtime::new(
             studio,
-            |s, _| canvas(s, 920., 342.),
+            |s, _| menus(s, canvas(s, 920., 342.)),
             (920., 342.),
             rune::Env::default(),
         );
         ui.frame(0.);
         (folder, ui)
+    }
+
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    #[test]
+    fn road_trip_group_move_lock_delete_undo_redo() {
+        let Some(root) = std::env::var_os("PRODUCER_TEST_ROAD_TRIP") else {
+            return;
+        };
+        let (_tmp, mut ui) = desk(1, false, false);
+        ui.update(|s, _| {
+            let root = std::path::Path::new(&root);
+            let document = root.join("Editorial/current.json");
+            let untouched = std::fs::read(&document).unwrap();
+            s.nle.disable_fixture_saves();
+            s.nle.bench_load(root).unwrap();
+            let tabs: Vec<_> = s
+                .nle
+                .tabs()
+                .into_iter()
+                .map(|(id, _, _)| id.to_owned())
+                .collect();
+            assert!(tabs.len() >= 4);
+            for key in tabs {
+                s.nle.switch_tab(&key);
+                assert_eq!(s.nle.timeline_id(), key);
+                let before = s.nle.edit.clone();
+                assert!(before.clips.len() > 1 && before.assets.len() > 1);
+                let lane = before.clips[0].lane;
+                groups::select_all(s);
+                groups::group(s);
+                assert_eq!(
+                    s.nle.edit.groups[0].len(),
+                    before.clips.len() + before.titles.len()
+                );
+                assert!(groups::nudge(s, 7));
+                for (old, new) in before.clips.iter().zip(&s.nle.edit.clips) {
+                    assert_eq!(
+                        (old.start + 7, old.source_in, old.duration),
+                        (new.start, new.source_in, new.duration)
+                    );
+                }
+                let moved = s.nle.edit.clone();
+                let mut value = moved.lane(lane);
+                value.locked = true;
+                s.nle.apply(vec![Op::Lane { lane, value }]);
+                let locked = s.nle.edit.clone();
+                assert!(groups::nudge(s, 1));
+                assert!(groups::remove(s, false));
+                assert_eq!(s.nle.edit, locked);
+                s.nle.undo();
+                assert!(groups::remove(s, false));
+                assert!(s.nle.edit.clips.is_empty() && s.nle.edit.titles.is_empty());
+                assert!(s.nle.edit.groups.is_empty());
+                s.nle.undo();
+                assert_eq!(s.nle.edit.clips, moved.clips);
+                assert_eq!(s.nle.edit.groups, moved.groups);
+                s.nle.redo();
+                assert!(s.nle.edit.clips.is_empty());
+                s.nle.undo();
+                s.nle.undo();
+                assert_eq!(s.nle.edit.clips, before.clips);
+                assert_eq!(s.nle.edit.titles, before.titles);
+                eprintln!(
+                    "Grouped {} clips and {} overlays on {} · {} assets",
+                    before.clips.len(),
+                    before.titles.len(),
+                    before.name,
+                    before.assets.len()
+                );
+            }
+            assert_eq!(std::fs::read(&document).unwrap(), untouched);
+        });
+    }
+
+    #[test]
+    fn linked_items_move_split_copy_and_undo_across_media_and_graphics() {
+        let (_tmp, mut ui) = desk(2, false, true);
+        ui.update(|s, _| {
+            titles::preset(s, "Adjustment", 18);
+            titles::preset(s, "Caption", 42);
+            groups::select_all(s);
+            groups::group(s);
+            let original = s.nle.edit.clone();
+            assert_eq!(original.groups[0].len(), 4);
+            let saved = serde_json::to_vec(&*original).unwrap();
+            assert_eq!(Edit::parse(&saved).unwrap().groups, original.groups);
+            assert!(groups::nudge(s, 8));
+            assert_eq!(s.nle.edit.clips[0].start, 20);
+            assert_eq!(s.nle.edit.titles[0].start, 26);
+            assert_eq!(s.nle.edit.revision, original.revision + 1);
+            s.nle.undo();
+            assert_eq!(s.nle.edit.clips, original.clips);
+            assert_eq!(s.nle.edit.titles, original.titles);
+            s.nle.seek(47);
+            assert!(groups::split(s));
+            assert_eq!(s.nle.edit.groups[0].len(), 8);
+            assert_eq!(s.nle.edit.clips.len(), 4);
+            assert_eq!(s.nle.edit.titles.len(), 4);
+            s.nle.undo();
+            groups::duplicate(s);
+            assert_eq!(s.nle.edit.groups.len(), 2);
+            assert_eq!(s.nle.edit.groups[1].len(), 4);
+            assert!(groups::remove(s, false));
+            assert_eq!(s.nle.edit.clips, original.clips);
+            assert_eq!(s.nle.edit.titles, original.titles);
+            assert_eq!(s.nle.edit.groups, original.groups);
+            s.nle.undo();
+            assert_eq!(s.nle.edit.groups.len(), 2);
+        });
+    }
+
+    #[test]
+    fn locked_members_block_group_edits_atomically_and_groups_prune_on_lane_delete() {
+        let (_tmp, mut ui) = desk(2, false, true);
+        ui.update(|s, _| {
+            groups::select_all(s);
+            groups::group(s);
+            let mut value = s.nle.edit.lane(2);
+            value.locked = true;
+            s.nle.apply(vec![Op::Lane { lane: 2, value }]);
+            let original = s.nle.edit.clone();
+            assert!(groups::nudge(s, 1));
+            assert!(groups::remove(s, true));
+            assert_eq!(s.nle.edit, original);
+            s.nle.undo();
+            s.nle.apply(vec![Op::DeleteLane { lane: 2 }]);
+            assert!(s.nle.edit.groups.is_empty());
+            s.nle.undo();
+            assert_eq!(s.nle.edit.groups[0].len(), 2);
+        });
+    }
+
+    #[test]
+    fn magnetic_reorder_keeps_connected_titles_with_their_shot() {
+        let (_tmp, mut ui) = desk(1, false, false);
+        ui.update(|s, _| {
+            s.nle.apply(vec![Op::Insert {
+                id: "last".into(),
+                asset: "media".into(),
+                start: 132,
+                source_in: 0,
+                duration: 30,
+                lane: 1,
+            }]);
+            titles::preset(s, "Caption", 21);
+            s.nle.ui.groups.magnetic = true;
+            groups::begin(s, "last", rune::Mods::default());
+            let mut dest = s.nle.edit.clips[1].clone();
+            dest.start = 0;
+            groups::finish(s, dest);
+            assert_eq!(s.nle.edit.clips[0].start, 30);
+            assert_eq!(s.nle.edit.clips[1].start, 0);
+            assert_eq!(s.nle.edit.titles[0].start, 39);
+            s.nle.undo();
+            assert_eq!(s.nle.edit.titles[0].start, 21);
+        });
+    }
+
+    #[test]
+    fn modifier_selection_copy_across_tabs_and_option_drag_keep_source_edits() {
+        let (_tmp, mut ui) = desk(2, false, true);
+        ui.update(|s, _| {
+            groups::begin(s, "source", rune::Mods::default());
+            let cmd = rune::Mods {
+                cmd: true,
+                ..Default::default()
+            };
+            groups::begin(s, "obstacle", cmd);
+            assert!(groups::multiple(s));
+            assert!(!groups::begin(s, "obstacle", cmd));
+            assert_eq!(s.nle.selected.as_deref(), Some("source"));
+            groups::begin(
+                s,
+                "source",
+                rune::Mods {
+                    alt: true,
+                    ..Default::default()
+                },
+            );
+            let mut copy = s.nle.edit.clips[0].clone();
+            copy.start = 152;
+            groups::finish(s, copy);
+            assert_eq!(s.nle.edit.clips[0].start, 12);
+            assert_eq!(s.nle.edit.clips[2].start, 152);
+            groups::select_all(s);
+            groups::group(s);
+            assert!(groups::copy(s, false));
+            s.nle.new_edit();
+            assert!(s.nle.edit.clips.is_empty());
+            assert!(!groups::multiple(s));
+            assert!(groups::paste(s));
+            assert_eq!(s.nle.edit.clips.len(), 3);
+            assert_eq!(s.nle.edit.groups[0].len(), 3);
+            assert_eq!(s.nle.edit.clips[0].start, 0);
+            assert_eq!(s.nle.edit.clips[2].start, 140);
+        });
+    }
+
+    #[test]
+    fn right_click_gap_closes_only_that_lane_in_one_undo_step() {
+        let (_tmp, mut ui) = desk(2, false, true);
+        rune::render::cpu_boot::attach_text(&mut ui.text.atlas);
+        let [x, y, _, _] = ui.presented("tile-obstacle-false").unwrap().0;
+        let x = x - 18.;
+        let y = y + 8.;
+        ui.secondary_down(x, y);
+        ui.secondary_up(x, y);
+        ui.frame(0.04);
+        ui.settle_all();
+        let (x, y) = ui.find("timeline-context-close").expect("Close gap");
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.04);
+        assert_eq!(ui.state.nle.edit.clips[1].start, 0);
+        assert_eq!(ui.state.nle.edit.clips[0].start, 12);
+        ui.update(|s, _| s.nle.undo());
+        assert_eq!(ui.state.nle.edit.clips[1].start, 30);
+    }
+
+    #[test]
+    fn marquee_selects_both_lanes_and_secondary_click_preserves_selection() {
+        let (_tmp, mut ui) = desk(2, false, true);
+        rune::render::cpu_boot::attach_text(&mut ui.text.atlas);
+        let [x, y, w, _] = ui.presented("tile-source-false").unwrap().0;
+        let [left, top, _, _] = ui.presented("tile-obstacle-false").unwrap().0;
+        let start = x - 15.;
+        ui.pointer_move(start, top + 5.);
+        ui.pointer_down(start, top + 5.);
+        ui.frame(0.02);
+        ui.pointer_move(left + 12., y + 10.);
+        ui.frame(0.02);
+        assert!(ui.find("timeline-marquee").is_some());
+        ui.pointer_up(left + 12., y + 10.);
+        ui.frame(0.02);
+        assert!(groups::multiple(&ui.state));
+        let x = x + w * 0.65;
+        ui.secondary_down(x, y + 6.);
+        ui.secondary_up(x, y + 6.);
+        ui.frame(0.05);
+        ui.settle_all();
+        assert!(groups::multiple(&ui.state));
+        assert!(ui.find("timeline-context-group").is_some());
+        let (x, y) = ui.find("timeline-context-delete").unwrap();
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.05);
+        assert!(ui.state.nle.edit.clips.is_empty());
+        ui.update(|s, _| s.nle.undo());
+        assert_eq!(ui.state.nle.edit.clips.len(), 2);
+    }
+
+    #[test]
+    fn short_bottom_dock_can_reach_the_last_context_action() {
+        let (_folder, original) = desk(1, false, false);
+        let mut ui = rune::Runtime::new(
+            original.state,
+            |s, _| menus(s, col().size(920., 510.).child(el().h(366.)).child(
+                el().clip_rounded(0.).size(920., 144.).child(canvas(s, 920., 144.))
+            )),
+            (920., 510.),
+            rune::Env::default(),
+        );
+        ui.frame(0.);
+        ui.settle_all();
+        let (x, y) = ui.find("tile-source-false").unwrap();
+        ui.pointer_move(x, y);
+        ui.secondary_down(x, y);
+        ui.secondary_up(x, y);
+        ui.frame(0.05);
+        ui.settle_all();
+        let (x, y) = ui.find("timeline-context-ripple").unwrap();
+        assert!(y < 510.);
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.05);
+        assert!(ui.state.nle.edit.clips.is_empty());
+        ui.update(|s, _| s.nle.undo());
+        assert_eq!(ui.state.nle.edit.clips.len(), 1);
     }
 
     #[test]
@@ -1840,10 +2425,10 @@ mod tests {
     fn lane_menu_retains_solo_lock_and_join_actions() {
         let (_tmp, mut ui) = desk(1, false, false);
         let click = |ui: &mut rune::Runtime<Studio>, id: &str| {
-            let (x,y) = ui.find(id).unwrap_or_else(|| panic!("missing {id}"));
-            ui.pointer_move(x,y);
-            ui.pointer_down(x,y);
-            ui.pointer_up(x,y);
+            let (x, y) = ui.find(id).unwrap_or_else(|| panic!("missing {id}"));
+            ui.pointer_move(x, y);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
             ui.frame(0.02);
             ui.settle_all();
             ui.frame(0.);
@@ -1892,15 +2477,18 @@ mod tests {
         ui.frame(0.04);
         assert_eq!(ui.state.nle.ui.track_y, 9.);
         let before = ui.state.nle.ui.first;
-        ui.wheel_event(rune::WheelEvent::new(-51.,-11.).at(46.,92.).precise(true));
+        ui.wheel_event(rune::WheelEvent::new(-51., -11.).at(46., 92.).precise(true));
         ui.frame(0.02);
-        assert_eq!(ui.state.nle.ui.first,before);
-        assert_eq!(ui.state.nle.ui.track_y,20.);
-        ui.update(|s,_| { s.nle.ui.zoom=1.; s.nle.ui.first=0.; });
+        assert_eq!(ui.state.nle.ui.first, before);
+        assert_eq!(ui.state.nle.ui.track_y, 20.);
+        ui.update(|s, _| {
+            s.nle.ui.zoom = 1.;
+            s.nle.ui.first = 0.;
+        });
         ui.frame(0.02);
-        ui.wheel_event(rune::WheelEvent::new(-32.,0.).at(x,92.).precise(true));
+        ui.wheel_event(rune::WheelEvent::new(-32., 0.).at(x, 92.).precise(true));
         ui.frame(0.02);
-        assert!(ui.state.nle.ui.first>0., "two-finger panning at Fit");
+        assert!(ui.state.nle.ui.first > 0., "two-finger panning at Fit");
     }
 
     #[test]
@@ -1977,7 +2565,7 @@ mod tests {
     }
 
     #[test]
-    fn snap_ignores_other_tracks_and_self() {
+    fn snap_includes_other_tracks_and_ignores_self() {
         let moving = Clip {
             id: "first".into(),
             start: 8,
@@ -2003,16 +2591,21 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert_eq!(nearest(&edit, &moving, 12, 180, 3), 15);
+        assert_eq!(nearest(&edit, &moving, 11, 180, 3), 12);
         assert_eq!(nearest(&edit, &moving, 12, 180, 1), 12);
-        assert_eq!(nearest(&edit, &moving, 12, 13, 1), 13);
+        assert_eq!(nearest(&edit, &moving, 12, 13, 1), 12);
+        assert_eq!(nearest(&edit, &moving, 9, 180, 1), 9);
     }
 }
 
 // Titles can overlap. Pack each type into as many rows as necessary so
 // upper graphics never hide an earlier card or its editing affordances.
 fn overlay_kind(t: &Title) -> &str {
-    if t.style.motion.as_ref().is_some_and(|m| m.composition.is_some()) {
+    if t.style
+        .motion
+        .as_ref()
+        .is_some_and(|m| m.composition.is_some())
+    {
         "motion"
     } else {
         &t.kind
@@ -2044,7 +2637,13 @@ fn text_rows(edit: &Edit) -> Vec<Vec<&Title>> {
 }
 
 const TEXT_ROW: f32 = 31.;
-fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
+fn text_row(
+    s: &Studio,
+    items: &[&Title],
+    view: View,
+    index: usize,
+    preview: &groups::Preview,
+) -> El {
     let (label, ink) = match overlay_kind(items[0]) {
         "motion" => ("Motion", 0x283e61),
         "caption" => ("Captions", 0x2d4a48),
@@ -2054,14 +2653,10 @@ fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
     let mut strip = el()
         .key(format!("titles-{index}"))
         .data((0i32, view))
-        .on_drop_files(import_files)
+        .on_drop_files(import_to_timeline)
         .size(view.width, TEXT_ROW)
-        .clip_rounded(0.)
-        .on_drag(move |s: &mut Studio, d, tx| {
-            if !d.cancelled() {
-                seek(s, tx, view, d.x, d.phase == Phase::Up)
-            }
-        });
+        .clip_rounded(0.);
+    strip = groups::gap(strip, groups::Row::Overlays(index), view);
     for item in items {
         let t = s
             .nle
@@ -2076,7 +2671,7 @@ fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
         }
         let x = view.x(t.start).max(0.);
         let w = (view.x(t.end()).min(view.width) - x - 1.).max(2.);
-        let active = titles::selected(s).is_some_and(|current| current.id == item.id);
+        let active = groups::contains(s, &item.id);
         let id = item.id.clone();
         let mut card = el()
             .key(format!("overlay-{id}"))
@@ -2084,8 +2679,18 @@ fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
             .size(w, TEXT_ROW - 4.)
             .radius(4.)
             .clip_rounded(4.)
-            .fill(color(ink))
-            .border(1., color(if active { WHITE } else { 0x696872 }))
+            .fill(if theme::light() {
+                color(match label {
+                    "Motion" => 0xc8dcfc,
+                    "Captions" => 0xbce6df,
+                    "Adjustments" => 0xf8e3bc,
+                    _ => 0xe2d4f8,
+                })
+            } else { color(ink) })
+            .border(
+                if active { 1.5 } else { 1. },
+                color(if active { MINT } else { theme::GRIP }),
+            )
             .help(item.text.clone());
         if w > 22. {
             card = card.child(
@@ -2118,8 +2723,16 @@ fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
                 );
             }
         }
+        card = groups::context(
+            card,
+            groups::Row::Overlays(index),
+            Some(item.id.clone()),
+            view,
+            x,
+        );
         strip = strip.child(card);
     }
+    strip = preview.overlays(items, view, strip);
     row()
         .w_full()
         .h(TEXT_ROW)
@@ -2127,9 +2740,12 @@ fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
         .child(
             row()
                 .size(HEADER, TEXT_ROW)
+                .on_secondary_press(move |s: &mut Studio, _, _| {
+                    lanes::open(s, lanes::Row::Overlays(index))
+                })
                 .px(7.)
                 .items_center()
-                .fill(color(0x121315))
+                .fill(color(PANEL))
                 .child(title(label, 11., 600., WHITE).grow(1.))
                 .child(
                     lanes::button(s, lanes::Row::Overlays(index))
@@ -2139,18 +2755,29 @@ fn text_row(s: &Studio, items: &[&Title], view: View, index: usize) -> El {
         .child(strip.child(playhead(s, view, TEXT_ROW, format!("head-title-{index}"))))
 }
 
-fn text_drag(s: &mut Studio, tx: &mut Tx, id: &str, d: &rune::Drag, view: View, mode: Drag) {
+fn text_drag(s: &mut Studio, tx: &mut Tx, id: &str, d: &mut rune::Drag, view: View, mode: Drag) {
     if d.phase == Phase::Down {
         s.nle.end_source();
         tx.focus("sequence", false);
-        if s.nle.edit.titles.iter().any(|t| {
-            t.id == id && overlay_kind(t) == "motion" && (t.start..t.end()).contains(&s.nle.position)
-        }) {
+        if !groups::begin(s, id, tx.mods()) {
+            d.data = -1.;
+            return;
+        }
+        if groups::multiple(s)
+            || s.nle.edit.titles.iter().any(|t| {
+                t.id == id
+                    && overlay_kind(t) == "motion"
+                    && (t.start..t.end()).contains(&s.nle.position)
+            })
+        {
             titles::select_here(s, id);
         } else {
             titles::select(s, id);
         }
         s.nle.ui.text_gesture = None;
+    }
+    if d.data < 0. {
+        return;
     }
     let n = &mut s.nle;
     if d.cancelled() || n.reviewed().is_some() {
@@ -2182,20 +2809,9 @@ fn text_drag(s: &mut Studio, tx: &mut Tx, id: &str, d: &rune::Drag, view: View, 
         if n.ui.free {
             return raw;
         }
-        n.edit
-            .clips
-            .iter()
-            .flat_map(|c| [c.start, c.end()])
-            .chain(
-                n.edit
-                    .titles
-                    .iter()
-                    .filter(|t| t.id != id)
-                    .flat_map(|t| [t.start, t.end()]),
-            )
-            .filter(|at| at.abs_diff(raw) <= view.delta(5.) as u64)
-            .min_by_key(|at| at.abs_diff(raw))
-            .unwrap_or(raw)
+        nearest_except(&n.edit, raw, n.position, view.delta(5.) as u64, |other| {
+            other == id || (matches!(mode, Drag::Move(_)) && n.ui.groups.moves_with(id, other))
+        })
     };
     match mode {
         Drag::Left => {
@@ -2212,7 +2828,15 @@ fn text_drag(s: &mut Studio, tx: &mut Tx, id: &str, d: &rune::Drag, view: View, 
     }
     if d.phase == Phase::Up {
         n.ui.text_gesture = None;
-        n.apply(vec![Op::Title { value: item }]);
+        if matches!(mode, Drag::Move(_)) && groups::move_title(s, &item) {
+            return;
+        }
+        if matches!(mode, Drag::Left | Drag::Right)
+            && groups::trim_title(s, &item, mode == Drag::Left)
+        {
+            return;
+        }
+        s.nle.apply(vec![Op::Title { value: item }]);
         titles::select(s, id);
     } else {
         n.ui.text_gesture = Some((n.edit.revision, item));

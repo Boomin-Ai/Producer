@@ -23,8 +23,13 @@ pub(super) use library::{asset_overlay, cancel_asset_drag};
 mod keyboard;
 mod library;
 mod project;
+pub(super) mod precision;
+mod stories;
 mod titles;
 mod tracks;
+
+#[cfg(all(test, target_os = "macos", debug_assertions))]
+pub(super) use tracks::groups::select_all as select_all_for_rehearsal;
 pub(super) use inspector::{overlay, resize_grips, live_panel};
 pub(super) use keyboard::{key, preview_key};
 pub(super) fn inspector(s: &Studio, width: f32, height: f32) -> El {
@@ -45,17 +50,26 @@ pub(super) fn posters_ready(s: &Studio) -> bool {
 }
 
 const HEAD: u32 = 0xff542c;
-const CANVAS: u32 = 0x090a0b;
-const LINE: u32 = 0x292b2e;
-const WHITE: u32 = 0xf3f3f4;
-const GRAY: u32 = 0xa6a8aa;
+const CANVAS: u32 = BG;
+const LINE: u32 = theme::SEAM;
+const WHITE: u32 = TEXT;
+const GRAY: u32 = MUTED;
 
 // View state stays out of the document and out of assistant transactions.
 #[derive(Default)]
 pub(crate) struct Ui {
+    pub(crate) groups: tracks::groups::State,
+    pub(super) precision: precision::State,
+    key_lane: Option<String>,
+    curve_editor: Option<String>,
+    lane_heights: std::collections::BTreeMap<i32,f32>,
+    stories: stories::State,
+    view_menu: bool,
     pub(crate) transition: Option<String>,
+    cut_menu: Option<(String, u64)>,
     inspect_audio: bool,
     inspect_page: usize,
+    number: inspector::geometry::Entry,
     curve_channel: usize,
     inspect_text_animate: bool,
     pub(crate) animation_slot: usize,
@@ -93,7 +107,6 @@ pub(crate) struct Ui {
     folds: u32,
     pub(crate) portrait: bool,
     shortcuts: bool,
-    clipboard: Option<keyboard::Item>,
     crop_handles: bool,
     changing: Option<Op>,
     revision: Option<u64>,
@@ -110,7 +123,7 @@ impl Ui {
 pub(super) fn quality(s: &Studio) -> El {
     chip(
         "monitor-quality",
-        &format!("{} ▾", s.nle.held_quality().unwrap_or_else(|| s.nle.preview_quality())),
+        &format!("{} ▾", s.nle.preview_badge()),
         s.desk_ui.monitor_menu == Some("quality"),
         |s| s.desk_ui.monitor_menu = Some("quality"),
     )
@@ -162,6 +175,7 @@ fn new_id(edit: &Edit) -> String {
 }
 
 fn split(s: &mut Studio) {
+    if tracks::groups::split(s) { return; }
     if titles::split(s) {
         return;
     }
@@ -189,6 +203,7 @@ fn split(s: &mut Studio) {
 }
 
 fn remove(s: &mut Studio, ripple: bool) {
+    if tracks::groups::remove(s, ripple) { return; }
     if inspector::remove_transition(s) {
         return;
     }
@@ -273,7 +288,7 @@ pub(super) fn transport_for(s: &Studio, width: f32, prefix: &str) -> El {
             .size(26., 26.)
             .radius(13.)
             .fill(color(WHITE))
-            .hover_fill(color(0xdcdcdc))
+            .hover_fill(color(theme::TOOL_ICON))
             .center()
             .child(glyph(play, 15., CANVAS))
             .focusable(true)
@@ -337,6 +352,60 @@ fn show_strip(s: &Studio) -> bool {
     if s.compact_view(PanelId::Timeline) { s.nle.ui.compact_strip } else { !s.nle.ui.no_strip }
 }
 
+fn divider() -> El {
+    el().w(1.).h(15.).fill(color(theme::SEAM))
+}
+
+fn view_options(s: &Studio) -> El {
+    let n = &s.nle;
+    col().key("timeline-display-options")
+        .role("dialog").label("Timeline display")
+        .anchored_fit("edit-display", rune::Side::Bottom, rune::Align::End, 4.)
+        .w(202.).gap(4.).padding(6.).radius(7.)
+        .fill(color(SURFACE)).border(1., color(theme::TRANSPORT_BORDER))
+        .modal(true, |s: &mut Studio| s.nle.ui.view_menu = false)
+        .child(title("Timeline display", 11., 600., GRAY).h(18.))
+        .child(
+            {
+                let split = tracks::any_expanded(s);
+                chip("linked-audio", if split { "Combine A/V" } else { "Split A/V" }, split, move |s| {
+                    s.nle.ui.expand_audio = !split;
+                    s.nle.ui.expanded_lanes = 0;
+                })
+                .w_full().help(if split { "Show video and linked audio together on all lanes" }
+                    else { "Show linked audio separately on all lanes" })
+            }
+        )
+        .child(
+            chip("stereo-toggle", "Stereo meters", !n.ui.hide_meters, |s| {
+                s.nle.ui.hide_meters ^= true
+            })
+            .w_full().help("Show private stereo meters"),
+        )
+        .child(
+            chip("edit-filmstrip", "Filmstrip thumbnails", show_strip(s), |s| {
+                if s.compact_view(PanelId::Timeline) { s.nle.ui.compact_strip ^= true; }
+                else { s.nle.ui.no_strip ^= true; }
+            })
+            .w_full().help("Show video thumbnails"),
+        )
+        .child(chip("edit-heights", "Reset lane heights", false, |s| {
+            s.nle.ui.lane_heights.clear();
+            s.nle.ui.track_y=0.;
+            s.nle.ui.view_menu=false;
+        }).w_full().disabled(n.ui.lane_heights.is_empty()))
+        .child(chip("edit-inspect", "Open Inspector", false, |s| {
+            s.nle.ui.view_menu=false;
+            s.send(RoomCommand::Workspace { command: WorkspaceCommand::Visibility {
+                panel: PanelId::Inspector, visible: true,
+            }});
+        }).w_full())
+}
+
+pub(super) fn menus(s: &Studio, root: El) -> El {
+    tracks::menus(s, root)
+}
+
 pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
     let n = &s.nle;
     let live = n.capture.running || n.capture.edge > 0 || n.capture.problem.is_some();
@@ -349,11 +418,11 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
         .gap(if width < 730. { 1. } else { 4. })
         .scroll_x()
         .child(
-            chip("edit-split", "Split", false, split)
+            tool("edit-split", "splice", "Split at playhead", false, split).size(25.,23.)
                 .help(keyboard::keys_label("Split at playhead  ⌘B / ⌘K / S")),
         )
         .child(
-            chip("edit-delete", "Delete", false, |s| remove(s, false))
+            tool("edit-delete", "remove-item", "Delete selection", false, |s| remove(s, false)).size(25.,23.)
                 .disabled(selected(s).is_none() && titles::selected(s).is_none())
                 .help(keyboard::keys_label("Delete  ⌫   ·   Ripple delete  ⇧⌫")),
         )
@@ -367,43 +436,27 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
                 .size(25., 23.)
                 .help(keyboard::keys_label("Redo edit  ⇧⌘Z")),
         );
-    bar = bar.child(el().grow(1.));
-    bar = bar
-        .child(
-            tool("edit-inspect", "mixer", "Open Inspector", false, |s| {
-                s.send(RoomCommand::Workspace {
-                    command: WorkspaceCommand::Visibility {
-                        panel: PanelId::Inspector,
-                        visible: true,
-                    },
-                })
-            })
-            .size(25., 23.),
-        )
-        .child(
-            {
-                let split = tracks::any_expanded(s);
-                chip("linked-audio", if split { "Combine A/V" } else { "Split A/V" }, split, move |s| {
-                    s.nle.ui.expand_audio = !split;
-                    s.nle.ui.expanded_lanes = 0;
-                })
-                .help(if split { "Show video and linked audio together on all lanes" }
-                    else { "Show linked audio separately on all lanes" })
-            }
-        )
-        .child(
-            chip("stereo-toggle", "L R", !n.ui.hide_meters, |s| {
-                s.nle.ui.hide_meters ^= true
-            })
-            .help("Show private stereo meters"),
-        )
-        .child(
-            chip("edit-filmstrip", "Strip", show_strip(s), |s| {
-                if s.compact_view(PanelId::Timeline) { s.nle.ui.compact_strip ^= true; }
-                else { s.nle.ui.no_strip ^= true; }
-            })
-            .help("Show video thumbnails"),
-        )
+    bar = bar.child(divider())
+        .child(tracks::groups::toolbar(s))
+        .child(row().key("voice-record").role("button").focusable(true)
+            .label(n.voice.label()).items_center().gap(5.).px(7.).h(24.)
+            .radius(super::panel_frame::CONTROL)
+            .fill(color(if n.voice.active() {0x682333} else {theme::ROW}))
+            .hover_fill(color(theme::TOOL_SELECTED))
+            .child(glyph(if n.voice.active() {"stop"} else {"mic"},15.,0xff6377))
+            .child(title(n.voice.label(),11.,600.,if n.voice.active(){0xffffff}else{WHITE}))
+            .help("Record default microphone at playhead • use headphones • Stop to save")
+            .on_press(|s:&mut Studio|s.nle.voice_button()))
+        .child(chip("voice-duck",if n.voice.dry {"Duck off"}else{"Duck A1"},!n.voice.dry,|s|s.nle.voice.dry^=true)
+            .disabled(n.voice.active()).help("Lower A1 by 14 dB during speech • preserves existing volume automation"))
+        .child(chip("voice-text",if n.voice.transcribe {"Transcribe on"}else{"Transcribe off"},n.voice.transcribe,|s|s.nle.voice.transcribe^=true)
+            .disabled(n.voice.active()||std::env::var_os("PRODUCER_VOICE_ADAPTER").is_none()).help("Send only new voice takes to the configured voice adapter"))
+        .child(chip("edit-words", "Words", n.ui.stories.open, |s| s.nle.ui.stories.open ^= true)
+            .help("Choose words to seek, caption or remove speech"))
+        .child(el().grow(1.))
+        .child(tool("edit-skim", "skim", "Skim under pointer  H", precision::skim(s), precision::toggle_skim).size(25.,23.))
+        .child(tool("edit-skim-audio", "headphones", "Listen while skimming  ⇧H", precision::audio(s), precision::toggle_audio).size(25.,23.))
+        .child(divider())
         .child(tracks::drop_controls(s))
         .child(
             chip("edit-snap", "Snap", !n.ui.free, |s| s.nle.ui.free ^= true)
@@ -426,6 +479,9 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
                 .label("Zoom in")
                 .help("Zoom in  +"),
         )
+        .child(tool("edit-display", "settings", "Timeline display", n.ui.view_menu, |s| {
+            s.nle.ui.view_menu ^= true;
+        }).size(25.,23.))
         .child(if live {
             el()
         } else {
@@ -455,23 +511,14 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
             }))
             .child(title("Mark In and Out in Monitor", 11., 500., MUTED));
     } else if n.reviewed().is_some() {
-        bar = row()
-            .w_full()
-            .items_center()
-            .px(8.)
-            .h(35.)
-            .gap(12.)
-            .scroll_x()
-            .child(title("Assistant preview", 12., 600., MINT))
-            .child(title(
-                "Apply or dismiss in Assistant to continue editing.",
-                11.,
-                450.,
-                GRAY,
-            ));
+        bar = chat::timeline_review(s);
     }
+    let editable = n.reviewed().is_none() && !n.source_preview();
+    let recording_words = live && !n.capture.collapsed && height >= 216. && n.capture.parts.iter().any(|p| !p.words().is_empty());
+    let word_row = editable && (n.ui.stories.open || recording_words);
+    let word_h = if word_row { 29. } else { 0. };
     let lane_h = if !live { 0. } else if n.capture.collapsed { 28. } else if height < 160. { 38. } else { 68. };
-    let show_tabs = height >= 142. + lane_h * 0.5 && n.reviewed().is_none();
+    let show_tabs = height - word_h >= 142. + lane_h * 0.5 && n.reviewed().is_none();
     let mut root = col()
         .key("sequence")
         .focusable(true)
@@ -479,16 +526,19 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
         .h_full()
         .min_h(0.)
         .min_w(0.)
-        .fill(color(0x101113))
+        .fill(color(PANEL))
         .clip_rounded(0.)
-        .on_drop_files(import_files);
+        .on_drop_files(import_to_timeline);
     if show_tabs {
         root = root.child(project::tabs(s));
     }
     root = root.child(bar);
-    let used = lane_h + if show_tabs { 64. } else { 35. };
+    let used = lane_h + word_h + if show_tabs { 64. } else { 35. };
     if live {
         root = root.child(capture::lane(s, width, lane_h, (height - used).max(25.)));
+    }
+    if word_row {
+        root = root.child(if n.ui.stories.open { stories::bar(s) } else { stories::live(s, width) });
     }
     if n.ui.shortcuts && n.reviewed().is_none() {
         return root.child(keyboard::guide());
@@ -505,6 +555,12 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
             .child(tracks::canvas(s, width - 45., h).w(width - 45.))
             .child(project::meter(s, h)),
     )
+}
+
+fn import_to_timeline(s: &mut Studio, paths: &[PathBuf], _: &mut Tx) {
+    if s.nle.reviewed().is_some() {return}
+    let tab = s.nle.timeline_id().to_owned();
+    for path in paths {s.nle.queue_import(path.clone(), Some(tab.clone()));}
 }
 
 fn import_files(s: &mut Studio, paths: &[PathBuf], _: &mut Tx) {

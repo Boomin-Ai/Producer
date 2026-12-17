@@ -24,6 +24,49 @@ pub(super) fn monitor(s: &Studio) -> Option<El> {
 }
 
 pub(super) fn controls(s: &Studio, t: &Title) -> El {
+    actions(s, t, "motion")
+}
+
+// Keep only the local choice. Always resolve the current title so that edits,
+// undo and timeline switches cannot leave a stale copy in a set.
+pub(super) fn picker(s: &Studio, set: &str) -> Option<El> {
+    let chosen = s.motion_pickers.get(set);
+    let mut cues: Vec<_> = s.nle.edit.titles.iter().filter(|t|
+        t.style.motion.as_ref().is_some_and(|m| m.composition.is_some() && m.world.is_none())
+    ).collect();
+    if cues.is_empty() { return None }
+    let owner = set.to_owned();
+    let open = chosen.is_some();
+    let mut body = col().min_w(0.).gap(4.).child(super::panels::set_disclosure(
+        "set-motion-toggle", "Motion cues", &cues.len().to_string(), open, move |s| {
+            if open { s.motion_pickers.remove(&owner); }
+            else { s.motion_pickers.insert(owner.clone(), String::new()); }
+        }
+    ));
+    let Some(chosen) = chosen else { return Some(body) };
+    cues.sort_by_key(|t| t.start);
+    let current = cues.iter().position(|t| &t.id == chosen).unwrap_or(0);
+    let cue = cues[current];
+    let mut header = row().items_center().gap(4.).min_w(0.);
+    let select = |index: usize, label: &'static str, key: &'static str| {
+        let id = cues[index].id.clone();
+        let owner = set.to_owned();
+        button(key, label, false, move |s| {
+            s.motion_pickers.insert(owner.clone(), id.clone());
+        }).w(28.)
+    };
+    if cues.len() > 1 {
+        header = header.child(select((current+cues.len()-1)%cues.len(), "‹", "set-motion-prev").help("Previous cue"));
+    }
+    header = header.child(title(&cue.text,12.,620.,TEXT).min_w(0.).w(0.).grow(1.).help_when_truncated(cue.text.clone()));
+    if cues.len() > 1 {
+        header = header.child(select((current+1)%cues.len(), "›", "set-motion-next").help("Next cue"));
+    }
+    Some(body.child(header).child(title(format!("Timeline · {} of {} · {:.1}s",current+1,cues.len(),cue.duration as f64 / s.nle.edit.fps.max(1) as f64),11.,500.,MUTED))
+        .child(actions(s, cue, "set-motion")))
+}
+
+fn actions(s: &Studio, t: &Title, prefix: &str) -> El {
     let Some(live) = &s.live else { return row() };
     let bus = &live.handle.motion;
     let mut body = col().w_full().gap(4.);
@@ -31,12 +74,12 @@ pub(super) fn controls(s: &Studio, t: &Title) -> El {
     let confirm = matches!(status, Status::Armed);
     match status {
         Status::Preparing => {
-            return button("motion-cancel", "Preparing Motion · Cancel", true, clear).w_full()
+            return button(format!("{prefix}-cancel"), "Preparing Motion · Cancel", true, clear).w_full()
         }
         Status::Playing(name) => {
             return body
                 .child(title(format!("On output · {name}"), 11., 650., MINT))
-                .child(button("motion-clear", "Clear Motion", true, clear).w_full())
+                .child(button(format!("{prefix}-clear"), "Clear Motion", true, clear).w_full())
         }
         Status::Failed(msg) => body = body.child(title(msg, 11., 500., MUTED).wrap()),
         _ => {}
@@ -53,10 +96,10 @@ pub(super) fn controls(s: &Studio, t: &Title) -> El {
     let mut line = row().w_full().gap(4.).items_center();
     if confirm {
         body = body.child(title("Show this overlay on both outputs?", 11., 600., MINT).wrap());
-        line = line.child(button("motion-disarm", "Cancel", false, clear));
+        line = line.child(button(format!("{prefix}-disarm"), "Cancel", false, clear));
     }
     let action=button(
-        if confirm{"motion-confirm"}else{"motion-show"},
+        if confirm{format!("{prefix}-confirm")}else{format!("{prefix}-show")},
         if confirm{"Confirm show"}else{"Show on output…"},
         confirm, move |s|{
             let Some(live)=&s.live else{return};
