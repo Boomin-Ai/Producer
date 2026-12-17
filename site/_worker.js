@@ -9,7 +9,7 @@ const REPO = "Boomin-Ai/producer";
 const RELEASE_TAG = {
   macos: `native-silicon-${appleSiliconUpdate.version}`,
   "macos-intel": undefined,
-  windows: "native-windows-0.5.55",
+  windows: "native-windows-0.6.2",
   linux: undefined,
 };
 
