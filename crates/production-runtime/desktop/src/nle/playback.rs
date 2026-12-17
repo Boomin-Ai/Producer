@@ -19,6 +19,9 @@ mod linear;
 mod quality;
 #[path = "reader.rs"]
 mod reader;
+#[cfg(windows)]
+#[path = "source_scrub.rs"]
+mod source_scrub;
 
 type Intra = std::collections::BTreeSet<String>;
 
@@ -120,6 +123,8 @@ pub(super) struct Stats {
     pub(super) direct_surfaces: AtomicU64,
     #[cfg(debug_assertions)]
     pub(super) packed_surfaces: AtomicU64,
+    #[cfg(windows)]
+    source_skims: AtomicU64,
     pub(super) held_proxy: AtomicU64,
     pub(super) render_ms: AtomicU64,
     pub(super) startup_ms: AtomicU64,
@@ -141,6 +146,8 @@ struct Adjustment {
     #[cfg(windows)]
     piece: Option<Arc<hd::ranges::Piece>>,
     indexed_hold: bool,
+    #[cfg(windows)]
+    scrub: Option<quality::Quality>,
     display: Option<Arc<PictureWake>>,
     direct:Option<Arc<direct::Pool>>,
     token: u64,
@@ -335,6 +342,8 @@ fn worker(
     let mut stages = [grade_frame::Cache::default(), grade_frame::Cache::default()];
     let mut cache = Cache::new();
     let mut readers = reader::Readers::default();
+    #[cfg(windows)]
+    let mut camera = source_scrub::Reader::default();
     let mut last_pair = None;
     loop {
         match rx.recv_timeout(Duration::from_millis(300)) {
@@ -349,6 +358,8 @@ fn worker(
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         companion = None;
+                        #[cfg(windows)]
+                        { camera = source_scrub::Reader::default(); }
                         if rx.recv().is_err() {
                             break;
                         }
@@ -362,8 +373,10 @@ fn worker(
         // An expensive hold may still be resolving offline media when an
         // edit arrives. A pointer release or a new document is fenced by
         // the generation. Coalesce same-gesture work only before dispatch.
-        let active = || token.load(Ordering::Acquire) == job.token;
-        let obsolete = || job.update.is_none()
+        let generation = job.token;
+        let coalesce = job.update.is_none();
+        let active = || token.load(Ordering::Acquire) == generation;
+        let obsolete = || coalesce
             && can_replace(last_pair, Instant::now())
             && mail.lock().unwrap().is_some();
         if !active() || obsolete() {
@@ -397,6 +410,10 @@ fn worker(
         } else {
             0
         };
+        #[cfg(windows)]
+        let tier = if !job.hold && job.prepared.is_none() && job.piece.is_none() {
+            quality::resolve_scrub(&mut job, &cache_root)
+        } else { tier };
         // Retain a prepared frame between successive controls at the same
         // playhead. A scrub releases both files before the next position.
         if !job.hold {
@@ -469,6 +486,19 @@ fn worker(
         }
         // Decode independent keyframes in parallel, including reverse seeks.
         // Keep the existing streaming reader for a software-only machine.
+        #[cfg(windows)]
+        if !missing.is_empty() && results.is_empty() && frames.is_empty() {
+            if let Some(packet) = camera.frame(&job, &active) {
+                stats.source_skims.fetch_add(1, Ordering::Relaxed);
+                source_path = Some(match tier {
+                    540 => "540p proxy",
+                    1080 => "1080p proxy",
+                    _ => "Original",
+                });
+                results.extend(packet.into_iter().map(|(i, data)| (i, Ok(data))));
+                missing.clear();
+            }
+        }
         if job.prepared.as_ref().is_some_and(|hd|hd.hardware()) {
             readers.release();
         } else if !missing.is_empty() && results.is_empty() && frames.is_empty() {
@@ -1006,6 +1036,8 @@ impl Player {
             at,
             doc,
             prepared: if hold && update.is_none() { None } else { self.active_hd.clone() },
+            #[cfg(windows)]
+            scrub: (!self.original && !self.exact_scrub).then_some(self.quality),
             indexed_hold: cfg!(windows) && hold && !grading && !self.original
                 && !self.exact_scrub && !accelerated,
             intra: if cfg!(windows) && hold { Arc::default() } else { self.intra.clone() },
@@ -1048,6 +1080,14 @@ impl Player {
                 self.active_hd = self.hd.find(e, paths, view);
             }
             self.use_direct=!self.original && !self.exact_scrub && self.direct.playable(e,paths,pos);
+            #[cfg(windows)]
+            let video = {
+                // Only resolve the visible sources, off the UI thread.
+                self.full_motion = self.exact_scrub || self.quality != quality::Quality::Compact;
+                self.intra = Arc::default();
+                paths.clone()
+            };
+            #[cfg(not(windows))]
             let video = self.motion_paths(paths, view, true);
             self.skim_paths = Some(video);
         } else if !self.use_direct && !self.original && !self.exact_scrub

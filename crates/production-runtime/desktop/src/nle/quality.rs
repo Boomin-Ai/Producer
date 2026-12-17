@@ -47,6 +47,54 @@ fn absent(path: &Path) -> bool {
         .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
 }
 
+// Windows resolves only the visible layers, on the still worker. Recheck at
+// every request so an HD copy completed mid-gesture wins on the next frame.
+// The edit and source paths owned by the session never change.
+#[cfg(windows)]
+pub(super) fn resolve_scrub(job: &mut Adjustment, root: &Path) -> u64 {
+    let (edit, paths) = &mut job.doc;
+    let mut tier = 0;
+    for c in edit.clips.iter().filter(|c| {
+        edit.visible(c) && c.picture_start() <= job.at && job.at < c.end() + render::tail(edit, c)
+    }) {
+        let (Some(asset), Some(source)) = (edit.assets.get(&c.asset), paths.get(&c.asset)) else {
+            continue;
+        };
+        if !root.is_absolute()
+            || asset.hash.len() != 64
+            || !asset.hash.bytes().all(|x| x.is_ascii_hexdigit())
+            || job.intra.contains(&c.asset)
+        {
+            continue;
+        }
+        let dir = root.join(format!("{}-{}", asset.hash, edit.fps));
+        let cached = |hd| analysis::proxy_cache::cached_video(source, &dir, asset, edit.fps, hd);
+        let choices: &[bool] = match job.scrub {
+            None if !absent(source) => continue,
+            Some(Quality::Compact) if !absent(source) => &[false],
+            Some(Quality::Hd) if !absent(source) => &[true],
+            _ => &[true, false],
+        };
+        for &hd in choices {
+            let Some(path) = cached(hd) else { continue };
+            if matches!(
+                path.file_name().and_then(|v| v.to_str()),
+                Some(analysis::proxy_cache::INTRA_FILE | analysis::proxy_cache::HD_FILE)
+            ) {
+                Arc::make_mut(&mut job.intra).insert(c.asset.clone());
+            }
+            Arc::make_mut(paths).insert(c.asset.clone(), path);
+            let height = if hd { 1080 } else { 540 };
+            tier = if tier == 0 { height } else { tier.min(height) };
+            break;
+        }
+    }
+    if job.scrub == Some(Quality::Auto) {
+        job.full = tier != 540;
+    }
+    tier
+}
+
 impl Session {
     pub(crate) fn held_quality(&self) -> Option<&'static str> {
         match self.player.stats.held_proxy.load(Ordering::Relaxed) {
@@ -124,7 +172,11 @@ impl Session {
             (Some(_), _, _) => self.held_quality().unwrap_or("Original"),
             _ => "Canvas",
         };
-        let full = player.video.is_none() || player.full_motion;
+        let full = if cfg!(windows) && player.skimming() {
+            player.full_motion && self.held_quality() != Some("540p proxy")
+        } else {
+            player.video.is_none() || player.full_motion
+        };
         let (w, h) = render::size(matches!(self.view, CanvasView::Vertical), full);
         let source = asset
             .map(|a| format!("{}×{} ", a.width, a.height))

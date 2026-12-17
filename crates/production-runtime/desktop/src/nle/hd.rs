@@ -855,6 +855,8 @@ mod tests {
         let mut job = Adjustment {
             #[cfg(windows)] piece: None,
             indexed_hold: false,
+            #[cfg(windows)]
+            scrub: None,
             display: None,
             direct: None,
             token: 42,

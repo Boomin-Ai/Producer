@@ -1,6 +1,10 @@
 """Windows media peer. JSON command/event pipes use producer-rtc/1; stderr is the binary guest media pipe."""
 import sys
 if __name__ == "__main__":
+    if sys.argv[1:2] == ['--timeline-reader']:
+        from timeline_reader import serve
+        serve(sys.stdin.buffer, sys.stdout.buffer)
+        sys.exit(0)
     if sys.argv[1:2] == ['--virtual-camera']:
         from studio_virtual_camera import publish
         publish(sys.stdin.buffer,*map(int,sys.argv[2:4]))

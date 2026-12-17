@@ -56,7 +56,8 @@ impl Readers {
             if reader.generation == job.token
                 && reader.view == job.view
                 && Arc::ptr_eq(&reader.document.0, &job.doc.0)
-                && Arc::ptr_eq(&reader.document.1, &job.doc.1)
+                && (Arc::ptr_eq(&reader.document.1, &job.doc.1)
+                    || (cfg!(windows) && reader.document.1 == job.doc.1))
             {
                 if let Some(data) = reader.take(job.at, job.full, token) {
                     stats.prefetch_hits.fetch_add(1, Ordering::Relaxed);
@@ -417,6 +418,8 @@ mod tests {
         let mut job = Adjustment {
             #[cfg(windows)] piece: None,
             indexed_hold: false,
+            #[cfg(windows)]
+            scrub: None,
             display: None,
             direct:None,
             token: 42,

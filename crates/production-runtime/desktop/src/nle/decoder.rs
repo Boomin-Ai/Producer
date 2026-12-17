@@ -79,6 +79,11 @@ impl Process {
         PRIVATE.spawn(cmd, active)
     }
 
+    #[cfg(windows)]
+    pub(in crate::nle) fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.0.lock().unwrap().stdin.take()
+    }
+
     pub(in crate::nle) fn take_stdout(&mut self) -> Option<ChildStdout> {
         self.0.lock().unwrap().stdout.take()
     }
