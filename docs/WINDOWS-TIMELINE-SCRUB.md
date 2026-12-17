@@ -46,7 +46,9 @@ A timeout releases the process and falls back to the normal path.
   Run `python scripts/test-windows-timeline-reader.py <Studio-directory>`
   with the packaged ffmpeg.exe and rtc/producer-rtc.exe. This checks generated
   AVC and intra MPEG-4, jumps, reverse, both resolutions, missing media,
-  end of file and recovery against the reference graph.
+  end of file and recovery against the reference graph. Append `--4k` to
+  include a predicted cut and nine dual-monitor comparisons using a generated
+  4K AVC clip with 150-frame keyframe spacing and B pictures.
 - To time the real scrub mailbox, use a detached profile with a
   `benchmark-only` sentinel, an Editorial/current.json document and its indexed
   HD cache. Supply online clips at least 300 ticks long. Set
@@ -59,3 +61,31 @@ A timeout releases the process and falls back to the normal path.
   draws and p95 in the quality menu. The editor coalesces pointer events, so
   a benchmark that waits after each frame can conceal jump latency. Check
   the same sequence in Original and Auto, with the same window size and media.
+
+## Original media jumps
+
+For Original or Exact scrub, Studio can send up to two upcoming 4K camera
+cuts within 30 timeline seconds as optional hints. The source times include
+trims. The helper opens the original files on a background thread and decodes
+up to three seconds per upcoming accelerated camera. On a cut, foreground
+work takes over the same decoder. After 120 ms without a new request, the
+current source can read forward, stopping at the next request. Background
+decoding of later cuts yields to the visible GPU camera. All of this
+work is local to a private preview. The worker exits after about 12 seconds
+of inactivity. The operating system then reclaims its memory.
+
+The decoded history uses a shared byte limit across sources. It can use up
+to 4 GiB on a workstation, recomputing the allowance from available physical
+memory as frames arrive. Under 2 GiB available it drops to at most 96 MiB.
+This is a cache limit. Decoder surfaces, filters and Studio use additional
+memory. The history stores original pictures in RAM. No additional media
+files are written. A change in path, fps, size, modification time or file
+identity causes the helper to open a separate source.
+
+During large AVC jumps the decoder can omit non-reference pictures before
+the target. Selection uses presentation timestamps, and sparse samples
+cannot cover missing ticks. A short reverse move restores a continuous
+interval behind the requested picture. An uncached long-GOP seek still
+has to decode the reference chain. Measure the first visit and the return
+separately. Always compare the actual monitor pixels, including around a
+keyframe boundary, when changing these heuristics.

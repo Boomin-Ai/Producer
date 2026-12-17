@@ -359,7 +359,21 @@ fn worker(
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         companion = None;
                         #[cfg(windows)]
-                        { camera = source_scrub::Reader::default(); }
+                        {
+                            // Let an editor pause briefly between jumps without
+                            // losing an entire decoded group of pictures.
+                            if camera.running() {
+                                match rx.recv_timeout(Duration::from_secs(10)) {
+                                    Ok(()) => (),
+                                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                                        camera = source_scrub::Reader::default();
+                                        if rx.recv().is_err() { break; }
+                                    }
+                                }
+                            } else if rx.recv().is_err() { break; }
+                        }
+                        #[cfg(not(windows))]
                         if rx.recv().is_err() {
                             break;
                         }

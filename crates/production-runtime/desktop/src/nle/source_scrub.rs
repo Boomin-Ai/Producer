@@ -95,7 +95,58 @@ fn shot(edit: &Edit, at: u64) -> Option<(&str, u64)> {
     Some((&c.asset, c.picture_source(at)))
 }
 
+// Hint only upcoming camera cuts. Reuse the same plain-shot eligibility as
+// foreground requests. A hint never selects the frame sent to a monitor.
+fn upcoming<'a>(edit: &Edit, paths: &'a Paths, at: u64, current: &str) -> Vec<(&'a PathBuf, u64)> {
+    let horizon = at.saturating_add(30 * u64::from(edit.fps));
+    let mut starts = edit
+        .clips
+        .iter()
+        .filter(|c| c.start > at && c.start <= horizon && c.asset != current && edit.visible(c))
+        .map(|c| c.start)
+        .collect::<Vec<_>>();
+    starts.sort_unstable();
+    starts.dedup();
+    let mut hints = Vec::new();
+    for start in starts.into_iter().take(4) {
+        let Some((id, tick)) = shot(edit, start) else {
+            continue;
+        };
+        let Some(a) = edit.assets.get(id) else {
+            continue;
+        };
+        if !a.video || u64::from(a.width) * u64::from(a.height) < 3_000_000 {
+            continue;
+        }
+        let Some(file) = paths.get(id) else { continue };
+        if id != current && eligible(file) && !hints.iter().any(|&(other, _)| other == file) {
+            hints.push((file, tick));
+            if hints.len() == 2 {
+                break;
+            }
+        }
+    }
+    hints
+}
+
+fn eligible(path: &std::path::Path) -> bool {
+    path.is_absolute()
+        && !render::program_fragment(path)
+        && matches!(
+            path.extension()
+                .and_then(|x| x.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("mp4" | "mov" | "m4v")
+        )
+        && path.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
 impl Reader {
+    pub(super) fn running(&self) -> bool {
+        self.worker.is_some()
+    }
+
     pub(super) fn frame(&mut self, job: &Adjustment, active: &impl Fn() -> bool) -> Option<Packet> {
         if job.grading
             || (job.hold && job.update.is_none())
@@ -107,14 +158,7 @@ impl Reader {
         let (edit, paths) = &job.doc;
         let (id, at) = shot(edit, job.at)?;
         let path = paths.get(id)?;
-        if !path.is_absolute()
-            || render::program_fragment(path)
-            || !path.symlink_metadata().ok()?.is_file()
-            || !matches!(
-                path.extension()?.to_str()?.to_ascii_lowercase().as_str(),
-                "mp4" | "mov" | "m4v"
-            )
-        {
+        if !eligible(path) {
             return None;
         }
         let views: Vec<_> = (0..2)
@@ -125,7 +169,12 @@ impl Reader {
             })
             .collect();
         let mask = views.iter().fold(0, |m, (i, _)| m | (1 << i));
-        let mut line = serde_json::to_vec(&(path, at, edit.fps, mask, job.full)).ok()?;
+        let hints = if job.scrub.is_none() && job.full {
+            upcoming(edit, paths, job.at, id)
+        } else {
+            Vec::new()
+        };
+        let mut line = serde_json::to_vec(&(path, at, edit.fps, mask, job.full, hints)).ok()?;
         line.push(b'\n');
         if self.worker.is_none() {
             self.worker = Worker::start();
@@ -285,4 +334,47 @@ fn simple_reader_refuses_composites_and_maps_source_time() {
         ..e.clips[0].clone()
     });
     assert!(shot(&e, 15).is_none());
+}
+
+#[test]
+fn lookahead_obeys_trim_visibility_and_horizon() {
+    use producer_production_contract::editorial::Clip;
+    let temp = tempfile::tempdir().unwrap();
+    let mut paths = Paths::new();
+    let mut edit = Edit {
+        fps: 30,
+        ..Default::default()
+    };
+    for (i, id) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        let file = temp.path().join(format!("{id}.mp4"));
+        std::fs::write(&file, []).unwrap();
+        paths.insert(id.into(), file);
+        edit.assets.insert(
+            id.into(),
+            Asset {
+                id: id.into(),
+                frames: 100,
+                video: true,
+                width: 3840,
+                height: 2160,
+                ..Default::default()
+            },
+        );
+        edit.clips.push(Clip {
+            id: id.into(),
+            asset: id.into(),
+            lane: 1,
+            start: i as u64 * 40,
+            source_in: 17,
+            duration: 40,
+            ..Default::default()
+        });
+    }
+    assert_eq!(
+        upcoming(&edit, &paths, 0, "a"),
+        vec![(&paths["b"], 17), (&paths["c"], 17)]
+    );
+    edit.clips[1].grade.exposure = 0.5;
+    edit.clips[2].start = 1000;
+    assert_eq!(upcoming(&edit, &paths, 0, "a"), vec![(&paths["d"], 17)]);
 }
