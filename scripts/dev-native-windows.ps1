@@ -49,9 +49,19 @@ try {
     [string[]]$testArgs = @()
     if ($CpuOnlyTests) {
         if ($Action -ne 'Test') { throw '-CpuOnlyTests requires -Action Test.' }
-        $gpuTest = 'posters::thumbnail_tests::output_graph_rasterizes_into_a_reduced_size_thumbnail'
-        Write-Warning "CPU-only runner omits physical DX12 regression: $gpuTest"
-        $testArgs = @('--', '--skip', $gpuTest)
+        # The CPU runner has no DX12 adapter. Run these pixel comparisons
+        # in the unfiltered suite on physical Windows before publication.
+        $gpuTests = @(
+            'posters::thumbnail_tests::output_graph_rasterizes_into_a_reduced_size_thumbnail'
+            'engine::scene_mix::tests::continuous_mix_samples_both_moving_inputs_on_both_outputs'
+            'global_cues::tests::authored_global_cue_first_frame_and_clear_on_both_outputs'
+            'platform::tests::live_input_grade_changes_only_the_selected_source_pixels'
+        )
+        $testArgs = @('--')
+        foreach ($gpuTest in $gpuTests) {
+            Write-Warning "Requires a physical DX12 adapter: $gpuTest"
+            $testArgs += @('--skip', $gpuTest)
+        }
     }
     if ($Action -eq 'Test' -and !$env:LIVE_TEST_FFMPEG) {
         $env:LIVE_TEST_FFMPEG = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
