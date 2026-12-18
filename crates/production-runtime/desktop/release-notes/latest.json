@@ -1,17 +1,17 @@
 [
   {
     "icon": "timeline",
-    "title": "Edit web elements separately",
-    "description": "Import a layered Producer Motion package with the authoring tools. Move, trim, scale and fade each element independently on the timeline."
+    "title": "Fine-tune motion in the Inspector",
+    "description": "Type precise values and hex colors, move a keyframe by one frame or jump to an exact time. Swap shapes while keeping their colors and curves."
   },
   {
     "icon": "studio",
-    "title": "Build richer Motion graphics",
-    "description": "Add radial gradients, polygons, rounded rectangles and bouncing shapes. Adjust their properties in the Inspector."
+    "title": "Turn web animations into editable layers",
+    "description": "Use the open-source Producer CLI to convert supported web text and shapes into native titles and Motion layers. Adjust portrait framing separately."
   },
   {
     "icon": "camera",
-    "title": "Smoother dual previews",
-    "description": "Producer reuses repeated web frames and groups small animated markers to reduce rendering work in landscape and portrait."
+    "title": "Preview both formats together",
+    "description": "Landscape and portrait playback now share tighter frame timing. Producer skips work on covered shapes and transparent web frames."
   }
 ]

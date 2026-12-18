@@ -4,11 +4,12 @@ import {loadPackage, previewHTML} from "./pack.mjs";
 import {createRequire} from "node:module";
 
 const args=process.argv.slice(2);
-const split=args.at(-1)==="--layers";
+const canvases=args.at(-1)==="--canvases";
+const split=canvases || args.at(-1)==="--layers";
 if(split) args.pop();
 const [dir,out,orientation,propsPath,...extra]=args;
 if (!["portrait","landscape"].includes(orientation)||extra.length)
-  throw Error("Usage: node render.mjs package.motion newDirectory landscape|portrait [props.json] [--layers]");
+  throw Error("Usage: node render.mjs package.motion newDirectory landscape|portrait [props.json] [--layers|--canvases]");
 const pkg=await loadPackage(dir);
 const props=propsPath?JSON.parse(await readFile(propsPath,"utf8")):{};
 if (!props||typeof props!=="object"||Array.isArray(props)) throw Error("Expected properties object");
@@ -36,7 +37,40 @@ try {
   if(!Array.isArray(layers)||!layers.length) throw Error("Expected layers");
   const frame=page.frames()[1];
   const seek=n=>page.evaluate(args=>window.motion.seekFrame(...args),[n,portrait,props]);
-  for(const [index,layer] of layers.entries()){
+  // Refit after hiding preview chrome, then let Chromium commit the iframe
+  // viewport before sampling portrait bounds (the preview starts wide).
+  await page.evaluate(()=>window.dispatchEvent(new Event("resize")));
+  await seek(0);
+  await frame.waitForFunction(({width,height})=>innerWidth===width && innerHeight===height,viewport);
+  await frame.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  if(canvases){
+    // Full-resolution backing stores only. Read all planes at one clock tick.
+    // CSS transforms, opacity and blend modes are intentionally not baked in.
+    for(const [index,layer] of layers.entries()){
+      if(!Number.isSafeInteger(layer.step??1)||(layer.step??1)<1) throw Error("Invalid canvas step");
+      const dest=resolve(out,String(index));
+      await mkdir(dest);
+      await writeFile(resolve(dest,"bounds.json"),JSON.stringify({x:0,y:0,...viewport}));
+    }
+    for(let n=0;n<frames;n++){
+      await seek(n);
+      const pictures=await frame.evaluate(({layers,width,height})=>layers.map(({selector})=>{
+        const nodes=document.querySelectorAll(selector);
+        const canvas=nodes[0];
+        if(nodes.length!==1 || !(canvas instanceof HTMLCanvasElement) ||
+          canvas.width!==width || canvas.height!==height)
+          throw Error("Expected one full-resolution canvas: "+selector);
+        return canvas.toDataURL("image/png").split(",")[1];
+      }),{layers,...viewport});
+      for(const [index,data] of pictures.entries()){
+        const dest=resolve(out,String(index));
+        const {start=0,end=frames,step=1}=layers[index];
+        const file=i=>resolve(dest,String(i).padStart(6,"0")+".png");
+        if(n>0 && (n<start || n>=end || (n-start)%step!==0)) await link(file(n-1),file(n));
+        else await writeFile(file(n),Buffer.from(data,"base64"));
+      }
+    }
+  } else for(const [index,layer] of layers.entries()){
     const dest=split?resolve(out,String(index)):out;
     let clip;
     const step=layer?.step??1;

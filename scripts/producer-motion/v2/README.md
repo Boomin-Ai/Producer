@@ -83,3 +83,29 @@ For editable native graphics, use timeline.mjs and cues.json. A group has id, at
 ## Review before delivery
 
 Author a shot list with action, spoken phrase or beat marker and focus point per shot. Bind words to unclipped source time. Leave text, diagrams, media and sound on separate lanes. Verify first, middle and last frames in both aspects, including a backward seek and every cut. Inspect text wrapping and face framing. Check output frame counts, decoded audio parity and the editable project after reopening. State which controls require source edits and which cues were tested live.
+
+### Synchronized canvas layers
+
+Run `node render.mjs example.motion output/landscape landscape --canvases`
+and repeat for portrait. Use one full-resolution canvas per selector in
+`layers.json`, in back-to-front order. Draw transforms into each canvas.
+The exporter reads raw RGBA artwork at a shared frame time and ignores CSS
+compositing. Optional integer `start` (inclusive) and `end` (exclusive) set
+the title span in frames. A positive integer `step` holds drawings starting
+at the first active frame. Use attach.mjs as for split layers. Regenerate
+the cache after changing the artwork.
+
+### Native Inspector elements
+
+Run `node elements.mjs source.json elements.json output.json` on a detached
+project. Supply an array of recipes with a web title ID in `plane` and
+native `titles` or `clips`. Use start frames relative to the plane's timeline
+start, with any source trim already applied. Visual clips refer to assets
+already registered in the source and occupy free positive lanes below
+titles. Title order is preserved. Author the transforms for both views
+explicitly, since web CSS and parent transforms are not inherited.
+The original project stays intact. Validate the output in Producer before use.
+
+### Convert CSS and scripted layers
+
+For plain text and solid shapes, [convert](../../../docs/WEB-CONVERSION.md) samples the two layouts in Chromium and writes native, editable motion cues directly into a CLI authoring plan.

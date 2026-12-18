@@ -2,6 +2,7 @@
 //! live private previews, revision checks and one undo step per drag.
 use super::*;
 mod easing;
+mod retime;
 use producer_production_contract::editorial::{put_key, Effect, Keyframe, Transform};
 
 #[derive(Clone)]
@@ -269,7 +270,14 @@ fn animated_controls(
             "width" | "height" => !target.keys().iter().any(|k| matches!(k.property.as_str(), "width" | "height")),
             _ => false,
         };
-        let field = if geometry {
+        let field = if !matches!(target, Target::Clip(..)) {
+            let unit = if rotate || name == "speed" { 1. } else { 100. };
+            let step = if rotate { 0.1 } else { 0.0001 };
+            let display = if rotate { format!("{current:.1}°") }
+                else if name == "speed" { format!("{current:+.3}") }
+                else { format!("{:.2}%", 100. * current) };
+            geometry::number(s,label,label,label,current,min,max,step,default,unit,display,write.clone())
+        } else if geometry {
             let caption = match name {
                 "x" if paired => "X", "y" if paired => "Y",
                 "width" if paired => "W", "height" if paired => "H",
@@ -386,6 +394,9 @@ fn animated_controls(
             options = options.child(title(format!("{} keys", visible.len()), 10., 500., MINT));
         }
         body = body.child(options);
+        if point.is_some() && can_key && !matches!(target, Target::Clip(..)) {
+            body = body.child(retime::controls(s, &target, name, timing, at));
+        }
         if open && visible.len() > 1 {
             body = body.child(easing::panel(s, target.clone(), name, at, timing, width));
         }
@@ -691,3 +702,51 @@ pub(in crate::rune_studio::timeline) mod composition;
 #[path = "canvas.rs"]
 mod direct;
 pub(super) use direct::canvas;
+
+// Browser-rendered assets carry immutable content. Match the placement
+// supported by both renderers and keep the original package hash unchanged.
+pub(super) fn web_inspector(s: &Studio, width: f32, panel: El, t: &Title) -> El {
+    let portrait = s.nle.ui.title.as_ref().is_some_and(|ui| ui.portrait);
+    let mut views = tabs();
+    for (view, label) in [(false,"Landscape"), (true,"Portrait")] {
+        views = views.child(tab(&format!("web-view-{label}"), label, portrait == view, move |s| {
+            if let Some(ui) = s.nle.ui.title.as_mut() { ui.portrait = view; }
+        }));
+    }
+    let mut body = col().w_full().min_h(0.).h(0.).grow(1.).gap(5.).scroll(Default::default())
+        .child(title("Web composition",12.,600.,MINT))
+        .child(title(t.text.clone(),14.,600.,WHITE).wrap())
+        .child(views);
+    if portrait {
+        body = body.child(decoration::portrait_controls(s,t,width));
+    } else {
+        for (name, value, min, max, default) in [
+            ("Position X",t.x,0.,1.,0.5),
+            ("Position Y",t.y,0.,1.,0.5),
+            ("Scale",t.size,0.01,0.30,0.10),
+        ] {
+            let original = t.clone();
+            let factor = if name == "Scale" { 1000. } else { 100. };
+            body = body.child(geometry::number(s,name,name,name,value,min,max,0.0001,default,
+                factor,format!("{:.2}%",factor*value),move |v| {
+                    let mut value = original.clone();
+                    match name {
+                        "Position X" => value.x = v,
+                        "Position Y" => value.y = v,
+                        _ => value.size = v,
+                    }
+                    Op::Title { value }
+                }));
+        }
+    }
+    let original = t.clone();
+    let opacity = t.style.opacity;
+    panel.child(body.child(geometry::number(s,"Opacity","Opacity","Opacity",opacity,0.,1.,0.0001,
+        1.,100.,format!("{:.2}%",100.*opacity),move |v| {
+            let mut value = original.clone();
+            value.style.opacity = v;
+            Op::Title { value }
+        }))
+        .child(title("Opacity is shared. Edit the web package to change its content.",11.,450.,GRAY).wrap()))
+        .child(button("delete-web","Delete web layer",false,titles::remove))
+}

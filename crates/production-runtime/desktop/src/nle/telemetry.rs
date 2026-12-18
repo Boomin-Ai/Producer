@@ -277,6 +277,19 @@ impl Telemetry {
             && uneven_intervals(&play.recent)
     }
 
+    // Only offer a grace window when the UI is one submission behind.
+    // A hidden monitor, another generation, or a paused window must never
+    // continually hold up the audio-driven presentation thread.
+    pub(super) fn pair_pending(&self, clock: &Arc<Transport>, next: u64) -> bool {
+        let Ok(state) = self.0.try_lock() else { return false };
+        state.monitors.iter().any(|m| {
+            let play = &m.draws.play;
+            play.clock.as_ptr() == Arc::as_ptr(clock)
+                && play.published == next
+                && next.checked_sub(play.through) == Some(1)
+        })
+    }
+
     pub(super) fn fallback(&self, i: usize, clock: &Arc<Transport>) {
         let mut state = self.0.lock().unwrap();
         let play = &mut state.monitors[i].draws.play;
@@ -527,6 +540,23 @@ mod tests {
             gpu_start_seconds: None,
             gpu_end_seconds: None,
         }
+    }
+
+    #[test]
+    fn only_a_single_pending_pair_qualifies_for_grace() {
+        let time = Instant::now();
+        let clock = Arc::new(Transport::new(2, true));
+        let t = Telemetry::default();
+        t.start(&clock, 30, time, "Decoder");
+        t.publish(0, 10, Sample::Play(0), 1080);
+        t.publish(1, 11, Sample::Play(0), 1080);
+        t.observe(0, draw(10, time));
+        assert!(t.pair_pending(&clock, 1));
+        assert!(!t.pair_pending(&Arc::new(Transport::new(2, true)), 1));
+        t.publish(1, 12, Sample::Play(1), 1080);
+        assert!(!t.pair_pending(&clock, 2));
+        t.observe(1, draw(12, time));
+        assert!(!t.pair_pending(&clock, 2));
     }
 
     #[test]

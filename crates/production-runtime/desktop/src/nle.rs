@@ -1,6 +1,8 @@
 //! Editorial documents and the private viewer belong to a studio. Only an
 //! explicit, revision-checked take may move a rendered edit onto Program.
 mod analysis;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod agent_edit;
 pub(crate) mod voice;
 mod clock;
 #[cfg(all(debug_assertions,target_os="macos"))]
@@ -151,6 +153,8 @@ pub(crate) struct Session {
     rendering: Option<Output>,
     generation: Arc<AtomicU64>,
     read_only: bool,
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    agent_edit: Option<agent_edit::Inbox>,
 }
 impl Default for Session {
     fn default() -> Self {
@@ -205,6 +209,8 @@ impl Default for Session {
             rendering: None,
             generation: Default::default(),
             read_only: false,
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            agent_edit: None,
         };
         session.observe_monitor();
         session
@@ -267,6 +273,8 @@ impl Session {
             self.reset_room();
         }
         self.root = root.to_owned();
+        #[cfg(all(debug_assertions, target_os = "macos"))]
+        { self.agent_edit = agent_edit::Inbox::open(root); }
         self.player.cache_root = root.join("Editorial/Cache");
         let (send, receive) = mpsc::channel::<(Arc<Edit>, Arc<Paths>, project::Meta, u64)>();
         self.saves = Some(send);
@@ -1174,6 +1182,11 @@ impl Session {
             self.attach(&handle.root);
         }
         let mut changed = self.ui.poll_precision() | self.poll_voice();
+        #[cfg(all(debug_assertions, target_os = "macos"))]
+        if let Some(mut inbox) = self.agent_edit.take() {
+            changed |= inbox.poll(self, snapshot.take.busy());
+            self.agent_edit = Some(inbox);
+        }
         let visible = snapshot.project.workspace.timeline_visible();
         let aux = snapshot.project.workspace.aux_monitors()
             .filter(|(_, route)| route.target == crate::workspace::MonitorTarget::Timeline)

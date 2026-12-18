@@ -20,16 +20,20 @@ pub(super) fn portrait_controls(s: &Studio, t: &Title, width: f32) -> El {
         ("Vertical", base.y, 0., 1., t.y),
     ] {
         let original = t.clone();
-        controls = controls.child(slider(
+        let web_scale = label == "Size" && t.style.motion.as_ref().is_some_and(|scene|scene.design=="web");
+        let scale = if web_scale { 1000. } else { 100. };
+        controls = controls.child(geometry::number(
             s,
-            width,
             label,
+            label,
+            if web_scale { "Scale" } else if width < 200. { match label { "Horizontal" => "X", "Vertical" => "Y", _ => label } } else { label },
             value,
             min,
             max,
-            0.005,
+            0.0001,
             default,
-            format!("{:.1}%", value * 100.),
+            scale,
+            format!("{:.2}%", value * scale),
             move |v| {
                 let mut value = original.clone();
                 let mut p = placement(&value);

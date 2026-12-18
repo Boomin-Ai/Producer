@@ -315,6 +315,8 @@ static inline float4 mcMercury(float4 dst,float2 uv,MC_DATA MCLayer *p) {
 enum {
     MC_PAINT = (1u<<0)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11),
     MC_ORBIT = (1u<<2)|(1u<<4)|(1u<<11),
+    MC_SHAPES = (1u<<0)|(1u<<6)|(1u<<7)|(1u<<8)|(1u<<11)|(1u<<14)|(1u<<15)|(1u<<16)|(1u<<17),
+    MC_TILES = 32,
     MC_ALL = (1u<<18)-1u,
 };
 static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint kinds) {
@@ -491,6 +493,25 @@ kernel void motion_print(constant MCFrame &frame [[buffer(0)]],
                          uint2 gid [[thread_position_in_grid]]) {
     // All active terrain layers in this specialization have column samples.
     paintTerrain(frame,layers,out,sections,mask,gid,MC_PAINT & ~((1u<<9)|(1u<<10)));
+}
+
+// The tile mask contains only conservative exclusions. Evaluate the usual
+// shader at full pixel precision, preserving authored order and layer seeds.
+kernel void motion_shapes(constant MCFrame &frame [[buffer(0)]],
+                          constant MCLayer *layers [[buffer(1)]],
+                          device uchar4 *out [[buffer(2)]],
+                          constant ushort *tiles [[buffer(3)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x>=frame.width || gid.y>=frame.height) return;
+    uint2 tile=gid*uint(MC_TILES)/uint2(frame.width,frame.height);
+    uint mask=tiles[tile.y*MC_TILES+tile.x];
+    float4 rgba=float4(0.f);
+    while(mask) {
+        uint i=31u-clz(mask & (0u-mask));
+        rgba=mcLayerMask(rgba,float2(gid)+.5f,layers+i,MC_SHAPES);
+        mask &= mask-1u;
+    }
+    out[gid.y*frame.width+gid.x]=mcFinal(rgba);
 }
 
 kernel void motion_orbit(constant MCFrame &frame [[buffer(0)]],

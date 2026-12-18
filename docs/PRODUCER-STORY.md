@@ -72,3 +72,5 @@ The JSON plan compiles to Producer’s timeline titles and `style.motion` data. 
 The helper generates 2D plans. Producer’s native tools also support compatible 3D Sets with camera paths and up to two project video inputs on the timeline. Use Set Controls for live 3D. Persistent bindings from a named Set slot to a reusable Motion package and automatic rundown cues need separate app support. For the in-app Assistant’s preview and review flow see [Editorial graphics](EDITORIAL-GRAPHICS.md).
 
 From a checkout, run `node --test scripts/test-producer-story.mjs` to check packaging, dialogue timing, safety and cue isolation on synthetic fixtures.
+
+For CLI and MCP variants, see [Producer authoring in Dev](PRODUCER-AUTHORING.md).

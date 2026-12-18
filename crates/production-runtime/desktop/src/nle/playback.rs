@@ -662,6 +662,27 @@ impl RenderCost {
 struct PictureCadence(Option<(u64, Instant)>);
 
 impl PictureCadence {
+    // Start dual playback inside the device reporting window. Keep
+    // headroom for packet jitter without predicting the next audio frame.
+    fn paired_ready(&mut self, frame:u64, audio:u64, fps:u32, now:Instant) -> bool {
+        if fps == 30 && frame == 0 && audio == 0 && self.0.is_none() {
+            self.0 = Some((0, now + Duration::from_millis(6)));
+        }
+        self.ready(frame, audio, fps, now)
+    }
+
+    // Avoid repeatedly rounding the target to a whole polling interval.
+    // Check the transport again after every wait, even on a clock jump.
+    fn poll_delay(&self, frame:u64, fps:u32) -> Duration {
+        let poll = Duration::from_millis(1);
+        let Some((first,anchor)) = self.0 else { return poll };
+        if fps != 30 || frame < first { return poll; }
+        let dt = Duration::from_nanos((frame-first).saturating_mul(1_000_000_000)/30);
+        let Some(at) = anchor.checked_add(dt) else { return poll };
+        let ahead = at.saturating_duration_since(Instant::now());
+        if ahead.is_zero() { poll } else { ahead.min(Duration::from_millis(3)) }
+    }
+
     // Shift away from a refresh boundary by a quarter of a 60 Hz
     // refresh. The ordinary readiness gate still enforces the device
     // clock, the eight millisecond hold limit and catch-up on a stall.
@@ -703,6 +724,20 @@ impl PictureCadence {
         }
         elapsed >= target
     }
+}
+
+#[test]
+fn paired_cadence_reserves_headroom_and_never_leads_audio() {
+    let mut cadence = PictureCadence::default();
+    let start = Instant::now();
+    let ms = |n| start + Duration::from_millis(n);
+    assert!(!cadence.paired_ready(0,0,30,start));
+    assert!(cadence.paired_ready(0,0,30,ms(6)));
+    assert!(!cadence.paired_ready(1,1,30,ms(35)));
+    assert!(cadence.paired_ready(1,1,30,ms(40)));
+    assert!(!cadence.paired_ready(2,1,30,ms(75)));
+    assert!(cadence.paired_ready(2,2,30,ms(76)));
+    assert!(cadence.paired_ready(3,5,30,ms(177)));
 }
 
 #[test]
@@ -1145,7 +1180,7 @@ impl Player {
                                     if let Some(now) =
                                         origin.frame(edit.fps).filter(|&audio| {
                                             if paired && !origin.drained() {
-                                                cadence.ready(index, audio, edit.fps, Instant::now())
+                                                cadence.paired_ready(index, audio, edit.fps, Instant::now())
                                             } else {
                                                 audio >= index
                                             }
@@ -1154,7 +1189,23 @@ impl Player {
                                         due = now;
                                         break;
                                     }
-                                    thread::sleep(Duration::from_millis(1));
+                                    thread::sleep(cadence.poll_delay(index, edit.fps));
+                                }
+                                // Rune samples a latest-picture slot. At a display
+                                // boundary give the previous pair a bounded chance
+                                // to reach UI submission before overwriting both
+                                // views. No gate held, no audio or decode waits.
+                                if paired && edit.fps == 30 && due == index && index > 0
+                                    && stats.telemetry.pair_pending(&origin, index)
+                                {
+                                    let deadline = Instant::now() + Duration::from_millis(8);
+                                    while active() && Instant::now() < deadline {
+                                        thread::sleep(Duration::from_micros(400));
+                                        due = origin.frame(edit.fps).unwrap_or(due).max(due);
+                                        if due > index || !stats.telemetry.pair_pending(&origin, index) {
+                                            break;
+                                        }
+                                    }
                                 }
                                 if !active() {
                                     break;

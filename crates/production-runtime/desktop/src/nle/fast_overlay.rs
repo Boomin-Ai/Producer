@@ -168,18 +168,20 @@ pub(super) fn layers(e: &Edit, at: u64, portrait: bool, full: bool) -> Option<Ve
         t.start <= at && at < t.end() && t.kind != "adjustment" && !compositor::composition(t)
     }) {
         if let Some(scene) = t.style.motion.as_ref().filter(|m| m.design == "web") {
-            result.extend(raster(&poses, w, h)?);
-            poses.clear();
             if !scene.valid_for(t) { return None }
             let local = at - t.start + scene.offset as u64;
             let dir = super::motion::root().join("web").join(&scene.label)
                 .join(e.fps.to_string()).join(if portrait {"portrait"} else {"landscape"});
             let bounds = super::motion::web_bounds(&dir, portrait)?;
+            let plane=web_overlay::load(&dir.join(format!("{local:06}.png")),bounds.2,bounds.3)?;
+            if plane.blank || t.style.opacity == 0. { continue; }
+            result.extend(raster(&poses, w, h)?);
+            poses.clear();
             let view = t.projected(portrait);
             let first = web.is_none();
             let canvas = web.get_or_insert_with(|| web_overlay::clear(w*h*4));
             web_overlay::draw(Arc::get_mut(canvas)?, (w,h), render::size(portrait,true),
-                &view, bounds, &dir.join(format!("{local:06}.png")), first)?;
+                &view, bounds, &plane, first)?;
             continue;
         }
         if let Some(canvas) = web.take() {

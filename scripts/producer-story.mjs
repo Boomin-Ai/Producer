@@ -74,7 +74,7 @@ function keys(items, duration, bounds, where) {
     seen.add(token)
   }
 }
-function composition(cue) {
+export function composition(cue) {
   const ids = new Set()
   for (const layer of list(cue.layers, 1, 16, 'layers')) {
     fields(layer, ['id', 'kind', 'color', 'accent', 'keys', ...Object.keys(layerBounds)], 'layer')
@@ -391,7 +391,7 @@ function compile(plan, input, cueId) {
 function transfer(input, target) {
   const scratch = Buffer.alloc(1024 * 1024)
   for (const digest of input.media) {
-    const from = path.join(input.dir, 'media', digest)
+    const from = path.join(input.origins?.get(digest) ?? input.dir, 'media', digest)
     const to = target && path.join(target, 'media', digest)
     if (to) {
       requireThat(fs.lstatSync(from).isFile(), 'Expected regular package media')
@@ -446,7 +446,8 @@ function main([action, ...args]) {
   }
   return {...summary, verifiedFiles: input?.media.size ?? 0, written: action !== 'check'}
 }
-try {
+export {source, words, write, transfer, checkTree, json, fields, label, int, color, list}
+if (import.meta.main) try {
   const result = main(process.argv.slice(2))
   if (result !== undefined) console.log(JSON.stringify(result, null, 2))
 } catch (e) {

@@ -37,7 +37,7 @@ _Static_assert(sizeof(MCFrame)==12, "Metal frame ABI");
 // completed, immutable sky buffers may be reused by another draw.
 static id<MTLComputePipelineState> pipeline;
 static id<MTLComputePipelineState> terrainColumns, terrainPaint, videoInput, worldPaint;
-static id<MTLComputePipelineState> printPaint, orbitPaint, worldSkyPaint;
+static id<MTLComputePipelineState> printPaint, orbitPaint, worldSkyPaint, shapePaint;
 extern id<MTLTexture> producer_world_encode(id<MTLCommandBuffer>,id<MTLComputePipelineState>,
     const char *,const char *,uint,uint,float,
     const uint8_t *,uint,uint,const uint8_t *,uint,uint);
@@ -102,6 +102,7 @@ static void prepareProgram(const char *source) {
                 terrainPaint=mcKernel(library,@"motion_terrain");
                 printPaint=mcKernel(library,@"motion_print");
                 orbitPaint=mcKernel(library,@"motion_orbit");
+                shapePaint=mcKernel(library,@"motion_shapes");
                 videoInput=mcKernel(library,@"motion_video");
                 worldPaint=mcKernel(library,@"motion_scene");
                 worldSkyPaint=mcKernel(library,@"motion_scene_sky");
@@ -126,7 +127,7 @@ int producer_motion_has_gpu(void) {
 // compiled. The private GPU checks call this after preparing the live pass.
 int producer_motion_kernels_ready(void) {
     return atomic_load(&liveReady) && pipeline && terrainColumns && terrainPaint &&
-           printPaint && orbitPaint && videoInput && worldPaint && worldSkyPaint && noSky[0] && noSky[1];
+           printPaint && orbitPaint && shapePaint && videoInput && worldPaint && worldSkyPaint && noSky[0] && noSky[1];
 }
 
 typedef struct {
@@ -135,6 +136,48 @@ typedef struct {
     const uint8_t *a,*b;
     uint aw,ah,bw,bh;
 } MCWorld;
+
+// Compact, per-draw tile membership. A 32x32 grid of 16-bit masks fits
+// setBytes. Solid fills, gradients, grain and ballistic motion keep every
+// tile. Width is clamped to one; the diagonal covers any rotation of a
+// rectangle and the extra two pixels cover the antialias fringe.
+static void shapeTiles(MCFrame frame, const MCLayer *layers, uint16_t *tiles) {
+    for (uint i=0;i<frame.count;++i) {
+        const MCLayer *p=&layers[i];
+        if (p->size<=0.f || p->opacity<=0.f) continue;
+        int x0=0, y0=0, x1=MC_TILES, y1=MC_TILES;
+        if (p->kind==6 || p->kind==7 || p->kind==8 || p->kind==15 || p->kind==17) {
+            float r=(p->size/p->unit+2.f)*((p->kind==8 || p->kind==17) ? 1.415f : 1.f);
+            float sx=(float)MC_TILES/frame.width, sy=(float)MC_TILES/frame.height;
+            x0=(int)floorf(fmaxf(0.f,(p->x-r)*sx));
+            y0=(int)floorf(fmaxf(0.f,(p->y-r)*sy));
+            x1=(int)ceilf(fminf(MC_TILES,(p->x+r)*sx));
+            y1=(int)ceilf(fminf(MC_TILES,(p->y+r)*sy));
+        }
+        // Project the tile onto the local axes of thin rotating bars. The
+        // earlier bounding square alone can cover most of the canvas.
+        float tw=(float)frame.width/MC_TILES, th=(float)frame.height/MC_TILES;
+        float hx=.5f*(fabsf(p->c)*tw+fabsf(p->s)*th)+2.f;
+        float hy=.5f*(fabsf(p->s)*tw+fabsf(p->c)*th)+2.f;
+        float radius=p->size/p->unit, aspect=fmaxf(p->width,.002f);
+        for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
+            uint16_t *mask=tiles+y*MC_TILES+x;
+            if (p->kind==7 || p->kind==8) {
+                float dx=(x+.5f)*tw-p->x, dy=(y+.5f)*th-p->y;
+                float u=fabsf(dx*p->c+dy*p->s), v=fabsf(dy*p->c-dx*p->s);
+                if (u>radius+hx || v>radius*aspect+hy) continue;
+                // Remove covered artwork only if even the farthest point
+                // lies fully inside the opaque interior, clear of AA.
+                if (p->opacity==1.f) {
+                    float a=u+hx, b=(v+hy)/aspect;
+                    if (p->kind==8 ? fmaxf(a,b)<radius : a*a+b*b<radius*radius)
+                        *mask=0;
+                }
+            }
+            *mask|=1u<<i;
+        }
+    }
+}
 
 // Timeline draws encode into the mixer's command buffer. Offline rendering
 // owns a separate submission and reads back only after GPU completion.
@@ -169,6 +212,8 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
                 world->b,world->bw,world->bh);
         if (!geometry) return NO;
         program=worldPaint;
+    } else if (shapePaint && !((kinds|(1u<<layers[0].kind)) & ~MC_SHAPES)) {
+        program=shapePaint;
     } else if (terrainColumns && terrainPaint) {
         if (mask) {
             NSUInteger bytes=frame.width*frame.count*sizeof(float);
@@ -228,7 +273,11 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
     [encoder setBytes:layers length:sizeof(MCLayer)*frame.count atIndex:1];
     [encoder setBuffer:results offset:0 atIndex:2];
     if (geometry) [encoder setTexture:geometry atIndex:0];
-    if (sections) {
+    if (program==shapePaint) {
+        uint16_t tiles[MC_TILES*MC_TILES]={0};
+        shapeTiles(frame,layers,tiles);
+        [encoder setBytes:tiles length:sizeof(tiles) atIndex:3];
+    } else if (sections) {
         [encoder setBuffer:sections offset:0 atIndex:3];
         [encoder setBytes:&mask length:sizeof(mask) atIndex:4];
     } else {

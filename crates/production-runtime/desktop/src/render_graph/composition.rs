@@ -89,13 +89,21 @@ mod tests {
         let make = |kind: f32| [kind,0.5,0.5,0.28,0.,1.,0.5,1.,0.6,
                                 0.72,0.3,0.1,0.2,0.3,0.96,0.];
         for (w,h) in [(160,90),(90,160),(192,108)] {
-            for (kinds, extra) in [([1.,2.,4.,4.,11.],7.),([0.,7.,10.,9.,11.],2.)] {
+            for (kinds, extra) in [([1.,2.,4.,4.,11.],7.),([0.,7.,10.,9.,11.],2.),
+                                   ([6.,7.,8.,15.,17.],2.)] {
                 let mut f=Frame{seed:73,seconds:0.6,count:5,layers:[[0.;16];16]};
                 for (i, kind) in kinds.into_iter().enumerate() {
                     f.layers[i]=make(kind);
                     f.layers[i][15]=i as f32;
                 }
-                f.layers[0][3]=1.;
+                if kinds[0]==6. {
+                    // Rotated shapes crossing tile edges, one partially off-screen.
+                    for i in 0..5 {
+                        f.layers[i][1]=i as f32*0.26;
+                        f.layers[i][4]=35.;
+                        f.layers[i][3]=0.12;
+                    }
+                } else { f.layers[0][3]=1.; }
                 f.layers[0][7]=0.;
                 f.layers[4][5]=0.1;
                 // Render first with a visible operation whose extent is

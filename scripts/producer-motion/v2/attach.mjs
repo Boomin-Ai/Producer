@@ -36,7 +36,7 @@ for(const [index,layer] of (layers??[null]).entries()){
         const {x,y}=bounds;
         ({width,height}=bounds);
         if(![x,y,width,height].every(Number.isSafeInteger)||x<0||y<0||width<1||height<1||x+width>w||y+height>h)
-          throw Error("Invalid layer bounds");
+          throw Error("Invalid layer bounds "+view+" "+index+" "+JSON.stringify(bounds));
         hash.update(JSON.stringify(bounds));
         await writeFile(join(dest,"bounds.json"),JSON.stringify(bounds));
       }
@@ -58,8 +58,17 @@ for(const [index,layer] of (layers??[null]).entries()){
     await writeFile(join(tmp,"source.json"),JSON.stringify(layers?{...pkg,layer}:pkg));
     await rename(tmp,join(base,label)).catch(err=>{if(!["ENOTEMPTY","EEXIST"].includes(err.code)) throw err});
     const title={id:"web-"+label.slice(0,16),kind:"title",text:layer?.name??name,x:.5,y:.5,size:.1,color:"#FFFFFF",background:false,style:{motion:{design:"web",label}}};
-    cues.push({at:0,until:frames,title});
+    const at=layer?.start??0,until=layer?.end??frames;
+    if(!Number.isSafeInteger(at)||!Number.isSafeInteger(until)||at<0||until<=at||until>frames)
+      throw Error("Invalid layer time range");
+    if(at) title.style.motion.offset=at;
+    cues.push({at,until,title});
   } finally {await rm(tmp,{recursive:true,force:true})}
 }
 const project=compile(source,pkg.manifest,cues);
+// Start times can differ across overlapping planes. Keep their paint order.
+if(layers){
+  const order=new Map(cues.map((cue,i)=>[cue.title.id,i]));
+  project.edit.titles.sort((a,b)=>(order.get(a.id)??-1)-(order.get(b.id)??-1));
+}
 await writeFile(output,JSON.stringify(project),{flag:"wx"});

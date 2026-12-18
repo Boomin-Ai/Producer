@@ -1024,6 +1024,18 @@ impl Drop for Studio {
         self.stop();
     }
 }
+// Compare real window sizes without changing either monitor texture.
+fn startup_size() -> (f32, f32) {
+    #[cfg(debug_assertions)]
+    if let Ok(size) = std::env::var("PRODUCER_DEV_WINDOW_SIZE") {
+        if let Some((w, h)) = size.split_once('x') {
+            if let (Ok(w @ 580..=4096), Ok(h @ 380..=4096)) = (w.parse::<u16>(), h.parse::<u16>()) {
+                return (w as f32, h as f32);
+            }
+        }
+    }
+    (1320., 820.)
+}
 pub(super) fn run() {
     // Rune uses a function pointer to construct a fresh state for native and headless hosts.
     let mut app = rune::App::new(AppSpec {
@@ -1035,7 +1047,7 @@ pub(super) fn run() {
         min_size: Some((580., 380.)),
         ..AppSpec::new(
             "Producer",
-            (1320., 820.),
+            startup_size(),
             || Studio::new(crate::workspace_root()),
             view,
         )

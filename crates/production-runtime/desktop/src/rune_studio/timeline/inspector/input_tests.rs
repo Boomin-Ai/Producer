@@ -1662,3 +1662,37 @@ fn responsive_geometry_and_grade_inspector() {
     check::<320>();
     check::<540>();
 }
+
+#[test]
+fn motion_precision_entry_and_retime() {
+    let mut d = Desk::new(0);
+    d.ui.update(|s, _| library::apply(s, "motion/Stardust", 70));
+    d.frame();
+    d.click("composition-add");
+    d.click("composition-add-trail");
+    d.click("key-x");
+    d.click("number-Position X");
+    d.ui.key(KeyEvent::from(Key::Command('a')));
+    d.ui.key(KeyEvent::from(Key::Text("36.25".to_string())));
+    d.frame();
+    d.ui.key(KeyEvent::from(Key::Enter));
+    d.frame();
+    let key = |desk:&Desk| {
+        desk.doc().titles[0].style.motion.as_ref().unwrap().composition.as_ref()
+            .unwrap().layers[3].keys[0].clone()
+    };
+    assert!((key(&d).value - 0.3625).abs() < 1e-8);
+    d.click("key-next-x");
+    assert_eq!(key(&d).at,1);
+    assert_eq!(d.ui.state.nle.position,71);
+    d.click("key-time-x");
+    d.ui.key(KeyEvent::from(Key::Command('a')));
+    d.ui.key(KeyEvent::from(Key::Text("13".to_owned())));
+    d.frame();
+    d.ui.key(KeyEvent::from(Key::Enter));
+    d.frame();
+    assert_eq!(key(&d).at,13);
+    assert_eq!(d.ui.state.nle.position,83);
+    d.undo();
+    assert_eq!(key(&d).at,1);
+}

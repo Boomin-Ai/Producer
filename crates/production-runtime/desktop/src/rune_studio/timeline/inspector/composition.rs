@@ -16,10 +16,13 @@ enum Page {
 
 #[derive(Default)]
 pub(in crate::rune_studio::timeline) struct MotionState {
-    layer: Option<String>,
+    pub(in crate::rune_studio::timeline::inspector) layer: Option<String>,
     revealed_layer: Option<String>,
     revealed_key: Option<usize>,
     adding: bool,
+    replacing: bool,
+    seed_input: Option<TextEdit>,
+    pub(super) time_input: Option<(&'static str, u64, TextEdit)>,
     page: Option<Page>,
     shot: Option<(u64, usize)>,
     screen: Option<usize>,
@@ -120,7 +123,11 @@ fn new_layer(kind: &str) -> MotionLayer {
             "disc" => 1.,
             _ => 0.5,
         },
-        speed: if matches!(kind, "trail" | "turbine") { 0.12 } else { 1. },
+        speed: if matches!(kind, "trail" | "turbine") {
+            0.12
+        } else {
+            1.
+        },
         opacity: if kind == "grain" { 0.22 } else { 1. },
         ..Default::default()
     }
@@ -129,10 +136,20 @@ fn new_layer(kind: &str) -> MotionLayer {
 #[derive(Clone, Copy)]
 enum Change {
     Add(&'static str),
+    Replace(&'static str),
     Duplicate,
     Earlier,
     Later,
     Delete,
+}
+
+// Keep ids, poses and authored curves stable across a shape swap.
+fn replace_kind(layer: &mut MotionLayer, kind: &str) -> bool {
+    if !MOTION_KINDS.contains(&kind) || layer.kind == kind {
+        return false;
+    }
+    layer.kind = kind.into();
+    true
 }
 
 fn modify(s: &mut Studio, active: &str, change: Change) {
@@ -163,6 +180,12 @@ fn modify(s: &mut Studio, active: &str, change: Change) {
             }
             items.insert(i + 1, layer);
             i + 1
+        }
+        Change::Replace(kind) => {
+            if !replace_kind(&mut items[i], kind) {
+                return;
+            }
+            i
         }
         Change::Earlier if i > 0 => {
             items.swap(i - 1, i);
@@ -247,14 +270,16 @@ fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
                 |s| {
                     if let Some(ui) = s.nle.ui.title.as_mut() {
                         ui.motion.adding ^= true;
+                        ui.motion.replacing = false;
                     }
                 },
             )
             .disabled(items.len() == 16 && !adding),
         ),
     );
-    if adding {
-        for group in MOTION_KINDS.chunks(3) {
+    let replacing = ui.replacing;
+    if adding || replacing {
+        for group in MOTION_KINDS.chunks(2) {
             let mut line = row().w_full().gap(3.);
             for &kind in group {
                 let id = layer.id.clone();
@@ -262,8 +287,18 @@ fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
                     button(
                         format!("composition-add-{kind}"),
                         name(kind),
-                        false,
-                        move |s| modify(s, &id, Change::Add(kind)),
+                        replacing && kind == layer.kind,
+                        move |s| {
+                            modify(
+                                s,
+                                &id,
+                                if replacing {
+                                    Change::Replace(kind)
+                                } else {
+                                    Change::Add(kind)
+                                },
+                            )
+                        },
                     )
                     .w(0.)
                     .grow(1.)
@@ -275,6 +310,20 @@ fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
         }
     }
     let mut actions = row().w_full().scroll_x().items_center().gap(3.);
+    actions = actions.child(
+        chip(
+            "composition-swap",
+            if replacing { "Done" } else { "Swap" },
+            replacing,
+            |s| {
+                if let Some(ui) = s.nle.ui.title.as_mut() {
+                    ui.motion.replacing ^= true;
+                    ui.motion.adding = false;
+                }
+            },
+        )
+        .help("Change layer type and keep its colors and keyframes"),
+    );
     for (key, label, help, change, disabled) in [
         (
             "back",
@@ -555,8 +604,72 @@ fn layout(s: &Studio, t: &Title, width: f32, timing: Timing) -> El {
         .as_mut()
         .unwrap()
         .seed;
-    let label = format!("Seed  {}", *seed);
+    let current = *seed;
+    let label = format!("Seed  {current}");
     *seed = seed.wrapping_add(1);
+    let variation = if let Some(edit) = &ui.motion.seed_input {
+        let parsed = edit.text.trim().parse::<u32>().ok();
+        *seed = parsed.unwrap_or(current);
+        let target = Target::Graphic(next);
+        row()
+            .w_full()
+            .items_center()
+            .gap(4.)
+            .child(
+                field("Variation seed", edit, |s| {
+                    s.nle
+                        .ui
+                        .title
+                        .as_mut()
+                        .unwrap()
+                        .motion
+                        .seed_input
+                        .as_mut()
+                        .unwrap()
+                })
+                .w(0.)
+                .grow(1.)
+                .h(26.),
+            )
+            .child(
+                chip("motion-seed-set", "Apply", true, move |s| {
+                    if let Some(ui) = s.nle.ui.title.as_mut() {
+                        ui.motion.seed_input = None;
+                    }
+                    s.nle.apply(vec![target.clone().op()]);
+                })
+                .disabled(parsed.is_none() || parsed == Some(current))
+                .help("Enter a whole number from 0 to 4294967295"),
+            )
+            .child(chip("motion-seed-close", "Cancel", false, |s| {
+                if let Some(ui) = s.nle.ui.title.as_mut() {
+                    ui.motion.seed_input = None;
+                }
+            }))
+    } else {
+        row()
+            .w_full()
+            .items_center()
+            .gap(4.)
+            .scroll_x()
+            .child(
+                chip("motion-seed", &label, false, move |s| {
+                    if let Some(ui) = s.nle.ui.title.as_mut() {
+                        ui.motion.seed_input = Some(TextEdit::new(current.to_string()));
+                    }
+                })
+                .help("Set an exact seed to reproduce a variation"),
+            )
+            .child(
+                chip(
+                    "composition-variation",
+                    "Next variation",
+                    false,
+                    commit(Target::Graphic(next)),
+                )
+                .help("Change the placement of procedural details"),
+            )
+    };
     col()
         .w_full()
         .gap(5.)
@@ -565,22 +678,7 @@ fn layout(s: &Studio, t: &Title, width: f32, timing: Timing) -> El {
                 input.text.trim().is_empty() || input.text.len() > 512 || input.text == t.text,
             ),
         ))
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(5.)
-                .child(title(label, 11., 500., GRAY).grow(1.))
-                .child(
-                    chip(
-                        "composition-variation",
-                        "Next variation",
-                        false,
-                        commit(Target::Graphic(next)),
-                    )
-                    .help("Change the placement of procedural details"),
-                ),
-        )
+        .child(variation)
         .child(choices)
         .child(place)
         .child(animated_controls(
@@ -645,6 +743,8 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                     u.motion.page = Some(i);
                     u.motion.screen = None;
                     u.motion.adding = false;
+                    u.motion.replacing = false;
+                    u.motion.seed_input = None;
                     u.motion.tint = None;
                 }
             },
@@ -669,7 +769,15 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
         let properties = MOTION_PROPERTIES
             .iter()
             .filter_map(|&property| {
-                let label = parameter(&item.kind, property)?;
+                // Shape swaps retain curves. Keep dormant keys reachable for retiming and removal.
+                let label = parameter(&item.kind, property).or_else(|| {
+                    item.keys.iter().any(|k| k.property == property).then_some(match property {
+                        "width" => "Width (inactive)",
+                        "speed" => "Speed (inactive)",
+                        "detail" => "Detail (inactive)",
+                        _ => property,
+                    })
+                })?;
                 let (min, max) = MotionLayer::bounds(property)?;
                 Some((property, label, min, max, defaults.sample(property, 0)))
             })
@@ -698,7 +806,7 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                 timing,
                 &properties,
             ))
-            .child(title("Use ◇ to key a value at the playhead.", 11., 450., GRAY).wrap());
+            .child(title("Drag a label or type a value. Use ◇ to key it.", 11., 450., GRAY).wrap());
     }
     panel
         .child(
@@ -718,4 +826,17 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
             false,
             titles::remove,
         ))
+}
+
+#[test]
+fn swap_keeps_authored_identity_color_and_curves() {
+    let mut layer = new_layer("disc");
+    put_key(&mut layer.keys, "size", 8, 0.23);
+    let original = layer.clone();
+    assert!(replace_kind(&mut layer, "ring"));
+    assert_eq!(layer.sample("size", 8), 0.23);
+    assert!(!replace_kind(&mut layer, "unknown"));
+    assert_eq!(layer.kind, "ring");
+    assert!(replace_kind(&mut layer, "disc"));
+    assert_eq!(layer, original);
 }

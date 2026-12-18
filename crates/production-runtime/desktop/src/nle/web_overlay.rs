@@ -19,9 +19,13 @@ pub(super) fn clear(bytes: usize) -> Arc<[u8]> {
 // Repeated still frames are hard links. Avoid retaining unique animation
 // frames, and cap the shared cache across both orientations at 32 MiB.
 type Identity = (u64, u64, i64, i64, u32, u32);
-static STILLS: Mutex<VecDeque<(Identity, Arc<RgbaImage>)>> = Mutex::new(VecDeque::new());
+pub(super) struct Plane {
+    pixels: RgbaImage,
+    pub(super) blank: bool,
+}
+static STILLS: Mutex<VecDeque<(Identity, Arc<Plane>)>> = Mutex::new(VecDeque::new());
 
-fn load(path: &Path, w: u32, h: u32) -> Option<Arc<RgbaImage>> {
+pub(super) fn load(path: &Path, w: u32, h: u32) -> Option<Arc<Plane>> {
     let file = std::fs::File::open(path).ok()?;
     let m = file.metadata().ok()?;
     let key = (m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), w, h);
@@ -40,15 +44,19 @@ fn load(path: &Path, w: u32, h: u32) -> Option<Arc<RgbaImage>> {
     limits.max_image_width = Some(w);
     limits.max_image_height = Some(h);
     reader.limits(limits);
-    let pixels = Arc::new(reader.decode().ok()?.into_rgba8());
+    let pixels = reader.decode().ok()?.into_rgba8();
     if pixels.dimensions() != (w, h) {
         return None;
     }
+    // Held PNGs share an inode. Detect empty holds once without scanning
+    // unique animation frames on the playback thread.
+    let blank = m.nlink() > 1 && pixels.chunks_exact(4).all(|p| p[3] == 0);
+    let pixels = Arc::new(Plane { pixels, blank });
     if m.nlink() > 1 {
         let mut cache = STILLS.lock().ok()?;
         cache.push_front((key, pixels.clone()));
         while cache.len() > 64
-            || cache.iter().map(|(_, p)| p.len()).sum::<usize>() > 32 * 1024 * 1024
+            || cache.iter().map(|(_, p)| p.pixels.len()).sum::<usize>() > 32 * 1024 * 1024
         {
             cache.pop_back();
         }
@@ -62,10 +70,10 @@ pub(super) fn draw(
     (fw, fh): (usize, usize),
     view: &Title,
     (bx, by, bw, bh): (u32, u32, u32, u32),
-    path: &Path,
+    plane: &Plane,
     first: bool,
 ) -> Option<()> {
-    let src = load(path, bw, bh)?;
+    let src = &plane.pixels;
     let axis = |n: usize, full: usize, base: u32, len: u32, pos: f64| {
         let span = n as f64 / full as f64 * view.size * 10.;
         let start = (pos * n as f64 + (base as f64 - full as f64 * 0.5) * span).round() as i64;
@@ -85,8 +93,7 @@ pub(super) fn draw(
     let pixels = if (sw, sh) == (bw, bh) {
         src.as_raw()
     } else {
-        scaled =
-            image::imageops::resize(src.as_ref(), sw, sh, image::imageops::FilterType::Triangle);
+        scaled = image::imageops::resize(src, sw, sh, image::imageops::FilterType::Triangle);
         scaled.as_raw()
     };
     let opacity = (view.style.opacity * 255.).round() as u8;
@@ -159,6 +166,13 @@ mod tests {
             &load(&b, 2, 2).unwrap()
         ));
         assert!(load(&b, 1, 2).is_none());
+        assert!(load(&b, 2, 2).unwrap().blank);
+        let c = dir.join("visible.png");
+        RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 1]))
+            .save(&c)
+            .unwrap();
+        std::fs::hard_link(&c, dir.join("dup.png")).unwrap();
+        assert!(!load(&c, 2, 2).unwrap().blank);
     }
 
     #[test]
@@ -191,7 +205,7 @@ mod tests {
                     (w, h),
                     &view,
                     bounds,
-                    &path,
+                    &load(&path, 2, 2).unwrap(),
                     delta < 0,
                 )
                 .unwrap();

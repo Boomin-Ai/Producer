@@ -4,7 +4,8 @@ use super::*;
 
 #[derive(PartialEq, Clone)]
 struct Binding {
-    clip: String,
+    clip: Option<String>,
+    graphic: Option<(String, Option<String>, bool)>,
     label: &'static str,
     revision: u64,
     frame: u64,
@@ -42,7 +43,14 @@ fn parse(text: &str, factor: f64, lo: f64, hi: f64, step: f64) -> Option<f64> {
     Some(((raw / step).round() * step).clamp(lo, hi))
 }
 
+fn graphic_binding(s: &Studio) -> Option<(String, Option<String>, bool)> {
+    let t = titles::selected(s)?;
+    let ui = s.nle.ui.title.as_ref()?;
+    Some((t.id.clone(), ui.motion.layer.clone(), ui.portrait))
+}
+
 fn commit(s: &mut Studio, key: &Binding, value: f64, old: f64, op: Op) {
+    let graphic = graphic_binding(s);
     let n = &mut s.nle;
     if n.ui.number.binding.as_ref() != Some(key) {
         return;
@@ -50,7 +58,9 @@ fn commit(s: &mut Studio, key: &Binding, value: f64, old: f64, op: Op) {
     n.ui.number.binding = None;
     if n.edit.revision == key.revision
         && n.timeline_id() == key.timeline
-        && n.selected.as_ref() == Some(&key.clip)
+        && n.selected == key.clip
+        && graphic == key.graphic
+        && (key.clip.is_some() || graphic.is_some())
         && n.position == key.frame
         && n.ui.portrait == key.portrait
         && n.reviewed().is_none()
@@ -76,7 +86,8 @@ pub(super) fn number(
 ) -> El {
     let revision = s.nle.edit.revision;
     let binding = Binding {
-        clip: s.nle.selected.clone().unwrap_or_default(),
+        clip: s.nle.selected.clone(),
+        graphic: graphic_binding(s),
         label: name,
         revision,
         frame: s.nle.position,
@@ -142,6 +153,8 @@ pub(super) fn number(
     let set = op.clone();
     let by_step = op.clone();
     let moved = (current - default).abs() > 1e-7;
+    // Keep the small title-size range as responsive as the old slider.
+    let span = if name == "Size" && max <= 0.30 { 200. } else { 320. };
     let drag = el()
         .key(format!("adjust-{name}"))
         .role("slider")
@@ -167,7 +180,7 @@ pub(super) fn number(
             }
             let start = d.data as f64;
             let px = d.dx as f64 - d.dy as f64 * 0.2;
-            let v = start + px * ((max - min) / 320.).max(step);
+            let v = start + px * ((max - min) / span).max(step);
             let value = if reset_click(d) {
                 default
             } else {

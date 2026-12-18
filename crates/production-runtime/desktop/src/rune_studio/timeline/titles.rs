@@ -7,6 +7,7 @@ pub(super) struct State {
     pub(super) base: String,
     pub(super) text: TextEdit,
     word: Option<usize>,
+    custom: Option<(Paint, TextEdit)>,
     pub(super) plate: bool,
     pub(super) portrait: bool,
     pub(super) motion: super::inspector::MotionState,
@@ -41,6 +42,7 @@ pub(super) fn select_here(s: &mut Studio, id: &str) {
         base: t.text.clone(),
         text: TextEdit::new(t.text.clone()),
         word: None,
+        custom: None,
         plate: false,
         portrait: false,
         motion: Default::default(),
@@ -381,6 +383,10 @@ fn word_style(
     &mut runs[at]
 }
 
+#[path="inspector/paint.rs"]
+mod paint;
+use paint::Paint;
+
 fn word_controls(t: &Title, i: usize) -> El {
     let mut buttons = row().w_full().gap(3.).scroll_x().items_center();
     for label in ["Bold", "Italic", "Underline", "Clear"] {
@@ -538,7 +544,7 @@ pub(super) fn inspector(s: &Studio, width: f32, panel: El, saved: &Title) -> El 
                     .border(if active {2.} else {1.},color(if active {WHITE} else {LINE})).fill(color(tint))
                     .on_press(move |s: &mut Studio| { s.nle.apply(vec![Op::Title { value: value.clone() }]); }));
             }
-            body = body.child(tones);
+            body = body.child(tones).child(paint::controls(t, state, Paint::Accent));
             if !scene.beats.is_empty() {
                 body = body.child(title("Synced to word timings", 11., 500., MINT));
             } else if scene.design == "spoken" {
@@ -619,6 +625,7 @@ pub(super) fn inspector(s: &Studio, width: f32, panel: El, saved: &Title) -> El 
     bg.background ^= true;
     body = body
         .child(palette)
+        .child(paint::controls(t, state, Paint::Ink(word)))
         .child(chip("title-bg", "Background", t.background, move |s| {
             s.nle.apply(vec![Op::Title { value: bg.clone() }])
         }));
@@ -646,7 +653,8 @@ pub(super) fn inspector(s: &Studio, width: f32, panel: El, saved: &Title) -> El 
         }
         body = body
             .child(title("BACKGROUND", 10., 650., GRAY))
-            .child(options);
+            .child(options)
+            .child(paint::controls(t, state, Paint::Background));
     }
     panel
         .child(
@@ -672,6 +680,7 @@ impl super::Ui {
             base: t.text.clone(),
             text: TextEdit::new(t.text.clone()),
             word: None,
+            custom: None,
             plate: false,
             portrait: false,
             motion: Default::default(),
