@@ -114,6 +114,37 @@ mod tests {
     }
 
     #[test]
+    fn design_layers_preserve_geometry_and_seek() -> Result<()> {
+        for (w,h) in [(200,120),(120,200)] {
+            let (x,y)=(w/2,h/2);
+            let mut f=Frame{seed:0,seconds:0.,count:1,layers:[[0.;16];16]};
+            f.layers[0]=[14.,0.5,0.5,0.25,0.,1.,0.5,1.,0.2,1.,0.,0.,0.,0.,1.,0.];
+            let radial=f.pixels(w,h)?;
+            assert_eq!(radial.get_pixel(x,y).0,[255,0,0,255]);
+            assert_eq!(radial.get_pixel(x,y+20).0,[0,0,255,255]);
+            f.layers[0][0]=15.;
+            let outline=f.pixels(w,h)?;
+            assert_eq!(outline.get_pixel(x,y)[3],0);
+            assert_eq!(outline.get_pixel(x,y-21)[3],255);
+            f.layers[0][0]=16.;
+            let impact=f.pixels(w,h)?;
+            assert_eq!(impact.get_pixel(x,y-10)[3],255);
+            f.seconds=0.5;
+            let apex=f.pixels(w,h)?;
+            assert_eq!(apex.get_pixel(x,y-10)[3],0);
+            assert_eq!(apex.get_pixel(x,y-45)[3],255);
+            f.seconds=0.;
+            assert_eq!(impact,f.pixels(w,h)?);
+            f.layers[0][0]=17.;
+            f.layers[0][8]=1.;
+            let pill=f.pixels(w,h)?;
+            assert_eq!(pill.get_pixel(x+25,y)[3],255);
+            assert_eq!(pill.get_pixel(x+25,y+14)[3],0);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn machine_primitives_seek_and_cover_both_formats() -> Result<()> {
         for (w,h) in [(320,180),(180,320)] {
             let mut f = Frame { seed:7, seconds:0., count:1, layers:[[0.;16];16] };

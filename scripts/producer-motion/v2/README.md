@@ -46,3 +46,40 @@ Run `node timeline.mjs Example.motion input.json new.json` on a copy of a local 
 ```
 
 Start and exclusive end accept integer frames, named markers (including beats authored in motion.json), or lowercased transcript tokens from unmuted audio clips. Word starts use source frames and trimmed clip offsets at normal speed. Use the native title schema, including style.motion.composition for editable effects. Producer validates the resulting project on load. HTML graphics remain separate from native cues. Use sample.mjs for rendered artwork.
+
+### Transparent sequences
+
+Use trusted packages with Node 22+, playwright-core and local Chrome. Set CHROME_PATH for an alternate Chromium executable. Run from this directory.
+
+```sh
+node pack.mjs Product.motion timer.html
+node render.mjs Product.motion timer-wide landscape
+echo '{"product":"Pulse","task":"Script notes","minutes":10,"accent":"#FFAD89"}' > timer-props.json
+node render.mjs Product.motion timer-tall portrait timer-props.json
+MOTION_BROWSER_TEST=1 node --test render.test.mjs
+```
+
+Open timer.html, use Properties to change the copy, duration, accent or running state, and press Play. Clicking the timer button while paused previews the alternate button state until the next seek. The recorded action starts at the start marker when running is enabled.
+
+Give each export a new output directory under an existing parent. The renderer writes 000000.png through the final frame inclusive and writes sequence.json only on success. The manifest gives width, height, fps, frames and the filename pattern. Use the same browser build, fonts and host for repeatable pixels. Each run uses a fresh offline browser context and the preview sandbox. Package code must still follow the frame clock contract above.
+
+## Desktop Dev workflow
+
+Create two matching sequences from a trusted package. Keep the package and its properties with the project. Attach to a **copy** of a project snapshot at the same fps.
+
+```sh
+mkdir sequences
+node render.mjs Product.motion sequences/landscape landscape --layers
+node render.mjs Product.motion sequences/portrait portrait --layers
+node attach.mjs Product.motion sequences "$ROOM/MotionCache" original.json new.json
+```
+
+With `--layers`, layers.json lists elements in back-to-front order. Give each a name and a unique CSS selector. Increase padding for shadows or movement beyond the initial element bounds. Set step to the number of frames to hold each sample. Use 1 for continuous animation. Omit `--layers` on both runs for a single title.
+
+Open the new snapshot in an isolated room. Each element is a title at frame zero. Move and trim it on the timeline. Adjust its position, scale and opacity in the Inspector. Change DOM elements and script in the package and rerun the three commands from the original snapshot. Keep MotionCache/web with the private room. Removing it requires regeneration. The editor never executes incoming JavaScript. Browser interaction is available in the HTML preview only.
+
+For editable native graphics, use timeline.mjs and cues.json. A group has id, at, until and a group array of child cues in relative frames. Each instance gets independent prefixed title IDs. Use a marker on the parent and integer offsets for children. Grouping is resolved on import. For segment stingers, place an instance at each boundary. Confirm live output separately in the room.
+
+## Review before delivery
+
+Author a shot list with action, spoken phrase or beat marker and focus point per shot. Bind words to unclipped source time. Leave text, diagrams, media and sound on separate lanes. Verify first, middle and last frames in both aspects, including a backward seek and every cut. Inspect text wrapping and face framing. Check output frame counts, decoded audio parity and the editable project after reopening. State which controls require source edits and which cues were tested live.

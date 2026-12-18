@@ -1,0 +1,9 @@
+[
+  {"name":"Panel","selector":"section","padding":130,"step":240},
+  {"name":"Product","selector":"strong","step":240},
+  {"name":"Label","selector":"small","step":240},
+  {"name":"Task","selector":"h1","step":240},
+  {"name":"Progress ring","selector":"div"},
+  {"name":"Countdown","selector":"time","step":30},
+  {"name":"Button","selector":"button"}
+]

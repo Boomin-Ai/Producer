@@ -40,3 +40,15 @@ test("native title timing follows trimmed audio and named beats without mutating
   assert.throws(()=>compile(p,m,[cue,cue]));
   assert.throws(()=>compile(p,m,[{...cue,at:{marker:"missing"}}]));
 });
+
+test("reusable segment cues become independent local titles",()=>{
+  const p={version:"producer.project/2",edit:{fps:30,titles:[],clips:[]}};
+  const m={fps:30,frames:90};
+  const group=[{at:1,until:8,title:{id:"wipe",style:{opacity:1}}}];
+  const cues=[0,30,60].map(at=>({id:"seg"+at,at,until:at+30,group}));
+  const t=compile(p,m,cues).edit.titles;
+  assert.deepEqual(t.map(v=>v.start),[1,31,61]);
+  t[0].style.opacity=0;
+  assert.equal(t[1].style.opacity,1);
+  assert.throws(()=>compile(p,m,[{...cues[0],until:6}]));
+});

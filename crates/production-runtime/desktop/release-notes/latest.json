@@ -1,17 +1,17 @@
 [
   {
-    "icon": "studio",
-    "title": "Start with your camera and mic",
-    "description": "Create a studio with a full-frame camera shot. Pick a layout for interviews, highlights or editing, and add a set whenever you want."
+    "icon": "timeline",
+    "title": "Edit web elements separately",
+    "description": "Import a layered Producer Motion package with the authoring tools. Move, trim, scale and fade each element independently on the timeline."
   },
   {
-    "icon": "timeline",
-    "title": "Edit clips together",
-    "description": "Group clips across lanes to move them together. Refine the picture in the redesigned Inspector and choose a new desk theme."
+    "icon": "studio",
+    "title": "Build richer Motion graphics",
+    "description": "Add radial gradients, polygons, rounded rectangles and bouncing shapes. Adjust their properties in the Inspector."
   },
   {
     "icon": "camera",
-    "title": "Record a voiceover",
-    "description": "Record directly on the timeline and duck music under your voice. Turn on transcription when you have a transcription adapter configured."
+    "title": "Smoother dual previews",
+    "description": "Producer reuses repeated web frames and groups small animated markers to reduce rendering work in landscape and portrait."
   }
 ]

@@ -28,7 +28,7 @@ fn key(t: &Title, portrait: bool, fps: u32) -> Result<String> {
     Ok(format!("{:x}",h.finalize()))
 }
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     #[cfg(test)]
     if let Some(p)=std::env::var_os("PRODUCER_MOTION_ROOT") {return p.into()}
     crate::workspace_root().join("MotionCache")
@@ -126,6 +126,17 @@ pub(super) fn prepare(e:&Edit,portrait:bool,start:u64,frames:u64,interactive:boo
     let mut jobs=Vec::new();
     for (idx,t) in e.titles.iter().enumerate().filter(|(_,t)|t.style.motion.is_some() && !compositor::composition(t) && t.start<start+frames && t.end()>start) {
         let title=t.projected(portrait).into_owned();
+        if let Some(scene) = title.style.motion.as_ref().filter(|s| s.design == "web") {
+            ensure!(scene.valid_for(&title), "Invalid web composition");
+            let dir = root().join("web").join(&scene.label).join(e.fps.to_string())
+                .join(if portrait { "portrait" } else { "landscape" });
+            let end = scene.offset as u64 + (start + frames - t.start).min(t.duration);
+            let first = scene.offset as u64 + start.saturating_sub(t.start);
+            ensure!([first,end-1].iter().all(|n| dir.join(format!("{n:06}.png")).is_file()),
+                "Re-render the web package for {} at {} fps", title.text, e.fps);
+            paths.insert(idx,dir);
+            continue;
+        }
         let dir=root().join(key(&title,portrait,e.fps)?);
         let first=start.saturating_sub(t.start);
         let last=(start+frames-t.start).min(t.duration);
@@ -316,4 +327,19 @@ mod tests {
         }
         Ok(())
     }
+}
+
+// Older packages contain full-canvas frames without a sidecar.
+pub(super) fn web_bounds(dir: &std::path::Path, portrait: bool) -> Option<(u32,u32,u32,u32)> {
+    #[derive(serde::Deserialize)]
+    struct Bounds { x:u32, y:u32, width:u32, height:u32 }
+    let (w,h) = if portrait { (1080,1920) } else { (1920,1080) };
+    let bytes = match std::fs::read(dir.join("bounds.json")) {
+        Ok(data) => data,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Some((0,0,w,h)),
+        _ => return None,
+    };
+    let Bounds { x,y,width,height } = serde_json::from_slice(&bytes).ok()?;
+    (width>0 && height>0 && x.checked_add(width)?<=w && y.checked_add(height)?<=h)
+        .then_some((x,y,width,height))
 }

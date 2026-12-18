@@ -315,7 +315,7 @@ static inline float4 mcMercury(float4 dst,float2 uv,MC_DATA MCLayer *p) {
 enum {
     MC_PAINT = (1u<<0)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11),
     MC_ORBIT = (1u<<2)|(1u<<4)|(1u<<11),
-    MC_ALL = (1u<<14)-1u,
+    MC_ALL = (1u<<18)-1u,
 };
 static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint kinds) {
     float a = p->opacity;
@@ -379,6 +379,48 @@ static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint
             return (kinds&(1u<<12)) ? mcTurbine(dst,pt,unit,p) : dst;
         case 13:
             return (kinds&(1u<<13)) ? mcMercury(dst,local,p) : dst;
+        case 14: {
+            if (!(kinds&(1u<<14))) return dst;
+            pt.y/=max(.001f,p->width);
+            float radius=sqrt(dot(pt,pt));
+            float stop=min(.999f,p->detail);
+            float blend=smooth01((radius-stop)/max(unit,1.f-stop));
+            return over(dst,mix(p->color,p->accent,blend),a);
+        }
+        case 15: {
+            if (!(kinds&(1u<<15)) || p->width<=0.f) return dst;
+            if (dot(pt,pt)>sq(1.f+unit)) return dst;
+            float sides=3.f+floor(9.f*p->detail+.5f);
+            float sector=6.283185307f/sides;
+            float theta=dot(pt,pt)>0.f ? atan2(pt.x,-pt.y) : 0.f;
+            float normal=(floor(theta/sector)+.5f)*sector;
+            float apothem=cos(.5f*sector);
+            float depth=apothem-dot(pt,V2(sin(normal),-cos(normal)));
+            float mask=sat(.5f+depth/unit);
+            if (p->width<1.f) mask*=sat(.5f+(p->width*apothem-depth)/unit);
+            return over(dst,mix(p->color,p->accent,sat(.5f+.5f*pt.y)),a*mask);
+        }
+        case 16: {
+            if (!(kinds&(1u<<16)) || p->width<=0.f) return dst;
+            // Analytic ballistic flight, with a fixed contact plane and
+            // area-preserving compression near impact. Supports reverse seeks.
+            float phase=fract(p->time);
+            float lift=4.f*phase*(1.f-phase);
+            float squash=1.f-.45f*p->detail*smooth01(1.f-lift*4.f);
+            pt.y+=lift+p->width*squash;
+            pt.x*=squash;
+            pt.y/=squash;
+            float mask=sat(.5f+(p->width-sqrt(dot(pt,pt)))/unit);
+            float shade=sat(.5f+.5f*pt.y/p->width);
+            return over(dst,mix(p->color,p->accent,shade),a*mask);
+        }
+        case 17: {
+            if (!(kinds&(1u<<17)) || p->width<=0.f) return dst;
+            float r=p->width*p->detail;
+            float x=fabs(pt.x)-1.f+r, y=fabs(pt.y)-p->width+r;
+            float dist=sqrt(sq(max(x,0.f))+sq(max(y,0.f)))+min(max(x,y),0.f)-r;
+            return over(dst,mix(p->color,p->accent,sat(.5f+.5f*pt.x)),a*sat(.5f-dist/unit));
+        }
         default: return dst;
     }
 }

@@ -82,7 +82,7 @@ function composition(cue) {
       && !ids.has(layer.id), 'Invalid or duplicate layer ID')
     ids.add(layer.id)
     oneOf(layer.kind, ['fill', 'sky', 'particle', 'flare', 'trail', 'burst', 'ring', 'disc', 'box',
-      'waves', 'ridge', 'grain'], 'layer.kind')
+      'waves', 'ridge', 'grain', 'turbine', 'mercury', 'radial', 'bounce', 'capsule', 'polygon'], 'layer.kind')
     bounded(layer, layerBounds, layer.id)
     for (const k of ['color', 'accent']) if (k in layer) color(layer[k], layer.id + '.' + k)
     if ('keys' in layer) keys(layer.keys, cue.duration, layerBounds, layer.id)

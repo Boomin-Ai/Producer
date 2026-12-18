@@ -539,12 +539,18 @@ impl Pool {
             let bytes=s.picture(c.picture_source(at))?;
             sources.push((c,bytes,s.dims));
         }
-        let text=fast_overlay::layers(e,at,portrait,full)?;
+        let mut text=fast_overlay::layers(e,at,portrait,full)?;
         let mut active=key.titles.iter().filter(|t|compositor::composition(t));
-        let scheduled=match (active.next(),active.next()) {
-            (Some(t),None)=>self.scheduled(e,t,at,w,h),
-            _=>None,
-        };
+        let mut batched=false;
+        let scheduled=active.next().and_then(|t|{
+            let job=self.scheduled(e,t,at,w,h)?;
+            if active.clone().next().is_some() {
+                let markers=fast_overlay::markers(active,e.fps,at,w,h)?;
+                text.insert(0,markers);
+                batched=true;
+            }
+            Some(job)
+        });
         let submission=if let Some(frame)=scheduled.as_ref().and_then(|job|{
             if defer {
                 gpu_mix::submit(e,at,portrait,full,&sources,&[],&text,Some(job),true)
@@ -554,6 +560,7 @@ impl Pool {
         }) {
             frame
         } else {
+            if batched {text.remove(0);}
             let mut layers=vec![];
             for t in key.titles.iter().filter(|t|compositor::composition(t)) {
                 layers.extend(self.graph(e,t,at,w,h)?);

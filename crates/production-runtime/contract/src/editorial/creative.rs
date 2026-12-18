@@ -183,7 +183,7 @@ pub struct WordStyle {
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub struct MotionScene {
     /// Bundled, seekable canvas composition. Projects contain data only.
-    #[schemars(extend("enum" = ["wind", "orbit", "spoken", "composition"]))]
+    #[schemars(extend("enum" = ["wind", "orbit", "spoken", "composition", "web"]))]
     pub design: String,
     #[serde(skip_serializing_if="Option::is_none")]
     pub composition: Option<super::Composition>,
@@ -219,6 +219,9 @@ impl MotionScene {
                     Some(w) => self.inputs.len()<=2 && w.valid(self.inputs.len()) && w.environment.is_none()
                        && w.objects.iter().all(|o| matches!(o.mesh,crate::geometry::Mesh::Sphere | crate::geometry::Mesh::Torus | crate::geometry::Mesh::Panel | crate::geometry::Mesh::Disc)),
                 },
+            ("web", None) => t.kind == "title" && self.inputs.is_empty() && self.world.is_none()
+                && (0..100_000_000).contains(&self.offset) && self.label.len() == 48
+                && self.label.bytes().all(|b| b.is_ascii_hexdigit()),
             ("wind"|"orbit"|"spoken", None) => self.offset == 0 && self.inputs.is_empty() && self.world.is_none(),
             _ => false,
         })
@@ -473,6 +476,9 @@ impl Title {
     pub fn trim_to(&mut self, start: u64, duration: u64) {
         let old_start = self.start;
         if let Some(scene) = &mut self.style.motion {
+            if scene.design == "web" {
+                scene.offset = (scene.offset as i128 + start as i128 - old_start as i128).clamp(0, 99_999_999) as i64;
+            }
             if let Some(c) = &mut scene.composition {
                 let delta = start as i128 - old_start as i128;
                 scene.offset = (scene.offset as i128 + delta).clamp(-99_999_999,99_999_999) as i64;

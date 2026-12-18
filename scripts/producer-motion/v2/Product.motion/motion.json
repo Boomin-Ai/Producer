@@ -1,0 +1,7 @@
+{
+  "name":"Focus timer",
+  "frames":240,
+  "fps":30,
+  "markers":[{"frame":30,"name":"start"}],
+  "props":{"product":"Tempo","task":"Design review","minutes":25,"accent":"#B6F777","running":true}
+}

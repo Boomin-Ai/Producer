@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 pub type MotionKey = Keyframe;
 pub const MOTION_KINDS: &[&str] = &[
-    "fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain","turbine","mercury",
+    "fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain","turbine","mercury","radial","polygon","bounce","capsule",
 ];
 pub const MOTION_PROPERTIES: &[&str] = &["x","y","size","angle","opacity","width","speed","detail"];
 
@@ -24,7 +24,7 @@ pub struct Composition {
 pub struct MotionLayer {
     #[schemars(regex(pattern="^[a-zA-Z0-9_-]{1,32}$"))]
     pub id:String,
-    #[schemars(extend("enum"=["fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain","turbine","mercury"]))]
+    #[schemars(extend("enum"=["fill","sky","particle","flare","trail","burst","ring","disc","box","waves","ridge","grain","turbine","mercury","radial","polygon","bounce","capsule"]))]
     pub kind:String,
     #[schemars(regex(pattern="^#[0-9a-fA-F]{6}$"))]
     pub color:String,

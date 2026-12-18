@@ -974,6 +974,34 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
             );
     }
     if let Some(t) = titles::selected(s) {
+        if t.style.motion.as_ref().is_some_and(|m| m.design == "web") {
+            let draft = match &s.nle.ui.changing {
+                Some(Op::Title { value }) if value.id == t.id => value,
+                _ => t,
+            };
+            panel = panel.child(title("Web composition", 12., 600., MINT))
+                .child(title(draft.text.clone(), 14., 600., WHITE).wrap());
+            for (name, v, default, max) in [
+                ("Position X", draft.x, 0.5, 1.),
+                ("Position Y", draft.y, 0.5, 1.),
+                ("Scale", draft.size * 10., 1., 2.),
+                ("Opacity", draft.style.opacity, 1., 1.),
+            ] {
+                let original = draft.clone();
+                panel = panel.child(slider(s, width, name, v, if name == "Scale" {0.1} else {0.},
+                    max, 0.01, default, format!("{:.0}%", v * 100.), move |n| {
+                        let mut value = original.clone();
+                        match name {
+                            "Position X" => value.x = n,
+                            "Position Y" => value.y = n,
+                            "Scale" => value.size = n / 10.,
+                            _ => value.style.opacity = n,
+                        }
+                        Op::Title { value }
+                    }));
+            }
+            return panel.child(title("Edit the source package to change content.", 11., 450., GRAY).wrap());
+        }
         if t.style.motion.as_ref().is_some_and(|m| m.composition.is_some()) {
             let draft = match &s.nle.ui.changing {
                 Some(Op::Title { value }) if value.id == t.id => value,

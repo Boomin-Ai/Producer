@@ -53,6 +53,15 @@ impl Trial {
         let handle = if real_cameras() {
             assert!(root.join("grid").is_file() && root.join("multiview").is_file());
             assert!(!root.join("room.json").exists(), "Use a fresh detached room");
+            // Optionally stage an offline set fixture before starting the engine.
+            // Keep the regular fresh-root guard and bind only enumerated cameras.
+            if root.join("check-set.json").is_file() {
+                let data = std::fs::read(root.join("check-set.json")).unwrap();
+                let room: crate::model::RoomProject = serde_json::from_slice(&data).unwrap();
+                assert!(room.inputs.is_empty() && room.mounted_set.is_some());
+                std::fs::write(root.join("room.json"), data).unwrap();
+                writeln!(file, "Set {:?}",room.mounted_set).unwrap();
+            }
             let handle = engine::start(root.clone(), false).unwrap();
             let control = handle.clone();
             let mut status = file.try_clone().unwrap();

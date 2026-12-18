@@ -536,6 +536,8 @@ pub(super) fn command(
                 let first = t.start.saturating_sub(start);
                 let local = start.saturating_sub(t.start);
                 let count = (t.end().min(start + frames) - t.start) - local;
+                let local = local + t.style.motion.as_ref().filter(|m| m.design == "web")
+                    .map_or(0, |m| m.offset as u64);
                 cmd.args([
                     "-protocol_whitelist",
                     "file",
@@ -552,8 +554,24 @@ pub(super) fn command(
                     "-i",
                 ])
                 .arg(tiles.join("%06d.png"));
+                let (mut sw, mut sh, mut placement, mut alpha) = (w, h, String::new(), String::new());
+                if t.style.motion.as_ref().is_some_and(|m| m.design == "web") {
+                    let (x, y, cw, ch) = super::motion::web_bounds(tiles, portrait)
+                        .ok_or_else(|| anyhow::anyhow!("Invalid web layer bounds"))?;
+                    let (fw, fh) = size(portrait, true);
+                    let sx = w as f64 / fw as f64 * t.size * 10.;
+                    let sy = h as f64 / fh as f64 * t.size * 10.;
+                    sw = (cw as f64 * sx * 0.5).round().max(1.) as usize * 2;
+                    sh = (ch as f64 * sy * 0.5).round().max(1.) as usize * 2;
+                    let left = (t.x * w as f64 + (x as f64 - fw as f64 * 0.5) * sx).round();
+                    let top = (t.y * h as f64 + (y as f64 - fh as f64 * 0.5) * sy).round();
+                    placement = format!("x={left}:y={top}:");
+                    if t.style.opacity < 1. {
+                        alpha = format!(",format=rgba,colorchannelmixer=aa={}", t.style.opacity);
+                    }
+                }
                 graph.push(format!(
-                    "[{index}:v]trim=end_frame={count},scale={w}:{h}:flags=lanczos,format=yuva420p,settb=1/{fps},setpts=N+{first}[canvas{idx}];[{base}][canvas{idx}]overlay=eof_action=pass:repeatlast=0[title{idx}]"
+                    "[{index}:v]trim=end_frame={count},scale={sw}:{sh}:flags=lanczos{alpha},format=yuva420p,settb=1/{fps},setpts=N+{first}[canvas{idx}];[{base}][canvas{idx}]overlay={placement}eof_action=pass:repeatlast=0[title{idx}]"
                 ));
                 index += 1;
                 base = format!("title{idx}");

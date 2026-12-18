@@ -156,17 +156,46 @@ type Entry = (Vec<u8>, Arc<[u8]>);
 static CACHE: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
 const SLOTS: usize = 6;
 
+#[path = "web_overlay.rs"]
+mod web_overlay;
+
 pub(super) fn layers(e: &Edit, at: u64, portrait: bool, full: bool) -> Option<Vec<Layer>> {
     let (w, h) = render::size(portrait, full);
     let mut poses = Vec::new();
+    let mut result = Vec::new();
+    let mut web = None;
     for t in e.titles.iter().filter(|t| {
         t.start <= at && at < t.end() && t.kind != "adjustment" && !compositor::composition(t)
     }) {
+        if let Some(scene) = t.style.motion.as_ref().filter(|m| m.design == "web") {
+            result.extend(raster(&poses, w, h)?);
+            poses.clear();
+            if !scene.valid_for(t) { return None }
+            let local = at - t.start + scene.offset as u64;
+            let dir = super::motion::root().join("web").join(&scene.label)
+                .join(e.fps.to_string()).join(if portrait {"portrait"} else {"landscape"});
+            let bounds = super::motion::web_bounds(&dir, portrait)?;
+            let view = t.projected(portrait);
+            let first = web.is_none();
+            let canvas = web.get_or_insert_with(|| web_overlay::clear(w*h*4));
+            web_overlay::draw(Arc::get_mut(canvas)?, (w,h), render::size(portrait,true),
+                &view, bounds, &dir.join(format!("{local:06}.png")), first)?;
+            continue;
+        }
+        if let Some(canvas) = web.take() {
+            result.push((canvas,w,h,1.));
+        }
         let pose = sample(t, portrait, e.fps, at)?;
         if pose.alpha > 0. && pose.sx != 0. && pose.sy != 0. {
             poses.push(pose);
         }
     }
+    if let Some(canvas) = web { result.push((canvas,w,h,1.)); }
+    result.extend(raster(&poses,w,h)?);
+    Some(result)
+}
+
+fn raster(poses: &[Pose<'_>], w: usize, h: usize) -> Option<Vec<Layer>> {
     if poses.is_empty() {
         return Some(Vec::new());
     }
@@ -285,4 +314,32 @@ mod tests {
             e.titles.pop();
         }
     }
+}
+
+// Batch small, untextured markers above the first scheduled GPU composition.
+// Keep the general graph for rotations, texture, geometry and large shapes.
+pub(super) fn markers<'a>(titles: impl Iterator<Item=&'a Title>, fps:u32, at:u64,w:usize,h:usize) -> Option<Layer> {
+    let mut pixels = web_overlay::clear(w*h*4);
+    let out = Arc::get_mut(&mut pixels)?;
+    for t in titles {
+        if t.style.motion.as_ref()?.world.is_some() {return None}
+        let f=crate::render_graph::composition::Frame::sample(t,fps,at-t.start,w as u32,h as u32).ok()?;
+        for l in &f.layers[..f.count as usize] {
+            if l[0]!=7. || l[4]!=0. || l[8]!=0. || l[9..12]!=l[12..15] || l[3]>0.04 {return None}
+            if l[3]<=0. || l[5]<=0. {continue}
+            let (x,y)=(l[1]*w as f32,l[2]*h as f32);
+            let r=(l[3]*w.min(h) as f32).max(0.25);
+            let color=[(l[9]*255.).round() as u8,(l[10]*255.).round() as u8,(l[11]*255.).round() as u8,255];
+            for row in (y-r-1.) as usize..((y+r+1.) as usize).min(h) {
+                let dy=(row as f32+0.5-y)/l[6].max(0.002);
+                for col in (x-r-1.) as usize..((x+r+1.) as usize).min(w) {
+                    let dx=col as f32+0.5-x;
+                    let a=(r+0.5-(dx*dx+dy*dy).sqrt()).clamp(0.,1.)*l[5];
+                    let i=(row*w+col)*4;
+                    if a>0. {web_overlay::blend(&mut out[i..i+4],&color,(a*255.).round() as u8);}
+                }
+            }
+        }
+    }
+    Some((pixels,w,h,1.))
 }

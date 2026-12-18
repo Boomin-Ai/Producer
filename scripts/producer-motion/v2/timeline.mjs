@@ -28,7 +28,22 @@ export function compile(project,manifest,cues) {
     return value;
   }
   const ids=new Set(edit.titles.map(t=>t.id));
-  for (const {at,until,title} of cues) {
+  // Flatten reusable groups into individual editable titles, never a movie.
+  function* expand(items,origin=0,limit=manifest.frames,prefix="",depth=0) {
+    if (depth>8 || !Array.isArray(items)) throw Error("Invalid group nesting");
+    for(const item of items) {
+      const at=origin+frame(item.at), until=origin+frame(item.until);
+      if(at<origin || until>limit || until<=at) throw Error("Cue outside group");
+      if(item.group) {
+        if(!/^[a-zA-Z0-9_-]{1,24}$/.test(item.id??"")) throw Error("Invalid group id");
+        yield* expand(item.group,at,until,prefix+item.id+"-",depth+1);
+      } else {
+        if(!item.title?.id) throw Error("Missing title id");
+        yield {at,until,title:{...structuredClone(item.title),id:prefix+item.title.id}};
+      }
+    }
+  }
+  for (const {at,until,title} of expand(cues)) {
     const start=frame(at), end=frame(until);
     if(start<0 || end<=start || end>manifest.frames || !title.id || ids.has(title.id))
       throw Error("Invalid range or duplicate title "+title.id);
