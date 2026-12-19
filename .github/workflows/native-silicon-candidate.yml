@@ -106,10 +106,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --depth=1 origin f9fd4c87ad55bc54a548d4ea31600c631466848b
+          git fetch --depth=1 origin e4e793fd20663ffb4bc9a67f24d7abec35d34e6b
           previous=Producer_0.6.5_aarch64.app.tar.gz
           gh release download native-silicon-0.6.5 --pattern "$previous" --dir "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP" && echo "295e893dbe1e4345ff4e6889747b60e8daf743b8bff37241cf442e46759be083  $previous" | shasum -a 256 -c -)
+          (cd "$RUNNER_TEMP" && echo "7134bb4a852424af720cbbea04a00ce7034f0ad2c6786f13c75ebf1b1fb91265  $previous" | shasum -a 256 -c -)
           python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.6.5
           bash scripts/producer-motion.sh check "$RUNNER_TEMP/upgrade-test/Producer.app"
       - uses: actions/upload-artifact@v4
