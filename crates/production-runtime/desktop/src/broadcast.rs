@@ -555,6 +555,10 @@ impl Broadcast {
             }
         }
     }
+    // Called by the control worker only. No audience locks on the GPU/audio threads.
+    pub(crate) fn hand_count(&self) -> usize {
+        self.0.lock().unwrap().brand.as_ref().map_or(0, |b| b.hand_count())
+    }
     pub fn status(&self) -> Status {
         Self::status_from(&self.0.lock().unwrap())
     }

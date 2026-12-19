@@ -327,6 +327,8 @@ pub(super) fn markers<'a>(titles: impl Iterator<Item=&'a Title>, fps:u32, at:u64
         if t.style.motion.as_ref()?.world.is_some() {return None}
         let f=crate::render_graph::composition::Frame::sample(t,fps,at-t.start,w as u32,h as u32).ok()?;
         for l in &f.layers[..f.count as usize] {
+            // This shortcut paints one source-over disc at its centre pose.
+            if l[18]!=0. || l[19]!=0. {return None}
             if l[0]!=7. || l[4]!=0. || l[8]!=0. || l[9..12]!=l[12..15] || l[3]>0.04 {return None}
             if l[3]<=0. || l[5]<=0. {continue}
             let (x,y)=(l[1]*w as f32,l[2]*h as f32);

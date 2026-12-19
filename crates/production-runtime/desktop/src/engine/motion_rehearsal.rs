@@ -21,6 +21,8 @@ struct Sequence {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Cue {
     at: f64,
+    #[serde(default)]
+    voice: f32,
     layout: Option<String>,
     playing: Option<bool>,
     host: bool,
@@ -44,15 +46,19 @@ fn sample_picture(path: &Path) -> Result<Arc<Frame>> {
         .context("Unable to prepare rehearsal picture")
 }
 
-fn mounted(studio: &RoomProject, set: &str, choice: &str) -> Result<RoomProject> {
+fn mount(studio: &mut RoomProject, set: &str, choice: &str) -> Result<()> {
     let pair = studio
         .set_layout_choices(set)
         .into_iter()
         .find(|c| c.label.eq_ignore_ascii_case(choice) || c.pair.landscape == choice)
         .context("Unknown rehearsal layout")?
         .pair;
+    studio.mount_set(Some(set.to_owned()), Some(pair))
+}
+
+fn mounted(studio: &RoomProject, set: &str, choice: &str) -> Result<RoomProject> {
     let mut copy = studio.clone();
-    copy.mount_set(Some(set.to_owned()), Some(pair))?;
+    mount(&mut copy, set, choice)?;
     copy.live_set()
 }
 
@@ -92,6 +98,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             (last_time..=3600.).contains(&cue.at),
             "Cue times must increase"
         );
+        ensure!((0. ..=1.).contains(&cue.voice), "Rehearsal voice must be 0..1");
         last_time = cue.at;
         if let Some(choice) = cue.layout {
             let next = mounted(&studio, &seq.set, &choice)?;
@@ -136,6 +143,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             0,
             posters::FrameSample {
                 live: cue.at,
+                voice: cue.voice,
                 timeline: cue.at,
                 set_motion: last_sample,
                 progress,
@@ -153,5 +161,129 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         );
     }
     fs::write(out.join("trace.json"), serde_json::to_vec_pretty(&trace)?)?;
+    Ok(())
+}
+
+mod live;
+
+/// The default benchmark uses only deterministic fixtures. Only the explicit
+/// --live form opens devices and writes two private Program stills.
+pub(crate) fn benchmark(args: &[String]) -> Result<()> {
+    let live = args.get(2).is_some_and(|flag| flag == "--live");
+    ensure!(
+        args.len() == 2 || (live && matches!(args.len(), 5 | 6)),
+        "Expected a portable set and set ID, optionally --live LAYOUT NEW_DIRECTORY [SECONDS]"
+    );
+    let dir = tempfile::tempdir()?;
+    let package = Path::new(&args[0]);
+    super::persist(dir.path(), &RoomProject::demo())?;
+    crate::authored_set::package::import(dir.path(), package, None)?;
+    let studio: RoomProject = serde_json::from_slice(&fs::read(dir.path().join("room.json"))?)?;
+    if live {
+        let seconds = args.get(5).map(|v| v.parse::<u64>()).transpose()?.unwrap_or(12);
+        return live::run(dir.path(), studio, &args[1], &args[3], Path::new(&args[4]), seconds);
+    }
+    let choices=studio.set_layout_choices(&args[1]);
+    let choice=choices.iter().find(|c|c.pair.landscape=="conversation-landscape")
+        .or_else(||choices.first()).context("No layout for this Set")?;
+    let project = mounted(&studio, &args[1], &choice.pair.landscape)?;
+    let plan = project.compile()?;
+    let visuals = VisualCache::new(dir.path()).prepare(&project, &plan)?;
+    let badge = visuals.motion_badge.as_ref();
+    let scene = visuals.motion_scene.as_ref();
+    let stage=visuals.resonance;
+    ensure!(badge.is_some() || scene.is_some() || stage.is_some(),"Set has no Motion artwork");
+    let renderer = NativeRoom::new()?;
+    let sizes = [project.canvas.landscape, project.canvas.vertical];
+    renderer.prepare(sizes)?;
+    let completions = renderer.shared.poster_frames.get_or_init(Default::default);
+    let mut frames = std::array::from_fn(|_| None);
+    frames[0] = Some(posters::test_picture(false, 1.)?);
+    if let Some(slot)=project.rtc_video_slot() {
+        frames[slot] = Some(posters::test_picture(true, 1.)?);
+    }
+    if scene.is_some() || stage.is_some(){ensure!(renderer.target.prepare_motion_scene(stage.is_some()),"Motion scene shader unavailable");}
+    let active = std::array::from_fn(|i| frames[i].is_some());
+    let seq = &plan.sequences["main"];
+    let mut samples = vec![None; seq.tracks.len()];
+    let mut draws = vec![];
+    let mut gaps = [0u32; 2];
+    let mut peak = [0.0_f64; 2];
+    let mut last = [0.0; 2];
+    let mut first = [0.0; 2];
+    let origin = std::time::Instant::now();
+    let mut late = [0u64; 2];
+    const WARM: u64 = 15;
+    const N: u64 = 180;
+    for n in 0..N + WARM {
+        // Keep the same absolute clock across warmup and measurement. Restarting
+        // it here would render two consecutive frames without a frame interval.
+        let elapsed = n as f64 / 30.;
+        std::thread::sleep(
+            (origin + std::time::Duration::from_secs_f64(elapsed))
+                .saturating_duration_since(std::time::Instant::now()),
+        );
+        let sec = n as f64 / 30.;
+        seq.evaluate_into(crate::model::time(sec)?, &mut samples)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let pts = crate::platform::host_time();
+        for (i, size) in sizes.iter().enumerate() {
+            visuals.draws(
+                &plan, &samples, i, *size, &frames, active, sec, false, &mut draws,
+            );
+            ensure!(
+                renderer.target.render_world(
+                    i,
+                    size.width,
+                    size.height,
+                    &draws,
+                    &frames,
+                    &visuals.text,
+                    None,
+                    None,
+                    pts,
+                    n + 1,
+                    None,
+                    badge.map(|track|(track, sec)),
+                    scene.map(|scene|crate::render_graph::procedural::Sample {
+                        scene,live:sec,timeline:sec,voice:(0.5+0.5*(sec*5.).sin()) as f32,
+                    }).map(crate::platform::World::Undertow).or_else(||stage.map(|c|
+                        crate::platform::World::Resonance(c.still(sec,(0.5+0.5*(sec*5.).sin()) as f32))))
+                ),
+                "Paired output refused frame {n}"
+            );
+        }
+        for (i, size) in sizes.iter().enumerate() {
+            let frame = completions.wait(i, n + 1, pts)?;
+            ensure!(
+                (frame.width, frame.height) == (size.width as usize, size.height as usize),
+                "Incorrect frame dimensions"
+            );
+            let now = origin.elapsed().as_secs_f64();
+            if n >= WARM && now > elapsed + 1. / 30. {
+                late[i] += 1;
+            }
+            if n == WARM {
+                first[i] = now;
+            }
+            if n > WARM {
+                let ms = (now - last[i]) * 1000.;
+                peak[i] = peak[i].max(ms);
+                if ms > 50. {
+                    gaps[i] += 1;
+                }
+            }
+            last[i] = now;
+        }
+    }
+    let summary = |i: usize| {
+        json!({"width":sizes[i].width,"height":sizes[i].height,
+        "drawn":N,"missedDeadlines":late[i],"fps":((N-1) as f64/(last[i]-first[i])*100.).round()/100.,
+        "gaps":gaps[i],"maxGapMs":(peak[i]*10.).round()/10.})
+    };
+    println!(
+        "{}",
+        json!({"landscape":summary(0),"portrait":summary(1),"target":30,"inputs":if scene.is_some() || stage.is_some() {"static fixtures with simulated voice"} else {"static host and guest fixtures"},"capture":false})
+    );
     Ok(())
 }

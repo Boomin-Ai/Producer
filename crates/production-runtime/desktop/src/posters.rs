@@ -236,6 +236,7 @@ pub(crate) fn layout_thumbnail(
         r.generation += 1;
         let (pictures, screen) = preview_pictures()?;
         let sample = FrameSample {
+        voice: 0.,
             live: 2., timeline: 2., set_motion: 2., progress: None, fixture_time: 2.,
             host: true, guest: true, pictures: Some(pictures), screen: Some(screen),
         };
@@ -390,7 +391,7 @@ fn preview_pictures() -> Result<&'static ([Picture; 2], Picture)> {
     Ok(FRAMES.get_or_init(|| (frames, screen)))
 }
 
-fn test_picture(guest: bool, time: f64) -> Result<std::sync::Arc<platform::Frame>> {
+pub(crate) fn test_picture(guest: bool, time: f64) -> Result<std::sync::Arc<platform::Frame>> {
     // The standard rehearsal always samples at two seconds. Retain its two immutable
     // surfaces in the private process; arbitrary cue times still get their own pixels.
     static FIXED: [std::sync::OnceLock<std::sync::Arc<platform::Frame>>; 2] =
@@ -469,6 +470,7 @@ pub(crate) fn capture_prepared(
     max_dimension: u32,
 ) -> Result<()> {
     let sample = FrameSample {
+        voice: 0.,
         live: time,
         timeline: time,
         set_motion: time,
@@ -494,6 +496,7 @@ pub(crate) fn capture_prepared(
 
 pub(crate) struct FrameSample<'a> {
     pub live: f64,
+    pub voice: f32,
     pub timeline: f64,
     pub set_motion: f64,
     pub progress: Option<f32>,
@@ -573,15 +576,20 @@ fn capture_outputs(
         let completions = native.shared.poster_frames.get_or_init(Default::default);
         let submitted = platform::host_time();
         ensure!(
-            native.target.render(
+            native.target.render_world(
                 i,
                 target.width,
                 target.height,
                 &draws,
                 &frames,
-                &visuals.text,
+                &visuals.text, None, None,
                 submitted,
-                generation,
+                generation, None,
+                visuals.motion_badge.as_ref().map(|t| (t,sample.set_motion)),
+                visuals.motion_scene.as_ref().map(|scene| crate::render_graph::procedural::Sample {
+                    scene,live:sample.live,timeline:sample.set_motion,voice:sample.voice,
+                }).map(crate::platform::World::Undertow).or_else(||visuals.resonance.map(|c|
+                    crate::platform::World::Resonance(c.still(sample.live,sample.voice)))) ,
             ),
             "Render refused"
         );

@@ -4,6 +4,7 @@ mod scene_mix;
 #[cfg(debug_assertions)]
 pub(crate) mod motion_rehearsal;
 mod edit_output;
+mod resonance_audio;
 pub(crate) mod mix;
 pub(crate) mod monitor_taps;
 pub(crate) mod motion_output;
@@ -39,8 +40,12 @@ pub enum RoomCommand {
     // Only a locally prepared and verified decoder pair may enter this path.
     #[serde(skip)]
     EditOutput(edit_output::Request),
+    // Local linked rehearsal only. Never accept a timeline from the socket.
+    #[serde(skip)]
+    SyncMotion { link: crate::authored_set::motion::Link, edit: Arc<producer_production_contract::editorial::Edit> },
     GlobalCue { set: String, cue: String, visible: bool },
     RenameStudio { title: String },
+    Resonance { key:String, value:f64 },
     P0StartCall,
     ForecastCity { slot: crate::weather::CitySlot, location: crate::weather::Connection },
     CameraBorderWave { enabled: bool },
@@ -334,6 +339,7 @@ pub struct Snapshot {
     pub source_frames: [u64; 3],
     pub output_frames: [u64; 2],
     pub video_draw_slot_masks: [u32; 2],
+    pub motion_response: f32,
     pub microphone_peak: f32,
     #[serde(skip)]
     pub(crate) microphone_ready: bool,
@@ -359,6 +365,8 @@ impl Snapshot {
     }
 }
 pub struct Handle {
+    stage_pulse: std::sync::atomic::AtomicU64,
+    raised_hands: std::sync::atomic::AtomicUsize,
     pub monkey: Arc<crate::monkey::Session>,
     /// UI subscribers only. Never gates recording, broadcast or the virtual camera.
     pub monitor_outputs: std::sync::atomic::AtomicU8,
@@ -801,6 +809,7 @@ struct RenderStats {
     output_frames: [u64; 2],
     video_draw_slot_masks: [u32; 2],
     frame_age_ms: [f64; 3],
+    motion_response: f32,
     microphone_peak: f32,
     microphone_ready: bool,
     program_peak: [f32;2],
@@ -845,6 +854,7 @@ impl RenderStats {
         s.video_draw_slot_masks = self.video_draw_slot_masks;
         s.output_frames = self.output_frames;
         s.frame_age_ms = self.frame_age_ms;
+        s.motion_response = self.motion_response;
         s.microphone_peak = self.microphone_peak;
         s.microphone_ready = self.microphone_ready;
         s.program_peak = self.program_peak;
@@ -989,6 +999,7 @@ enum RenderOp {
         revision: u64,
     },
     Stack(crate::live_sources::Stack),
+    Resonance(crate::render_graph::resonance::Controls),
     Mix {
         project: Arc<RoomProject>,
     },
@@ -1176,6 +1187,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
         source_frames: [0; 3],
         output_frames: [0; 2],
         video_draw_slot_masks: [0; 2],
+        motion_response: 0.,
         microphone_peak: 0.,
         microphone_ready: false,
         program_peak: [0.;2],
@@ -1188,6 +1200,7 @@ pub(crate) fn initial_room(root: &Path) -> Result<(Arc<Handle>,Receiver<Envelope
     let (tx, rx) = mpsc::sync_channel(16);
     let journal = crate::take_control::Journal::open(&root)?;
     let handle = Arc::new(Handle {
+        stage_pulse: Default::default(), raised_hands: Default::default(),
         monkey: Arc::default(),
         monitor_outputs: std::sync::atomic::AtomicU8::new(3),
         monitor_taps: Default::default(),
@@ -1264,6 +1277,17 @@ fn apply(
     let mut changed = false;
     match command {
         RoomCommand::EditOutput(_) => unreachable!("Handled by Program control"),
+        RoomCommand::Resonance { key, value } => {
+            anyhow::ensure!(state.program_kind=="set" && !state.previewing &&
+                crate::authored_set::motion::resonance_values(&state.project).is_some(),
+                "Select the live kinetic stage");
+            if key=="trigger" {
+                anyhow::ensure!(value==1., "Expected one light cue");
+                handle.stage_pulse.fetch_add(1,Ordering::Relaxed);
+            } else {
+                changed=crate::authored_set::motion::adjust_stage(&mut state.project,&key,value)?;
+            }
+        }
         RoomCommand::RenameStudio { title } => {
             let name = title.trim();
             anyhow::ensure!(!name.is_empty() && name.chars().count() <= 80, "Enter a studio name (up to 80 characters)");
@@ -1437,7 +1461,7 @@ fn apply(
             state.error = None;
         }
         RoomCommand::Monitor { .. }
-        | RoomCommand::ApplyAuthoredDesign { .. }
+        | RoomCommand::ApplyAuthoredDesign { .. } | RoomCommand::SyncMotion { .. }
         | RoomCommand::MarqueeReveal { .. } | RoomCommand::Headline { .. } | RoomCommand::AicQuestion { .. } | RoomCommand::ControllerValue { .. } | RoomCommand::ControllerScrub { .. }
         | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. } | RoomCommand::SetBindSource { .. }
         | RoomCommand::OperationOutcome { .. } | RoomCommand::RevokePermission { .. } | RoomCommand::GrantPermission { .. }
@@ -2280,6 +2304,10 @@ fn control(
                     media.broadcast.end(Some(reason.into()));
                 } else {
                     media.broadcast.poll();
+                    let count=media.broadcast.hand_count();
+                    if count>handle.raised_hands.swap(count,Ordering::Relaxed) {
+                        handle.stage_pulse.fetch_add(1,Ordering::Relaxed);
+                    }
                 }
                 if let Some(recovery) = media.clips.recover_stalled_capture() {
                     let operation = match recovery {
@@ -2441,7 +2469,7 @@ fn control(
                 let reply=history.list(participant.as_deref(),before.as_deref()).unwrap_or_else(|e|serde_json::json!({"ok":false,"error":e.to_string()}));
                 if let Some(tx)=envelope.reply{let _=tx.try_send(reply);}continue;
             }
-            if matches!(&envelope.command, RoomCommand::ApplyAuthoredDesign { .. } | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. } | RoomCommand::SetBindSource { .. }) {
+            if matches!(&envelope.command, RoomCommand::ApplyAuthoredDesign { .. } | RoomCommand::SyncMotion { .. } | RoomCommand::SetEditPreview { .. } | RoomCommand::SetEditSave { .. } | RoomCommand::SetBindSource { .. }) {
                 let result = (|| -> Result<SetSlotBounds> {
                     let mut slots = SetSlotBounds::new();
                     // Resolve a single assignment against the committed document on the
@@ -2466,6 +2494,14 @@ fn control(
                         &assignment
                     } else { &envelope.command };
                     match edit {
+                        RoomCommand::SyncMotion { link, edit } => {
+                            anyhow::ensure!(!state.recording && !state.take.busy() && !state.edit_on_output
+                                && !handle.media.lock().unwrap().as_ref().is_some_and(|m| m.broadcast.active()),
+                                "Finish recording or broadcasting before refreshing linked Motion");
+                            if let Some(next) = link.refresh(&state.project, edit)? {
+                                commit_set_edit(&root, &handle, &mut state, next, &link.set, &render, &mut visual_cache)?;
+                            }
+                        }
                         RoomCommand::ApplyAuthoredDesign { revision, candidate } => {
                             anyhow::ensure!(state.revision == *revision, "Studio changed after review. Prepare a fresh proposal.");
                             let mut next = state.project.clone();
@@ -3251,6 +3287,7 @@ fn control(
             let framing_only = matches!(&envelope.command, RoomCommand::MfmZoom { .. } | RoomCommand::CameraZoom { .. });
             let grade_only = matches!(&envelope.command, RoomCommand::CameraGrade { .. });
             let sync_only = matches!(&envelope.command, RoomCommand::MicSync { .. });
+            let stage_only = matches!(&envelope.command,RoomCommand::Resonance{..});
             let stack_only = matches!(&envelope.command, RoomCommand::SourceOrder { .. });
             let gain_only = matches!(&envelope.command, RoomCommand::Gain { .. } | RoomCommand::ChannelFx { .. });
             let workspace_only = envelope.command.changes_workspace_only();
@@ -3315,6 +3352,16 @@ fn control(
                     *handle.camera_framing.write().unwrap() = Arc::new(state.project.camera_framing.clone());
                 } else if changed && (grade_only || sync_only) {
                     persist(&root, &state.project)?;
+                } else if changed && stage_only {
+                    // Live material edits change uniforms only. No source, scene or clock restart.
+                    let next=crate::authored_set::motion::resonance(&state.project)?.context("No stage")?;
+                    let revision=state.revision.checked_add(1).context("Room revision exhausted")?;
+                    persist(&root,&state.project)?;
+                    if let Err(error)=render.request(RenderOp::Resonance(next)){
+                        persist(&root,&before)?;
+                        return Err(error);
+                    }
+                    state.revision=revision;
                 } else if changed && stack_only {
                     // No capture restart, scene take, clock reset or preview switch.
                     persist(&root, &state.project)?;
@@ -3519,6 +3566,10 @@ fn render_loop(
         *handle.media.lock().unwrap() = Some(native.shared.clone());
     }
     native.prepare([project.canvas.landscape, project.canvas.vertical])?;
+    if (visuals.motion_scene.is_some() || visuals.resonance.is_some())
+        && !native.target.prepare_motion_scene(visuals.resonance.is_some()) {
+        eprintln!("Motion scene unavailable. Continuing with the live sources.");
+    }
     let origin = native.shared.origin;
     let mut transport = Transport::new(plan.sequences["main"].duration, now(origin))?
         .with_host_timebase(48000)?;
@@ -3586,6 +3637,10 @@ fn render_loop(
     let mut audio_cursor = 0i64;
     let mut pcm = [0f32; BLOCK_SAMPLES];
     let mut microphone_peak = 0.0_f32;
+    let mut voice_meter = crate::render_graph::procedural::Meter::default();
+    let mut stage_director=crate::render_graph::resonance::Director::default();
+    let mut stage_controls=visuals.resonance;
+    let mut resonance_meter = resonance_audio::Meter::default();
     let mut movie_peaks = [0.0_f32; 2];
     let mut input_peaks = std::collections::BTreeMap::<String, f32>::new();
     let mut mic_delays = crate::mic_sync::Delays::default();
@@ -3628,7 +3683,8 @@ fn render_loop(
                         anyhow::ensure!(project.scene == set, "Cue set changed before playback");
                         cue_visibility.entry(set).or_default().insert(cue, visible);
                     }
-                    RenderOp::ReplaceVisuals(next) => visuals = next,
+                    RenderOp::Resonance(settings) => stage_controls=Some(settings),
+                    RenderOp::ReplaceVisuals(next) => { stage_controls=next.resonance; visuals = next; },
                     RenderOp::DetachGuest => {program_clock=None;guest=None;}
                     RenderOp::P0Guest(input) => {
                         program_clock = Some(crate::program_clock::Clock::start(native.target.clone(),input.clone())?);
@@ -3704,6 +3760,7 @@ fn render_loop(
                         project = next;
                         stack = crate::live_sources::Stack::new(&project);
                         plan = next_plan;
+                        stage_controls=next_visuals.resonance;
                         visuals = next_visuals;
                         revision = next_revision;
                         if !continue_inputs {
@@ -3736,6 +3793,7 @@ fn render_loop(
                         rack.configure(&next.channel_fx);
                         project = next;
                         stack = crate::live_sources::Stack::new(&project);
+                        stage_controls=next_visuals.resonance;
                         visuals = next_visuals;
                         plan = next_plan;
                         revision = next_revision;
@@ -3757,6 +3815,7 @@ fn render_loop(
                         native.prepare([next.canvas.landscape, next.canvas.vertical])?;
                         layout_blend=None;
                         reversible_layout = None;
+                        stage_controls=next_visuals.resonance;
                         visuals = next_visuals;
                         transport.duration = next_plan.sequences["main"].duration;
                         let sequence_changed = project.production.sequences.get("main")
@@ -3857,6 +3916,7 @@ fn render_loop(
                             .context("Media generation exhausted")?;
                         layout_blend=None;
                         reversible_layout = None;
+                        stage_controls=next_visuals.resonance;
                         visuals = next_visuals;
                         take = Some(worker);
                         take_hash = hash;
@@ -3976,6 +4036,8 @@ fn render_loop(
             director_revision = current_director;
         }
         let measure_speakers = !preview && visuals.at(position).has_speaker_split();
+        let measure_resonance = !preview && edit_output.is_none()
+            && visuals.at(position).resonance.is_some();
         let mut discord_slots = [None; 2];
         if crate::BUNDLED_CHROMIUM && !preview && guest.is_none() && crate::discord::on_stage() {
             let visible = visuals.at(position).browser_guest_slots();
@@ -3986,6 +4048,7 @@ fn render_loop(
         }
         if wanted - audio_cursor > 4800 {
             mic_delays.clear();
+            resonance_meter = resonance_audio::Meter::default();
             clock_skipped += (wanted - audio_cursor) as u64;
             audio_cursor = wanted / 480 * 480;
         }
@@ -4025,10 +4088,13 @@ fn render_loop(
             }
             rack.channel(&project.channel_fx,"microphone",&mut pcm,cue.as_deref(),&mut headphones);
             mic_delays.process("microphone", &mut pcm, gain == 0.);
+            let mut voice_peak = 0.0_f32;
             for sample in &mut pcm {
                 microphone_peak = microphone_peak.max(sample.abs());
                 *sample = (*sample * gain).clamp(-1., 1.);
+                voice_peak = voice_peak.max(sample.abs());
             }
+            voice_meter.observe(voice_peak);
             for (source, input) in &mut inputs {
                 if project
                     .inputs
@@ -4063,6 +4129,8 @@ fn render_loop(
             } else {
                 0.
             };
+            // Retain just this block until the media and DJ mix is complete.
+            let mic_bus = if measure_resonance { Some(pcm) } else { None };
             if state.playing {
                 for ((source, worker), peak) in [
                     ("movie", movie.as_ref()),
@@ -4107,6 +4175,9 @@ fn render_loop(
             }
             let browser_audio = (monkey_on_air || discord_on_air).then_some(&browser_guest_pcm);
             handle.studio_audio.mix_program(&mut pcm, mic_peak, cue.is_some());
+            if let Some(mics) = &mic_bus {
+                resonance_meter.observe(voice_peak, mics, &pcm);
+            }
             let guest_host = direct.then(|| microphones.iter().position(|id| id == "rtc-guest")).flatten();
             let guest_level = guest.as_ref().map(|input| {
                 if let Some(index) = guest_host {
@@ -4293,6 +4364,24 @@ fn render_loop(
             let directed_visuals = state.active_host_shot.and_then(|i| visuals.host_shots[i].as_ref());
             let frame_visuals = reversible_layout.as_ref().map(|blend| &blend.visuals)
                 .or(directed_visuals).unwrap_or_else(|| visuals.at(position));
+            let scene = frame_visuals.motion_scene.as_ref().filter(|_| edit_output.is_none());
+            let mic_enabled = !preview && scene.is_some() && project.lanes.iter()
+                .any(|l| l.source == "microphone" && !l.muted && l.gain > 0.);
+            let voice = voice_meter.advance(scene, delta, mic_enabled);
+            let resonance_audio: [f32; 4] = resonance_meter.levels(
+                !preview && edit_output.is_none() && frame_visuals.resonance.is_some(),
+            );
+            let stage=frame_visuals.resonance.filter(|_|edit_output.is_none()).map(|base|{
+                use std::hash::{Hash,Hasher};
+                let mut shot=std::collections::hash_map::DefaultHasher::new();
+                frame_visuals.pair.landscape.hash(&mut shot);
+                project.playing_segment.hash(&mut shot);
+                let present=project.guest_video_slots().into_iter().flatten().any(|i|frames[i].is_some());
+                stage_director.frame(stage_controls.unwrap_or(base),delta,resonance_audio,
+                    handle.stage_pulse.load(Ordering::Relaxed),shot.finish(),present)
+            });
+            state.motion_response = stage.map_or(voice, |s|s.response());
+            let live_time = (host - origin).max(0.);
             frame_visuals.update_cue_readiness(&project.scene, &frames, active, &mut state.cue_media_status);
             let mfm = project.scene == "my-first-million";
             if mfm {
@@ -4424,7 +4513,7 @@ fn render_loop(
                     dj_title = None;
                 }
                 if program_clock.is_some() { continue; }
-                if native.target.render_scene(
+                if native.target.render_world(
                     i,
                     size.width,
                     size.height,
@@ -4436,6 +4525,10 @@ fn render_loop(
                     host,
                     revision,
                     scene_mix.as_ref().map(|old| &old.output),
+                    frame_visuals.motion_badge.as_ref().filter(|_| edit_output.is_none()).map(|t| (t,state.set_motion_position)),
+                    scene.map(|scene| crate::render_graph::procedural::Sample {
+                        scene, live: live_time, timeline: state.set_motion_position, voice,
+                    }).map(crate::platform::World::Undertow).or_else(||stage.map(crate::platform::World::Resonance)),
                 ) {
                     state.render_frames += 1;
                 } else {
@@ -4445,6 +4538,8 @@ fn render_loop(
             if !preview { transforms.publish(&handle.live_sources); }
             if let Some(clock) = &program_clock {
                 let (sent,refused) = clock.publish(crate::program_clock::Scene {
+                    live_time, voice, resonance:stage,
+                    set_time: edit_output.is_none().then_some(state.set_motion_position),
                     outgoing: scene_mix.as_ref().map(|old| old.output.clone()),
                     frames, draws: draws.clone(), dj_title, input_grades, sizes:[project.canvas.landscape,project.canvas.vertical],
                     visuals:frame_visuals.clone(), revision, guest_slot:guest_slot.filter(|_| edit_output.is_none()),

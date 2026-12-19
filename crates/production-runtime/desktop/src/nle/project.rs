@@ -322,6 +322,40 @@ impl Session {
             }
         }
     }
+    // Serial zero reconciles a reopened studio, including a crash between
+    // autosave and Set adoption. Preview/scrub drafts never trigger a save.
+    pub(super) fn sync_motion(&mut self, handle: &Handle, snapshot: &Snapshot) {
+        let Some(link) = snapshot.project.motion_link.as_ref() else { return };
+        if self.motion_sync_serial == Some(self.saved)
+            || self.read_only || self.failed_save || self.saved != self.save_serial.load(Ordering::Acquire)
+            || snapshot.recording || snapshot.take.busy() || snapshot.edit_on_output
+            || link.project != self.project_id()
+        {
+            return;
+        }
+        let Ok(media) = handle.media.try_lock() else { return };
+        if media.as_ref().is_some_and(|m| !m.broadcast.try_view().is_some_and(|(v, _)| !v.active)) {
+            return;
+        }
+        drop(media);
+        let Some(edit) = self.motion_source(link) else { return };
+        let command = crate::engine::RoomCommand::SyncMotion { link: link.clone(), edit };
+        if handle.send(command).is_ok() {
+            self.motion_sync_serial = Some(self.saved);
+        }
+    }
+
+    fn motion_source(&self, link: &crate::authored_set::motion::Link) -> Option<Arc<Edit>> {
+        if link.project != self.project_id() {
+            return None;
+        }
+        if link.tab == self.timeline_id() {
+            return Some(self.edit.clone());
+        }
+        let tab = &self.project.inactive.get(&link.tab)?.edit;
+        Some(Arc::new(Edit { fps: tab.fps, titles: tab.titles.clone(), ..Edit::default() }))
+    }
+
     pub(super) fn next_open_edit(&self) -> Option<&Edit> {
         let p = &self.project;
         let index = p.order.iter().position(|k| k == &p.active)?;
@@ -587,6 +621,29 @@ mod tests {
         n.set_project(meta);
         n
     }
+    #[test]
+    fn linked_motion_follows_undo_redo_and_reopens_on_another_tab() -> Result<()> {
+        let mut s = Session::default();
+        let mut link = crate::authored_set::motion::Link {
+            project: s.project_id().into(), tab: s.timeline_id().into(), set: "marks".into(),
+        };
+        let title = Title { id: "mark".into(), text: "Hello".into(), duration: 60, ..Title::default() };
+        s.apply(vec![Op::Title { value: title.clone() }]);
+        assert_eq!(s.motion_source(&link).unwrap().titles, [title.clone()]);
+        s.undo();
+        assert!(s.motion_source(&link).unwrap().titles.is_empty());
+        s.redo();
+        s.add_tab(false);
+        assert!(s.edit.titles.is_empty());
+        let dir = tempfile::tempdir()?;
+        storage::save_project(dir.path(), &s.edit, &s.paths, Some(s.metadata()))?;
+        let reopened = loaded(storage::load_project(dir.path())?.unwrap());
+        assert_eq!(reopened.motion_source(&link).unwrap().titles, [title]);
+        link.project = id();
+        assert!(reopened.motion_source(&link).is_none());
+        Ok(())
+    }
+
     #[test]
     fn lookahead_skips_closed_tabs_and_wraps_without_returning_self() {
         let mut s = Session::default();

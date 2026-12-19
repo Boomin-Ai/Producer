@@ -47,3 +47,41 @@ The CLI accepts an entire native composition as one named Motion clip. Each laye
 ```
 
 Use 1–16 layers with unique IDs of 1–32 ASCII letters, digits, underscores or hyphens. Use any shape name above for kind, optional color and accent in #RRGGBB, and the listed numeric shape properties. For each layer provide either normalized keyframes or native keys with integer local at, property, value and easing. Seed is an unsigned 32-bit integer. Disc and box size is the horizontal radius in fractions of the short dimension. Their width is the height to width ratio. Set detail to zero for a solid surface. Ring detail controls the fraction visible. Group x and y default to center, group size 0.1 means normal scale. Use portrait on the group to reposition or scale. Set group keyframes as for a title. The inspect command returns composition details and native keys. In new single-shape and recipe plans the parent now uses neutral scale. Reapplying older plans may therefore change size. Saved projects are unaffected.
+
+For motion blur on keyed transforms and creative blends between layers, see [Shutter blur and layer blending](MOTION-EFFECTS.md). The example includes a light sweep with two screen-blended lights and an additive reflection.
+
+## Optical layers in Dev
+
+Use these kinds in a composition. The same numeric layers render on the timeline, in exports and over a live Set. Size uses the short dimension of the output. Set speed explicitly to zero for static art. The Inspector exposes each active control under Layers.
+
+| Kind | Size | Width | Detail | Speed |
+| --- | --- | --- | --- | --- |
+| ribbon | Half length of an S-shaped cubic stroke | Thickness divided by size | Reveal from left to right | Waves per second |
+| neon | Half length of a rounded gradient stroke | Thickness divided by size | Glow strength and reach | Unused |
+| iris | Horizontal radius of a soft elliptical mask | Height divided by width | Inward feather | Unused |
+| prism | Radius of a conic gradient | Height divided by width | One to five repeats | Turns per second |
+| haze | Radius of a diffused gradient | Height divided by width | Inward feather | Unused |
+
+Iris clips all earlier layers within the same composition. Opacity sets mask strength. Size zero closes it completely at full strength. Later art, the camera and other clips stay untouched. Haze and neon simulate softness on their own geometry. They do not blur footage. New kinds require this Dev build.
+
+## Paths, springs and lettering
+
+These entries go in a plan’s motion array. The first draws a spinning color wheel behind an opening mask, then a light follows a cubic path with a spring pulse. The second staggers individual characters along two different baselines.
+
+```json
+[
+  {"id":"lens","start":0,"duration":60,"composition":{"layers":[
+    {"id":"dial","kind":"prism","color":"#EA5985","accent":"#311756","size":0.32,"width":1,"speed":0.12},
+    {"id":"matte","kind":"iris","width":1,"detail":0.08,"keyframes":[{"offset":0,"size":0,"easing":"ease"},{"offset":0.3,"size":0.28}]},
+    {"id":"spark","kind":"neon","width":0.12,"detail":1,"speed":0,"color":"#FAFBFF","accent":"#87FFFF",
+     "keyframes":{"path":[[0.22,0.55],[0.48,0.1],[0.52,0.9],[0.78,0.45]],"spring":{"property":"size","from":0.01,"to":0.08}}}
+  ]}},
+  {"id":"brand","recipe":"lettering","text":"PRODUCER","font":"mono","size":0.07,"start":8,"duration":52,"stagger":2,
+   "baseline":[[0.3,0.55],[0.45,0.4],[0.55,0.4],[0.7,0.55]],
+   "portrait":{"size":0.04,"baseline":[[0.2,0.55],[0.4,0.48],[0.6,0.48],[0.8,0.55]]}}
+]
+```
+
+Use a keyframes object instead of the point array for a path, spring, or both. Path takes four normalized XY pairs in start, control, control, end order. Spring animates one other supported property with cycles (0.25–4, default 2) and damping (2–16, default 6). Allow at least four frames per cycle plus one. Overshoots must stay inside the property range. For a camera move on an existing video, use a path with a spring on scale. The CLI samples these curves into at most 64 ordinary editable keys per target. Reauthor the plan to change control points or damping.
+
+Lettering splits up to 24 graphemes into independent upright titles. Spaces advance the stagger without drawing. Allow four frames after the last start. Use span for a straight line or baseline for a cubic. Check spacing visually in both orientations, especially with proportional fonts.

@@ -7,7 +7,7 @@ import {review} from './review.mjs'
 
 export const contract = {
   version:'producer.author/1', units:'integer frames, end exclusive',
-  commands:['convert PACKAGE.motion NEW_PLAN [BASE_PLAN]','projects DIR','benchmark SOURCE NEW_ROOM','inspect SOURCE','words SOURCE LANE','review SOURCE','preview SOURCE PLAN [LIB...]','apply SOURCE PLAN OUTPUT [LIB...]','stage SOURCE NEW_ROOM','render SOURCE NEW_FOLDER','review-video FILE [FFMPEG]','serve SOURCE OUTPUT_DIR [LIB...]'],
+  commands:['verify SOURCE NEW_DIR [RUNS]','pulse SOURCE CLIP_ID PROPERTY LOW HIGH','serve-dev SOURCE NEW_OR_EXISTING_DRAFT_DIR [LIB...]','library [list [SEARCH] | get NAME [OPTIONS.json] | build CUES.json]','frame SOURCE NEW_DIR FRAME','export SOURCE NEW_DIR','set SOURCE NEW_DIR [SET_ID [--with-timeline]]','set --scene undertow|resonance|DESIGN.json NEW_DIR','set-check FOLDER NEW_DIR','live inspect ROOM','live preview|apply ROOM STATE.json OPS.json','convert PACKAGE.motion NEW_PLAN [BASE_PLAN]','projects DIR','benchmark SOURCE NEW_ROOM','inspect SOURCE','words SOURCE LANE','review SOURCE','preview SOURCE PLAN [LIB...]','apply SOURCE PLAN OUTPUT [LIB...]','stage SOURCE NEW_ROOM','render SOURCE NEW_FOLDER','review-video FILE [FFMPEG]','serve SOURCE OUTPUT_DIR [LIB...]'],
   anchor:'Replace start with atWord:{lane:-2,text:"producer",occurrence:1,offset:0} or atBeat:{name:"drop",offset:0} and plan.beats:{drop:60}',
   output:'New portable project with original tabs plus one active variant. No live output.',
   example:{version:'producer.author/1',expected:'<inspect.sha256>',name:'Hook B',
@@ -20,7 +20,7 @@ export function inspect(input) {
   const {project,edit,sha256}=input
   return {sha256,fps:edit.fps,name:edit.name,active:project.active,
     tabs:project.tabs.map(t=>({id:t.id,name:t.edit?.name??edit.name,closed:t.closed})),
-    clips:edit.clips.map(({id,asset,lane,start,duration,sourceIn})=>({id,media:edit.assets[asset].name,lane,start,duration,sourceIn})),
+    clips:edit.clips.map(({id,asset,lane,start,duration,sourceIn,transform,portrait,crop,gainDb,muted})=>({id,media:edit.assets[asset].name,lane,start,duration,sourceIn,transform,portrait,crop,gainDb,muted})),
     titles:edit.titles?.map(({id,text,start,duration,style,x,y,size})=>({id,text,start,duration,x,y,size,portrait:style?.portrait,keys:style?.keys,composition:style?.motion?.composition})),
     media:Object.values(edit.assets).map(({id,name,frames,video,audio})=>({id,name,frames,video,audio}))}
 }

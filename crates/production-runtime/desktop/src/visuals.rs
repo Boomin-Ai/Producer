@@ -118,7 +118,7 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&project.scene, host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, &set.camera_roles, set.canvas_fit, crate::headline::visible(set), project.rendering_show), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&((&project.scene, crate::authored_set::motion::digest(project)), host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, &set.camera_roles, set.canvas_fit, crate::headline::visible(set), project.rendering_show), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
             let entry = self.entries.remove(index).unwrap();
@@ -248,6 +248,9 @@ pub struct Visuals {
     pub places_guest: bool,
     speaker_split: bool,
     pub text: TextCache,
+    pub(crate) resonance: Option<crate::render_graph::resonance::Controls>,
+    pub(crate) motion_scene: Option<crate::render_graph::procedural::Scene>,
+    pub(crate) motion_badge: Option<crate::authored_set::motion::Track>,
     pub(crate) pass_labels: Vec<String>,
 }
 fn ink(i: &Ink) -> [f32; 4] {
@@ -755,6 +758,9 @@ impl Visuals {
         });
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
+            resonance: crate::authored_set::motion::resonance(project)?,
+            motion_scene: crate::authored_set::motion::prepare_scene(project)?,
+            motion_badge: crate::authored_set::motion::prepare(project)?,
             guest_path: pair.ids().map(|id| format!("fallback/{}/{id}/rtc-guest",project.scene).into()),
             cue_inputs,
             pair: project.output_layout_pair(),

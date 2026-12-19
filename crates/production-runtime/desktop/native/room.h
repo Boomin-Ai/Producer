@@ -28,8 +28,8 @@ void nr_stop(void*);
 int nr_prepare(void*, uint32_t, uint32_t, uint32_t, uint32_t);
 int nr_render(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], void*, void*, double, uint64_t);
 // Borrowed through nr_render_motion. Metal copies the uniforms before this returns.
-typedef struct { uint32_t seed; float seconds; uint32_t count; float layers[16][16]; } NRMotionFrame;
-_Static_assert(sizeof(NRMotionFrame)==1036, "NRMotionFrame stride");
+typedef struct { uint32_t seed; float seconds; uint32_t count; float layers[16][164]; } NRMotionFrame;
+_Static_assert(sizeof(NRMotionFrame)==10508, "NRMotionFrame stride");
 int nr_render_motion(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], void*, void*, const NRMotionFrame*, double, uint64_t);
 // Eight optional immutable source grades, resolved once for both outputs.
 typedef struct {
@@ -47,7 +47,13 @@ typedef struct {
     void *text, *dj;
     float weight;
 } NRSceneMix;
-int nr_render_scene(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t, const NRSceneMix*);
+int nr_render_scene(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t, const NRSceneMix*, const NRMotionFrame*, uint32_t);
+// Optional synchronous warm-up on the control lane. Each room owns a fixed
+// shader for its lifetime. A failure returns zero and leaves Program usable.
+int nr_prepare_world(void *handle, const char *shaderSource, int resonance);
+// Built-in NUL-terminated Metal source and 36 float4s, both borrowed for
+// encoding only. A null school uses the normal Program layer pass.
+int nr_render_scene_world(void*, uint32_t, uint32_t, uint32_t, const NRDraw*, size_t, void**, const float (*)[4], const NRInputGrade *const *, void*, void*, const NRMotionFrame*, double, uint64_t, const NRSceneMix*, const NRMotionFrame*, uint32_t, const char *shaderSource, const float *school, int resonance);
 int nr_record_start(void*, uint64_t, double, const NRRecordTrack*, size_t, NRSegmentCallback);
 void nr_record_stop(void*);
 void nr_record_audio(void*, const float*, const float*, uint32_t, double);

@@ -8,6 +8,7 @@ pub(super) use audio::detach_audio;
 mod curves;
 pub(super) mod geometry;
 mod live;
+mod resonance;
 pub(in crate::rune_studio) use live::live_panel;
 use crate::live_sources::Hit;
 use crate::rune_studio::source_tools;
@@ -183,6 +184,8 @@ fn control(
         .child(title(match (caption, width < 185.) {
             ("Contrast", true) => "Cont.",
             ("Saturation", true) => "Sat.",
+            ("Roughness", true) => "Rough.",
+            ("Reflection", true) => "Refl.",
             _ => caption,
         }, 11., 500., WHITE).grow(1.).w(0.).help(caption))
         .child(track)
@@ -947,6 +950,9 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
         .min_w(0.)
         .padding(8.)
         .gap(5.);
+    if let Some(values) = source_tools::resonance_values(s) {
+        return panel.child(resonance::controls(s, values, width));
+    }
     if s.header_label(PanelId::Inspector) {
         panel = panel.child(title("Inspector", 15., 650., TEXT));
     }

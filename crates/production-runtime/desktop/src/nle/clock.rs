@@ -17,6 +17,8 @@ pub(super) struct Transport {
     samples: AtomicU64,
     decoded: [AtomicU64; 2],
     free_run: OnceLock<(u64, Instant)>,
+    display_epoch: OnceLock<Instant>,
+    display_nanos: AtomicU64,
 }
 
 impl Transport {
@@ -27,6 +29,8 @@ impl Transport {
             samples: AtomicU64::new(WAITING),
             decoded: [const { AtomicU64::new(WAITING) }; 2],
             free_run: OnceLock::new(),
+            display_epoch: OnceLock::new(),
+            display_nanos: AtomicU64::new(WAITING),
         }
     }
     pub(super) fn picture_ready(&self) {
@@ -34,6 +38,19 @@ impl Transport {
             self.detach_audio();
         }
     }
+    // Each generation has its own epoch. A stopped or replaced playhead
+    // can never hold up the next request. Only the paired presenter writes.
+    pub(super) fn presented_pair(&self, now: Instant) {
+        let base = self.display_epoch.get_or_init(|| now);
+        self.display_nanos.store(now.saturating_duration_since(*base).as_nanos() as u64, Ordering::Release);
+    }
+
+    pub(super) fn since_pair(&self, now: Instant) -> Option<Duration> {
+        let ns = self.display_nanos.load(Ordering::Acquire);
+        if ns == WAITING { return None; }
+        Some(now.saturating_duration_since(*self.display_epoch.get()? + Duration::from_nanos(ns)))
+    }
+
     pub(super) fn primed(&self) -> bool {
         self.pending.load(Ordering::Acquire) == 0
     }

@@ -151,7 +151,7 @@ mod tests {
                     None,
                     pts,
                     2,
-                    Some(&old)
+                    Some(&old), None
                 ));
                 let deadline = Instant::now() + Duration::from_secs(3);
                 let frame = loop {

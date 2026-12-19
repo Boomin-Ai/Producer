@@ -77,12 +77,32 @@ function keys(items, duration, bounds, where) {
 export function composition(cue) {
   const ids = new Set()
   for (const layer of list(cue.layers, 1, 16, 'layers')) {
-    fields(layer, ['id', 'kind', 'color', 'accent', 'keys', ...Object.keys(layerBounds)], 'layer')
+    fields(layer, ['id', 'kind', 'shutter', 'blend', 'color', 'accent', 'keys', 'nodes', 'invert', 'strokeOnly', ...Object.keys(layerBounds)], 'layer')
     requireThat(typeof layer.id === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(layer.id)
       && !ids.has(layer.id), 'Invalid or duplicate layer ID')
     ids.add(layer.id)
     oneOf(layer.kind, ['fill', 'sky', 'particle', 'flare', 'trail', 'burst', 'ring', 'disc', 'box',
-      'waves', 'ridge', 'grain', 'turbine', 'mercury', 'radial', 'bounce', 'capsule', 'polygon'], 'layer.kind')
+      'waves', 'ridge', 'grain', 'turbine', 'mercury', 'radial', 'bounce', 'capsule', 'polygon',
+      'ribbon', 'neon', 'iris', 'prism', 'haze', 'path', 'mask'], 'layer.kind')
+    const vector = layer.kind === 'path' || layer.kind === 'mask'
+    if (vector) {
+      const domain = [-4, 4]
+      for (const node of list(layer.nodes, 3, 32, 'nodes')) {
+        fields(node, ['x', 'y', 'incoming', 'outgoing'], 'node')
+        range(node.x, domain, 'node.x')
+        range(node.y, domain, 'node.y')
+        for (const handle of ['incoming', 'outgoing']) {
+          if (!(handle in node)) continue
+          for (const n of list(node[handle], 2, 2, handle)) range(n, domain, handle)
+        }
+      }
+    } else requireThat(!('nodes' in layer), 'Only paths and masks accept nodes')
+    for (const [flag, kind] of [['invert', 'mask'], ['strokeOnly', 'path']]) {
+      if (flag in layer) requireThat(layer.kind === kind && typeof layer[flag] === 'boolean', 'Invalid ' + flag)
+    }
+    if ('shutter' in layer) int(layer.shutter, 0, 360, 'layer.shutter')
+    if ('blend' in layer) oneOf(layer.blend, ['iris', 'mask'].includes(layer.kind)
+      ? ['normal'] : ['normal', 'screen', 'multiply', 'add', 'difference'], 'layer.blend')
     bounded(layer, layerBounds, layer.id)
     for (const k of ['color', 'accent']) if (k in layer) color(layer[k], layer.id + '.' + k)
     if ('keys' in layer) keys(layer.keys, cue.duration, layerBounds, layer.id)

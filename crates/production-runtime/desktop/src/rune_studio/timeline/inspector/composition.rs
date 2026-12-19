@@ -1,7 +1,7 @@
 //! A composition is edited as one title. Layer selection is local view state,
 //! while every gesture previews and commits a revisioned title operation.
 use super::*;
-use producer_production_contract::editorial::{MotionLayer, MOTION_KINDS, MOTION_PROPERTIES};
+use producer_production_contract::editorial::{MotionNode, MotionLayer, MOTION_KINDS, MOTION_PROPERTIES};
 
 #[path = "camera.rs"]
 mod camera;
@@ -27,6 +27,8 @@ pub(in crate::rune_studio::timeline) struct MotionState {
     shot: Option<(u64, usize)>,
     screen: Option<usize>,
     tint: Option<(bool, TextEdit)>,
+    node: usize,
+    coord: Option<(usize, TextEdit)>,
 }
 
 pub(super) fn layers(t: &Title) -> &[MotionLayer] {
@@ -100,6 +102,13 @@ fn name(kind: &str) -> &'static str {
         "bounce" => "Bounce",
         "capsule" => "Rounded rectangle",
         "polygon" => "Polygon",
+        "ribbon" => "Bézier ribbon",
+        "neon" => "Neon stroke",
+        "iris" => "Iris mask",
+        "prism" => "Conic gradient",
+        "haze" => "Soft light",
+        "path" => "Vector path",
+        "mask" => "Path mask",
         _ => "Layer",
     }
 }
@@ -108,23 +117,39 @@ fn new_layer(kind: &str) -> MotionLayer {
     MotionLayer {
         id: kind.into(),
         kind: kind.into(),
+        nodes: if matches!(kind,"path"|"mask") {
+            [(0.,-1.),(1.,0.),(0.,1.),(-1.,0.)].into_iter()
+                .map(|(x,y)|MotionNode{x,y,..Default::default()}).collect()
+        } else { vec![] },
         color: "#99D7FF".into(),
         accent: "#FFF3D8".into(),
         size: match kind {
             "flare" => 0.025,
             "turbine" => 0.43,
+            "neon" | "ribbon" | "prism" | "haze" => 0.28,
+            "iris" | "path" | "mask" => 0.38,
             "trail" | "burst" | "ring" | "particle" => 0.32,
             "disc" | "box" | "polygon" | "bounce" | "capsule" => 0.16,
             _ => 1.,
         },
         width: match kind {
-            "ring" => 0.04,
+            "ring" | "neon" | "path" => 0.04,
+            "ribbon" => 0.08,
+            "iris" | "prism" => 1.,
             "turbine" => 0.22,
             "disc" => 1.,
             _ => 0.5,
         },
-        speed: if matches!(kind, "trail" | "turbine") {
+        detail: match kind {
+            "ribbon" | "haze" => 1.,
+            "iris" | "mask" => 0.05,
+            "path" => 0.,
+            _ => 0.5,
+        },
+        speed: if matches!(kind, "trail" | "turbine" | "prism") {
             0.12
+        } else if matches!(kind, "ribbon" | "neon" | "iris" | "haze") {
+            0.
         } else {
             1.
         },
@@ -137,6 +162,8 @@ fn new_layer(kind: &str) -> MotionLayer {
 enum Change {
     Add(&'static str),
     Replace(&'static str),
+    Blend(&'static str),
+    Shutter(u16),
     Duplicate,
     Earlier,
     Later,
@@ -148,6 +175,19 @@ fn replace_kind(layer: &mut MotionLayer, kind: &str) -> bool {
     if !MOTION_KINDS.contains(&kind) || layer.kind == kind {
         return false;
     }
+    if matches!(kind,"path"|"mask") {
+        if layer.nodes.is_empty() {
+            let defaults=new_layer(kind);
+            layer.nodes=defaults.nodes;
+            layer.width=defaults.width;
+            layer.detail=defaults.detail;
+        }
+    } else {
+        layer.nodes.clear();
+    }
+    layer.invert=false;
+    layer.stroke_only=false;
+    if matches!(kind,"iris"|"mask") {layer.blend="normal".into();}
     layer.kind = kind.into();
     true
 }
@@ -180,6 +220,14 @@ fn modify(s: &mut Studio, active: &str, change: Change) {
             }
             items.insert(i + 1, layer);
             i + 1
+        }
+        Change::Blend(mode) if items[i].blend != mode => {
+            items[i].blend = mode.into();
+            i
+        }
+        Change::Shutter(degrees) if items[i].shutter != degrees => {
+            items[i].shutter = degrees;
+            i
         }
         Change::Replace(kind) => {
             if !replace_kind(&mut items[i], kind) {
@@ -499,6 +547,259 @@ fn colors(s: &Studio, t: &Title, index: usize) -> El {
     body
 }
 
+fn layer_effects(layer: &MotionLayer) -> El {
+    let mut body = col().w_full().gap(3.);
+    if !matches!(layer.kind.as_str(), "iris" | "mask") {
+        let mut line = row().w_full().items_center().scroll_x().gap(3.)
+            .child(title("Blend", 11., 500., GRAY).w(43.));
+        for (mode, label) in MotionLayer::BLENDS.into_iter()
+            .zip(["Normal", "Screen", "Multiply", "Add", "Difference"])
+        {
+            let id = layer.id.clone();
+            line = line.child(chip(&format!("motion-blend-{mode}"), label,
+                mode == layer.blend, move |s| modify(s, &id, Change::Blend(mode)))
+                .help("Blend with lower layers in this composition"));
+        }
+        body = body.child(line);
+    }
+    let mut line = row().w_full().items_center().scroll_x().gap(3.)
+        .child(title("Shutter", 11., 500., GRAY).w(43.));
+    let mut angles = vec![0, 90, 180, 270, 360];
+    if !angles.contains(&layer.shutter) {
+        angles.push(layer.shutter);
+        angles.sort_unstable();
+    }
+    for angle in angles {
+        let id = layer.id.clone();
+        let label = if angle == 0 { "Off".into() } else { format!("{angle}°") };
+        line = line.child(chip(&format!("motion-shutter-{angle}"), &label,
+            angle == layer.shutter, move |s| modify(s, &id, Change::Shutter(angle)))
+            .help("Motion blur from position, size and angle keys. 180° exposes half a frame."));
+    }
+    body.child(line)
+}
+
+// Split at t=1/2 using de Casteljau so adding an anchor preserves the curve.
+fn split_segment(nodes: &mut Vec<MotionNode>, i: usize) {
+    let j = (i + 1) % nodes.len();
+    let (a, b) = (nodes[i], nodes[j]);
+    let p = [a.x, a.y];
+    let q = [b.x, b.y];
+    let mid = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let mut point = mid(p, q);
+    let mut inserted = MotionNode::default();
+    if a.outgoing.is_some() || b.incoming.is_some() {
+        let u = a.outgoing.unwrap_or(p);
+        let v = b.incoming.unwrap_or(q);
+        let left = mid(p, u);
+        let right = mid(v, q);
+        let middle = mid(u, v);
+        let incoming = mid(left, middle);
+        let outgoing = mid(middle, right);
+        nodes[i].outgoing = Some(left);
+        nodes[j].incoming = Some(right);
+        inserted.incoming = Some(incoming);
+        inserted.outgoing = Some(outgoing);
+        point = mid(incoming, outgoing);
+    }
+    inserted.x = point[0];
+    inserted.y = point[1];
+    nodes.insert(i + 1, inserted);
+}
+
+fn vector_editor(t: &Title, index: usize, ui: &MotionState) -> El {
+    let layer = &layers(t)[index];
+    let n = layer.nodes.len();
+    if n < 3 {
+        return col();
+    }
+    let i = ui.node.min(n - 1);
+    let anchor = layer.nodes[i];
+    let mask = layer.kind == "mask";
+    let mut next = t.clone();
+    let changed = &mut layers_mut(&mut next)[index];
+    if mask {
+        changed.invert ^= true
+    } else {
+        changed.stroke_only ^= true
+    }
+    let mut panel = col().gap(4.).w_full().child(
+        row()
+            .gap(3.)
+            .w_full()
+            .scroll_x()
+            .child(
+                chip("path-prev", "‹", false, move |s| {
+                    if let Some(u) = s.nle.ui.title.as_mut() {
+                        u.motion.node = (i + n - 1) % n;
+                        u.motion.coord = None
+                    }
+                })
+                .help("Previous anchor"),
+            )
+            .child(title(format!("Point {}/{}", i + 1, n), 11., 550., TEXT))
+            .child(
+                chip("path-next", "›", false, move |s| {
+                    if let Some(u) = s.nle.ui.title.as_mut() {
+                        u.motion.node = (i + 1) % n;
+                        u.motion.coord = None
+                    }
+                })
+                .help("Next anchor"),
+            )
+            .child(chip(
+                "path-mode",
+                if mask { "Invert" } else { "Stroke only" },
+                layer.invert || layer.stroke_only,
+                move |s| {
+                    s.nle.apply(vec![Op::Title {
+                        value: next.clone(),
+                    }])
+                },
+            )),
+    );
+    let mut add = t.clone();
+    if n < 32 {
+        split_segment(&mut layers_mut(&mut add)[index].nodes, i)
+    }
+    let mut remove = t.clone();
+    layers_mut(&mut remove)[index].nodes.remove(i);
+    panel = panel.child(
+        row()
+            .gap(4.)
+            .w_full()
+            .scroll_x()
+            .child(
+                chip("path-insert", "Split edge", false, move |s| {
+                    if let Some(u) = s.nle.ui.title.as_mut() {
+                        u.motion.node = i + 1;
+                        u.motion.coord = None
+                    }
+                    s.nle.apply(vec![Op::Title { value: add.clone() }]);
+                })
+                .disabled(n >= 32),
+            )
+            .child(
+                chip("path-remove", "Delete point", false, move |s| {
+                    if let Some(u) = s.nle.ui.title.as_mut() {
+                        u.motion.node = i.min(n - 2);
+                        u.motion.coord = None
+                    }
+                    s.nle.apply(vec![Op::Title {
+                        value: remove.clone(),
+                    }]);
+                })
+                .disabled(n <= 3),
+            ),
+    );
+    for (k, label, pair) in [
+        (0, "Anchor", Some([anchor.x, anchor.y])),
+        (1, "In handle", anchor.incoming),
+        (2, "Out handle", anchor.outgoing),
+    ] {
+        let value = pair.map(|[x, y]| format!("{x}, {y}")).unwrap_or_default();
+        let caption = pair
+            .map(|[x, y]| format!("{x:.3}, {y:.3}"))
+            .unwrap_or_else(|| "+ Handle".into());
+        panel = panel.child(
+            row()
+                .gap(4.)
+                .w_full()
+                .items_center()
+                .child(title(label, 11., 500., GRAY).w(66.))
+                .child(chip(
+                    &format!("path-field-{k}"),
+                    &caption,
+                    ui.coord.as_ref().is_some_and(|x| x.0 == k),
+                    move |s| {
+                        if let Some(u) = s.nle.ui.title.as_mut() {
+                            u.motion.coord = Some((k, TextEdit::new(value.clone())))
+                        }
+                    },
+                )),
+        );
+    }
+    if let Some((k, input)) = &ui.coord {
+        let mut next = t.clone();
+        let node = &mut layers_mut(&mut next)[index].nodes[i];
+        let text = input.text.trim();
+        let point = text.split_once(',').and_then(|(x, y)| {
+            Some([x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?])
+        });
+        let valid = if let Some([x, y]) = point {
+            match *k {
+                0 => {
+                    node.x = x;
+                    node.y = y
+                }
+                1 => node.incoming = point,
+                _ => node.outgoing = point,
+            }
+            node.valid()
+        } else if *k != 0 && text.is_empty() {
+            if *k == 1 {
+                node.incoming = None
+            } else {
+                node.outgoing = None
+            }
+            true
+        } else {
+            false
+        };
+        panel = panel
+            .child(
+                title(
+                    "Enter x, y from −4 to 4. Clear a handle to remove it.",
+                    11.,
+                    450.,
+                    GRAY,
+                )
+                .wrap(),
+            )
+            .child(
+                row()
+                    .gap(4.)
+                    .w_full()
+                    .items_center()
+                    .child(
+                        field("Path coordinates", input, |s| {
+                            &mut s
+                                .nle
+                                .ui
+                                .title
+                                .as_mut()
+                                .unwrap()
+                                .motion
+                                .coord
+                                .as_mut()
+                                .unwrap()
+                                .1
+                        })
+                        .w(0.)
+                        .grow(1.)
+                        .h(25.),
+                    )
+                    .child(
+                        chip("path-apply", "Apply", true, move |s| {
+                            if let Some(u) = s.nle.ui.title.as_mut() {
+                                u.motion.coord = None
+                            }
+                            s.nle.apply(vec![Op::Title {
+                                value: next.clone(),
+                            }]);
+                        })
+                        .disabled(!valid),
+                    )
+                    .child(chip("path-cancel", "Cancel", false, |s| {
+                        if let Some(u) = s.nle.ui.title.as_mut() {
+                            u.motion.coord = None
+                        }
+                    })),
+            );
+    }
+    panel
+}
+
 fn parameter(kind: &str, property: &str) -> Option<&'static str> {
     Some(match (kind, property) {
         ("fill", "width" | "speed" | "detail") | ("disc" | "box", "speed") => return None,
@@ -509,6 +810,9 @@ fn parameter(kind: &str, property: &str) -> Option<&'static str> {
         ("radial" | "capsule", "width") => "Aspect",
         ("radial", "detail") => "Inner stop",
         ("capsule", "detail") => "Roundness",
+        ("path" | "mask", "speed") | ("mask", "width") => return None,
+        ("path" | "mask", "detail") => "Feather",
+        ("path", "width") => "Stroke",
         ("polygon", "speed") => "Turns/s",
         ("polygon", "width") => "Stroke",
         ("polygon", "detail") => "Sides",
@@ -516,6 +820,16 @@ fn parameter(kind: &str, property: &str) -> Option<&'static str> {
         ("bounce", "speed") => "Bounces/s",
         ("bounce", "width") => "Ball size",
         ("bounce", "detail") => "Squash",
+        ("ribbon" | "neon", "size") => "Half length",
+        ("ribbon" | "neon", "width") => "Stroke",
+        ("ribbon", "speed") => "Wave rate",
+        ("ribbon", "detail") => "Reveal",
+        ("neon", "detail") => "Glow",
+        ("neon" | "iris" | "haze", "speed") => return None,
+        ("iris" | "haze" | "prism", "width") => "Aspect",
+        ("iris" | "haze", "detail") => "Feather",
+        ("prism", "detail") => "Repeats",
+        ("prism", "speed") => "Turns/s",
         ("fill", "size") => "Span",
         ("turbine", "width") => "Bore",
         ("turbine", "detail") => "Teeth",
@@ -798,7 +1112,15 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                         GRAY,
                     )),
             )
-            .child(colors(s, t, index))
+            .child(if matches!(item.kind.as_str(),"iris"|"mask") {
+                title("Masks the layers below in this composition.", 11., 450., GRAY).wrap()
+            } else {
+                colors(s, t, index)
+            })
+            .child(layer_effects(item))
+            .child(if matches!(item.kind.as_str(),"path"|"mask") {
+                vector_editor(t,index,ui)
+            } else { col() })
             .child(animated_controls(
                 s,
                 width,
@@ -839,4 +1161,20 @@ fn swap_keeps_authored_identity_color_and_curves() {
     assert_eq!(layer.kind, "ring");
     assert!(replace_kind(&mut layer, "disc"));
     assert_eq!(layer, original);
+}
+
+#[test]
+fn splitting_the_closing_edge_preserves_the_curve_and_layer_swaps() {
+    let mut layer=new_layer("path");
+    layer.nodes[3].outgoing=Some([-1.,-1.]);
+    layer.nodes[0].incoming=Some([-1.,-1.]);
+    split_segment(&mut layer.nodes,3);
+    assert_eq!([layer.nodes[4].x,layer.nodes[4].y],[-0.875,-0.875]);
+    assert_eq!(layer.nodes[3].outgoing,Some([-1.,-0.5]));
+    assert_eq!(layer.nodes[0].incoming,Some([-0.5,-1.]));
+    let nodes=layer.nodes.clone();
+    assert!(replace_kind(&mut layer,"mask"));
+    assert_eq!(layer.nodes,nodes);
+    assert!(replace_kind(&mut layer,"disc"));
+    assert!(layer.nodes.is_empty());
 }

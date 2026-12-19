@@ -109,7 +109,11 @@ fn main() -> Result<()> {
         if mode=="screen" || mode=="screen-hd" {rune_studio::check_monitor();return Ok(())}
         return nle::motion_bench::run(&workspace_root(), mode == "prepared");
     }
+    #[cfg(all(debug_assertions,target_os="macos"))]
+    if nle::agent_export()? { return Ok(()); }
     match args.get(1).map(String::as_str) {
+        #[cfg(debug_assertions)]
+        Some("--benchmark-motion-set") => return engine::motion_rehearsal::benchmark(&args[2..]),
         #[cfg(debug_assertions)]
         #[cfg(target_os = "macos")]
         Some("--broadcast-house-proof") => return rune_studio::broadcast_house_proof(),
@@ -136,7 +140,7 @@ fn main() -> Result<()> {
             return authored_set::package::import(&root(),std::path::Path::new(&args[2]),args.get(3).map(String::as_str));
         }
         Some("--rehearse-authored-set") => {
-            anyhow::ensure!((4..=5).contains(&args.len()), "Expected design JSON, preview directory and optionally a new rehearsal studio directory");
+            anyhow::ensure!(matches!(args.len(), 4 | 5 | 7), "Expected design JSON, preview directory, optional new studio directory and optional project and timeline IDs");
             // A portable rehearsal starts from generated sources. Exporting it cannot carry
             // device assignments, recordings, credentials or projects from the running studio.
             let mut room: model::RoomProject = if args.get(4).is_some() {
@@ -146,19 +150,39 @@ fn main() -> Result<()> {
             };
             let design: serde_json::Value=serde_json::from_slice(&std::fs::read(&args[2])?)?;
             let id=design["id"].as_str().context("Missing set ID")?.to_owned();
+            let design_has_motion = design.get("motionBadge").is_some_and(|badge| !badge.is_null());
             authored_set::prepare(&room, design)?.install(&mut room)?;
             render_graph::inspect(&room.production.sets[&id])?;
             if args[3] != "-" {
                 posters::authored_pairs(&room,&id,std::path::Path::new(&args[3]), |_| Ok(()))?;
             } else {
-                anyhow::ensure!(args.len() == 5, "Provide a new rehearsal studio directory when omitting posters");
+                anyhow::ensure!(args.len() >= 5, "Provide a new rehearsal studio directory when omitting posters");
                 room.compile()?;
             }
             if let Some(dir) = args.get(4) {
                 use std::io::Write;
+                if let [project, tab] = &args[5..] {
+                    uuid::Uuid::parse_str(project)?;
+                    uuid::Uuid::parse_str(tab)?;
+                    anyhow::ensure!(design_has_motion, "A timeline link requires a Motion badge");
+                    room.motion_link = Some(authored_set::motion::Link {
+                        set: id.clone(), project: project.clone(), tab: tab.clone(),
+                    });
+                }
                 room.room.clone_from(&id);
                 room.production.title = id.replace('-', " ");
-                room.mount_set(Some(id), None)?;
+                authored_set::motion::take_rehearsal_set(&mut room, id)?;
+                if authored_set::motion::resonance_values(&room).is_some() {
+                    use crate::workspace::{Edge,PanelId,WorkspaceCommand};
+                    let desk=&mut room.workspace;
+                    desk.apply(WorkspaceCommand::Visibility{panel:PanelId::Sources,visible:false})?;
+                    desk.apply(WorkspaceCommand::Move{panel:PanelId::Controls,edge:Edge::Left})?;
+                    desk.apply(WorkspaceCommand::Visibility{panel:PanelId::Inspector,visible:true})?;
+                    if let Some(right)=desk.docks.get_mut(&Edge::Right){right.size=330.;}
+                    if let Some(left)=desk.docks.get_mut(&Edge::Left){left.size=242.;}
+                    desk.validate()?;
+                    if room.room=="resonance"{room.production.title="Resonance".into();}
+                }
                 let bytes = serde_json::to_vec_pretty(&room)?;
                 std::fs::create_dir(dir).context("Choose a new rehearsal studio directory")?;
                 let mut file = tempfile::NamedTempFile::new_in(dir)?;

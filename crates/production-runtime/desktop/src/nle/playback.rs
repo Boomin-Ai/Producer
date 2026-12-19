@@ -824,6 +824,29 @@ fn queue_depth(w: usize, h: usize, views: usize) -> usize {
     (30 * 1024 * 1024 / (w * h * 3 / 2) / views).clamp(1, 10)
 }
 
+// Once the decode queue fills, consuming a pair wakes the GPU worker at
+// exactly the same time the window needs to draw. Leave a small submission
+// window for Rune when multiple complete pairs are already ahead of audio.
+// This never sleeps on the UI/audio thread or when catching up.
+fn display_headroom(ahead: u64, cost: u64, age: Option<Duration>) -> Duration {
+    if ahead < 4 || cost >= 850 { return Duration::ZERO; }
+    let Some(age) = age else { return Duration::ZERO };
+    Duration::from_micros(6_000).saturating_sub(age)
+}
+
+#[test]
+fn paired_display_headroom_is_local_to_a_buffered_generation() {
+    let clock = clock::Transport::new(2, true);
+    let now = Instant::now();
+    assert_eq!(display_headroom(5, 300, clock.since_pair(now)), Duration::ZERO);
+    clock.presented_pair(now);
+    let age = clock.since_pair(now + Duration::from_millis(2));
+    assert_eq!(display_headroom(5, 300, age), Duration::from_millis(4));
+    assert_eq!(display_headroom(2, 300, age), Duration::ZERO);
+    assert_eq!(display_headroom(5, 900, age), Duration::ZERO);
+    assert_eq!(display_headroom(5, 300, clock.since_pair(now + Duration::from_millis(9))), Duration::ZERO);
+}
+
 // Each worker can hold one pair. The rendezvous lets the next frame encode
 // while the GPU finishes the previous one, with no backlog of pending draws.
 // Only completed pairs reach the audio clock, cache and presentation queue.
@@ -851,6 +874,16 @@ fn buffered_direct<T: Send>(
             while index < frames && active() {
                 let now = clock.frame(fps);
                 index = cost.target(index, frames, now);
+                if views == 2 && fps == 30 {
+                    if let Some(at) = now {
+                        let nap = display_headroom(index.saturating_sub(at), cost.milli_frames,
+                            clock.since_pair(Instant::now()));
+                        if !nap.is_zero() {
+                            thread::sleep(nap);
+                            if !active() { break; }
+                        }
+                    }
+                }
                 let started = Instant::now();
                 let draw = submit(index);
                 if now.is_some() {
@@ -1243,6 +1276,7 @@ impl Player {
                                     }
                                 };
                                 let pair = display.as_deref().filter(|_| paired).map(PictureWake::pair);
+                                if paired { origin.presented_pair(Instant::now()); }
                                 publish(i, &surface, bytes);
                                 if let (Some(out), Some(pixels)) = (&other, secondary) {
                                     publish(1, out, pixels);

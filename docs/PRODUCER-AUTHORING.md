@@ -98,3 +98,5 @@ missed, pacing and clock drift, not just the delivery counter. The full
 diagnostic log stays in NEW_DIR/screen.txt. Synthetic inputs only.
 
 Timeline clip and title IDs have 1–64 characters. Start with a lowercase ASCII letter and use only lowercase ASCII letters, digits or hyphens. The names constructor and prototype are reserved. Composition layer IDs have separate rules in the motion kit.
+
+See [timeline and live set references](MOTION-REFERENCES.md) for reusable examples in the CLI and MCP.

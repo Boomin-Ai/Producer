@@ -4,6 +4,10 @@
 use super::*;
 use std::io::Write;
 
+// The independent 60 Hz input generator is only needed for scrubs and
+// grade edits. During play use the actual Studio heartbeat and display wake.
+// Retain the original timer as an explicit stress case.
+static PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 thread_local! { static RUN:std::cell::RefCell<Option<Trial>>=const{std::cell::RefCell::new(None)}; }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cameras {
@@ -138,10 +142,15 @@ impl Trial {
         let display = monitor::DisplayWake::new(wake.clone());
         extra_signals(desk, display.live());
         desk.nle.set_monitor_waker(display.timeline());
-        desk.display_wake = Some(display);
+        desk.display_wake = Some(display.clone());
+        let stress = std::env::var_os("PRODUCER_DEV_STRESS_TIMER").is_some();
         std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(16));
-            wake();
+            if !stress && PLAYING.load(Ordering::Acquire) {
+                std::thread::sleep(display.heartbeat());
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                wake();
+            }
         });
     }
     fn poll(&mut self, desk: &mut Studio) -> bool {
@@ -327,6 +336,7 @@ impl Trial {
             }
             self.start = Instant::now();
             self.phase += 1;
+            PLAYING.store(self.phase == 6, Ordering::Release);
             self.step = 0;
         }
         if self.phase == 0 {

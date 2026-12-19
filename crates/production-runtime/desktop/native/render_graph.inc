@@ -79,9 +79,73 @@ static id<MTLRenderPipelineState> fragmentPipeline(id<MTLDevice> device,NSString
     return cached;
 }
 
+// Both orientations share immutable pipelines on this room's device. Cache
+// failures too, so a shader error leaves the normal clear and live layers
+// available without retrying compilation on every frame.
+typedef struct { const float *uniforms; BOOL resonance; } NRWorld;
+static BOOL prepareWorld(NRRoom *r,const char *source,BOOL resonance) {
+    @synchronized(r->_undertowGate) {
+        id<MTLRenderPipelineState> __strong *stages = resonance ? r->_resonance : r->_undertow;
+        BOOL *attempted = resonance ? &r->_resonanceAttempted : &r->_undertowAttempted;
+        if(*attempted)return stages[2]!=nil;
+        *attempted=YES;
+        NSError *error=nil;
+        NSString *code=source ? [NSString stringWithUTF8String:source] : nil;
+        id<MTLLibrary> library=code ? [r->_device newLibraryWithSource:code options:nil error:&error] : nil;
+        NSArray<NSString *> *names=resonance ? @[@"res_hall",@"res_stage",@"res_glow"] : @[@"ocean",@"medusa",@"snow"];
+        for(NSUInteger i=0; library && i<names.count; ++i) {
+            MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
+            p.label=names[i];
+            p.vertexFunction=[library newFunctionWithName:[names[i] stringByAppendingString:@"_vertex"]];
+            p.fragmentFunction=[library newFunctionWithName:[names[i] stringByAppendingString:@"_fragment"]];
+            if(!p.vertexFunction || !p.fragmentFunction)break;
+            MTLRenderPipelineColorAttachmentDescriptor *color=p.colorAttachments[0];
+            color.pixelFormat=MTLPixelFormatBGRA8Unorm;
+            color.blendingEnabled=i!=0;
+            color.sourceRGBBlendFactor=color.sourceAlphaBlendFactor=MTLBlendFactorOne;
+            color.destinationRGBBlendFactor=color.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            if(resonance && i==2){
+                color.destinationRGBBlendFactor=MTLBlendFactorOne;
+                color.sourceAlphaBlendFactor=MTLBlendFactorZero;
+                color.destinationAlphaBlendFactor=MTLBlendFactorOne;
+            }
+            stages[i]=[r->_device newRenderPipelineStateWithDescriptor:p error:&error];
+            if(!stages[i])break;
+        }
+        if(!stages[2])NSLog(@"Motion world unavailable: %@",error.localizedDescription ?: @"missing shader function");
+        return stages[2]!=nil;
+    }
+}
+
+// Same render target and encoder as the live cameras. The two small inline
+// bindings are valid for all three draws and copied before returning to Rust.
+static void encodeUndertow(NRRoom *r,id<MTLRenderCommandEncoder> encoder,const float *school) {
+    NSUInteger count=isfinite(school[11]) ? (NSUInteger)fminf(16,fmaxf(1,school[11])) : 1;
+    [encoder setVertexBytes:school length:36*sizeof(simd_float4) atIndex:0];
+    [encoder setFragmentBytes:school length:36*sizeof(simd_float4) atIndex:0];
+    [encoder setRenderPipelineState:r->_undertow[0]];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder setRenderPipelineState:r->_undertow[1]];
+    // Quads per medusa in undertow.metal: strands, glow, then bell.
+    const NSUInteger vertices=6*(34*64 + 1 + 96*20);
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices instanceCount:count];
+    [encoder setRenderPipelineState:r->_undertow[2]];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:7000];
+}
+
+static void encodeResonance(NRRoom *r,id<MTLRenderCommandEncoder> encoder,const float *data) {
+    [encoder setVertexBytes:data length:7*sizeof(simd_float4) atIndex:0];
+    [encoder setFragmentBytes:data length:7*sizeof(simd_float4) atIndex:0];
+    [encoder setRenderPipelineState:r->_resonance[0]];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder setRenderPipelineState:r->_resonance[1]];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:6144];
+    [encoder setRenderPipelineState:r->_resonance[2]];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:1024];
+}
 static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> target,
                          uint64_t groups,BOOL overlay,const NRDraw *draws,size_t count,NRVisualResources *resources,
-                         id<MTLTexture> __strong *live,id<MTLTexture> __strong *graphOutputs,id<MTLTexture> djTitle, NRRehearsalTiming *profile, int profileSlot) {
+                         id<MTLTexture> __strong *live,id<MTLTexture> __strong *graphOutputs,id<MTLTexture> djTitle, NRRehearsalTiming *profile, int profileSlot, const NRWorld *school) {
     uint32_t w=(uint32_t)target.width,h=(uint32_t)target.height;
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=target;
@@ -91,6 +155,10 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
         if(profile) [profile attach:pass kind:@"layers" slot:profileSlot];
         NSArray *text=resources.images;
         id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];if(!encoder)return NO;
+        if(school){
+            if(school->resonance)encodeResonance(r,encoder,school->uniforms);
+            else encodeUndertow(r,encoder,school->uniforms);
+        }
         id<MTLRenderPipelineState> bound = r->_pipeline;
         [encoder setRenderPipelineState:bound];
         [encoder setFragmentTexture:r->_white atIndex:0];
@@ -138,7 +206,7 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
 
 static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,id<MTLTexture> destination,
                          const NRDraw *draws,size_t count,NRVisualResources *resources,
-                         id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile) {
+                         id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile, const NRWorld *school) {
     @synchronized(r->_commitGate[output]) {
         BOOL explicitOutput=NO, movedVideo=NO;
         uint32_t cueGroup=0;
@@ -161,7 +229,7 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                     r->_graphSurfaces[output][slot]=target;
                 }
                 if(p->groups) {
-                    if(!encodeLayers(r,command,target,p->groups,NO,draws,count,resources,live,results,djTitle,profile,(int)slot))return NO;
+                    if(!encodeLayers(r,command,target,p->groups,NO,draws,count,resources,live,results,djTitle,profile,(int)slot,NULL))return NO;
                     results[slot]=target;
                     continue;
                 }
@@ -250,15 +318,15 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
             }
         }
         if(explicitOutput && movedVideo &&
-           !encodeLayers(r,command,destination,0,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+           !encodeLayers(r,command,destination,0,YES,draws,count,resources,live,results,djTitle,profile,-1,NULL))return NO;
         if(cueGroup && cueGroup<64){
             for(size_t i=0;i<count;i++){
                 if(draws[i].kind==5 || draws[i].group!=cueGroup)continue;
-                if(!encodeLayers(r,command,destination,1ull<<cueGroup,YES,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+                if(!encodeLayers(r,command,destination,1ull<<cueGroup,YES,draws,count,resources,live,results,djTitle,profile,-1,NULL))return NO;
                 break;
             }
         }
-        if(!explicitOutput && !encodeLayers(r,command,destination,0,NO,draws,count,resources,live,results,djTitle,profile,-1))return NO;
+        if(!explicitOutput && !encodeLayers(r,command,destination,0,NO,draws,count,resources,live,results,djTitle,profile,-1,school))return NO;
         for(size_t i=0;i<64;i++)if(!results[i])r->_graphSurfaces[output][i]=nil;
     }
     return YES;

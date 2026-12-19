@@ -139,6 +139,7 @@ pub(crate) struct Session {
     project: project::Project,
     save_serial: AtomicU64,
     saved: u64,
+    motion_sync_serial: Option<u64>,
     failed_save: bool,
     last_saved: Option<std::time::SystemTime>,
     sizes: BTreeMap<String, u64>,
@@ -195,6 +196,7 @@ impl Default for Session {
             project: Default::default(),
             save_serial: Default::default(),
             saved: 0,
+            motion_sync_serial: None,
             failed_save: false,
             last_saved: None,
             sizes: Default::default(),
@@ -1222,6 +1224,7 @@ impl Session {
             self.event(msg);
             changed = true;
         }
+        self.sync_motion(&handle, snapshot);
         if !visible { self.capture.stop_auto_add(); }
         changed |= self.append_ready();
         changed |= self.poll_hd_preview();
@@ -1401,3 +1404,8 @@ fn timeline_import_targets_only_the_requesting_tab() {
     s.undo();
     assert_eq!(s.edit.duration(), 30);
 }
+
+#[cfg(all(debug_assertions,target_os="macos"))]
+mod agent_export;
+#[cfg(all(debug_assertions,target_os="macos"))]
+pub(crate) use agent_export::agent_export;

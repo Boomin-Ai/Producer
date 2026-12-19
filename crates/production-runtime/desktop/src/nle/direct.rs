@@ -515,7 +515,11 @@ impl Pool {
         // inputs are sampled separately, never culled with covered video.
         let covered=e.titles.iter().filter(|t|compositor::composition(t)&&t.start<=at&&at<t.end()).any(|t|{
             crate::render_graph::composition::Frame::sample(t,e.fps,at-t.start,w as _,h as _).is_ok_and(|f|{
-                f.layers[..f.count as usize].iter().any(|l|l[0]<=1. && l[3]>0. && l[5]>=1.)
+                // A later iris or path mask can expose video through an otherwise solid title.
+                f.layers[..f.count as usize].iter().rev()
+                    .take_while(|l| (l[0]!=20. && l[0]!=24.) || l[5]<=0.)
+                    // A size key can close the surface during part of an exposure.
+                    .any(|l| l[0]<=1. && l[3]>0. && l[5]>=1. && l[18]==0.)
             })
         });
         let mut key=PictureKey::new(e,at,portrait,full,covered);
@@ -545,6 +549,9 @@ impl Pool {
         let scheduled=active.next().and_then(|t|{
             let job=self.scheduled(e,t,at,w,h)?;
             if active.clone().next().is_some() {
+                // One submission for compatible overlapping Motion cues, retaining
+                // the existing split path for different clocks, worlds and masks.
+                if let Some(group)=job.stacked(active.clone(),e.fps,at) { return Some(group) }
                 let markers=fast_overlay::markers(active,e.fps,at,w,h)?;
                 text.insert(0,markers);
                 batched=true;

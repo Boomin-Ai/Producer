@@ -767,3 +767,72 @@ fn mixer_listen_is_local_and_fx_targets_one_lane() {
     run::<890,192>();
     run::<720,550>();
 }
+
+#[test]
+fn live_resonance_inspector_routes_controls_and_keeps_source_access() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut ui, commands) = fixture(root.path());
+    ui.update(|s, _| {
+        let project = &mut s.live.as_mut().unwrap().snapshot.project;
+        // The fixture hides all panels. Reconcile the dock selection before compiling.
+        for dock in project.workspace.docks.values_mut() {
+            dock.active = None;
+        }
+        let design = json!({
+            "op":"authorSet", "id":"resonance", "resonance":{},
+            "looks":[{"id":"solo","layers":[{
+                "id":"host", "landscape":[0,0,1,1], "vertical":[0,0,1,1],
+                "content":{"kind":"source","source":"camera","fit":"cover"}
+            }]}]
+        });
+        crate::authored_set::prepare(project, design).unwrap().install(project).unwrap();
+        crate::authored_set::motion::take_rehearsal_set(project, "resonance".into()).unwrap();
+    });
+    ui.frame(0.02);
+    ui.settle_all();
+    click(&mut ui, "open-resonance");
+    let RoomCommand::Workspace { command } = commands.try_recv().unwrap().command else {
+        panic!("expected an Inspector shortcut");
+    };
+    ui.update(|s, _| {
+        let ws = &mut s.live.as_mut().unwrap().snapshot.project.workspace;
+        ws.apply(command.clone()).unwrap();
+        ws.docks.get_mut(&Edge::Right).unwrap().size = 330.;
+    });
+    ui.frame(0.02);
+    ui.settle_all();
+    inspector_capture(&mut ui, "resonance-inspector.png");
+    let expect = |name: &str| {
+        let RoomCommand::Resonance { key, value } = commands.try_recv().unwrap().command else {
+            panic!("expected Resonance {name}");
+        };
+        assert_eq!(key, name);
+        assert!(commands.try_recv().is_err());
+        value
+    };
+    click(&mut ui, "resonance-palette-2");
+    assert_eq!(expect("palette"), 2.);
+    click(&mut ui, "resonance-camera-3");
+    assert_eq!(expect("camera"), 3.);
+    let (x, y) = ui.find("adjust-Light").unwrap();
+    ui.pointer_down(x, y);
+    ui.pointer_move(x + 18., y);
+    ui.frame(0.02);
+    let (key, value) = ui.state.source_tools.resonance_drag.unwrap();
+    assert_eq!(key, "light");
+    assert!(value > 1. && value < 2.);
+    assert!(commands.try_recv().is_err());
+    ui.pointer_up(x + 18., y);
+    ui.frame(0.02);
+    assert_eq!(expect("light"), value);
+    click(&mut ui, "live-source-0-0");
+    assert!(ui.find("adjust-Exposure").is_some());
+    click(&mut ui, "live-resonance");
+    click(&mut ui, "resonance-trigger");
+    assert_eq!(expect("trigger"), 1.);
+    click(&mut ui, "live-adjust");
+    assert!(ui.find("adjust-Exposure").is_some());
+    click(&mut ui, "monitor-timeline");
+    assert!(ui.find("resonance-inspector").is_none());
+    assert!(ui.find("live-resonance").is_none());
+}

@@ -17,6 +17,8 @@ pub(super) struct Inbox {
 struct Request {
     expected: Value,
     operations: Vec<Op>,
+    #[serde(default)]
+    preview: bool,
 }
 
 impl Inbox {
@@ -95,6 +97,9 @@ impl Inbox {
                 .edit
                 .apply(s.edit.revision, &request.operations)
                 .map_err(anyhow::Error::msg)?;
+            if request.preview {
+                return Ok(json!({"applied":false,"expected":expected,"edit":next}));
+            }
             s.commit_edit(Ok(next));
             Ok(json!({"applied":true,"revision":s.edit.revision}))
         })();
@@ -136,6 +141,11 @@ fn agent_transactions_are_atomic_stale_checked_and_undoable() {
     let bad = json!({"expected": expected,"operations":[rename,{"op":"delete","id":"missing"}]})
         .to_string();
     assert!(exchange(&mut studio, &bad)["error"].is_string());
+    assert_eq!(studio.edit.name, name);
+    let dry = json!({"expected":expected,"operations":[rename],"preview":true}).to_string();
+    let result = exchange(&mut studio, &dry);
+    assert_eq!(result["applied"], false);
+    assert_eq!(result["edit"]["name"], rename["name"]);
     assert_eq!(studio.edit.name, name);
     let ok =
         json!({"expected":expected,"operations":[rename,{"op":"rename","name":"Second change"}]})

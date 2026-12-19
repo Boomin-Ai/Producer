@@ -13,6 +13,7 @@ using namespace metal;
 #define MC_DATA constant
 #endif
 
+typedef struct { float x, y, size, angle, c, s, span; } MCPose;
 typedef struct { uint width, height, count; } MCFrame;
 typedef struct {
     float3 color, accent;
@@ -21,6 +22,15 @@ typedef struct {
     float c, s, unit;
     uint seed, kind, stationary;
     float span;
+    uint blend, exposure;
+    MCPose shutter[4];
+    uint vertices, alternate;
+    float4 bounds;
+    float2 points[64];
+    // Local-space edge candidates for the horizontal parity ray and AA.
+    // Two words cover 64 segments. The CPU fallback scans every segment.
+    uint strips[32][2];
+    float stripScale;
 } MCLayer;
 
 static inline float sq(float x) { return x*x; }
@@ -137,18 +147,18 @@ static inline float3 fire(float2 d, float core, float halo, float rays,
 
 // One star with a plume of dust following a flattened ellipse. Opposing
 // orbital angles share a centre, but keep independent colors and radii.
-static inline float3 trail(float2 uv, MC_DATA MCLayer *p) {
+static inline float3 trail(float2 uv, MC_DATA MCLayer *p, MCPose pose) {
     float aspect=max(.05f,p->width);
-    float2 star=V2(p->c,p->s*aspect)*p->size;
+    float2 star=V2(pose.c,pose.s*aspect)*pose.size;
     const float2 rotation=V2(.956305f,-.292372f);
     float2 d=uv-V2(star.x*rotation.x-star.y*rotation.y,star.x*rotation.y+star.y*rotation.x);
     float3 tint=p->color*p->color;
     float3 base=fire(d,.023f,p->width,p->detail*1.17f+.24f,tint,p->accent);
     float2 q=V2(dot(uv,rotation),(-uv.x*rotation.y+uv.y*rotation.x)/aspect);
-    float dr=sqrt(dot(q,q))-p->size;
+    float dr=sqrt(dot(q,q))-pose.size;
     if (fabs(dr)<.235f) {
         float theta=atan2(q.y,q.x);
-        float a=fract((p->angle-theta)*.1591549431f)*6.2831853f;
+        float a=fract((pose.angle-theta)*.1591549431f)*6.2831853f;
         float spread=.002f+a*(.011f+.009f*p->detail);
         float r=(dr-.0042f*a)/spread;
         float f=peak(r);
@@ -166,10 +176,10 @@ static inline float3 trail(float2 uv, MC_DATA MCLayer *p) {
     return film(base);
 }
 
-static inline float3 burst(float2 q, MC_DATA MCLayer *p) {
+static inline float3 burst(float2 q, MC_DATA MCLayer *p, MCPose pose) {
     float2 plane=V2(q.x,q.y/max(.08f,p->width));
     float r=sqrt(dot(plane,plane));
-    float radius=r/p->size;
+    float radius=r/pose.size;
     float3 a=p->color*p->color, b=p->accent*p->accent;
     float3 glow=RGB(0.f);
     if(radius<1.42f) {
@@ -188,7 +198,7 @@ static inline float3 burst(float2 q, MC_DATA MCLayer *p) {
         float amount=(.42f*dust+streak*1.1f)*p->detail + fog + shells;
         glow=mix(a,b,sat((radius-.45f)*1.5f))*(amount*sat((1.42f-radius)*4.f));
     }
-    float peakLight=exp2(-sq(p->size*7.5f));
+    float peakLight=exp2(-sq(pose.size*7.5f));
     glow += (a+b*.54f)*((.04f+peakLight*1.33f)/(1.f+dot(q,q)*4.f));
     glow += fire(q,.032f+.024f*peakLight,.68f,.75f,a,RGB(1.f));
     return film(glow);
@@ -258,7 +268,7 @@ static inline float3 mcChrome(float t, MC_DATA MCLayer *p) {
 
 // Polar distance fields for tooth flanks, a swept blade cage and the bore.
 // All machined cuts rotate together while reflections stay in studio space.
-static inline float4 mcTurbine(float4 dst,float2 pt,float unit,MC_DATA MCLayer *p) {
+static inline float4 mcTurbine(float4 dst,float2 pt,float unit,MC_DATA MCLayer *p, MCPose pose) {
     float r=sqrt(dot(pt,pt));
     float bore=min(.52f,max(.09f,p->width));
     if (r>1.f+unit || r<max(.0001f,bore-unit)) return dst;
@@ -273,7 +283,7 @@ static inline float4 mcTurbine(float4 dst,float2 pt,float unit,MC_DATA MCLayer *
     float slot=max(-opening,(.274f-fabs(blade-.5f))*r*.38f);
     float edge=min(min(outer,r-bore),slot);
     if(edge < -unit) return dst;
-    float incidence=(pt.x*(p->c*.54f-p->s*.84f)-pt.y*(p->s*.54f+p->c*.84f))/max(.0001f,r);
+    float incidence=(pt.x*(pose.c*.54f-pose.s*.84f)-pt.y*(pose.s*.54f+pose.c*.84f))/max(.0001f,r);
     float brushed=sin(r*1104.f)*.046f*sat(2.f-410.f*unit);
     float face=2.f*incidence*incidence-1.f;
     float normal=mix(face,blade*1.92f-.93f+.29f*incidence,smooth01(opening*94.f));
@@ -296,12 +306,12 @@ static inline float4 mcTurbine(float4 dst,float2 pt,float unit,MC_DATA MCLayer *
 
 // Use the frame projection along the wipe axis so one width curve traverses
 // both orientations. Size controls ripple wavelength, never screen coverage.
-static inline float4 mcMercury(float4 dst,float2 uv,MC_DATA MCLayer *p) {
+static inline float4 mcMercury(float4 dst,float2 uv,MC_DATA MCLayer *p, MCPose pose) {
     if (p->width<=0.f) return dst;
     float t=p->time*2.2f;
-    float y=uv.y/p->size;
+    float y=uv.y/pose.size;
     float bend=.13f*sin(6.f*y+t)+.047f*sin(19.f*y-t)+.016f*sin(49.f*y+t);
-    float d=(2.f*p->width-1.f)*(p->span+.21f)-uv.x+bend*p->detail;
+    float d=(2.f*p->width-1.f)*(pose.span+.21f)-uv.x+bend*p->detail;
     if(d < -p->unit && p->width<1.f) return dst;
     float fold=sin(7.f*y+3.f*d+t)+.38f*sin(13.f*d-t+9.f*y);
     float surface=sin(fold*1.78f+4.1f*d+.34f*t+1.68f*peak(16.f*d));
@@ -317,17 +327,59 @@ enum {
     MC_ORBIT = (1u<<2)|(1u<<4)|(1u<<11),
     MC_SHAPES = (1u<<0)|(1u<<6)|(1u<<7)|(1u<<8)|(1u<<11)|(1u<<14)|(1u<<15)|(1u<<16)|(1u<<17),
     MC_TILES = 32,
-    MC_ALL = (1u<<18)-1u,
+    // Keep the original shape kernel specialized for projects without optical layers.
+    MC_OPTICAL = MC_SHAPES|(1u<<18)|(1u<<19)|(1u<<20)|(1u<<21)|(1u<<22)|(1u<<23)|(1u<<24),
+    MC_COUNT = 25,
+    MC_ALL = (1u<<MC_COUNT)-1u,
 };
-static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint kinds) {
+// Closest segment distance gives round joins. Half-open parity crossings
+// support concave contours, horizontal edges and coincident anchors.
+static inline float4 mcPath(float4 dst,float2 pt,float unit,MC_DATA MCLayer *p) {
+    float aa=max(unit,p->detail);
+    float radius=p->kind==23 ? .5f*p->width : 0.f;
+    float margin=.5f*aa+radius;
+    float fill=0.f,stroke=0.f;
+    if (pt.x>=p->bounds.x-margin && pt.y>=p->bounds.y-margin &&
+        pt.x<=p->bounds.z+margin && pt.y<=p->bounds.w+margin) {
+        float nearest=1e12f;
+        bool inside=false;
+#ifdef __METAL_VERSION__
+        uint row=uint(clamp((pt.y-p->bounds.y)*p->stripScale,0.f,31.f));
+        for(uint bank=0;bank<2;bank++) {
+          for(uint bits=p->strips[row][bank];bits;bits&=bits-1u) {
+            uint j=bank*32u+ctz(bits);
+#else
+        for (uint j=0;j<p->vertices;++j) {
+#endif
+            float2 prev=p->points[j?j-1u:p->vertices-1u];
+            float2 cur=p->points[j], seg=cur-prev, rel=pt-prev;
+            if ((prev.y>pt.y)!=(cur.y>pt.y) && rel.x<seg.x*(rel.y/seg.y)) inside=!inside;
+            float2 d=rel-seg*sat(dot(rel,seg)/max(dot(seg,seg),1e-14f));
+            nearest=min(nearest,dot(d,d));
+        }
+#ifdef __METAL_VERSION__
+        }
+#endif
+        float dist=sqrt(nearest);
+        fill=smooth01(.5f+(inside?dist:-dist)/aa);
+        if (radius>0.f) stroke=smooth01(.5f+(radius-dist)/aa)-smooth01(.5f+(-radius-dist)/aa);
+    }
+    if (p->kind==24) return dst*(1.f-p->opacity*(p->alternate?fill:1.f-fill));
+    float base=p->alternate ? 0.f : fill*(1.f-stroke);
+    float alpha=base+stroke;
+    if (alpha<=0.f) return dst;
+    return over(dst,(base*p->color+stroke*p->accent)/alpha,p->opacity*alpha);
+}
+static inline float4 mcPaint(float4 dst, float2 xy, MC_DATA MCLayer *p, uint kinds, MCPose pose) {
     float a = p->opacity;
-    if (a<=0.f || p->size<=0.f) return dst;
-    float2 uv = (xy-V2(p->x,p->y))*p->unit;
-    if ((kinds&(1u<<4)) && p->kind==4) return light(dst,trail(uv,p),a);
-    float2 local=V2(uv.x*p->c+uv.y*p->s,uv.y*p->c-uv.x*p->s);
-    if ((kinds&(1u<<5)) && p->kind==5) return light(dst,burst(local,p),a);
-    float2 pt=local/p->size;
-    float unit=p->unit/p->size;
+    if (a<=0.f) return dst;
+    if (pose.size<=0.f) return (p->kind==20 || (p->kind==24 && !p->alternate)) ? dst*(1.f-a) : dst;
+    float2 uv = (xy-V2(pose.x,pose.y))*p->unit;
+    if ((kinds&(1u<<4)) && p->kind==4) return light(dst,trail(uv,p,pose),a);
+    float2 local=V2(uv.x*pose.c+uv.y*pose.s,uv.y*pose.c-uv.x*pose.s);
+    if ((kinds&(1u<<5)) && p->kind==5) return light(dst,burst(local,p,pose),a);
+    float2 pt=local/pose.size;
+    float unit=p->unit/pose.size;
     switch (p->kind) {
         case 0:
             return over(dst,mix(p->color,p->accent,sat(.5f+pt.y)),a);
@@ -347,7 +399,7 @@ static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint
         case 3: {
             if (!(kinds&(1u<<3))) return dst;
             float power=.92f+.08f*sin(p->time*3.f);
-            return light(dst,film(fire(local,p->size,p->width,p->detail,p->color*p->color,p->accent)*power),a);
+            return light(dst,film(fire(local,pose.size,p->width,p->detail,p->color*p->color,p->accent)*power),a);
         }
         case 6: {
             if (!(kinds&(1u<<6))) return dst;
@@ -364,7 +416,7 @@ static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint
             pt.y/=max(p->width,.002f);
             float r=p->kind==7 ? sqrt(dot(pt,pt)) : max(fabs(pt.x),fabs(pt.y));
             if (r>1.f+unit) return dst;
-            float texture=(lum(cell(local.x*964.f,local.y*964.f,p->seed))-.5f)*.126f;
+            float texture=p->detail>0.f ? (lum(cell(local.x*964.f,local.y*964.f,p->seed))-.5f)*.126f : 0.f;
             float3 paint=mix(p->color,p->accent,sat(.5f+.5f*pt.y))+RGB(texture*p->detail);
             return over(dst,paint,a*sat(.5f+(1.f-r)/unit));
         }
@@ -378,9 +430,9 @@ static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint
             return over(dst,mix(p->color,p->accent,k),a*p->width);
         }
         case 12:
-            return (kinds&(1u<<12)) ? mcTurbine(dst,pt,unit,p) : dst;
+            return (kinds&(1u<<12)) ? mcTurbine(dst,pt,unit,p,pose) : dst;
         case 13:
-            return (kinds&(1u<<13)) ? mcMercury(dst,local,p) : dst;
+            return (kinds&(1u<<13)) ? mcMercury(dst,local,p,pose) : dst;
         case 14: {
             if (!(kinds&(1u<<14))) return dst;
             pt.y/=max(.001f,p->width);
@@ -423,8 +475,87 @@ static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint
             float dist=sqrt(sq(max(x,0.f))+sq(max(y,0.f)))+min(max(x,y),0.f)-r;
             return over(dst,mix(p->color,p->accent,sat(.5f+.5f*pt.x)),a*sat(.5f-dist/unit));
         }
+        case 18: {
+            // The cubic at time zero has controls (-1,0),(-1/3,1),
+            // (1/3,-1),(1,0). Project onto the local tangent for an even
+            // stroke, clamp to the trimmed segment, then round both tips.
+            if (!(kinds&(1u<<18)) || p->width<=0.f || p->detail<=0.f) return dst;
+            float end=2.f*p->detail-1.f;
+            float u=min(end,max(-1.f,pt.x));
+            float slope=pose.span*(3.f*u*u-1.f);
+            float dy=pt.y-pose.span*u*(u*u-1.f);
+            u=min(end,max(-1.f,u+(pt.x-u+dy*slope)/(1.f+slope*slope)));
+            float d=sqrt(sq(pt.x-u)+sq(pt.y-pose.span*u*(u*u-1.f)));
+            float edge=sat(.5f+(.5f*p->width-d)/unit);
+            return over(dst,mix(p->color,p->accent,.5f+.5f*u),a*edge);
+        }
+        case 19: {
+            if (!(kinds&(1u<<19)) || p->width<=0.f) return dst;
+            float d=sqrt(sq(max(0.f,fabs(pt.x)-1.f))+sq(pt.y))-.5f*p->width;
+            float halo=.45f*p->detail;
+            if (d>halo+unit) return dst;
+            float3 tint=mix(p->color,p->accent,sat(.5f+.5f*pt.x));
+            float edge=sat(.5f-d/unit);
+            float glow=sq(sat(1.f-d/max(unit,halo)))*p->detail;
+            return over(dst,tint,a*max(edge,glow));
+        }
+        case 23:
+        case 24:
+            if (!(kinds&((1u<<23)|(1u<<24)))) return dst;
+            return mcPath(dst,pt,unit,p);
+        case 20:
+        case 21:
+        case 22: {
+            if (!(kinds&((1u<<20)|(1u<<21)|(1u<<22)))) return dst;
+            pt.y/=max(.002f,p->width);
+            float r=sqrt(dot(pt,pt));
+            float edge=sat(.5f+(1.f-r)/unit);
+            if (p->kind==21) {
+                if (edge<=0.f) return dst;
+                float turns=r>0.f ? atan2(pt.y,pt.x)*.159154943f : 0.f;
+                float cycles=1.f+floor(4.f*p->detail+.5f);
+                float t=.5f-.5f*cos(turns*cycles*6.283185307f);
+                return over(dst,mix(p->color,p->accent,t),a*edge);
+            }
+            float feather=smooth01((1.f-r+.5f*unit)/max(unit,p->detail));
+            // Destination-in on all previous layers in the *same* pass.
+            // All four channels are premultiplied. No division at zero.
+            if (p->kind==20) return dst*(1.f-a*(1.f-feather));
+            return over(dst,mix(p->color,p->accent,sat(r)),a*feather);
+        }
         default: return dst;
     }
+}
+// Both operands are premultiplied. Blend the overlapping coverage only.
+// Evaluating a layer over clear first also preserves emissive falloff.
+static inline float4 mcBlend(float4 dst, float4 src, uint mode) {
+    float alpha=src.w+dst.w*(1.f-src.w);
+    float3 d=dst.xyz, s=src.xyz;
+    float3 rgb;
+    if (mode==1u) {
+        rgb=s+d-s*d;
+    } else if (mode==3u) {
+        rgb=V3(min(alpha,s.x+d.x),min(alpha,s.y+d.y),min(alpha,s.z+d.z));
+    } else {
+        float3 delta=d*src.w-s*dst.w;
+        float3 overlap=mode==2u ? s*d : V3(fabs(delta.x),fabs(delta.y),fabs(delta.z));
+        rgb=d*(1.f-src.w)+s*(1.f-dst.w)+overlap;
+    }
+    return V4(rgb.x,rgb.y,rgb.z,alpha);
+}
+static inline float4 mcLayerMask(float4 dst, float2 xy, MC_DATA MCLayer *p, uint kinds) {
+    // The backdrop stays fixed for this layer's exposure. Do not accumulate
+    // samples with source-over: that would change opacity on a static hold.
+    float4 base=p->blend ? V4(0.f,0.f,0.f,0.f) : dst;
+    float4 sum=V4(0.f,0.f,0.f,0.f);
+    uint count=p->exposure ? 4u : 1u;
+    for(uint i=0;i<count;i++) {
+        MCPose pose={p->x,p->y,p->size,p->angle,p->c,p->s,p->span};
+        if (p->exposure) pose=p->shutter[i];
+        float4 src=mcPaint(base,xy,p,kinds,pose);
+        sum+=p->blend ? mcBlend(dst,src,p->blend) : src;
+    }
+    return p->exposure ? sum*.25f : sum;
 }
 static inline float4 mcLayer(float4 dst, float2 xy, MC_DATA MCLayer *p) {
     return mcLayerMask(dst,xy,p,MC_ALL);
@@ -509,6 +640,23 @@ kernel void motion_shapes(constant MCFrame &frame [[buffer(0)]],
     while(mask) {
         uint i=31u-clz(mask & (0u-mask));
         rgba=mcLayerMask(rgba,float2(gid)+.5f,layers+i,MC_SHAPES);
+        mask &= mask-1u;
+    }
+    out[gid.y*frame.width+gid.x]=mcFinal(rgba);
+}
+
+kernel void motion_optical(constant MCFrame &frame [[buffer(0)]],
+                          constant MCLayer *layers [[buffer(1)]],
+                          device uchar4 *out [[buffer(2)]],
+                          constant ushort *tiles [[buffer(3)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x>=frame.width || gid.y>=frame.height) return;
+    uint2 tile=gid*uint(MC_TILES)/uint2(frame.width,frame.height);
+    uint mask=tiles[tile.y*MC_TILES+tile.x];
+    float4 rgba=float4(0.f);
+    while(mask) {
+        uint i=31u-clz(mask & (0u-mask));
+        rgba=mcLayerMask(rgba,float2(gid)+.5f,layers+i,MC_OPTICAL);
         mask &= mask-1u;
     }
     out[gid.y*frame.width+gid.x]=mcFinal(rgba);

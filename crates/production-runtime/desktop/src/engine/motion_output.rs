@@ -7,7 +7,7 @@ use std::sync::{
     Arc, RwLock,
 };
 
-const _: () = assert!(std::mem::size_of::<composition::Frame>() == 1036);
+const _: () = assert!(std::mem::size_of::<composition::Frame>() == 10508);
 const CONFIRM_SECS: f64 = 8.;
 const PREPARE_SECS: f64 = 15.;
 

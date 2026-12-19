@@ -1,0 +1,53 @@
+{
+  "fps": 30,
+  "cuts": [
+    {
+      "slot": 1,
+      "lane": 1,
+      "start": 0,
+      "duration": 433,
+      "sourceIn": 0
+    },
+    {
+      "slot": 2,
+      "lane": -1,
+      "start": 0,
+      "duration": 433,
+      "sourceIn": 0
+    }
+  ],
+  "motion": [
+    {
+      "id": "brass-meridian",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.1,
+      "start": 0,
+      "duration": 433,
+      "color": "#FFFFFF",
+      "composition": {
+        "seed": 42,
+        "layers": [
+          {
+            "id": "cosmos",
+            "kind": "sky",
+            "color": "#5789B6",
+            "accent": "#DE8549",
+            "speed": 0.11,
+            "detail": 0.79
+          },
+          {
+            "id": "motes",
+            "kind": "particle",
+            "color": "#FFE6AA",
+            "accent": "#BCE3FF",
+            "size": 0.39,
+            "detail": 0.28,
+            "opacity": 0.38,
+            "speed": 0.35
+          }
+        ]
+      }
+    }
+  ]
+}

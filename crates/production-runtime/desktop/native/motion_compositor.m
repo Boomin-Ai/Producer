@@ -30,14 +30,14 @@ typedef uint32_t uint;
 #undef max
 #undef mix
 
-_Static_assert(sizeof(MCLayer)==96, "Metal layer ABI");
+_Static_assert(sizeof(MCLayer)==1024, "Metal layer ABI");
 _Static_assert(sizeof(MCFrame)==12, "Metal frame ABI");
 
 // Programs and queues are shared between concurrent seeks and exports. Only
 // completed, immutable sky buffers may be reused by another draw.
 static id<MTLComputePipelineState> pipeline;
 static id<MTLComputePipelineState> terrainColumns, terrainPaint, videoInput, worldPaint;
-static id<MTLComputePipelineState> printPaint, orbitPaint, worldSkyPaint, shapePaint;
+static id<MTLComputePipelineState> printPaint, orbitPaint, worldSkyPaint, shapePaint, opticalPaint;
 extern id<MTLTexture> producer_world_encode(id<MTLCommandBuffer>,id<MTLComputePipelineState>,
     const char *,const char *,uint,uint,float,
     const uint8_t *,uint,uint,const uint8_t *,uint,uint);
@@ -103,6 +103,7 @@ static void prepareProgram(const char *source) {
                 printPaint=mcKernel(library,@"motion_print");
                 orbitPaint=mcKernel(library,@"motion_orbit");
                 shapePaint=mcKernel(library,@"motion_shapes");
+                opticalPaint=mcKernel(library,@"motion_optical");
                 videoInput=mcKernel(library,@"motion_video");
                 worldPaint=mcKernel(library,@"motion_scene");
                 worldSkyPaint=mcKernel(library,@"motion_scene_sky");
@@ -127,7 +128,7 @@ int producer_motion_has_gpu(void) {
 // compiled. The private GPU checks call this after preparing the live pass.
 int producer_motion_kernels_ready(void) {
     return atomic_load(&liveReady) && pipeline && terrainColumns && terrainPaint &&
-           printPaint && orbitPaint && shapePaint && videoInput && worldPaint && worldSkyPaint && noSky[0] && noSky[1];
+           printPaint && orbitPaint && shapePaint && opticalPaint && videoInput && worldPaint && worldSkyPaint && noSky[0] && noSky[1];
 }
 
 typedef struct {
@@ -144,10 +145,73 @@ typedef struct {
 static void shapeTiles(MCFrame frame, const MCLayer *layers, uint16_t *tiles) {
     for (uint i=0;i<frame.count;++i) {
         const MCLayer *p=&layers[i];
-        if (p->size<=0.f || p->opacity<=0.f) continue;
+        if ((!p->exposure && p->size<=0.f && p->kind!=20 && p->kind!=24) || p->opacity<=0.f) continue;
+        // Project the entire stroked hull at each shutter sample. An
+        // ordinary destination-in mask erases the exterior. An inverted
+        // mask leaves all earlier tiles outside its silhouette untouched.
+        if (p->kind==23 || p->kind==24) {
+            BOOL keepInside=p->kind==24 && !p->alternate;
+            // Only clear prior work where every shutter sample discards it.
+            // A partial mask still needs the backdrop everywhere.
+            if (keepInside && (p->opacity!=1.f || p->blend)) {
+                for(int t=0;t<MC_TILES*MC_TILES;t++) tiles[t]|=1u<<i;
+                continue;
+            }
+            for (uint j=0;j<(p->exposure ? 4u : 1u);++j) {
+                MCPose q={p->x,p->y,p->size,p->angle,p->c,p->s,p->span};
+                if (p->exposure) q=p->shutter[j];
+                if (q.size<=0.f) continue;
+                float r=q.size/p->unit;
+                float mx=.5f*r*(p->bounds.x+p->bounds.z);
+                float my=.5f*r*(p->bounds.y+p->bounds.w);
+                float cx=q.x+mx*q.c-my*q.s, cy=q.y+mx*q.s+my*q.c;
+                float pad=.5f*(fmaxf(1.f,p->detail*r)+(p->kind==23 ? p->width*r : 0.f));
+                float dx=.5f*r*(p->bounds.z-p->bounds.x)+pad;
+                float dy=.5f*r*(p->bounds.w-p->bounds.y)+pad;
+                float hx=fabsf(q.c)*dx+fabsf(q.s)*dy+2.f;
+                float hy=fabsf(q.s)*dx+fabsf(q.c)*dy+2.f;
+                float sx=(float)MC_TILES/frame.width, sy=(float)MC_TILES/frame.height;
+                int x0=(int)floorf(fmaxf(0.f,(cx-hx)*sx));
+                int y0=(int)floorf(fmaxf(0.f,(cy-hy)*sy));
+                int x1=(int)ceilf(fminf(MC_TILES,(cx+hx)*sx));
+                int y1=(int)ceilf(fminf(MC_TILES,(cy+hy)*sy));
+                for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x)
+                    tiles[y*MC_TILES+x]|=1u<<i;
+            }
+            if (keepInside) {
+                for(int t=0;t<MC_TILES*MC_TILES;t++)
+                    if (!(tiles[t] & (1u<<i))) tiles[t]=0;
+            }
+            continue;
+        }
+        // Include the union of the four footprints. A moving opaque shape
+        // cannot erase underlying tiles based on its centre pose alone.
+        if (p->exposure) {
+            for (uint j=0;j<4;++j) {
+                MCPose q=p->shutter[j];
+                int x0=0, y0=0, x1=MC_TILES, y1=MC_TILES;
+                if (p->kind==6 || p->kind==7 || p->kind==8 || p->kind==15 ||
+                    (p->kind>=17 && p->kind<=22 && p->kind!=20)) {
+                    float r=(q.size/p->unit+2.f)*2.f;
+                    float sx=(float)MC_TILES/frame.width, sy=(float)MC_TILES/frame.height;
+                    x0=(int)floorf(fmaxf(0.f,(q.x-r)*sx));
+                    y0=(int)floorf(fmaxf(0.f,(q.y-r)*sy));
+                    x1=(int)ceilf(fminf(MC_TILES,(q.x+r)*sx));
+                    y1=(int)ceilf(fminf(MC_TILES,(q.y+r)*sy));
+                }
+                for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x)
+                    tiles[y*MC_TILES+x]|=1u<<i;
+            }
+            continue;
+        }
         int x0=0, y0=0, x1=MC_TILES, y1=MC_TILES;
-        if (p->kind==6 || p->kind==7 || p->kind==8 || p->kind==15 || p->kind==17) {
+        if (p->kind==6 || p->kind==7 || p->kind==8 || p->kind==15 || p->kind==17 ||
+            p->kind==18 || p->kind==19 || p->kind==21 || p->kind==22) {
             float r=(p->size/p->unit+2.f)*((p->kind==8 || p->kind==17) ? 1.415f : 1.f);
+            // Iris affects the exterior too, so it must keep every tile.
+            // Ribbon control hull is inside a square of half extent one.
+            if (p->kind==18) r*=1.415f+.5f*p->width;
+            if (p->kind==19) r*=1.f+.5f*p->width+.45f*p->detail;
             float sx=(float)MC_TILES/frame.width, sy=(float)MC_TILES/frame.height;
             x0=(int)floorf(fmaxf(0.f,(p->x-r)*sx));
             y0=(int)floorf(fmaxf(0.f,(p->y-r)*sy));
@@ -162,13 +226,29 @@ static void shapeTiles(MCFrame frame, const MCLayer *layers, uint16_t *tiles) {
         float radius=p->size/p->unit, aspect=fmaxf(p->width,.002f);
         for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
             uint16_t *mask=tiles+y*MC_TILES+x;
-            if (p->kind==7 || p->kind==8) {
+            if (p->kind==6) {
+                // Annulus. Half a tile diagonal plus two pixels encloses every
+                // pixel center and the antialias band, independent of rotation.
+                float dx=(x+.5f)*tw-p->x, dy=(y+.5f)*th-p->y;
+                float r=sqrtf(dx*dx+dy*dy), pad=.5f*sqrtf(tw*tw+th*th)+2.f;
+                if (r>radius+pad || r+pad<radius*(1.f-p->width)) continue;
+            } else if (p->kind==20 && p->opacity==1.f) {
+                // A full destination-in mask erases earlier work on exterior
+                // tiles. Preserve all boundary tiles, even on thin ellipses.
+                float dx=(x+.5f)*tw-p->x, dy=(y+.5f)*th-p->y;
+                float u=fmaxf(0.f,fabsf(dx*p->c+dy*p->s)-hx);
+                float v=fmaxf(0.f,fabsf(dy*p->c-dx*p->s)-hy)/aspect;
+                if (u*u+v*v>(radius+2.f)*(radius+2.f)) {
+                    *mask=0;
+                    continue;
+                }
+            } else if (p->kind==7 || p->kind==8) {
                 float dx=(x+.5f)*tw-p->x, dy=(y+.5f)*th-p->y;
                 float u=fabsf(dx*p->c+dy*p->s), v=fabsf(dy*p->c-dx*p->s);
                 if (u>radius+hx || v>radius*aspect+hy) continue;
                 // Remove covered artwork only if even the farthest point
                 // lies fully inside the opaque interior, clear of AA.
-                if (p->opacity==1.f) {
+                if (p->opacity==1.f && !p->blend) {
                     float a=u+hx, b=(v+hy)/aspect;
                     if (p->kind==8 ? fmaxf(a,b)<radius : a*a+b*b<radius*radius)
                         *mask=0;
@@ -188,6 +268,11 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
     NSUInteger length=(NSUInteger)frame.width*frame.height*4;
     if(!queue || !noSky[view] || command.device!=queue.device ||
        results.device!=queue.device || results.length<length)return NO;
+    // Full vector stacks exceed Metal's inline setBytes limit. The command
+    // retains the immutable copy for all passes, including terrain columns.
+    id<MTLBuffer> uniforms=[queue.device newBufferWithBytes:layers length:sizeof(MCLayer)*frame.count
+                                                  options:MTLResourceStorageModeShared];
+    if (!uniforms) return NO;
     NSMutableDictionary *scratch=producer_motion_scratch();
     id<MTLComputePipelineState> program=pipeline;
     id<MTLTexture> geometry=nil;
@@ -198,10 +283,10 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
     // original positions. Layer indices affect procedural seeds.
     for (uint i=0;i<frame.count;++i) {
         const MCLayer *p=layers+i;
-        if (p->size<=0.f || p->opacity<=0.f) continue;
+        if ((!p->exposure && p->size<=0.f && p->kind!=20 && p->kind!=24) || p->opacity<=0.f) continue;
         if (i) kinds|=1u<<p->kind;
         if (p->kind==9 || p->kind==10) {
-            if (p->angle==0.f) mask|=1u<<i;
+            if (p->angle==0.f && !p->blend && !p->exposure) mask|=1u<<i;
             else allColumns=NO;
         }
     }
@@ -214,6 +299,8 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
         program=worldPaint;
     } else if (shapePaint && !((kinds|(1u<<layers[0].kind)) & ~MC_SHAPES)) {
         program=shapePaint;
+    } else if (opticalPaint && !((kinds|(1u<<layers[0].kind)) & ~MC_OPTICAL)) {
+        program=opticalPaint;
     } else if (terrainColumns && terrainPaint) {
         if (mask) {
             NSUInteger bytes=frame.width*frame.count*sizeof(float);
@@ -227,7 +314,7 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
                 if(!columns)return NO;
                 [columns setComputePipelineState:terrainColumns];
                 [columns setBytes:&frame length:sizeof(frame) atIndex:0];
-                [columns setBytes:layers length:sizeof(MCLayer)*frame.count atIndex:1];
+                [columns setBuffer:uniforms offset:0 atIndex:1];
                 [columns setBuffer:sections offset:0 atIndex:2];
                 [columns setBytes:&mask length:sizeof(mask) atIndex:3];
                 [columns dispatchThreads:MTLSizeMake(frame.width,frame.count,1)
@@ -243,7 +330,7 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
     // Concurrent misses use independent buffers, and no lock spans GPU work.
     id<MTLBuffer> sky = nil;
     uint32_t mode = 0;
-    if (geometry && layers[0].kind==1 && layers[0].size>0.f && !layers[0].stationary) {
+    if (geometry && !layers[0].exposure && layers[0].kind==1 && layers[0].size>0.f && !layers[0].stationary) {
         sky=mcLattice(queue.device,layers[0].seed);
         if (sky) mode=3;
     } else if ((program==pipeline || geometry) && layers[0].kind == 1 && layers[0].stationary && layers[0].opacity == 1.f &&
@@ -270,10 +357,10 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
     if (!encoder) return NO;
     [encoder setComputePipelineState:program];
     [encoder setBytes:&frame length:sizeof(frame) atIndex:0];
-    [encoder setBytes:layers length:sizeof(MCLayer)*frame.count atIndex:1];
+    [encoder setBuffer:uniforms offset:0 atIndex:1];
     [encoder setBuffer:results offset:0 atIndex:2];
     if (geometry) [encoder setTexture:geometry atIndex:0];
-    if (program==shapePaint) {
+    if (program==shapePaint || program==opticalPaint) {
         uint16_t tiles[MC_TILES*MC_TILES]={0};
         shapeTiles(frame,layers,tiles);
         [encoder setBytes:tiles length:sizeof(tiles) atIndex:3];
@@ -372,7 +459,7 @@ static void drawCPU(MCFrame frame, const MCLayer *layers, uint8_t *out) {
     });
 }
 
-// ABI: exactly 16 floats per layer, RGB in display space. Coordinates are
+// ABI: exactly 164 floats per layer, RGB in display space. Coordinates are
 // normalized to the viewport. Radii use the shorter axis. All variable-size
 // data is copied into the encoder before this function returns to Rust.
 static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
@@ -383,11 +470,25 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
     float side = (float)MIN(frame.width, frame.height);
     for (uint32_t i=0; i<frame.count; ++i) {
         MCLayer *p = &params[i];
-        const float *v = layers+i*16;
+        const float *v = layers+i*164;
         for (unsigned j=0; j<16; j++) if (!isfinite(v[j]) || fabsf(v[j])>1e6f) return NO;
-        if (v[0]<0.f || v[0]>17.f || v[0]!=floorf(v[0]) || v[15]<0.f ||
+        if (v[0]<0.f || v[0]>=MC_COUNT || v[0]!=floorf(v[0]) || v[15]<0.f ||
             fabsf(v[1])>4.f || fabsf(v[2])>4.f || fabsf(v[7])>10.f) return NO;
         p->kind = (uint)v[0];
+        if (p->kind==23 || p->kind==24) {
+            if (!(v[16]>=3.f && v[16]<=64.f && v[16]==floorf(v[16])) ||
+                !(v[17]==0.f || v[17]==1.f)) return NO;
+            p->vertices=(uint)v[16];
+            p->alternate=(uint)v[17];
+            p->bounds=V4(4.f,4.f,-4.f,-4.f);
+            for (uint k=0;k<p->vertices;k++) {
+                float x=v[20+k*2],y=v[21+k*2];
+                if (!(fabsf(x)<=4.f && fabsf(y)<=4.f)) return NO;
+                p->points[k]=V2(x,y);
+                p->bounds=V4(fminf(x,p->bounds.x),fminf(y,p->bounds.y),
+                             fmaxf(x,p->bounds.z),fmaxf(y,p->bounds.w));
+            }
+        }
         p->x = v[1] * frame.width;
         p->y = v[2] * frame.height;
         p->size = v[3]>0.f ? fmaxf(v[3],.25f / side) : 0.f;
@@ -402,10 +503,49 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         p->seed = seed + (uint32_t)v[15]*0x7f4a7c15u;
         p->unit = 1.f / side;
         p->angle = v[4] * .01745329252f;
-        if (p->kind==4 || p->kind==12 || p->kind==15) p->angle += fmodf(p->time,1.f)*6.283185307f;
+        if (p->kind==4 || p->kind==12 || p->kind==15 || p->kind==21) p->angle += fmodf(p->time,1.f)*6.283185307f;
         p->c = cosf(p->angle);
         p->s = sinf(p->angle);
-        p->span = .5f * (fabsf(p->c)*frame.width + fabsf(p->s)*frame.height) / side;
+        // Only Mercury and ribbon use span. Evaluate wave phase once per frame.
+        p->span = p->kind==18 ? 1.5f*cosf(fmodf(p->time,1.f)*6.283185307f) :
+                  .5f * (fabsf(p->c)*frame.width + fabsf(p->s)*frame.height) / side;
+        if ((v[18]!=0.f && v[18]!=1.f) || v[19]<0.f || v[19]>4.f || v[19]!=floorf(v[19])) return NO;
+        p->blend=(uint)v[19];
+        p->exposure=(uint)v[18];
+        if (p->exposure) {
+            for (uint j=0;j<4;++j) {
+                const float *sample=v+148+j*4;
+                if (!(fabsf(sample[0])<=4.f && fabsf(sample[1])<=4.f &&
+                      sample[2]>=0.f && sample[2]<=1e6f && fabsf(sample[3])<=1e6f)) return NO;
+                MCPose *q=&p->shutter[j];
+                q->x=sample[0]*frame.width;
+                q->y=sample[1]*frame.height;
+                q->size=sample[2]>0.f ? fmaxf(sample[2],.25f/side) : 0.f;
+                q->angle=p->angle+(sample[3]-v[4])*.01745329252f;
+                q->c=cosf(q->angle);
+                q->s=sinf(q->angle);
+                q->span=p->kind==13 ?
+                    .5f*(fabsf(q->c)*frame.width+fabsf(q->s)*frame.height)/side : p->span;
+            }
+        }
+        if (p->vertices) {
+            // A crossing always touches the unpadded row. Distance only
+            // affects coverage within the stroke and feather radius. Pad
+            // using the smallest pose so that every exposure is covered.
+            float r=p->size;
+            if (p->exposure) for (uint n=0;n<4;n++) r=fminf(r,p->shutter[n].size);
+            float pad=.5f*(fmaxf(p->detail,p->unit/fmaxf(r,p->unit*.25f))
+                         +(p->kind==23 ? p->width : 0.f))+.0001f;
+            p->stripScale=32.f/fmaxf(.0001f,p->bounds.w-p->bounds.y);
+            float y0=p->points[p->vertices-1].y;
+            for (uint k=0;k<p->vertices;k++) {
+                float y1=p->points[k].y;
+                int lo=(int)fmaxf(0.f,(fminf(y0,y1)-p->bounds.y-pad)*p->stripScale);
+                int hi=(int)fminf(31.f,(fmaxf(y0,y1)-p->bounds.y+pad)*p->stripScale);
+                for(int row=lo;row<=hi;row++) p->strips[row][k/32]|=1u<<(k%32);
+                y0=y1;
+            }
+        }
     }
     return YES;
 }
@@ -413,7 +553,7 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
 static const MCLayer *visibleMotion(MCFrame *frame, const MCLayer *params) {
     // Materialize all authored layer IDs before culling covered layers.
     for(uint i=frame->count-1;i>0;--i) {
-        if(params[i].kind<=1 && params[i].opacity==1.f && params[i].size>0.f) {
+        if(!params[i].blend && !params[i].exposure && params[i].kind<=1 && params[i].opacity==1.f && params[i].size>0.f) {
             frame->count-=i;
             return params+i;
         }
@@ -515,21 +655,27 @@ int producer_motion_prepare_live(const char *msl) {
 
 // The room owns the command buffer. No commit, wait or CPU readback on Program.
 void producer_motion_encode_live(id<MTLCommandBuffer> command, id<MTLTexture> target,
-                                 uint32_t seed, float seconds, const float *layers, uint32_t count) {
+                                 uint32_t seed, float seconds, const float *layers, uint32_t count, uint32_t divisor) {
     if (!atomic_load(&liveReady) || !command || !target ||
         target.device != live.device || target.pixelFormat != MTLPixelFormatBGRA8Unorm) return;
     @try {
         MCLayer params[16] = {0};
-        MCFrame frame = {(uint)target.width, (uint)target.height, count};
+        // Draw the timeline artwork in a bounded station mark. Preserve canvas aspect.
+        if (divisor != 1 && divisor != 2 && divisor != 6) return;
+        MCFrame frame = {(uint)target.width / divisor, (uint)target.height / divisor, count};
         if (!materialize(frame, seed, seconds, layers, params)) return;
+        id<MTLBuffer> uniforms=[command.device newBufferWithBytes:params length:sizeof(MCLayer)*count
+                                                          options:MTLResourceStorageModeShared];
+        if (!uniforms) return;
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = target;
         pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
         [encoder setRenderPipelineState:live];
+        if (divisor > 1) [encoder setScissorRect:(MTLScissorRect){0,0,frame.width,frame.height}];
         [encoder setFragmentBytes:&frame length:sizeof(frame) atIndex:0];
-        [encoder setFragmentBytes:params length:sizeof(MCLayer)*count atIndex:1];
+        [encoder setFragmentBuffer:uniforms offset:0 atIndex:1];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [encoder endEncoding];
     } @catch (NSException *exception) {

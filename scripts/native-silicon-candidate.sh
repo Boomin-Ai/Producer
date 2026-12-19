@@ -62,6 +62,8 @@ build)
   unzip -p "$RUNNER_TEMP/gh_2.85.0_macOS_arm64.zip" '*/bin/gh' > "$bin/gh"
   chmod 755 "$bin/ffmpeg" "$bin/gh"
   bash scripts/producer-motion.sh stage "$app"
+  bash scripts/stage-authoring.sh "$app"
+  "$app/Contents/Resources/ProducerMotion/author/producer" reference list >/dev/null
   ;;
 test)
   # Separate compilation from execution so a stalled UI test yields a macOS thread sample.

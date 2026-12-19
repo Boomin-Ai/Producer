@@ -10,6 +10,10 @@ pub struct Scene {
     pub input_grades: Option<crate::live_sources::GradeTable>,
     pub sizes: [OutputSize;2],
     pub visuals: Arc<Visuals>,
+    pub set_time: Option<f64>,
+    pub live_time: f64,
+    pub voice: f32,
+    pub resonance: Option<crate::render_graph::resonance::Frame>,
     pub dj_title: Option<Arc<platform::TextCache>>,
     pub revision: u64,
     pub outgoing: Option<platform::OutgoingScene>,
@@ -50,9 +54,12 @@ fn render_worker(target: RenderTarget, state: Arc<State>, relief: bool)
             for (i,size) in slot.scene.sizes.iter().enumerate() {
                 let bit=1<<i;
                 if slot.accepted.load(Ordering::Acquire)&bit != 0 {continue;}
-                if target.render_scene(i,size.width,size.height,&slot.scene.draws[i],&slot.frames,
+                if target.render_world(i,size.width,size.height,&slot.scene.draws[i],&slot.frames,
                     &slot.scene.visuals.text,slot.scene.dj_title.as_deref(),slot.scene.input_grades.as_ref(),slot.pts,slot.scene.revision,
-                    slot.scene.outgoing.as_ref()) {
+                    slot.scene.outgoing.as_ref(),slot.scene.visuals.motion_badge.as_ref().zip(slot.scene.set_time),
+                    slot.scene.visuals.motion_scene.as_ref().zip(slot.scene.set_time).map(|(scene,timeline)|
+                        crate::render_graph::procedural::Sample {scene,live:slot.scene.live_time,timeline,voice:slot.scene.voice}).map(platform::World::Undertow)
+                        .or_else(||slot.scene.resonance.map(platform::World::Resonance))) {
                     slot.accepted.fetch_or(bit,Ordering::Release);
                     state.sent.fetch_add(1,Ordering::Relaxed);
                 }

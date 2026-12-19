@@ -72,6 +72,8 @@ struct Playback {
     through: u64,
     drawn: u64,
     stalls: u64,
+    #[cfg(debug_assertions)]
+    intervals_us: Vec<u64>,
     longest: Duration,
     peak_lag: Option<u64>,
     path: &'static str,
@@ -83,6 +85,10 @@ impl Playback {
         if let Some(last) = self.last {
             let gap = at.saturating_duration_since(last);
             self.longest = self.longest.max(gap);
+            #[cfg(debug_assertions)]
+            if self.intervals_us.len() < 1200 {
+                self.intervals_us.push(gap.as_micros() as u64);
+            }
             if gap.as_secs_f64() * f64::from(self.fps) > 1.5 {
                 self.stalls += 1;
             }
@@ -288,6 +294,21 @@ impl Telemetry {
                 && play.published == next
                 && next.checked_sub(play.through) == Some(1)
         })
+    }
+
+    // The private playback probe is capped at 1200 frames. Report every
+    // outlier as well as the tail, independently for the two orientations.
+    #[cfg(debug_assertions)]
+    pub(super) fn pacing_report(&self) -> String {
+        let intervals = self.0.lock().unwrap().monitors.each_ref().map(|m|m.draws.play.intervals_us.clone());
+        let views = intervals.map(|mut samples| {
+            let gaps = samples.iter().enumerate().filter(|(_,n)|**n > 50_000)
+                .map(|(i,n)|[i as u64+1,*n]).collect::<Vec<_>>();
+            samples.sort_unstable();
+            let quantile = |p:usize| samples.get((samples.len()*p).div_ceil(100).saturating_sub(1)).copied();
+            serde_json::json!({"intervals":samples.len(),"p95us":quantile(95),"p99us":quantile(99),"maxUs":samples.last(),"gapIntervals":gaps})
+        });
+        serde_json::to_string(&views).unwrap_or_default()
     }
 
     pub(super) fn fallback(&self, i: usize, clock: &Arc<Transport>) {

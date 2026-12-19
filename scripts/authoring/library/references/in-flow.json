@@ -1,0 +1,518 @@
+{
+  "fps": 30,
+  "cuts": [
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 0,
+      "duration": 259,
+      "sourceIn": 14
+    },
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 264,
+      "duration": 72,
+      "sourceIn": 288
+    },
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 336,
+      "duration": 72,
+      "sourceIn": 399
+    },
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 408,
+      "duration": 50,
+      "sourceIn": 481
+    },
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 462,
+      "duration": 33,
+      "sourceIn": 554
+    },
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 504,
+      "duration": 45,
+      "sourceIn": 613
+    },
+    {
+      "slot": 1,
+      "lane": -2,
+      "start": 552,
+      "duration": 46,
+      "sourceIn": 684
+    },
+    {
+      "slot": 2,
+      "lane": -1,
+      "start": 0,
+      "duration": 648,
+      "sourceIn": 0
+    },
+    {
+      "slot": 3,
+      "lane": 1,
+      "start": 0,
+      "duration": 64,
+      "sourceIn": 0
+    },
+    {
+      "slot": 4,
+      "lane": 1,
+      "start": 64,
+      "duration": 93,
+      "sourceIn": 0
+    },
+    {
+      "slot": 5,
+      "lane": 1,
+      "start": 157,
+      "duration": 48,
+      "sourceIn": 0
+    },
+    {
+      "slot": 6,
+      "lane": 1,
+      "start": 205,
+      "duration": 22,
+      "sourceIn": 0
+    },
+    {
+      "slot": 3,
+      "lane": 1,
+      "start": 227,
+      "duration": 37,
+      "sourceIn": 0
+    },
+    {
+      "slot": 4,
+      "lane": 1,
+      "start": 264,
+      "duration": 72,
+      "sourceIn": 0
+    },
+    {
+      "slot": 7,
+      "lane": 1,
+      "start": 336,
+      "duration": 72,
+      "sourceIn": 0
+    },
+    {
+      "slot": 8,
+      "lane": 1,
+      "start": 408,
+      "duration": 54,
+      "sourceIn": 0
+    },
+    {
+      "slot": 4,
+      "lane": 1,
+      "start": 462,
+      "duration": 46,
+      "sourceIn": 0
+    },
+    {
+      "slot": 9,
+      "lane": 1,
+      "start": 508,
+      "duration": 44,
+      "sourceIn": 0
+    },
+    {
+      "slot": 3,
+      "lane": 1,
+      "start": 552,
+      "duration": 36,
+      "sourceIn": 0
+    },
+    {
+      "slot": 4,
+      "lane": 1,
+      "start": 588,
+      "duration": 60,
+      "sourceIn": 0
+    },
+    {
+      "slot": 10,
+      "lane": 2,
+      "start": 32,
+      "duration": 32,
+      "sourceIn": 0
+    },
+    {
+      "slot": 11,
+      "lane": 2,
+      "start": 64,
+      "duration": 42,
+      "sourceIn": 0
+    },
+    {
+      "slot": 12,
+      "lane": 2,
+      "start": 106,
+      "duration": 47,
+      "sourceIn": 0
+    },
+    {
+      "slot": 13,
+      "lane": 2,
+      "start": 153,
+      "duration": 52,
+      "sourceIn": 0
+    },
+    {
+      "slot": 14,
+      "lane": 2,
+      "start": 264,
+      "duration": 36,
+      "sourceIn": 0
+    },
+    {
+      "slot": 15,
+      "lane": 2,
+      "start": 300,
+      "duration": 36,
+      "sourceIn": 0
+    },
+    {
+      "slot": 16,
+      "lane": 2,
+      "start": 336,
+      "duration": 72,
+      "sourceIn": 0
+    },
+    {
+      "slot": 17,
+      "lane": 2,
+      "start": 408,
+      "duration": 54,
+      "sourceIn": 0
+    },
+    {
+      "slot": 18,
+      "lane": 2,
+      "start": 462,
+      "duration": 46,
+      "sourceIn": 0
+    },
+    {
+      "slot": 19,
+      "lane": 2,
+      "start": 552,
+      "duration": 36,
+      "sourceIn": 0
+    },
+    {
+      "slot": 20,
+      "lane": 3,
+      "start": 79,
+      "duration": 40,
+      "sourceIn": 0
+    },
+    {
+      "slot": 21,
+      "lane": 3,
+      "start": 276,
+      "duration": 45,
+      "sourceIn": 0
+    },
+    {
+      "slot": 22,
+      "lane": 3,
+      "start": 359,
+      "duration": 49,
+      "sourceIn": 0
+    },
+    {
+      "slot": 23,
+      "lane": 3,
+      "start": 416,
+      "duration": 46,
+      "sourceIn": 0
+    },
+    {
+      "slot": 24,
+      "lane": 4,
+      "start": 92,
+      "duration": 61,
+      "sourceIn": 0
+    },
+    {
+      "slot": 25,
+      "lane": 4,
+      "start": 424,
+      "duration": 38,
+      "sourceIn": 0
+    },
+    {
+      "slot": 26,
+      "lane": 5,
+      "start": 598,
+      "duration": 50,
+      "sourceIn": 0
+    },
+    {
+      "slot": 27,
+      "lane": 6,
+      "start": 0,
+      "duration": 32,
+      "sourceIn": 0
+    },
+    {
+      "slot": 26,
+      "lane": 6,
+      "start": 238,
+      "duration": 26,
+      "sourceIn": 0
+    },
+    {
+      "slot": 28,
+      "lane": 6,
+      "start": 379,
+      "duration": 29,
+      "sourceIn": 0
+    },
+    {
+      "slot": 28,
+      "lane": 6,
+      "start": 588,
+      "duration": 60,
+      "sourceIn": 0
+    },
+    {
+      "slot": 29,
+      "lane": 7,
+      "start": 19,
+      "duration": 17,
+      "sourceIn": 0
+    },
+    {
+      "slot": 29,
+      "lane": 7,
+      "start": 139,
+      "duration": 17,
+      "sourceIn": 0
+    },
+    {
+      "slot": 29,
+      "lane": 7,
+      "start": 192,
+      "duration": 17,
+      "sourceIn": 0
+    },
+    {
+      "slot": 29,
+      "lane": 7,
+      "start": 468,
+      "duration": 17,
+      "sourceIn": 0
+    }
+  ],
+  "motion": [
+    {
+      "id": "openring",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.1,
+      "start": 29,
+      "duration": 10,
+      "color": "#75F3C5",
+      "composition": {
+        "seed": 19,
+        "layers": [
+          {
+            "id": "tap",
+            "kind": "ring",
+            "color": "#75F3C5",
+            "accent": "#75F3C5",
+            "x": 0.59,
+            "y": 0.53,
+            "width": 0.13,
+            "keys": [
+              {
+                "at": 0,
+                "property": "size",
+                "value": 0.008,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "size",
+                "value": 0.13,
+                "easing": "ease"
+              },
+              {
+                "at": 0,
+                "property": "opacity",
+                "value": 1,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "opacity",
+                "value": 0,
+                "easing": "ease"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "dockring",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.1,
+      "start": 149,
+      "duration": 10,
+      "color": "#75F3C5",
+      "composition": {
+        "seed": 139,
+        "layers": [
+          {
+            "id": "tap",
+            "kind": "ring",
+            "color": "#75F3C5",
+            "accent": "#75F3C5",
+            "x": 0.49,
+            "y": 0.71,
+            "width": 0.13,
+            "keys": [
+              {
+                "at": 0,
+                "property": "size",
+                "value": 0.008,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "size",
+                "value": 0.13,
+                "easing": "ease"
+              },
+              {
+                "at": 0,
+                "property": "opacity",
+                "value": 1,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "opacity",
+                "value": 0,
+                "easing": "ease"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "expandring",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.1,
+      "start": 202,
+      "duration": 10,
+      "color": "#75F3C5",
+      "composition": {
+        "seed": 192,
+        "layers": [
+          {
+            "id": "tap",
+            "kind": "ring",
+            "color": "#75F3C5",
+            "accent": "#75F3C5",
+            "x": 0.65,
+            "y": 0.4,
+            "width": 0.13,
+            "keys": [
+              {
+                "at": 0,
+                "property": "size",
+                "value": 0.008,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "size",
+                "value": 0.13,
+                "easing": "ease"
+              },
+              {
+                "at": 0,
+                "property": "opacity",
+                "value": 1,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "opacity",
+                "value": 0,
+                "easing": "ease"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "inviteclickring",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.1,
+      "start": 478,
+      "duration": 10,
+      "color": "#75F3C5",
+      "composition": {
+        "seed": 468,
+        "layers": [
+          {
+            "id": "tap",
+            "kind": "ring",
+            "color": "#75F3C5",
+            "accent": "#75F3C5",
+            "x": 0.69,
+            "y": 0.54,
+            "width": 0.13,
+            "keys": [
+              {
+                "at": 0,
+                "property": "size",
+                "value": 0.008,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "size",
+                "value": 0.13,
+                "easing": "ease"
+              },
+              {
+                "at": 0,
+                "property": "opacity",
+                "value": 1,
+                "easing": "ease"
+              },
+              {
+                "at": 9,
+                "property": "opacity",
+                "value": 0,
+                "easing": "ease"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

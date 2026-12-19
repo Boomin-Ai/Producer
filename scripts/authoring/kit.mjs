@@ -8,8 +8,57 @@ const props={
 function requireValue(ok,field){
   if(!ok) throw Error('Invalid motion '+field)
 }
+// Resolve high-level choreography once, on authoring. The editable native keys
+// become the only source of truth on playback, export, live and backwards seeks.
+function cubic(points,t){
+  requireValue(Array.isArray(points)&&points.length===4&&
+    points.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(Number.isFinite)),'cubic path')
+  const u=1-t
+  return [0,1].map(i=>points[0][i]*u*u*u+3*points[1][i]*u*u*t+
+    3*points[2][i]*u*t*t+points[3][i]*t*t*t)
+}
+function choreography(spec,duration){
+  requireValue(spec&&typeof spec==='object'&&Object.keys(spec).every(k=>k==='path'||k==='spring'),
+    'expected keyframes or path/spring')
+  requireValue(Number.isSafeInteger(duration)&&duration>=2,'choreography duration')
+  const samples=new Map()
+  function sample(count,fn){
+    // Space samples on distinct integral frames and always hit the two endpoints.
+    const n=Math.min(count-1,duration-1)
+    for(let i=0;i<=n;i++){
+      const at=Math.round(i*(duration-1)/n)
+      const offset=at/(duration-1)
+      samples.set(at,{...samples.get(at),offset,...fn(offset)})
+    }
+  }
+  if(spec.path!==undefined){
+    sample(spec.spring===undefined?32:18,t=>{
+      const [x,y]=cubic(spec.path,t)
+      return {x,y}
+    })
+  }
+  if(spec.spring!==undefined){
+    const s=spec.spring
+    requireValue(s&&typeof s==='object'&&Object.keys(s).every(k=>['property','from','to','cycles','damping'].includes(k)),'spring')
+    const {property,from,to,cycles=2,damping=6}=s
+    requireValue(typeof property==='string'&&property!=='offset'&&property!=='easing'&&
+      !(spec.path&&['x','y'].includes(property)),'spring property')
+    requireValue([from,to,cycles,damping].every(Number.isFinite)&&cycles>=.25&&cycles<=4&&
+      damping>=2&&damping<=16&&duration>=Math.ceil(cycles*4)+1,'spring timing')
+    const w=2*Math.PI*cycles
+    // Underdamped unit step with zero initial velocity. Remove residual
+    // displacement smoothly to land on the exact target at the last key.
+    const step=t=>1-Math.exp(-damping*t)*(Math.cos(w*t)+damping/w*Math.sin(w*t))
+    const residual=1-step(1)
+    sample(spec.path?28:48,t=>({
+      [property]:t===1?to:from+(to-from)*(step(t)+residual*t*t*(3-2*t))
+    }))
+  }
+  return [...samples.values()].sort((a,b)=>a.offset-b.offset)
+}
 export function compileKeys(points,target,duration,base=0){
-  requireValue(Array.isArray(points)&&points.length>0&&points.length<=64,'keyframes')
+  if(!Array.isArray(points)) points=choreography(points,duration)
+  requireValue(points.length>0&&points.length<=64,'keyframes')
   const keys=[]
   let previous=-1
   for(const {offset,easing='linear',...values} of points){
@@ -33,6 +82,25 @@ export function recipe(c){
   const {recipe:name,duration:d,x=.5,y=.5,count=nDefault(name),size=.18}=c
   requireValue(!c.clip&&!c.shape&&!c.keyframes&&!c.effect&&!c.exit,'recipe with conflicting fields')
   requireValue(Number.isSafeInteger(d)&&d>=8,'recipe duration')
+  if(name==='lettering'){
+    requireValue(typeof c.text==='string'&&c.text.trim()&&!/[\r\n]/.test(c.text),'lettering text')
+    const glyphs=Array.from(new Intl.Segmenter('en',{granularity:'grapheme'}).segment(c.text.trim()),g=>g.segment)
+    const step=c.stagger??2
+    requireValue(glyphs.length<=24&&Number.isSafeInteger(step)&&step>=0&&d>=step*(glyphs.length-1)+4,'lettering length')
+    const place=(view,t)=>{
+      const cx=view.x??x,cy=view.y??y
+      const [px,py]=view.baseline!==undefined?cubic(view.baseline,t):
+        [cx+(t-.5)*(view.span??c.span??.65),cy]
+      return {x:px,y:py,size:view.size??c.size??.06}
+    }
+    return glyphs.flatMap((text,i)=>{
+      if(!text.trim())return []
+      const t=glyphs.length===1?.5:i/(glyphs.length-1)
+      const wide=place(c,t)
+      return [{...c,id:c.id+'-'+i,text,start:c.start+i*step,duration:d-i*step,...wide,
+        portrait:c.portrait?place(c.portrait,t):wide,effect:'rise',attack:4}]
+    })
+  }
   if(name==='cascade'){
     requireValue(typeof c.text==='string'&&c.text.trim(),'cascade text')
     const words=c.text.trim().split(/\s+/u)
@@ -69,3 +137,10 @@ export function recipe(c){
   return [{...c,text:c.text??name,shape:layers[0].shape,effect:'none',layers}]
 }
 function nDefault(name){return name==='ripple'?3:name==='shutter'?2:10}
+
+// Direct shape cues have a single layer, so a mask needs a composition.
+export function pathShape(cue) {
+  requireValue(cue.invert === undefined, 'use a mask layer to invert')
+  return {nodes: structuredClone(cue.nodes), detail: cue.detail ?? 0,
+    accent: cue.accent ?? cue.color ?? '#FFFFFF', strokeOnly: cue.strokeOnly ?? false}
+}

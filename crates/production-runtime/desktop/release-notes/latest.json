@@ -1,17 +1,17 @@
 [
   {
+    "icon": "camera",
+    "title": "Make a live set react to sound",
+    "description": "Build Resonance or Undertow with the Producer CLI. In Resonance, adjust light, materials, camera movement and audio response from the Inspector."
+  },
+  {
     "icon": "timeline",
-    "title": "Fine-tune motion in the Inspector",
-    "description": "Type precise values and hex colors, move a keyframe by one frame or jump to an exact time. Swap shapes while keeping their colors and curves."
+    "title": "Reuse editable Motion designs",
+    "description": "Start with 100 designs and adapt shapes, paths, lettering, timing and effects for landscape and portrait."
   },
   {
     "icon": "studio",
-    "title": "Turn web animations into editable layers",
-    "description": "Use the open-source Producer CLI to convert supported web text and shapes into native titles and Motion layers. Adjust portrait framing separately."
-  },
-  {
-    "icon": "camera",
-    "title": "Preview both formats together",
-    "description": "Landscape and portrait playback now share tighter frame timing. Producer skips work on covered shapes and transparent web frames."
+    "title": "Give your agent a working example",
+    "description": "The CLI and MCP share seven timeline references and five set designs. Reuse the cuts and compositions with your own media."
   }
 ]

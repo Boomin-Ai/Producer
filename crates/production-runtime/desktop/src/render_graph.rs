@@ -2,6 +2,8 @@
 //! belong to the backend. Authored programs see two read-only input textures.
 pub(crate) mod overlay;
 pub(crate) mod composition;
+pub(crate) mod procedural;
+pub(crate) mod resonance;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use naga::{back::msl, valid, ShaderStage, Statement};

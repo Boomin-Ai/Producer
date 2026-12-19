@@ -347,12 +347,25 @@ pub fn put_key(keys: &mut Vec<Keyframe>, property: &str, at: u64, value: f64) {
 }
 
 pub(super) fn sample(keys: &[Keyframe], property: &str, at: u64, default: f64) -> f64 {
+    sample_offset(keys, property, at, 0., default)
+}
+
+// Keep integer comparisons for the enclosing interval, including very long
+// timelines. Negative offsets sample the segment ending at this frame.
+pub(super) fn sample_offset(
+    keys: &[Keyframe], property: &str, at: u64, offset: f64, default: f64,
+) -> f64 {
+    let (at, fraction) = if offset < 0. && at > 0 {
+        (at - 1, 1. + offset)
+    } else {
+        (at, offset.max(0.))
+    };
     let points = keys.iter().filter(|k| k.property == property);
     let left = points.clone().filter(|k| k.at <= at).max_by_key(|k| k.at);
     let right = points.filter(|k| k.at > at).min_by_key(|k| k.at);
     match (left, right) {
         (Some(a), Some(b)) => {
-            let t = (at - a.at) as f64 / (b.at - a.at) as f64;
+            let t = ((at - a.at) as f64 + fraction) / (b.at - a.at) as f64;
             let mix = a.interpolate(t);
             a.value + (b.value - a.value) * mix
         }

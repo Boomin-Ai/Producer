@@ -159,8 +159,8 @@ impl Session {
     pub(crate) fn bench_delivery(&self) -> String {
         let stats=&self.player.stats;
         let delivered=self.surfaces.each_ref().map(|s|(s.latest().map(|f|f.size),s.last_error()));
-        format!("delivery native={} packed={} surfaces={delivered:?} scheduled={} {}",
-            stats.direct_surfaces.swap(0,Ordering::Relaxed),stats.packed_surfaces.swap(0,Ordering::Relaxed),super::gpu_mix::SCHEDULED.swap(0,Ordering::Relaxed),super::gpu_mix::timing_report())
+        format!("delivery native={} packed={} surfaces={delivered:?} scheduled={} {}\npacing-us {}",
+            stats.direct_surfaces.swap(0,Ordering::Relaxed),stats.packed_surfaces.swap(0,Ordering::Relaxed),super::gpu_mix::SCHEDULED.swap(0,Ordering::Relaxed),super::gpu_mix::timing_report(),stats.telemetry.pacing_report())
     }
     pub(crate) fn bench_grade(&mut self,i:u64){
         let Some(c)=self.edit.clips.iter().filter(|c|self.edit.visible(c)&&c.start<=self.position&&self.position<c.end()).max_by_key(|c|c.lane) else{return};

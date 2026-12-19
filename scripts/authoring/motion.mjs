@@ -1,13 +1,13 @@
 import {validItemId} from './ids.mjs'
 import {composition,fields,list} from '../producer-story.mjs'
-import {compileKeys,recipe} from './kit.mjs'
+import {compileKeys,recipe,pathShape} from './kit.mjs'
 // Compile choreography to native titles and source-time clip keys. No web cache.
 const enters = {rise:'rise', slide:'left', pop:'pop', fade:'fade', none:null,
   left:'left', right:'right', up:'up', down:'down', zoomIn:'zoomIn', zoomOut:'zoomOut'}
-const shapes = ['disc','ring','box','capsule','polygon','radial','bounce','fill','sky','particle','flare','trail','burst','waves','ridge','grain','turbine','mercury']
+const shapes = ['disc','ring','box','capsule','polygon','radial','bounce','fill','sky','particle','flare','trail','burst','waves','ridge','grain','turbine','mercury','ribbon','neon','iris','prism','haze','path']
 export const motionExamples = [
   {id:'hook',text:'STOP',effect:'rise',start:0,duration:30,portrait:{x:.5,y:.4,size:.1}},
-  {id:'ping',shape:'ring',effect:'pop',start:12,duration:16,size:.2,exit:'fade'},
+  {id:'ping',shape:'ring',effect:'pop',shutter:180,start:12,duration:16,size:.2,exit:'fade'},
   {clip:'host',effect:'punch',scale:1.14,attack:6},
   {id:'logo',text:'Signal',start:24,duration:36,composition:{layers:[
     {id:'pulse',kind:'ring',width:.07,detail:1,keyframes:[{offset:0,size:0,opacity:1},{offset:1,size:.32,opacity:0}]},
@@ -65,7 +65,9 @@ function title(c,profile) {
     p.x=p.y=style.portrait.x=style.portrait.y=.5
     // A 0.1 parent is unit scale in the native composition sampler.
     p.size=style.portrait.size=.1
+    if(c.shutter!==undefined) layer.shutter=c.shutter
     layer.width=c.width??(shape==='disc'?1:.08)
+    if(shape==='path') Object.assign(layer,pathShape({...c,color}))
     if(shape==='ring'||shape==='disc') layer.detail=shape==='ring'?1:0
     if (attack && duration>1) {
       const property=effect==='pop'?'size':effect==='fade'?'opacity':['slide','left','right'].includes(effect)?'x':'y'
@@ -77,7 +79,7 @@ function title(c,profile) {
       check(exit==='fade' && duration-release>attack,'shape exit requires fade and a hold')
       layer.keys.push(key('opacity',duration-release-1,1),key('opacity',duration-1,0))
     }
-    style.motion={design:'composition',composition:{seed:0,layers:[layer]}}
+    style.motion={design:'composition',composition:composition({seed:0,layers:[layer],duration})}
   } else {
     style.animation={}
     if (attack) style.animation.enter={kind:enters[effect],frames:attack}
@@ -106,6 +108,9 @@ export function applyMotion(project,cues,profile={}) {
   const ids=new Set([...edit.clips,...edit.titles].map(item=>item.id))
   for (const source of cues) {
     check(source && !Object.hasOwn(source,'layers'),'unexpected layers')
+    check(source.blend===undefined,'blend belongs on a composition layer')
+    check(source.shutter===undefined || (source.shape && !source.recipe && !source.clip),
+      'shutter belongs on a shape or composition layer')
     if(source.composition!==undefined){
       check(!ids.has(source.id),'duplicate id '+source.id)
       edit.titles.push(layered(source,profile))

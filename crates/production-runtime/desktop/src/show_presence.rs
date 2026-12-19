@@ -206,6 +206,7 @@ impl Lease {
     pub fn expired(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
+    pub(crate) fn hand_count(&self) -> usize { self.hands.lock().unwrap().len() }
     pub fn hands(&self) -> Vec<Hand> {
         self.hands.lock().unwrap().clone()
     }

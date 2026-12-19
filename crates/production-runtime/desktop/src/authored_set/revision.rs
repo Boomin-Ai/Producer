@@ -27,12 +27,12 @@ fn hash<T: Serialize>(value: &T) -> Result<String> {
 pub struct SavedDesign {
     version: u32,
     pub(super) source: Value,
-    source_hash: String,
+    pub(super) source_hash: String,
     set_hash: String,
 }
 
 impl SavedDesign {
-    fn new(source: Value, set: &Set) -> Result<Self> {
+    pub(super) fn new(source: Value, set: &Set) -> Result<Self> {
         Ok(Self {
             version: 1,
             source_hash: hash(&source)?,

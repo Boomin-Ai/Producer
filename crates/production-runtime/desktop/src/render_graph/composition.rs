@@ -20,12 +20,42 @@ pub(crate) struct Frame {
     pub seed:u32,
     pub seconds:f32,
     pub count:u32,
-    pub layers:[[f32;16];16],
+    pub layers:[[f32;164];16],
 }
 
 fn rgb(s:&str)->Result<[f32;3]> {
     let value=u32::from_str_radix(s.strip_prefix('#').context("Missing color")?,16)?;
     Ok([((value>>16)&255) as f32/255.,((value>>8)&255) as f32/255.,(value&255) as f32/255.])
+}
+
+// The first sixteen scalars keep their existing meaning. Slots 16..20
+// carry geometry and effect metadata, 20..148 hold up to 64 XY pairs.
+// Share spare segments across cubic edges, always retaining every anchor.
+fn pack_path(row:&mut [f32;164],layer:&producer_production_contract::editorial::MotionLayer)->Result<()> {
+    let nodes=&layer.nodes;
+    ensure!((3..=32).contains(&nodes.len()) && nodes.iter().all(|n|n.valid()), "Invalid path nodes");
+    let edges=||nodes.iter().zip(nodes.iter().cycle().skip(1));
+    let curves=edges().filter(|(a,b)|a.outgoing.is_some()||b.incoming.is_some()).count();
+    let steps=(1+(64-nodes.len())/curves.max(1)).min(32);
+    let mut count=0;
+    for (a,b) in edges(){
+        let n=if a.outgoing.is_some()||b.incoming.is_some(){steps}else{1};
+        let start=[a.x,a.y];
+        let end=[b.x,b.y];
+        let c=a.outgoing.unwrap_or(start);
+        let d=b.incoming.unwrap_or(end);
+        for j in 0..n {
+            let t=j as f64/n as f64;
+            let u=1.-t;
+            for axis in 0..2 {
+                row[20+count*2+axis]=(u*u*u*start[axis]+3.*u*u*t*c[axis]+3.*u*t*t*d[axis]+t*t*t*end[axis]) as f32;
+            }
+            count+=1;
+        }
+    }
+    row[16]=count as f32;
+    row[17]=if layer.invert||layer.stroke_only {1.} else {0.};
+    Ok(())
 }
 
 impl Frame {
@@ -42,21 +72,42 @@ impl Frame {
         let turn=pose.angle.value(local);
         let (sin,cos)=turn.to_radians().sin_cos();
         let opacity=(t.sample("opacity",local)*(1.+pose.opacity.value(local))).clamp(0.,1.);
-        let mut f=Self{seed:c.seed,seconds:((local as i128+scene.offset as i128) as f64/fps as f64).max(0.) as f32,count:c.layers.len() as u32,layers:[[0.;16];16]};
+        let mut f=Self{seed:c.seed,seconds:((local as i128+scene.offset as i128) as f64/fps as f64).max(0.) as f32,count:c.layers.len() as u32,layers:[[0.;164];16]};
         for (i,l) in c.layers.iter().enumerate(){
             let v=|p|l.sample(p,local);
-            let dx=(v("x")-0.5)*w as f64*sx;
-            let dy=(v("y")-0.5)*h as f64*sy;
-            let x=t.sample("x",local)+pose.x.value(local)+(dx*cos-dy*sin)/w as f64;
-            let y=t.sample("y",local)+pose.y.value(local)+(dx*sin+dy*cos)/h as f64;
-            let size=v("size")*sx.abs();
+            let transform=|offset:f64|{
+                let sample=|name|l.subframe(name,local,offset);
+                let dx=(sample("x")-0.5)*w as f64*sx;
+                let dy=(sample("y")-0.5)*h as f64*sy;
+                let x=t.sample("x",local)+pose.x.value(local)+(dx*cos-dy*sin)/w as f64;
+                let y=t.sample("y",local)+pose.y.value(local)+(dx*sin+dy*cos)/h as f64;
+                [x as f32,y as f32,(sample("size")*sx.abs()) as f32,(sample("angle")+turn) as f32]
+            };
+            let center=transform(0.);
+            let [x,y,size,angle]=center;
             let width=v("width")*(sy.abs()/sx.abs().max(0.00001));
             let index=MOTION_KINDS.iter().position(|p|*p==l.kind).context("Unrecognized drawing primitive")?;
             let [r,g,b]=rgb(&l.color)?;
             let [a,d,e]=rgb(&l.accent)?;
-            f.layers[i]=[index as f32,x as f32,y as f32,size as f32,(v("angle")+turn) as f32,
+            f.layers[i][..16].copy_from_slice(&[index as f32,x,y,size,angle,
               (v("opacity")*opacity) as f32,width.clamp(0.,1.) as f32,v("speed") as f32,v("detail") as f32,
-              r,g,b,a,d,e,i as f32];
+              r,g,b,a,d,e,i as f32]);
+            let row=&mut f.layers[i];
+            row[19]=l.blend_index().context("Invalid layer blend mode")? as f32;
+            if l.shutter>0 && !l.keys.is_empty() {
+                // Four midpoint samples centred on the selected frame.
+                // Hold the parent and procedural clock fixed. Static holds
+                // still take the one-sample path, including at trim edges.
+                ensure!(l.shutter<=360,"Invalid shutter angle");
+                for (j,phase) in [-3.,-1.,1.,3.].into_iter().enumerate() {
+                    let pose=transform(phase*f64::from(l.shutter)/2880.);
+                    if pose!=center { row[18]=1.; }
+                    row[148+j*4..152+j*4].copy_from_slice(&pose);
+                }
+            }
+            if matches!(l.kind.as_str(),"path"|"mask") {
+                pack_path(&mut f.layers[i],l)?;
+            }
         }
         Ok(f)
     }
@@ -86,17 +137,17 @@ mod tests {
 
     #[test]
     fn motion_specializations_match_general_pass() -> Result<()> {
-        let make = |kind: f32| [kind,0.5,0.5,0.28,0.,1.,0.5,1.,0.6,
-                                0.72,0.3,0.1,0.2,0.3,0.96,0.];
+        let make = |kind: f32| { let mut row=[0.;164]; row[..16].copy_from_slice(&[kind,0.5,0.5,0.28,0.,1.,0.5,1.,0.6,
+                                0.72,0.3,0.1,0.2,0.3,0.96,0.]); row };
         for (w,h) in [(160,90),(90,160),(192,108)] {
             for (kinds, extra) in [([1.,2.,4.,4.,11.],7.),([0.,7.,10.,9.,11.],2.),
-                                   ([6.,7.,8.,15.,17.],2.)] {
-                let mut f=Frame{seed:73,seconds:0.6,count:5,layers:[[0.;16];16]};
+                                   ([6.,7.,8.,15.,17.],2.), ([18.,19.,21.,22.,20.],2.)] {
+                let mut f=Frame{seed:73,seconds:0.6,count:5,layers:[[0.;164];16]};
                 for (i, kind) in kinds.into_iter().enumerate() {
                     f.layers[i]=make(kind);
                     f.layers[i][15]=i as f32;
                 }
-                if kinds[0]==6. {
+                if kinds[0]==6. || kinds[0]==18. {
                     // Rotated shapes crossing tile edges, one partially off-screen.
                     for i in 0..5 {
                         f.layers[i][1]=i as f32*0.26;
@@ -125,8 +176,8 @@ mod tests {
     fn design_layers_preserve_geometry_and_seek() -> Result<()> {
         for (w,h) in [(200,120),(120,200)] {
             let (x,y)=(w/2,h/2);
-            let mut f=Frame{seed:0,seconds:0.,count:1,layers:[[0.;16];16]};
-            f.layers[0]=[14.,0.5,0.5,0.25,0.,1.,0.5,1.,0.2,1.,0.,0.,0.,0.,1.,0.];
+            let mut f=Frame{seed:0,seconds:0.,count:1,layers:[[0.;164];16]};
+            f.layers[0][..16].copy_from_slice(&[14.,0.5,0.5,0.25,0.,1.,0.5,1.,0.2,1.,0.,0.,0.,0.,1.,0.]);
             let radial=f.pixels(w,h)?;
             assert_eq!(radial.get_pixel(x,y).0,[255,0,0,255]);
             assert_eq!(radial.get_pixel(x,y+20).0,[0,0,255,255]);
@@ -153,10 +204,52 @@ mod tests {
     }
 
     #[test]
+    fn optical_layers_preserve_alpha_and_trim_in_both_directions() -> Result<()> {
+        assert_eq!(&MOTION_KINDS[18..23], &["ribbon","neon","iris","prism","haze"]);
+        for (w,h) in [(241,161),(161,241)] {
+            let (x,y)=(w/2,h/2);
+            let mut f=Frame{seed:0,seconds:0.,count:1,layers:[[0.;164];16]};
+            f.layers[0][..16].copy_from_slice(&[18.,0.5,0.5,0.25,0.,1.,0.1,0.,0.4,1.,0.,0.,0.,0.,1.,0.]);
+            let trim=f.pixels(w,h)?;
+            assert_eq!(trim.get_pixel(x+40,y)[3],0);
+            assert_eq!(trim.get_pixel(x-40,y)[3],255);
+            f.layers[0][8]=1.;
+            assert_eq!(f.pixels(w,h)?.get_pixel(x+40,y)[3],255);
+            f.layers[0][0]=19.;
+            let neon=f.pixels(w,h)?;
+            assert_eq!(neon.get_pixel(x,y)[3],255);
+            assert!((1..255).contains(&neon.get_pixel(x,y+9)[3]));
+            f.layers[0][0]=21.;
+            f.layers[0][6]=1.;
+            f.layers[0][7]=1.;
+            let cone=f.pixels(w,h)?;
+            f.seconds=0.125;
+            assert_ne!(cone,f.pixels(w,h)?);
+            f.seconds=0.;
+            assert_eq!(cone,f.pixels(w,h)?);
+            f.layers[0][0]=22.;
+            let soft=f.pixels(w,h)?;
+            assert!((1..255).contains(&soft.get_pixel(x+20,y)[3]));
+            assert_eq!(soft.get_pixel(x+55,y)[3],0);
+            f.layers[0][0]=0.;
+            f.layers[1][..16].copy_from_slice(&[20.,0.5,0.5,0.25,0.,1.,1.,0.,0.,0.,0.,0.,0.,0.,0.,1.]);
+            f.count=2;
+            let masked=f.pixels(w,h)?;
+            assert_eq!(masked.get_pixel(x,y)[3],255);
+            assert_eq!(masked.get_pixel(x+55,y)[3],0);
+            f.layers[1][3]=0.;
+            assert!(f.pixels(w,h)?.pixels().all(|p|p[3]==0));
+            f.layers[1][5]=0.;
+            assert!(f.pixels(w,h)?.pixels().all(|p|p[3]==255));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn machine_primitives_seek_and_cover_both_formats() -> Result<()> {
         for (w,h) in [(320,180),(180,320)] {
-            let mut f = Frame { seed:7, seconds:0., count:1, layers:[[0.;16];16] };
-            f.layers[0] = [12.,0.5,0.5,0.43,0.,1.,0.22,0.12,0.6,0.6,0.7,0.9,1.,0.3,0.,0.];
+            let mut f = Frame { seed:7, seconds:0., count:1, layers:[[0.;164];16] };
+            f.layers[0][..16].copy_from_slice(&[12.,0.5,0.5,0.43,0.,1.,0.22,0.12,0.6,0.6,0.7,0.9,1.,0.3,0.,0.]);
             let start = f.pixels(w,h)?;
             assert_eq!(start.get_pixel(w/2,h/2)[3],0);
             assert_eq!(start.get_pixel(w/2+65,h/2)[3],255);
@@ -175,6 +268,62 @@ mod tests {
     }
 
     #[test]
+    fn shutter_samples_transform_curves_and_preserves_alpha() -> Result<()> {
+        let t: Title = serde_json::from_value(serde_json::json!({
+            "kind":"title", "text":"Sweep", "id":"sweep", "x":0.5, "y":0.5,
+            "size":0.1, "start":0, "duration":12,
+            "style":{"motion":{"design":"composition","composition":{"layers":[{
+                "id":"bar", "kind":"box", "shutter":360, "width":1.0, "size":0.1,
+                "color":"#FF0000", "accent":"#FF0000", "detail":0.0,
+                "keys":[{"property":"x","at":0,"value":0.0},
+                        {"property":"x","at":4,"value":1.0}]
+            }]}}}
+        }))?;
+        for (w,h) in [(160,100),(100,160)] {
+            let sample = |at| Frame::sample(&t,30,at,w,h);
+            let f = sample(2)?;
+            for (i,x) in [0.40625,0.46875,0.53125,0.59375].into_iter().enumerate() {
+                assert_eq!(f.layers[0][148+4*i],x);
+            }
+            let blurred = f.pixels(w,h)?;
+            let mut still = sample(2)?;
+            still.layers[0][18] = 0.;
+            let sharp = still.pixels(w,h)?;
+            assert_eq!(sharp.get_pixel(w/2+13,h/2)[3],0);
+            let edge = blurred.get_pixel(w/2+13,h/2);
+            assert_eq!(edge[0],255);
+            assert!((1..255).contains(&edge[3]));
+            assert_eq!(sample(8)?.layers[0][18],0.);
+            assert_eq!(sample(2)?.pixels(w,h)?,blurred);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn blend_modes_preserve_backdrop_and_partial_coverage() -> Result<()> {
+        let mut f=Frame{seed:0,seconds:0.,count:2,layers:[[0.;164];16]};
+        for i in 0..2 {
+            f.layers[i][..16].copy_from_slice(&[
+                0.,0.5,0.5,0.5,0.,1.,1.,0.,0.,0.5,0.,0.,0.5,0.,0.,i as f32,
+            ]);
+        }
+        for kind in [0.,7.,8.] {
+            f.layers[1][0]=kind;
+            for (mode,red) in [128u8,191,64,255,0].into_iter().enumerate() {
+                f.layers[1][19]=mode as f32;
+                let img=f.pixels(128,96)?;
+                assert_eq!(img.get_pixel(64,48).0,[red,0,0,255]);
+            }
+        }
+        // Difference on two half-alpha reds cancels only the overlap.
+        f.layers[0][5]=0.5;
+        f.layers[1][5]=0.5;
+        let img=f.pixels(128,96)?;
+        assert_eq!(img.get_pixel(64,48).0,[85,0,0,191]);
+        Ok(())
+    }
+
+    #[test]
     fn motion_frame_seeks_and_blends(){
         let t:Title=serde_json::from_value(serde_json::json!({"kind":"title","text":"Orbit","id":"foo","x":0.5,"y":0.5,"size":0.1,"start":20,"duration":90,"style":{"motion":{"design":"composition","composition":{"layers":[{"id":"thing","kind":"disc","width":1.0,"opacity":0.5,"size":0.14,"keys":[{"property":"x","at":0,"value":0.5},{"property":"x","at":80,"value":0.85}]}]}}}})).unwrap();
         let sample=|f|Frame::sample(&t,30,f,320,180).unwrap().pixels(320,180).unwrap();
@@ -184,4 +333,45 @@ mod tests {
         assert_eq!(a,sample(0));
         eprintln!("Motion Metal available {}",unsafe{producer_motion_has_gpu()});
     }
+}
+
+#[test]
+fn curved_vectors_and_feathered_masks_render_in_both_layouts() -> Result<()> {
+    let t:Title=serde_json::from_value(serde_json::json!({
+        "kind":"title","text":"Path","id":"art","x":0.5,"y":0.5,"size":0.1,"start":0,"duration":10,
+        "style":{"motion":{"design":"composition","composition":{"layers":[
+            {"id":"badge","kind":"path","color":"#FF0000","accent":"#0000FF","size":0.25,
+             "width":0.2,"detail":0,"nodes":[
+                {"x":-1,"y":0,"outgoing":[-1,-1]},{"x":1,"y":0,"incoming":[1,-1]},
+                {"x":1,"y":1},{"x":-1,"y":1}]}
+        ]}}}
+    }))?;
+    for (w,h) in [(241,161),(161,241)] {
+        let (x,y)=(w/2,h/2);
+        let mut f=Frame::sample(&t,30,0,w,h)?;
+        assert_eq!(f.layers[0][0],23.);
+        assert!(f.layers[0][16]>4.);
+        let paint=f.pixels(w,h)?;
+        assert_eq!(paint.get_pixel(x,y-15).0,[255,0,0,255]);
+        assert_eq!(paint.get_pixel(x+40,y+15).0,[0,0,255,255]);
+        assert_eq!(paint.get_pixel(x,y-40)[3],0);
+        f.layers[0][17]=1.;
+        assert_eq!(f.pixels(w,h)?.get_pixel(x,y)[3],0);
+        f.layers[1]=f.layers[0];
+        f.layers[0][0]=0.;
+        f.layers[1][0]=24.;
+        f.layers[1][8]=0.2;
+        f.count=2;
+        let cut=f.pixels(w,h)?;
+        assert_eq!(cut.get_pixel(x,y)[3],0);
+        assert_eq!(cut.get_pixel(x+60,y)[3],255);
+        assert!((1..255).contains(&cut.get_pixel(x+40,y+15)[3]));
+        f.layers[1][17]=0.;
+        let keep=f.pixels(w,h)?;
+        assert_eq!(keep.get_pixel(x,y)[3],255);
+        assert_eq!(keep.get_pixel(x+60,y)[3],0);
+        f.layers[1][3]=0.;
+        assert!(f.pixels(w,h)?.pixels().all(|p|p[3]==0));
+    }
+    Ok(())
 }

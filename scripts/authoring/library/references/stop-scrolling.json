@@ -1,0 +1,280 @@
+{
+  "fps": 30,
+  "cuts": [
+    {
+      "slot": 1,
+      "lane": -3,
+      "start": 0,
+      "duration": 510,
+      "sourceIn": 0
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 0,
+      "duration": 59,
+      "sourceIn": 2686
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 60,
+      "duration": 67,
+      "sourceIn": 75
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 127,
+      "duration": 41,
+      "sourceIn": 458
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 174,
+      "duration": 48,
+      "sourceIn": 854
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 228,
+      "duration": 42,
+      "sourceIn": 1660
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 282,
+      "duration": 51,
+      "sourceIn": 1552
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 342,
+      "duration": 47,
+      "sourceIn": 1604
+    },
+    {
+      "slot": 2,
+      "lane": -2,
+      "start": 411,
+      "duration": 58,
+      "sourceIn": 2206
+    },
+    {
+      "slot": 3,
+      "lane": -1,
+      "start": 0,
+      "duration": 510,
+      "sourceIn": 0
+    },
+    {
+      "slot": 4,
+      "lane": 1,
+      "start": 0,
+      "duration": 13,
+      "sourceIn": 0
+    },
+    {
+      "slot": 5,
+      "lane": 1,
+      "start": 60,
+      "duration": 114,
+      "sourceIn": 0
+    },
+    {
+      "slot": 6,
+      "lane": 1,
+      "start": 174,
+      "duration": 54,
+      "sourceIn": 0
+    },
+    {
+      "slot": 7,
+      "lane": 1,
+      "start": 228,
+      "duration": 22,
+      "sourceIn": 1
+    },
+    {
+      "slot": 8,
+      "lane": 1,
+      "start": 250,
+      "duration": 32,
+      "sourceIn": 7
+    },
+    {
+      "slot": 9,
+      "lane": 1,
+      "start": 282,
+      "duration": 60,
+      "sourceIn": 16
+    },
+    {
+      "slot": 5,
+      "lane": 1,
+      "start": 342,
+      "duration": 69,
+      "sourceIn": 0
+    },
+    {
+      "slot": 5,
+      "lane": 1,
+      "start": 411,
+      "duration": 99,
+      "sourceIn": 0
+    },
+    {
+      "slot": 10,
+      "lane": 2,
+      "start": 6,
+      "duration": 54,
+      "sourceIn": 3
+    },
+    {
+      "slot": 10,
+      "lane": 2,
+      "start": 60,
+      "duration": 114,
+      "sourceIn": 44
+    },
+    {
+      "slot": 11,
+      "lane": 2,
+      "start": 285,
+      "duration": 57,
+      "sourceIn": 0
+    },
+    {
+      "slot": 12,
+      "lane": 2,
+      "start": 342,
+      "duration": 69,
+      "sourceIn": 0
+    },
+    {
+      "slot": 13,
+      "lane": 3,
+      "start": 0,
+      "duration": 37,
+      "sourceIn": 0
+    },
+    {
+      "slot": 14,
+      "lane": 3,
+      "start": 65,
+      "duration": 109,
+      "sourceIn": 0
+    },
+    {
+      "slot": 15,
+      "lane": 3,
+      "start": 295,
+      "duration": 47,
+      "sourceIn": 0
+    },
+    {
+      "slot": 16,
+      "lane": 3,
+      "start": 350,
+      "duration": 61,
+      "sourceIn": 0
+    },
+    {
+      "slot": 17,
+      "lane": 4,
+      "start": 30,
+      "duration": 30,
+      "sourceIn": 0
+    },
+    {
+      "slot": 18,
+      "lane": 4,
+      "start": 102,
+      "duration": 72,
+      "sourceIn": 0
+    },
+    {
+      "slot": 19,
+      "lane": 4,
+      "start": 305,
+      "duration": 37,
+      "sourceIn": 0
+    },
+    {
+      "slot": 20,
+      "lane": 4,
+      "start": 358,
+      "duration": 53,
+      "sourceIn": 0
+    },
+    {
+      "slot": 21,
+      "lane": 5,
+      "start": 77,
+      "duration": 97,
+      "sourceIn": 0
+    },
+    {
+      "slot": 22,
+      "lane": 5,
+      "start": 228,
+      "duration": 183,
+      "sourceIn": 0
+    }
+  ],
+  "motion": [
+    {
+      "id": "halt",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.1,
+      "start": 13,
+      "duration": 14,
+      "color": "#DDFF43",
+      "composition": {
+        "seed": 13,
+        "layers": [
+          {
+            "id": "wave",
+            "kind": "ring",
+            "color": "#DDFF43",
+            "accent": "#DDFF43",
+            "x": 0.5,
+            "y": 0.5,
+            "width": 0.094,
+            "keys": [
+              {
+                "at": 0,
+                "property": "size",
+                "value": 0.015,
+                "easing": "ease"
+              },
+              {
+                "at": 13,
+                "property": "size",
+                "value": 0.16,
+                "easing": "ease"
+              },
+              {
+                "at": 0,
+                "property": "opacity",
+                "value": 1,
+                "easing": "ease"
+              },
+              {
+                "at": 13,
+                "property": "opacity",
+                "value": 0,
+                "easing": "ease"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

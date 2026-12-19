@@ -193,6 +193,10 @@ typedef enum {
     dispatch_queue_t _captureQueue, _screenQueue, _writerQueue;
     id<MTLDevice> _device; id<MTLCommandQueue> _gpuQueue;
     id<MTLRenderPipelineState> _pipeline, _cameraBlit; id<MTLComputePipelineState> _convert, _cameraGrade;
+    NSObject *_undertowGate;
+    BOOL _undertowAttempted, _resonanceAttempted;
+    id<MTLRenderPipelineState> _resonance[3];
+    id<MTLRenderPipelineState> _undertow[3];
     CVMetalTextureCacheRef _cache; id<MTLTexture> _white;
     BOOL _pressure; atomic_bool _pressureArmed, _pressurePinned; dispatch_queue_t _pressureLog;
     // Bounded scratch on the same ordered queue as Program. Repaint on every
@@ -409,6 +413,7 @@ void *nr_create(void *ctx,NRFrameCallback frame,NRAudioCallback audio,NRStatusCa
         r->_clipWriter=createClipWriter(ctx);
         r->_liveWriter=createClipWriter(ctx);r->_liveWriter->_streamEncoding=YES;
         for(int i=0;i<2;i++){r->_commitGate[i]=[NSObject new];r->_lastCommittedPTS[i]=-INFINITY;}
+        r->_undertowGate=[NSObject new];
         r->_device=MTLCreateSystemDefaultDevice();r->_gpuQueue=[r->_device newCommandQueue];
         MTLTextureDescriptor *white=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:1 height:1 mipmapped:NO];white.storageMode=MTLStorageModeShared;white.usage=MTLTextureUsageShaderRead;
         r->_white=[r->_device newTextureWithDescriptor:white];uint32_t pixel=0xffffffff;[r->_white replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:&pixel bytesPerRow:4];
@@ -963,6 +968,14 @@ void *nr_text_cache(const NRText *specs,size_t count,const NRGraphSpec *graphs,s
 }
 void nr_text_cache_release(void *cache) { if(cache)CFRelease(cache); }
 
+int nr_prepare_world(void *handle,const char *shaderSource,int resonance) {
+    if(!handle || !shaderSource)return 0;
+    @autoreleasepool {
+        NRRoom *r=(__bridge NRRoom*)handle;
+        return !atomic_load(&r->_closing) && prepareWorld(r,shaderSource,resonance);
+    }
+}
+
 int nr_prepare(void *handle,uint32_t w0,uint32_t h0,uint32_t w1,uint32_t h1) {
     NRRoom *r=(__bridge NRRoom*)handle;uint32_t w[2]={w0,w1},h[2]={h0,h1};
     CVPixelBufferPoolRef pools[2]={NULL,NULL};id<MTLTexture> textures[2]={nil,nil};BOOL ok=YES;
@@ -1066,14 +1079,17 @@ static void gradeInputs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,d
 int nr_render(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],void *textCache,void *djCache,double pts,uint64_t generation) {
     return nr_render_motion(handle,output,w,h,draws,count,sources,grades,textCache,djCache,NULL,pts,generation);
 }
-extern void producer_motion_encode_live(id<MTLCommandBuffer>, id<MTLTexture>, uint32_t, float, const float *, uint32_t);
+extern void producer_motion_encode_live(id<MTLCommandBuffer>, id<MTLTexture>, uint32_t, float, const float *, uint32_t, uint32_t);
 int nr_render_motion(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation) {
     return nr_render_graded(handle,output,w,h,draws,count,sources,grades,NULL,textCache,djCache,motion,pts,generation);
 }
 int nr_render_graded(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation) {
-    return nr_render_scene(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,NULL);
+    return nr_render_scene(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,NULL,NULL,0);
 }
-int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix) {
+int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix,const NRMotionFrame *badge,uint32_t badgeDivisor) {
+    return nr_render_scene_world(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,mix,badge,badgeDivisor,NULL,NULL,0);
+}
+int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix,const NRMotionFrame *badge,uint32_t badgeDivisor,const char *shaderSource,const float *school,int resonance) {
     if(mix && (!isfinite(mix->weight) || mix->weight<0 || mix->weight>1 ||
                mix->count>1024 || (mix->count && !mix->draws)))return 0;
     NRRoom *r=(__bridge NRRoom*)handle;
@@ -1086,9 +1102,17 @@ int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRD
     BOOL pairedHD=!atomic_load(&r->_p0OldBudget) && atomic_load(&r->_recordEnabled) && (uint64_t)w*h<=1920u*1080u;
     int total=atomic_fetch_add(&r->_inflight,1);
     int own=atomic_fetch_add(&r->_outputInFlight[output],1);
-    if(pairedHD ? (own>=5 || total>=10) : total>=4){timing(r,-1,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
+    // On a dual Motion stage the UI can still hold the previous pair when
+    // the next two GPU callbacks land. Bound each orientation separately so
+    // a slow portrait completion cannot starve the landscape camera feed.
+    BOOL motionHD = school && !pairedHD && (uint64_t)w*h<=1920u*1080u;
+    BOOL saturated = pairedHD ? (own>=5 || total>=10)
+                   : motionHD ? (own>=3 || total>=6) : total>=4;
+    if(saturated){timing(r,-1,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
     @autoreleasepool {
         if(r->_width[output]!=w||r->_height[output]!=h){atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
+        if(school && !prepareWorld(r,shaderSource,resonance))school=NULL;
+        NRWorld world={school,resonance};
         CVPixelBufferRef result=NULL;
         // Five active HD renders, three 30 Hz frames retained for 95 ms,
         // and two buffers for the encoder and callback handoff. CoreVideo
@@ -1102,7 +1126,8 @@ int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRD
         if (atomic_load(&r->_clipWriter->_recordEnabled))
             encodedOutputs |= atomic_load(&r->_clipWriter->_programMask);
         int poolLimit = pairedHD && atomic_load(&r->_pairedHDWriter) ? 14
-                      : pairedHD || (encodedOutputs & (1u << output)) ? 10 : 3;
+                      : pairedHD || (encodedOutputs & (1u << output)) ? 10
+                      : motionHD ? 5 : 3; // three in flight, latest and monitor
         if(CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,r->_pool[output],(__bridge CFDictionaryRef)@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(poolLimit)},&result)!=kCVReturnSuccess){timing(r,-2,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         CVBufferSetAttachment(result,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_601_4,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
@@ -1147,21 +1172,23 @@ int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRD
             NRVisualResources *priorDJ = (__bridge NRVisualResources*)mix->dj;
             id<MTLTexture> previousResults[64] = {nil};
             if (!encodeGraphs(r,command,output,outgoing,mix->draws,mix->count,prior,
-                              textures,previousResults,priorDJ.images.firstObject,nil)) {
+                              textures,previousResults,priorDJ.images.firstObject,nil,NULL)) {
                 // A missing old layer must never block the new Program output.
                 outgoing = nil;
             } else if (mix->count && mix->draws[mix->count-1].kind == 6) {
                 encodeReviewPost(r,command,outgoing,mix->draws[mix->count-1],pts,output);
             }
         }
-        if(!encodeGraphs(r,command,output,r->_rgb[output],draws,count,resourcesForFrame,textures,graphOutputs,djResources.images.firstObject,profile)){
+        if(!encodeGraphs(r,command,output,r->_rgb[output],draws,count,resourcesForFrame,textures,graphOutputs,djResources.images.firstObject,profile,school ? &world : NULL)){
             for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}
             CVPixelBufferRelease(result);finishCommand(r,output);return 0;
         }
         if (count && draws[count-1].kind == 6)
             encodeReviewPost(r, command, r->_rgb[output], draws[count-1], pts, output);
+        if (badge)
+            producer_motion_encode_live(command, r->_rgb[output], badge->seed, badge->seconds, &badge->layers[0][0], badge->count, badgeDivisor);
         if (motion)
-            producer_motion_encode_live(command, r->_rgb[output], motion->seed, motion->seconds, &motion->layers[0][0], motion->count);
+            producer_motion_encode_live(command, r->_rgb[output], motion->seed, motion->seconds, &motion->layers[0][0], motion->count, 1);
         CVMetalTextureRef y=NULL,uv=NULL;id<MTLTexture> yt=cvtexture(r,result,MTLPixelFormatR8Unorm,w,h,0,&y),uvt=cvtexture(r,result,MTLPixelFormatRG8Unorm,w/2,h/2,1,&uv);
         if(!yt||!uvt){if(y)CFRelease(y);if(uv)CFRelease(uv);for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}CVPixelBufferRelease(result);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         id<MTLComputeCommandEncoder> convert=[command computeCommandEncoder];[convert setComputePipelineState:r->_convert];[convert setTexture:r->_rgb[output] atIndex:0];[convert setTexture:yt atIndex:1];[convert setTexture:uvt atIndex:2];

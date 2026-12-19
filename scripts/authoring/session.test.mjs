@@ -48,7 +48,7 @@ test('stdio tools can create a scoped variant and cannot escape the draft direct
   const input=messages.map(([method,params],id)=>JSON.stringify({jsonrpc:'2.0',method,params,id})).join('\n')+'\n'
   const replies=execFileSync(process.execPath,[join(import.meta.dirname,'../producer.mjs'),'serve',src,dir],
     {encoding:'utf8',input}).trim().split('\n').map(JSON.parse)
-  assert.equal(replies[1].result.tools.length,6)
+  assert.ok(replies[1].result.tools.some(t=>t.name==='producer_reference'))
   assert.equal(replies[2].result.isError,true)
   assert.equal(JSON.parse(replies[3].result.content[0].text).written,true)
   assert.ok(existsSync(join(dir,'safe.produceredit')))
@@ -60,4 +60,17 @@ test('named beats are compiled into native frame times',t=>{
   run('apply',{out,plan:anchored})
   assert.equal(session(out)('inspect').titles.at(-1).start,11)
   assert.throws(()=>run('preview',{plan:{...anchored,beats:{}}}),/Invalid beat/)
+})
+test('Dev agent has scoped composition search and no implicit live access',t=>{
+  const {src,dir}=fixture(t)
+  const lines=[['tools/list',{}],['tools/call',{name:'producer_library',arguments:{query:'title'}}],
+    ['tools/call',{name:'producer_frame',arguments:{frame:1,slug:'../secret'}}]]
+  const input=lines.map(([method,params],id)=>JSON.stringify({jsonrpc:'2.0',method,params,id})).join('\n')+'\n'
+  const env={...process.env}
+  delete env.PRODUCER_AGENT_ROOM
+  const replies=execFileSync(process.execPath,[join(import.meta.dirname,'../producer.mjs'),'serve-dev',src,dir],
+    {encoding:'utf8',env,input}).trim().split('\n').map(JSON.parse)
+  assert.equal(replies[0].result.tools.some(t=>t.name.includes('live_')),false)
+  assert.ok(JSON.parse(replies[1].result.content[0].text).length>0)
+  assert.equal(replies[2].result.isError,true)
 })

@@ -2,21 +2,50 @@
 // at launch. Model arguments cannot supply paths or execute programs.
 import {createInterface} from 'node:readline'
 import {join} from 'node:path'
-import {realpathSync} from 'node:fs'
+import {realpathSync,mkdtempSync,rmSync,lstatSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {execFileSync} from 'node:child_process'
 import {session} from './session.mjs'
 const object=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false})
 const plan={type:'object',description:'producer.author/1 plan. Call producer_contract for examples.'}
 const slug={type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'}
-const tools=[
+const liveArgs=object({expected:{type:'object'},operations:{type:'array',minItems:1,maxItems:512,items:{type:'object'}}},['expected','operations'])
+const devTools=[
+  ['library','Search editable compositions',object({query:{type:'string'}})],
+  ['build','Expand library cues to editable motion entries',object({cues:{type:'array',items:{type:'object'}}},['cues'])],
+  ['frame','View both native formats at one frame of source or a draft created here',object({frame:{type:'integer',minimum:0},slug},['frame'])],
+]
+const liveTools=[
+  ['live_inspect','Inspect the opted-in local studio timeline',object()],
+  ['live_preview','Validate changes to the open timeline without committing',liveArgs],
+  ['live_apply','Apply one reversible batch to the paused private timeline',liveArgs]
+]
+function toolList(dev,room){return [
+  ['reference','List curated timeline and set examples. Choose a name for editable motion and anonymous cuts or a set design. Optional cue selects one composition.',object({name:slug,cue:{type:'string'}})],
   ['contract','Get the authoring contract and operation examples',object()],
   ['inspect','Read timeline, tabs, media, IDs and digest. Library 0 is the active source.',object({library:{type:'integer',minimum:0}})],
   ['words','Read source transcript projected onto a lane',object({lane:{type:'integer'}},['lane'])],
   ['review','Check both orientations for pacing, legibility and timing',object()],
   ['preview','Validate a proposed variant without writing',object({plan},['plan'])],
   ['apply','Save a new editable variant in the selected draft folder',object({plan,slug},['plan','slug'])]
+  ,...(dev?devTools:[]),...(room?liveTools:[])
 ].map(([action,description,inputSchema])=>({name:'producer_'+action,description,inputSchema,
-  annotations:{readOnlyHint:action!=='apply',destructiveHint:false,openWorldHint:false}}))
-export async function serve(input,output,libraries){
+  annotations:{readOnlyHint:!['apply','live_apply'].includes(action),destructiveHint:false,openWorldHint:false}}))
+}
+async function frames(input,at){
+  if(!Number.isSafeInteger(at)||at<0)throw Error('Expected frame')
+  const dir=mkdtempSync(join(tmpdir(),'producer-view-'))
+  try{
+    const {nativeDelivery}=await import('./native.mjs')
+    const {views}=await nativeDelivery(input,join(dir,'preview'),at)
+    return views.map(({file})=>({type:'image',mimeType:'image/png',data:execFileSync(process.env.LIVE_TEST_FFMPEG,
+      ['-nostdin','-v','error','-i',file,'-vf','scale=960:960:force_original_aspect_ratio=decrease','-frames:v','1','-f','image2pipe','-vcodec','png','-'],
+      {maxBuffer:4*1024*1024}).toString('base64')}))
+  }finally{rmSync(dir,{recursive:true,force:true})}
+}
+export async function serve(input,output,libraries,{dev=false}={}){
+  const room=dev&&process.env.PRODUCER_AGENT_ROOM
+  const tools=toolList(dev,room),drafts=new Map()
   const folder=realpathSync(output)
   const paths=[input,...libraries]
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity})
@@ -41,9 +70,28 @@ export async function serve(input,output,libraries){
         const index=a.library??0
         if(!Number.isInteger(index)||!paths[index]) throw Error('Unknown library')
         if(action==='apply' && (typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug))) throw Error('Invalid draft name')
+        const reply=value=>send({result:{content:[{type:'text',text:JSON.stringify(value)}]}})
+        if(action==='reference'){
+          const {reference}=await import('./references.mjs')
+          reply(reference(a.name,a.cue));continue
+        }
+        if(action==='library'||action==='build'){
+          const {catalog,buildLibrary}=await import('./library.mjs')
+          reply(action==='library'?catalog(a.query):buildLibrary(a.cues));continue
+        }
+        if(action.startsWith('live_')){
+          const {transact}=await import('./live.mjs')
+          reply(await transact(room,action==='live_inspect'?null:{...a,preview:action==='live_preview'}));continue
+        }
+        if(action==='frame'){
+          const selected=a.slug===undefined?input:drafts.get(a.slug)
+          if(!selected||!lstatSync(selected).isDirectory())throw Error('Unknown draft')
+          send({result:{content:await frames(selected,a.frame)}});continue
+        }
         const run=session(paths[index],index?[]:libraries)
         const result=run(action,{...a,out:action==='apply'?join(folder,a.slug+'.produceredit'):undefined})
-        send({result:{content:[{type:'text',text:JSON.stringify(result)}]}})
+        if(action==='apply')drafts.set(a.slug,join(folder,a.slug+'.produceredit'))
+        reply(result)
       } else send({error:{code:-32601,message:'Unknown method'}})
     }catch(e){
       if(msg?.method==='tools/call') send({result:{isError:true,content:[{type:'text',text:e.message}]}})

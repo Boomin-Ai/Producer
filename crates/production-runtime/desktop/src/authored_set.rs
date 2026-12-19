@@ -1,4 +1,5 @@
-//! Assistant-side authoring format. Only the lowered production Set is played.
+//! Native authored sets. Optional typed editorial Motion artwork travels in the saved design.
+pub(crate) mod motion;
 mod materials;
 mod legacy_controller;
 pub(crate) mod package;
@@ -21,6 +22,12 @@ struct Design {
     op: String,
     id: String,
     looks: Vec<Look>,
+    #[serde(default, rename = "motionBadge")]
+    motion_badge: Option<motion::Track>,
+    #[serde(default, rename = "motionScene")]
+    motion_scene: Option<crate::render_graph::procedural::Scene>,
+    #[serde(default)]
+    resonance: Option<crate::render_graph::resonance::Controls>,
     #[serde(default, rename = "globalCues")]
     global_cues: Vec<GlobalCue>,
     #[serde(default)]
@@ -234,6 +241,17 @@ fn lower(project: &RoomProject, mut payload: serde_json::Value, replace: bool) -
         (1..=16).contains(&design.looks.len()),
         "Author 1 to 16 layout pairs"
     );
+    if let Some(settings) = design.resonance {
+        ensure!(design.motion_scene.is_none(),"Only one procedural background can be mounted");
+        settings.validate()?;
+    }
+    if let Some(scene) = &design.motion_scene { scene.validate()?; }
+    if let Some(track) = &design.motion_badge {
+        track.validate()?;
+        if let Some(look)=track.hero_look.as_ref() {
+            ensure!(design.looks.iter().any(|l|l.id==*look),"Unknown Motion hero look");
+        }
+    }
     let mut set: Set =
         serde_json::from_value(serde_json::json!({"layouts":{},"canvasFit":"contain"}))?;
     set.controller = design.controller;

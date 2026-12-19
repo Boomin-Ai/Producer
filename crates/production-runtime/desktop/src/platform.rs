@@ -167,7 +167,8 @@ unsafe extern "C" {
     fn CVPixelBufferGetHeight(buffer: *mut c_void) -> usize;
     fn nr_set_rehearsal_timing(handle: *mut c_void, active: bool);
     fn nr_rehearsal_timing(handle: *mut c_void, output: u32, generation: u64) -> *mut c_char;
-    fn nr_render_scene(
+    fn nr_prepare_world(room: *mut c_void, shader: *const c_char, resonance:i32) -> i32;
+    fn nr_render_scene_world(
         room: *mut c_void,
         output: u32,
         w: u32,
@@ -183,6 +184,11 @@ unsafe extern "C" {
         pts: f64,
         generation: u64,
         mix: *const NativeSceneMix,
+        badge: *const crate::render_graph::composition::Frame,
+        badge_divisor: u32,
+        shader: *const c_char,
+        scene: *const f32,
+        resonance:i32,
     ) -> i32;
     fn nr_record_start(
         room: *mut c_void,
@@ -931,7 +937,19 @@ impl OutgoingScene {
     }
 }
 
+pub(crate) enum World<'a> {
+    Undertow(crate::render_graph::procedural::Sample<'a>),
+    Resonance(crate::render_graph::resonance::Frame),
+}
+const RESONANCE_SHADER:&str=concat!(include_str!("../native/resonance.metal"), "\0");
+const MEDUSA_SHADER: &str = concat!(include_str!("../native/undertow.metal"), "\0");
 impl RenderTarget {
+    pub(crate) fn prepare_motion_scene(&self, resonance:bool) -> bool {
+        let guard = self.0.read().unwrap();
+        guard.as_ref().is_some_and(|handle| unsafe {
+            nr_prepare_world(handle.0.as_ptr(), if resonance { RESONANCE_SHADER } else { MEDUSA_SHADER }.as_ptr().cast(), resonance as i32) != 0
+        })
+    }
     pub fn set_grades(&mut self, grades: GradeSlots) { self.1 = grades; }
     pub(crate) fn set_motion(&mut self, bus: crate::engine::motion_output::Bus) { self.2=Some(bus); }
     pub fn render(
@@ -960,7 +978,7 @@ impl RenderTarget {
         at: f64,
         revision: u64,
     ) -> bool {
-        self.render_scene(output, w, h, draws, frames, text, dj_title, input_grades, at, revision, None)
+        self.render_scene(output, w, h, draws, frames, text, dj_title, input_grades, at, revision, None, None)
     }
 
     pub(crate) fn render_scene(
@@ -976,6 +994,26 @@ impl RenderTarget {
         at: f64,
         revision: u64,
         outgoing: Option<&OutgoingScene>,
+        badge: Option<(&crate::authored_set::motion::Track, f64)>,
+    ) -> bool {
+        self.render_world(output,w,h,draws,frames,text,dj_title,input_grades,at,revision,outgoing,badge,None)
+    }
+
+    pub(crate) fn render_world(
+        &self,
+        output: usize,
+        w: u32,
+        h: u32,
+        draws: &[Draw],
+        frames: &[Option<Arc<Frame>>; 8],
+        text: &TextCache,
+        dj_title: Option<&TextCache>,
+        input_grades: Option<&crate::live_sources::GradeTable>,
+        at: f64,
+        revision: u64,
+        outgoing: Option<&OutgoingScene>,
+        badge: Option<(&crate::authored_set::motion::Track, f64)>,
+        world: Option<World<'_>>,
     ) -> bool {
         let target = self.0.read().unwrap();
         let Some(handle) = target.as_ref() else { return false };
@@ -983,6 +1021,8 @@ impl RenderTarget {
             .each_ref()
             .map(|f| f.as_ref().map_or(std::ptr::null_mut(), |f| f.ptr.as_ptr()));
         let grades = *self.1.read().unwrap();
+        let divisor = if badge.is_some_and(|(track,_)|track.hero) { 2 } else { 6 };
+        let badge = badge.and_then(|(track,seconds)| track.sample(seconds,w,h));
         let motion = self.2.as_ref().and_then(|bus| bus.frame(revision, at, w, h));
         // The native call copies the table into command-owned memory before returning.
         let input_ptrs = input_grades.map(|table| table.each_ref()
@@ -1000,8 +1040,13 @@ impl RenderTarget {
                 weight,
             })
         });
+        let (scene,shader,resonance) = match world {
+            Some(World::Resonance(frame))=>(Some(frame.uniforms(w,h)),RESONANCE_SHADER,1),
+            Some(World::Undertow(frame))=>(Some(frame.uniforms(w,h)),MEDUSA_SHADER,0),
+            None=>(None,"",0),
+        };
         unsafe {
-            nr_render_scene(
+            nr_render_scene_world(
                 handle.0.as_ptr(),
                 output as u32,
                 w,
@@ -1017,6 +1062,9 @@ impl RenderTarget {
                 at,
                 revision,
                 mix.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+                badge.as_ref().map_or(std::ptr::null(), std::ptr::from_ref), divisor,
+                shader.as_ptr().cast(),
+                scene.as_ref().map_or(std::ptr::null(), |data|data.as_ptr().cast()), resonance,
             ) != 0
         }
     }
