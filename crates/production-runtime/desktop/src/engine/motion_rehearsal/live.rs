@@ -1,5 +1,5 @@
 //! Explicit, local-only device test. Use the normal Program renderer and audio
-//! mixer, without opening a Studio profile, network session, or media writer.
+//! mixer, without opening a Studio profile or network session. Recording requires --live-record.
 use crate::{
     engine::{self, Handle, RoomCommand},
     model::RoomProject,
@@ -26,6 +26,7 @@ pub(super) fn run(
     layout: &str,
     out: &Path,
     seconds: u64,
+    record: bool,
 ) -> Result<()> {
     ensure!((3..=120).contains(&seconds), "Choose 3–120 seconds");
     ensure!(studio.inputs.is_empty(), "Expected unbound temporary studio");
@@ -46,7 +47,7 @@ pub(super) fn run(
         .context("Choose a fresh private directory for the two stills and report")?;
 
     let handle = engine::start(root.to_owned(), false)?;
-    let result = measure(&handle, camera_id, Duration::from_secs(seconds));
+    let result = measure(&handle, camera_id, Duration::from_secs(seconds), record);
     // Also release devices on permission denial, timeout or a rendering error.
     handle.closed.store(true, Ordering::Release);
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -55,6 +56,9 @@ pub(super) fn run(
         sleep(Duration::from_millis(10));
     }
     let (mut report, pictures) = result?;
+    if record {
+        fs::rename(root.join("recordings"), out.join("recordings")).context("Save local benchmark take")?;
+    }
     report["set"] = json!(set);
     report["layout"] = json!(studio.mounted_layout);
     fs::write(out.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
@@ -69,7 +73,7 @@ pub(super) fn run(
     Ok(())
 }
 
-fn measure(handle: &Handle, camera_id: &str, duration: Duration) -> Result<(Value, [Arc<Frame>; 2])> {
+fn measure(handle: &Handle, camera_id: &str, duration: Duration, record: bool) -> Result<(Value, [Arc<Frame>; 2])> {
     let reply = handle.request(RoomCommand::Capture { camera: true, screen: false, mic: true })?;
     ensure!(reply["ok"] == true, "Capture failed: {}", reply["error"]);
     let deadline = Instant::now() + Duration::from_secs(45);
@@ -87,6 +91,11 @@ fn measure(handle: &Handle, camera_id: &str, duration: Duration) -> Result<(Valu
     }
     sleep(WARMUP);
     let shared = handle.media.lock().unwrap().clone().context("Missing Program")?;
+    if record {
+        let reply = handle.request(RoomCommand::Record {enabled:true})?;
+        ensure!(reply["ok"]==true, "Start recording failed: {}", reply["error"]);
+    }
+    let first_diag = shared.audio_diagnostics();
     let before = handle.snapshot();
     let mut last_audio = before.audio_frames;
     let mut raw = Vec::new();
@@ -129,6 +138,18 @@ fn measure(handle: &Handle, camera_id: &str, duration: Duration) -> Result<(Valu
     let audio = shared.audio_frames.load(Ordering::Relaxed) - initial_audio;
     let dropped = shared.audio_dropped.load(Ordering::Relaxed) - initial_drops;
     let after = handle.snapshot();
+    let diag = shared.audio_diagnostics();
+    if record {
+        let reply = handle.request(RoomCommand::Record {enabled:false})?;
+        ensure!(reply["ok"]==true, "Stop recording failed: {}", reply["error"]);
+        let deadline = Instant::now()+Duration::from_secs(30);
+        loop {
+            let progress=shared.recorder.snapshot();
+            if progress.phase=="saved" { break }
+            ensure!(progress.busy() && Instant::now()<deadline,"Take failed: {:?}",progress.error);
+            sleep(Duration::from_millis(15));
+        }
+    }
     let landscape = shared.frame(3).context("No landscape picture")?;
     let portrait = shared.frame(4).context("No portrait picture")?;
     ensure!((landscape.width, landscape.height) == (1920, 1080)
@@ -140,11 +161,14 @@ fn measure(handle: &Handle, camera_id: &str, duration: Duration) -> Result<(Valu
         "camera":streams[0].summary(seconds), "cameraDrawSamples":camera_draws,
         "landscape":streams[1].summary(seconds), "portrait":streams[2].summary(seconds),
         "microphone":{"device":"system default","frames":audio,"droppedFrames":dropped,
+            "overlapFrames":diag.overlap_frames-first_diag.overlap_frames,
+            "queueFullFrames":diag.full_frames-first_diag.full_frames,
+            "contendedFrames":diag.contended_frames-first_diag.contended_frames,
             "motionResponse":levels(&response),"rawPeak":levels(&raw),"mixerPeak":levels(&mixed)},
         "skippedRenderDeadlines":after.skipped_render_deadlines - before.skipped_render_deadlines,
         "refusedFrames":after.refused_frames - before.refused_frames,
         "renderCpuP99MsAtEnd":after.cpu_p99_ms,
-        "recording":false, "streaming":false
+        "recording":record, "streaming":false
     });
     Ok((report, [landscape, portrait]))
 }

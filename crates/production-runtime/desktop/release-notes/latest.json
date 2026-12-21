@@ -1,17 +1,17 @@
 [
   {
     "icon": "camera",
-    "title": "Make a live set react to sound",
-    "description": "Build Resonance or Undertow with the Producer CLI. In Resonance, adjust light, materials, camera movement and audio response from the Inspector."
-  },
-  {
-    "icon": "timeline",
-    "title": "Reuse editable Motion designs",
-    "description": "Start with 100 designs and adapt shapes, paths, lettering, timing and effects for landscape and portrait."
+    "title": "Put your camera in a moving set",
+    "description": "Try Frequency, After Hours, Bloom, Monolith and Liquid Gold through the CLI or MCP. Each has two looks for landscape and portrait."
   },
   {
     "icon": "studio",
-    "title": "Give your agent a working example",
-    "description": "The CLI and MCP share seven timeline references and five set designs. Reuse the cuts and compositions with your own media."
+    "title": "Direct each layer in the Inspector",
+    "description": "Open World to adjust materials, movement and how a layer responds to voice, music or show cues."
+  },
+  {
+    "icon": "timeline",
+    "title": "Choreograph the camera",
+    "description": "Author a camera path and run it live or sync it to the Set Motion timeline."
   }
 ]

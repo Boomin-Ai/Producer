@@ -1,10 +1,13 @@
 //! A live kinetic stage. One transport and one envelope feed both camera rigs.
+mod world;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Controls {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    world: Option<world::World>,
     palette: u8,
     camera: u8,
     roughness: f32,
@@ -22,6 +25,7 @@ pub(crate) struct Controls {
 impl Default for Controls {
     fn default() -> Self {
         Self {
+            world: None,
             palette: 0,
             camera: 0,
             roughness: 0.28,
@@ -40,6 +44,9 @@ impl Default for Controls {
 }
 impl Controls {
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(w) = self.world {
+            w.validate()?;
+        }
         ensure!(
             self.palette <= 3 && self.camera <= 3,
             "Unknown finish or camera move"
@@ -64,9 +71,18 @@ impl Controls {
     pub(crate) fn edit(self, key: &str, value: f64) -> Result<Self> {
         ensure!(value.is_finite(), "Expected a finite control value");
         if key == "reset" {
-            return Ok(Self::default());
+            return Ok(Self {
+                world: self.world,
+                ..Self::default()
+            });
         }
         let mut obj = serde_json::to_value(self)?;
+        if let Some(field) = key.strip_prefix("layer.") {
+            world::edit(&mut obj, field, value)?;
+            let next: Self = serde_json::from_value(obj)?;
+            next.validate()?;
+            return Ok(next);
+        }
         ensure!(obj.get(key).is_some(), "Unknown stage parameter");
         obj[key] = if matches!(key, "camera" | "palette") {
             ensure!(
@@ -102,6 +118,12 @@ pub(crate) struct Frame {
     cue: f32,
 }
 impl Frame {
+    pub(crate) fn on_transport(mut self, seconds: f64) -> Self {
+        if self.settings.world.is_some_and(|w| w.follows_transport()) {
+            self.time = (seconds.max(0.) * f64::from(self.settings.speed)) as f32;
+        }
+        self
+    }
     pub(crate) fn response(self) -> f32 {
         (self.audio[0] * self.settings.voice).clamp(0., 1.)
     }
@@ -159,6 +181,9 @@ impl Frame {
         u[4] = [gold[0], gold[1], gold[2], c.roughness];
         u[5] = [led[0], led[1], led[2], c.motion];
         u[6] = [1., c.haze, c.reflection, self.guest * c.event.min(1.)];
+        if let Some(world) = c.world {
+            world.write(&mut u, self.cue * c.event, yaw);
+        }
         u
     }
 }

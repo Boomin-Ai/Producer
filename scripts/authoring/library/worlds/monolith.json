@@ -1,0 +1,481 @@
+{
+  "op": "authorSet",
+  "id": "monolith",
+  "resonance": {
+    "palette": 2,
+    "camera": 0,
+    "depth": 0.85,
+    "roughness": 0.72,
+    "light": 1.78,
+    "haze": 0.73,
+    "reflection": 0.62,
+    "motion": 0.96,
+    "speed": 0.82,
+    "voice": 1.25,
+    "bass": 1,
+    "music": 1,
+    "event": 1,
+    "world": {
+      "background": [
+        0.042,
+        0.039,
+        0.038
+      ],
+      "layers": [
+        {
+          "kind": 5,
+          "count": 17,
+          "seed": 308,
+          "x": 0,
+          "y": 0.42,
+          "z": -3.6,
+          "scale": 2.8,
+          "color": [
+            0.43,
+            0.405,
+            0.38
+          ],
+          "spread": 1.56,
+          "twist": 0.12,
+          "speed": 0.18,
+          "glow": 0.09,
+          "signal": 3,
+          "amount": 0.14,
+          "target": 4,
+          "roughness": 0.84
+        },
+        {
+          "kind": 5,
+          "count": 8,
+          "seed": 97,
+          "x": 1.95,
+          "y": 0.52,
+          "z": -2.1,
+          "scale": 2.4,
+          "color": [
+            1,
+            0.112,
+            0.032
+          ],
+          "spread": 0.48,
+          "twist": 0.08,
+          "speed": -0.26,
+          "glow": 0.65,
+          "signal": 1,
+          "amount": 2.1,
+          "target": 8,
+          "roughness": 0.4
+        },
+        {
+          "kind": 5,
+          "count": 5,
+          "seed": 654,
+          "x": -2.8,
+          "y": 0.15,
+          "z": -1.25,
+          "scale": 2.1,
+          "color": [
+            0.65,
+            0.62,
+            0.57
+          ],
+          "spread": 0.51,
+          "twist": 0.42,
+          "speed": 0.3,
+          "glow": 0.12,
+          "signal": 2,
+          "amount": 0.19,
+          "target": 3,
+          "roughness": 0.84
+        },
+        {
+          "kind": 5,
+          "count": 3,
+          "seed": 35,
+          "x": 2.92,
+          "y": 0.26,
+          "z": -0.82,
+          "scale": 2.35,
+          "color": [
+            0.69,
+            0.66,
+            0.61
+          ],
+          "spread": 0.46,
+          "twist": 0.25,
+          "speed": 0.42,
+          "glow": 0.14,
+          "signal": 1,
+          "amount": 0.19,
+          "target": 1,
+          "roughness": 0.84
+        },
+        {
+          "kind": 5,
+          "count": 3,
+          "seed": 59,
+          "x": -0.4,
+          "y": 0.04,
+          "z": 0.47,
+          "scale": 1.95,
+          "color": [
+            0.24,
+            0.22,
+            0.21
+          ],
+          "spread": 0.26,
+          "twist": 0.31,
+          "speed": -0.38,
+          "glow": 0.06,
+          "signal": 5,
+          "amount": 0.38,
+          "target": 2,
+          "roughness": 0.84
+        },
+        {
+          "kind": 5,
+          "count": 2,
+          "seed": 478,
+          "x": 1.13,
+          "y": 0.36,
+          "z": 0.65,
+          "scale": 2.6,
+          "color": [
+            1,
+            0.08,
+            0.018
+          ],
+          "spread": 0.18,
+          "twist": 0.06,
+          "speed": 0.22,
+          "glow": 1.36,
+          "signal": 1,
+          "amount": 1.92,
+          "target": 8,
+          "roughness": 0.34
+        },
+        {
+          "kind": 5,
+          "count": 2,
+          "seed": 72,
+          "x": 4.22,
+          "y": 0.34,
+          "z": 0.94,
+          "scale": 2.5,
+          "color": [
+            0.34,
+            0.32,
+            0.31
+          ],
+          "spread": 0.22,
+          "twist": 0.36,
+          "speed": 0.22,
+          "glow": 0.05,
+          "signal": 6,
+          "amount": 0.15,
+          "target": 6,
+          "roughness": 0.84
+        }
+      ],
+      "path": [
+        {
+          "time": 0,
+          "x": -0.32,
+          "y": -0.14,
+          "z": 5.32,
+          "fov": 49
+        },
+        {
+          "time": 11,
+          "x": 0.5,
+          "y": 0.05,
+          "z": 5,
+          "fov": 48
+        },
+        {
+          "time": 23,
+          "x": 1.15,
+          "y": 0.24,
+          "z": 4.74,
+          "fov": 47
+        },
+        {
+          "time": 35,
+          "x": 0.48,
+          "y": 0.05,
+          "z": 5.04,
+          "fov": 48
+        },
+        {
+          "time": 48,
+          "x": -0.32,
+          "y": -0.14,
+          "z": 5.32,
+          "fov": 49
+        },
+        {
+          "time": 60,
+          "x": -0.96,
+          "y": -0.26,
+          "z": 5.54,
+          "fov": 50
+        },
+        {
+          "time": 72,
+          "x": -0.32,
+          "y": -0.14,
+          "z": 5.32,
+          "fov": 49
+        }
+      ]
+    }
+  },
+  "controller": {
+    "fields": {
+      "title": {
+        "label": "Show title",
+        "input": {
+          "kind": "text",
+          "default": "MONOLITH"
+        },
+        "bindings": [
+          {
+            "path": "title",
+            "property": "text"
+          }
+        ]
+      }
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "label": "Gallery",
+        "controls": [
+          "title"
+        ]
+      }
+    ]
+  },
+  "looks": [
+    {
+      "id": "host",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0.056,
+            0.127,
+            0.422,
+            0.644
+          ],
+          "vertical": [
+            0.071,
+            0.163,
+            0.806,
+            0.48
+          ],
+          "style": {
+            "radius": 0,
+            "border": {
+              "width": 3,
+              "ink": {
+                "color": "#F4F0E7",
+                "opacity": 0.98
+              }
+            }
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "title",
+          "landscape": [
+            0.056,
+            0.801,
+            0.422,
+            0.09
+          ],
+          "vertical": [
+            0.071,
+            0.803,
+            0.806,
+            0.061
+          ],
+          "style": {
+            "text": {
+              "fontSize": 66,
+              "weight": 800,
+              "align": "center",
+              "ink": {
+                "color": "#F4F0E7",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "MONOLITH"
+          }
+        },
+        {
+          "id": "plate",
+          "landscape": [
+            0.056,
+            0.896,
+            0.422,
+            0.042
+          ],
+          "vertical": [
+            0.071,
+            0.869,
+            0.806,
+            0.036
+          ],
+          "style": {
+            "text": {
+              "fontSize": 23,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FF502F",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "M   /   01     +     SOLO"
+          }
+        }
+      ]
+    },
+    {
+      "id": "duet",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0.056,
+            0.372,
+            0.275,
+            0.399
+          ],
+          "vertical": [
+            0.071,
+            0.143,
+            0.59,
+            0.255
+          ],
+          "style": {
+            "radius": 0,
+            "border": {
+              "width": 3,
+              "ink": {
+                "color": "#F4F0E7",
+                "opacity": 0.98
+              }
+            }
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "title",
+          "landscape": [
+            0.056,
+            0.801,
+            0.422,
+            0.09
+          ],
+          "vertical": [
+            0.071,
+            0.803,
+            0.806,
+            0.061
+          ],
+          "style": {
+            "text": {
+              "fontSize": 66,
+              "weight": 800,
+              "align": "center",
+              "ink": {
+                "color": "#F4F0E7",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "MONOLITH"
+          }
+        },
+        {
+          "id": "plate",
+          "landscape": [
+            0.056,
+            0.896,
+            0.422,
+            0.042
+          ],
+          "vertical": [
+            0.071,
+            0.869,
+            0.806,
+            0.036
+          ],
+          "style": {
+            "text": {
+              "fontSize": 23,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FF502F",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "M   /   02     +     DIALOGUE"
+          }
+        },
+        {
+          "id": "guest",
+          "landscape": [
+            0.375,
+            0.128,
+            0.569,
+            0.643
+          ],
+          "vertical": [
+            0.127,
+            0.433,
+            0.802,
+            0.346
+          ],
+          "style": {
+            "radius": 0,
+            "border": {
+              "width": 3,
+              "ink": {
+                "color": "#FF502F",
+                "opacity": 0.98
+              }
+            }
+          },
+          "content": {
+            "kind": "source",
+            "source": "rtc-guest",
+            "fit": "cover"
+          }
+        }
+      ]
+    }
+  ]
+}

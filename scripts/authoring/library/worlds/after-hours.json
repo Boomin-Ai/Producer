@@ -1,0 +1,415 @@
+{
+  "op": "authorSet",
+  "id": "after-hours",
+  "resonance": {
+    "palette": 3,
+    "camera": 0,
+    "depth": 0.82,
+    "roughness": 0.17,
+    "light": 0.92,
+    "haze": 0.68,
+    "reflection": 1.34,
+    "motion": 1,
+    "speed": 1,
+    "voice": 1,
+    "bass": 1,
+    "music": 1,
+    "event": 1,
+    "world": {
+      "background": [
+        0.012,
+        0.022,
+        0.075
+      ],
+      "layers": [
+        {
+          "kind": 2,
+          "count": 66,
+          "seed": 77,
+          "x": 0,
+          "y": -0.35,
+          "z": -4,
+          "scale": 0.66,
+          "color": [
+            0.22,
+            0.33,
+            0.85
+          ],
+          "roughness": 0.57,
+          "spread": 1.88,
+          "twist": 0.2,
+          "speed": 0.32,
+          "glow": 0.44,
+          "signal": 3,
+          "amount": 0.27,
+          "target": 8
+        },
+        {
+          "kind": 2,
+          "count": 41,
+          "seed": 252,
+          "x": -0.33,
+          "y": -0.48,
+          "z": -1.92,
+          "scale": 0.5,
+          "color": [
+            0.24,
+            0.78,
+            1
+          ],
+          "roughness": 0.38,
+          "spread": 1.51,
+          "twist": 0.75,
+          "speed": 0.36,
+          "glow": 0.67,
+          "signal": 1,
+          "amount": 0.7,
+          "target": 8
+        },
+        {
+          "kind": 3,
+          "count": 713,
+          "seed": 159,
+          "x": 0,
+          "y": 0,
+          "z": -0.93,
+          "scale": 0.66,
+          "color": [
+            0.54,
+            0.72,
+            1
+          ],
+          "roughness": 0.21,
+          "spread": 1.32,
+          "twist": 0.23,
+          "speed": 1.1,
+          "glow": 0.38,
+          "signal": 3,
+          "amount": 0.14,
+          "target": 7
+        },
+        {
+          "kind": 2,
+          "count": 18,
+          "seed": 32,
+          "x": 0.17,
+          "y": -0.64,
+          "z": -0.38,
+          "scale": 0.38,
+          "color": [
+            1,
+            0.26,
+            0.44
+          ],
+          "roughness": 0.19,
+          "spread": 1.18,
+          "twist": 0.46,
+          "speed": 0.52,
+          "glow": 0.81,
+          "signal": 1,
+          "amount": 0.7,
+          "target": 8
+        },
+        {
+          "kind": 5,
+          "count": 8,
+          "seed": 39,
+          "x": 0,
+          "y": -1.62,
+          "z": 0.48,
+          "scale": 0.18,
+          "color": [
+            0.13,
+            0.18,
+            0.33
+          ],
+          "roughness": 0.13,
+          "spread": 1.1,
+          "twist": 0,
+          "speed": 0,
+          "glow": 0.15,
+          "signal": 5,
+          "amount": 0.4,
+          "target": 8
+        },
+        {
+          "kind": 3,
+          "count": 624,
+          "seed": 507,
+          "x": 0,
+          "y": 0.08,
+          "z": 0.87,
+          "scale": 1.32,
+          "color": [
+            0.62,
+            0.88,
+            1
+          ],
+          "roughness": 0.15,
+          "spread": 1.08,
+          "twist": 0.29,
+          "speed": 1.22,
+          "glow": 0.47,
+          "signal": 1,
+          "amount": 0.33,
+          "target": 8
+        }
+      ],
+      "path": [
+        {
+          "time": 0,
+          "x": -0.42,
+          "y": 0.04,
+          "z": 5.16,
+          "fov": 49
+        },
+        {
+          "time": 10,
+          "x": 0.08,
+          "y": 0.14,
+          "z": 4.91,
+          "fov": 50
+        },
+        {
+          "time": 20,
+          "x": 0.52,
+          "y": 0.07,
+          "z": 4.73,
+          "fov": 51
+        },
+        {
+          "time": 30,
+          "x": 0.17,
+          "y": -0.05,
+          "z": 4.92,
+          "fov": 50
+        },
+        {
+          "time": 40,
+          "x": -0.42,
+          "y": 0.04,
+          "z": 5.16,
+          "fov": 49
+        }
+      ]
+    }
+  },
+  "controller": {
+    "fields": {
+      "title": {
+        "label": "Show title",
+        "input": {
+          "kind": "text",
+          "default": "After Hours"
+        },
+        "bindings": [
+          {
+            "path": "title",
+            "property": "text"
+          }
+        ]
+      }
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "label": "Marquee",
+        "controls": [
+          "title"
+        ]
+      }
+    ]
+  },
+  "looks": [
+    {
+      "id": "host",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0.446,
+            0.134,
+            0.514,
+            0.686
+          ],
+          "vertical": [
+            0.07,
+            0.267,
+            0.86,
+            0.484
+          ],
+          "style": {
+            "radius": 18,
+            "border": {
+              "width": 2,
+              "ink": {
+                "color": "#A6E7FF",
+                "opacity": 0.82
+              }
+            }
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "title",
+          "landscape": [
+            0.021,
+            0.12,
+            0.41,
+            0.131
+          ],
+          "vertical": [
+            0.035,
+            0.09,
+            0.93,
+            0.091
+          ],
+          "style": {
+            "text": {
+              "fontSize": 86,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FFF2EB",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "After Hours"
+          }
+        },
+        {
+          "id": "roof",
+          "landscape": [
+            0.026,
+            0.072,
+            0.4,
+            0.046
+          ],
+          "vertical": [
+            0.065,
+            0.054,
+            0.87,
+            0.03
+          ],
+          "style": {
+            "text": {
+              "fontSize": 26,
+              "weight": 600,
+              "align": "center",
+              "ink": {
+                "color": "#FF94AA",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "R O O F T O P    /    F M"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skyline",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0.054,
+            0.515,
+            0.205,
+            0.36444
+          ],
+          "vertical": [
+            0.27,
+            0.432,
+            0.46,
+            0.25875
+          ],
+          "style": {
+            "radius": 230,
+            "border": {
+              "width": 2,
+              "ink": {
+                "color": "#A6E7FF",
+                "opacity": 0.82
+              }
+            }
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "title",
+          "landscape": [
+            0.286,
+            0.12,
+            0.428,
+            0.101
+          ],
+          "vertical": [
+            0.04,
+            0.09,
+            0.92,
+            0.069
+          ],
+          "style": {
+            "text": {
+              "fontSize": 86,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FFF2EB",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "After Hours"
+          }
+        },
+        {
+          "id": "roof",
+          "landscape": [
+            0.305,
+            0.072,
+            0.39,
+            0.042
+          ],
+          "vertical": [
+            0.055,
+            0.054,
+            0.89,
+            0.031
+          ],
+          "style": {
+            "text": {
+              "fontSize": 26,
+              "weight": 600,
+              "align": "center",
+              "ink": {
+                "color": "#FF94AA",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "R O O F T O P    /    F M"
+          }
+        }
+      ]
+    }
+  ]
+}

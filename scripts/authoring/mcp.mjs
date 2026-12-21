@@ -11,6 +11,7 @@ const plan={type:'object',description:'producer.author/1 plan. Call producer_con
 const slug={type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'}
 const liveArgs=object({expected:{type:'object'},operations:{type:'array',minItems:1,maxItems:512,items:{type:'object'}}},['expected','operations'])
 const devTools=[
+  ['world','Compile a standalone world draft without opening devices. Start from producer_reference with name world.',object({slug,design:{type:'object'}},['slug','design'])],
   ['library','Search editable compositions',object({query:{type:'string'}})],
   ['build','Expand library cues to editable motion entries',object({cues:{type:'array',items:{type:'object'}}},['cues'])],
   ['frame','View both native formats at one frame of source or a draft created here',object({frame:{type:'integer',minimum:0},slug},['frame'])],
@@ -30,7 +31,7 @@ function toolList(dev,room){return [
   ['apply','Save a new editable variant in the selected draft folder',object({plan,slug},['plan','slug'])]
   ,...(dev?devTools:[]),...(room?liveTools:[])
 ].map(([action,description,inputSchema])=>({name:'producer_'+action,description,inputSchema,
-  annotations:{readOnlyHint:!['apply','live_apply'].includes(action),destructiveHint:false,openWorldHint:false}}))
+  annotations:{readOnlyHint:!['world','apply','live_apply'].includes(action),destructiveHint:false,openWorldHint:false}}))
 }
 async function frames(input,at){
   if(!Number.isSafeInteger(at)||at<0)throw Error('Expected frame')
@@ -69,8 +70,13 @@ export async function serve(input,output,libraries,{dev=false}={}){
         if(Object.keys(a).some(k=>!Object.hasOwn(tool.inputSchema.properties,k))) throw Error('Unknown argument')
         const index=a.library??0
         if(!Number.isInteger(index)||!paths[index]) throw Error('Unknown library')
-        if(action==='apply' && (typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug))) throw Error('Invalid draft name')
+        if(['apply','world'].includes(action) && (typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug))) throw Error('Invalid draft name')
         const reply=value=>send({result:{content:[{type:'text',text:JSON.stringify(value)}]}})
+        if(action==='world'){
+          if(!a.design?.resonance?.world) throw Error('Expected a world design')
+          const {compileScene}=await import('./set.mjs')
+          reply(compileScene(a.design,join(folder,a.slug+'.world')));continue
+        }
         if(action==='reference'){
           const {reference}=await import('./references.mjs')
           reply(reference(a.name,a.cue));continue

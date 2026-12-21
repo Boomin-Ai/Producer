@@ -3,6 +3,12 @@ using namespace metal;
 
 // Resonance. The hall, pipe banks, kinetic brass crown and light rig share
 // one world-space camera. The host composites the presenter over the stage.
+struct Layer {
+    float4 id;       // primitive, instance count, seed, envelope
+    float4 pose;     // center XYZ, size
+    float4 paint;    // albedo RGB, roughness
+    float4 form;     // spread, twist, rate, emission
+};
 struct Scene {
     float4 frame;     // seconds, voice, width, height
     float4 sound;     // bass, music, beat, cue envelope
@@ -11,6 +17,8 @@ struct Scene {
     float4 metal;     // brass, roughness
     float4 lamp;      // phosphor, motion amount
     float4 rig;       // spin, haze, reflectivity, guest
+    float4 sky;
+    Layer layers[7];
 };
 
 constant float tau = 6.2831853;
@@ -52,6 +60,19 @@ vertex Hall res_hall_vertex(uint v [[vertex_id]], constant Scene &s [[buffer(0)]
 }
 fragment half4 res_hall_fragment(Hall h [[stage_in]], constant Scene &s [[buffer(0)]]) {
     float3 p = s.eye.xyz + h.ray*((s.eye.z+2.) / max(.01,-h.ray.z));
+    if (s.sky.w>0.) {
+        float3 key=s.layers[0].paint.rgb;
+        float3 fill=s.layers[uint(s.sky.w)-1].paint.rgb;
+        float3 air=s.sky.rgb*(.51+.72*bell((p.y-.4)*.44));
+        float3 fog=key*bell((p.x+2.3)*.42)+fill*bell((p.x-2.3)*.57);
+        air+=fog*(.23+.12*s.frame.y)*bell((p.y+.4)*.58)*s.rig.y;
+        if (p.y<ground(s)) {
+            float3 f=s.eye.xyz+h.ray*((ground(s)-s.eye.y)/min(h.ray.y,-.001));
+            float sheen=bell((f.z+.9)*.45)*(.81+.26*grain(floor(h.clip.xy*float2(.018,1.))));
+            air=s.sky.rgb*.58+sheen*(.18*fog+.19*key*bell((length(f.xz)-2.1)*4.));
+        }
+        return half4(half3(air*(.46+.54*s.target.w)+.016*grain(h.clip.xy)),1);
+    }
     float r = length(p.xy);
     float3 air = float3(.007,.019,.047) + float3(.009,.027,.063)*bell(r*.23);
     air += s.lamp.rgb * (.13+.08*s.frame.y) * bell((r-2.)*1.25);
@@ -69,21 +90,113 @@ struct Piece {
     float2 uv;
     float elevation;
     float3 finish; // specular, lamp current, diffuse
+    half4 material [[flat]];
+    half2 response [[flat]];
     uint family [[flat]];
     uint mirror [[flat]];
 };
+
+
+// One quad per instance except for curved petals (ten strips per blade)
+// and liquid (four independently twisting bands sharing a sample count).
+Piece worldPiece(uint vid, uint instance, constant Scene &s) {
+    uint layer=(instance/800)%7, j=instance%800;
+    Layer l=s.layers[layer];
+    uint kind=uint(l.id.x);
+    float n=l.id.y, drive=clamp(l.id.w,0.,2.);
+    float2 uv=corner(vid%6);
+    float u=uv.x, v=uv.y;
+    bool tall=s.frame.z<s.frame.w;
+    float sx=tall?.4:1., size=l.pose.w;
+    float spread=l.form.x, twist=l.form.y, t=s.frame.x*s.lamp.w*l.form.z;
+    float phase=noise01(as_type<uint>(l.id.z)+437)*tau;
+    uint hash=as_type<uint>(l.id.z)+j;
+    float a=noise01(hash+173), b=noise01(hash+901);
+    float x=(j+.5)/n-.5;
+    float floorY=ground(s);
+    float3 p=float3(0.);
+    float spec=a;
+    if(kind==1 || kind==7) {
+        bool fin=kind==1;
+        float angle=tau*(j+u*(fin?.88:1.))/n+phase+t*.096;
+        float ripple=sin(angle*5.+t+phase)+.45*cos(angle*11.-t*.7);
+        float lift=fin ? (.58+.27*ripple+.28*a)*(1.+drive*.53) : .055+.035*drive;
+        float radius=(fin?1.66:2.02)*spread + .14*drive + v*lift;
+        angle+=twist*(fin?v*.14:.067*ripple);
+        float spin=angle*3.+t*.59;
+        p=float3(cos(angle)*radius,sin(angle)*radius,.23*twist*sin(spin)+v*.14);
+        p*=size*(tall?.66:1.);
+        spec=.5+.5*sin(2.*angle+s.eye.x*.25+v+sin(spin)*2.);
+    } else if(kind==2 || kind==5) {
+        bool city=kind==2;
+        float width=11.*sx*spread/n;
+        float cycle=sin(phase+6.*x+t*.71);
+        float height=city?1.4+3.65*a*a:3.95+cycle*.93+.57*a;
+        height+=drive*(.2+.4*b);
+        p.x=11.*sx*spread*x+(u-.5)*width*(city?1.17:.86);
+        p.y=floorY+v*size*height;
+        p.z=(city?-.8:0.)+.59*b+twist*(cycle*.43+.42*abs(u-.73));
+        spec=(city?.55:.72)+.21*cycle+.18*a;
+    } else if(kind==3) {
+        float fall=fract(b-t*(.36+a*.41));
+        p.y=floorY+5.9*fall+v*size*(.02+.24*b*b);
+        p.x=13.*sx*spread*(a-.5)+(u-.5)*size*(.004+.009*b)+twist*.11*p.y;
+        p.z=3.*noise01(hash+251)-1.55;
+        spec=.23+.57*b+.31*drive;
+    } else if(kind==4) {
+        v=(vid/6+v)/10.;
+        uv.y=v;
+        float turn=j*2.399963+phase+.047*t;
+        float open=.71+.25*sin(3.*turn+t*.47)+.29*drive;
+        float radius=spread*(1.25+2.11*(.5-x))*open;
+        float width=(u-.5)*min(.86,13./n)*sin(v*2.94)*sqrt(v);
+        turn+=v*twist*.37+.1*sin(t*.8+turn)*v;
+        float2 axis=float2(cos(turn),sin(turn));
+        p.xy=axis*(v*radius)+float2(-axis.y,axis.x)*width;
+        p.z=.46*sin(v*3.1)+.19*b+.66*x;
+        p*=size*(tall?.66:1.);
+        spec=.64+.34*sin(turn*2.+v+.33*t);
+    } else {
+        float row=float(vid/6);
+        float span=(j+u)/n-.5;
+        float theta=span*(7.+twist*2.)+phase+t*.73+row*.86;
+        float roll=sin(theta*.89+row+t*.37);
+        float wave=sin(theta)*(.65+drive*.41)+.39*sin(2.7*theta+row*.2);
+        p.x=span*12.*sx*spread;
+        p.y=size*(wave+(row-1.5)*.82+(v-.5)*(.69+.39*roll));
+        p.z=size*(.33*cos(theta)+v*roll*.32+row*.075);
+        spec=.5+.5*sin(theta*1.42+v*2.+s.eye.x);
+        uv.x=span+.5;
+    }
+    p+=float3(sx*l.pose.x,l.pose.yz);
+    Piece o={};
+    o.uv=uv;
+    o.mirror=instance<5600;
+    o.elevation=p.y-floorY;
+    if (o.mirror) p.y=floorY-o.elevation;
+    o.clip=project(p,s);
+    o.finish=float3(spec,a,b);
+    // Clip triangles against the stage before fragment shading. This pass
+    // has no depth buffer so the Metal near plane can represent the floor.
+    o.clip.z=o.elevation*.001;
+    o.material=half4(l.paint);
+    o.response=half2(drive,l.form.w);
+    o.family=kind;
+    return o;
+}
 
 // Draw the virtual stage below the stone first, then the real stage.
 // A bank is drawn back to front. The bottom of each piece meets its
 // mirror on the ground plane independent of the camera's dolly or pan.
 vertex Piece res_stage_vertex(uint vid [[vertex_id]], uint instance [[instance_id]],
                               constant Scene &s [[buffer(0)]]) {
+    if(s.sky.w>0.) return worldPiece(vid,instance,s);
     uint id = instance%3072;
     bool narrow = s.frame.z<s.frame.w;
     float y0 = ground(s);
     float t = s.frame.x*s.lamp.w;
     float voice = s.frame.y, cue = s.sound.w;
-    Piece o;
+    Piece o={};
     float2 uv = corner(vid);
     o.uv = uv;
     o.mirror = instance < 3072;
@@ -173,7 +286,52 @@ fragment half4 res_stage_fragment(Piece p [[stage_in]], constant Scene &s [[buff
     float rough=s.metal.w;
     float3 gold=s.metal.rgb, led=s.lamp.rgb;
     float3 rgb;
-    if(p.family==0) {
+    if(s.sky.w>0.) {
+        uint k=p.family;
+        float3 tint=float3(p.material.rgb);
+        float drive=float(p.response.x);
+        float emit=float(p.response.y)*(.65+.5*drive);
+        float3 high=mix(tint,float3(1.),.62);
+        float a=p.finish.y, b=p.finish.z;
+        rough=saturate(float(p.material.w)+.36*(s.metal.w-.28));
+        if(k==2) {
+            float2 grid=float2(7.,19.+floor(31.*a))*float2(u,v);
+            float2 pane=abs(fract(grid)-.5);
+            float lit=step(.39,grain(floor(grid)*float2(.19,.11)+b)+.5);
+            float bank=step(pane.x,.34)*step(pane.y,.28)*lit;
+            float3 windows=mix(tint,high,b*b)*bank*(.34+emit+.25*b);
+            float sign=bell((v-.99)*135.)+step(.87,b)*bell((u-.69)*67.);
+            rgb=s.sky.rgb*.61+tint*(.07+.12*(1.-v))+windows+tint*sign*emit;
+            rgb*=u>.72?.53:1.;
+        }else if(k==5){
+            float2 tile=fract(float2(u*2.,v*8.));
+            float seam=step(.012,tile.y)*step(.007,tile.x);
+            float hole=bell(length(abs(tile-.5)-.32)*32.);
+            float shade=(.2+.49*shine)*(.27+.72*v)*(.81+.19*seam-.4*hole);
+            rgb=tint*shade*(u>.73?.36:1.)*(1.+.21*g*rough);
+            rgb+=high*emit*(bell((u-.727)*100.)+.64*bell((v-.993)*201.));
+        }else if(k==3){
+            float opacity=saturate(shine*(.44+emit)*bell((u-.5)*3.)*(1.-v))*step(0.,p.elevation);
+            if(p.mirror) opacity*=.13*s.rig.z;
+            return half4(half3(high*opacity),half(opacity));
+        }else if(k==4) {
+            float vein=bell((u-.5)*56.)+.23*bell(4.*sin(51.*v-11.*abs(u-.5)));
+            float sheen=bell((u-.39-.14*sin(v*5.))*5.);
+            float edge=bell((u-.06)*12.)+bell((u-.94)*12.);
+            rgb=tint*(.23+.56*v+.24*sheen)*shine;
+            rgb+=high*(.24*vein+.33*edge+.51*bell((v-.94)*9.))*(.3+emit)*v;
+        }else{
+            float fold=shine+.28*sin(v*6.3+shine*2.);
+            float flash=bell((fold-.72)*(15.-10.*rough));
+            float rim=bell((v-.94)*19.)+bell((v-.07)*28.);
+            float bevel=k==1?(.24+.66*bell((u-.22)*3.)+.48*bell((u-.93)*17.)):1.;
+            rgb=tint*(.18+.57*shine+.31*bell((fold-.26)*7.))*bevel;
+            rgb+=high*(flash*(.73-.41*rough)*bevel+rim*(.27+emit*.46));
+            rgb+=tint*emit*(k==7?1.2:.23);
+        }
+        rgb+=s.sky.rgb*.39;
+        rgb*=1.1-.2*rough;
+    } else if(p.family==0) {
         float stagger = .21*sin(v*6.+shine*2.);
         float stripe = bell((u-.28-stagger*.34)*(22.-15.*rough))*(1.24-.88*rough);
         float profile = .36*bell((u-.3)*4.5)+.5*stripe+.49*bell((u-.85)*29.);
@@ -217,7 +375,18 @@ vertex Flare res_glow_vertex(uint vid [[vertex_id]], uint id [[instance_id]],
     Flare o;
     float3 p, rgb;
     float z=noise01(id+17);
-    if(id<12) {
+    if(s.sky.w>0.) {
+        Layer l=s.layers[id%uint(s.sky.w)];
+        float angle=t*.24+id*6.421;
+        float size=id<16?.72+1.34*z:.005+.022*z*z;
+        p=float3((noise01(id+201)-.5)*(narrow?3.6:10.)+.17*sin(angle),
+                 ground(s)+4.9*fract(noise01(id+503)+(.007+.014*z)*t),
+                 mix(-1.3,1.9,z));
+        p.xy+=(uv-.5)*size;
+        rgb=l.paint.rgb*s.rig.y*(.25+.75*l.form.w+.46*l.id.w)*
+            (.66+.34*sin(angle*2.))*(id<16?.16:.56);
+        o.type=2;
+    } else if(id<12) {
         float j=id/2;
         float y=uv.y;
         float beam=sin(j*4.1+t*.26);

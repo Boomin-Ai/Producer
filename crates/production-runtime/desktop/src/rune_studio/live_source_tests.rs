@@ -836,3 +836,56 @@ fn live_resonance_inspector_routes_controls_and_keeps_source_access() {
     assert!(ui.find("resonance-inspector").is_none());
     assert!(ui.find("live-resonance").is_none());
 }
+
+#[test]
+fn live_resonance_world_selects_and_routes_only_the_active_layer() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut ui, commands) = fixture(root.path());
+    ui.update(|s, _| {
+        let project = &mut s.live.as_mut().unwrap().snapshot.project;
+        for dock in project.workspace.docks.values_mut() {
+            dock.active = None;
+        }
+        let layer = json!({
+            "kind": 1, "count": 80, "seed": 12, "x": 0, "y": 0, "z": 0,
+            "scale": 1, "color": [0.2,0.5,0.7], "roughness": 0.35,
+            "spread": 1, "twist": 0, "speed": 1, "glow": 1,
+            "signal": 1, "target": 0, "amount": 1
+        });
+        let design = json!({
+            "op":"authorSet", "id":"hall",
+            "resonance":{"world":{"background":[0,0,0],"layers":[layer.clone(),layer]}},
+            "looks":[{"id":"solo","layers":[{
+                "id":"host", "landscape":[0,0,1,1], "vertical":[0,0,1,1],
+                "content":{"kind":"source","source":"camera","fit":"cover"}
+            }]}]
+        });
+        crate::authored_set::prepare(project, design).unwrap().install(project).unwrap();
+        crate::authored_set::motion::take_rehearsal_set(project, "hall".into()).unwrap();
+    });
+    ui.frame(0.02);
+    ui.settle_all();
+    click(&mut ui, "open-resonance");
+    let RoomCommand::Workspace { command } = commands.try_recv().unwrap().command else {
+        panic!("expected Inspector");
+    };
+    ui.update(|s, _| {
+        let ws = &mut s.live.as_mut().unwrap().snapshot.project.workspace;
+        ws.apply(command.clone()).unwrap();
+        ws.docks.get_mut(&Edge::Right).unwrap().size = 330.;
+    });
+    ui.frame(0.02);
+    ui.settle_all();
+    click(&mut ui, "world-slot-2");
+    assert!(commands.try_recv().is_err());
+    assert!(ui.find("adjust-Light").is_none());
+    click(&mut ui, "world-target-Next");
+    let RoomCommand::Resonance { key, value } = commands.try_recv().unwrap().command else {
+        panic!("expected a layer edit");
+    };
+    assert_eq!(key, "layer.1.target");
+    assert_eq!(value, 1.);
+    click(&mut ui, "world-slot-0");
+    assert!(ui.find("adjust-Light").is_some());
+    assert!(commands.try_recv().is_err());
+}

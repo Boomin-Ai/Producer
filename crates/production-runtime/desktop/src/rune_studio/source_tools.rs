@@ -18,6 +18,8 @@ pub(super) struct Ui {
     pub(super) curve_channel: usize,
     pub(super) input: bool,
     pub(super) resonance: bool,
+    pub(super) world_layer: Option<usize>,
+    pub(super) world_drag: Option<(usize, &'static str, f64)>,
     pub(super) resonance_drag: Option<(&'static str, f64)>,
     pub(super) popup: bool,
     pub(super) folds: u8,
@@ -110,6 +112,7 @@ pub(super) fn clear(s: &mut Studio) {
     s.source_tools.input = false;
     s.source_tools.resonance = false;
     s.source_tools.resonance_drag = None;
+    s.source_tools.world_drag = None;
     s.source_tools.crop = false;
 }
 pub(super) fn check(s: &mut Studio, tx: &mut Tx) {
@@ -739,10 +742,10 @@ pub(super) fn toolbar(s: &Studio, layers: &[Hit], available: f32) -> El {
         !ws.layout.maximized && !ws.panel_mounted(PanelId::Inspector)
     }) {
         bar = bar.child(
-            command("open-resonance", "Resonance", false, RoomCommand::Workspace {
+            command("open-resonance", if resonance_values(s).is_some_and(|v| v["world"].is_object()) { "World" } else { "Resonance" }, false, RoomCommand::Workspace {
                 command: WorkspaceCommand::Activate { panel: PanelId::Inspector },
             })
-            .help("Open the Resonance controls in Inspector")
+            .help("Open set controls in Inspector")
             .h(24.)
             .px(6.),
         );

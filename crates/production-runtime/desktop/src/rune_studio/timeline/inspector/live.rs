@@ -106,10 +106,10 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
             }));
         }
         if values.is_some() {
-            let label = if width < 215. { "Set" } else { "Resonance" };
+            let label = if width < 215. { "Set" } else if values.is_some_and(|v| v["world"].is_object()) { "World" } else { "Resonance" };
             pages = pages.child(tab("live-resonance", label, set, |s| {
                 s.source_tools.resonance = true;
-            }).help("Adjust the Resonance set"));
+            }).help("Adjust the live set"));
         }
         panel = panel.child(pages);
     }

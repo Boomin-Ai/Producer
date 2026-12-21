@@ -68,12 +68,23 @@ case "$1" in
   --rehearse-authored-set) mkdir "$4"; printf '%s\\n' "$@" > "$4/arguments" ;;
   --export-authored-set) mkdir "$3" ;;
   --rehearse-layout-cues) mkdir "$3" ;;
-  --benchmark-motion-set) printf '{"landscape":{},"portrait":{}}'; echo "$2" > "$PRODUCER_NATIVE_ROOM_HOME/benchmark" ;;
+  --benchmark-motion-set) if [ "$#" -ge 4 ] && [ "$4" = --live ]; then
+    mkdir "$6"
+    printf '{"layout":"%s","seconds":%s}' "$5" "$7" >"$6/report.json"
+    exit 0
+    fi
+    printf '{"landscape":{},"portrait":{}}'; echo "$2" > "$PRODUCER_NATIVE_ROOM_HOME/benchmark" ;;
   *) exit 2 ;;
 esac
 `,{mode:0o700})
   const run=(...args)=>JSON.parse(execFileSync(process.execPath,[join(import.meta.dirname,'../producer.mjs'),...args],
     {env:{...process.env,PRODUCER_DEV_BINARY:stub},encoding:'utf8'}))
+  const design=run('reference','world')
+  const destination=join(root,'Design.json'), studio=join(root,'Fixture')
+  writeFileSync(destination,JSON.stringify(design))
+  assert.equal(run('set','--scene',destination,studio).id,design.id)
+  assert.deepEqual(run('set-check',studio,join(root,'Live'),'--live','host','30'),
+    {layout:'host-landscape',seconds:30})
   const concert=run('set','--scene','resonance',join(root,'Concert'))
   assert.equal(concert.stage,'resonance')
   assert.deepEqual(concert.layouts,['aperture','duet','solo'])

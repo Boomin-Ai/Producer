@@ -1,3 +1,4 @@
+import {validateWorld} from './world.mjs'
 // Build a standalone native set through the same design compiler as the editor.
 import {execFileSync} from 'node:child_process'
 import {mkdirSync, renameSync, rmdirSync, writeFileSync, readFileSync} from 'node:fs'
@@ -93,14 +94,12 @@ function native(room,...args) {
   if(!app||!isAbsolute(app))throw Error('Set PRODUCER_DEV_BINARY to the absolute path of the new Dev executable')
   const env={...process.env,PRODUCER_NATIVE_ROOM_HOME:room,PRODUCER_NO_AUTO_CAPTURE:'1',PRODUCER_NO_AUTO_MICROPHONE:'1'}
   for(const key of ['PRODUCER_AGENT_ROOM','PRODUCER_DEV_MOTION_BENCH','PRODUCER_DEV_CHECK_CAMERAS'])delete env[key]
-  return execFileSync(app,args,{env,timeout:90000,encoding:'utf8'}).trim()
+  return execFileSync(app,args,{env,timeout:args[0]==='--benchmark-motion-set'&&['--live','--live-record'].includes(args[3])?180000:90000,encoding:'utf8'}).trim()
 }
 const save=(file,value)=>writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600})
-export function makeSet(path,target,id,...options){
-  if(path==='--scene'){
-    if(!target||!id||options.length) throw Error('Use set --scene undertow|resonance|DESIGN.json NEW_FOLDER')
-    const design=target==='undertow'?undertow():target==='resonance'?resonance():JSON.parse(readFileSync(target,'utf8'))
+export function compileScene(design,id){
     if(design?.op!=='authorSet'||!(design.motionScene||design.resonance||design.motionBadge))throw Error('Expected authorSet with a motionScene or resonance')
+    if(design.resonance?.world!==undefined)validateWorld(design.resonance.world)
     const out=resolve(id), room=join(out,'room'), pkg=join(out,'set'), file=join(out,'design.json')
     mkdirSync(out,{mode:0o700})
     save(file,design)
@@ -110,6 +109,12 @@ export function makeSet(path,target,id,...options){
       ...(design.resonance?{stage:'resonance'}:design.motionScene?{instances:design.motionScene.instances.map(i=>i.id)}:{})}
     save(join(out,'conversion.json'),result)
     return result
+}
+export function makeSet(path,target,id,...options){
+  if(path==='--scene'){
+    if(!target||!id||options.length) throw Error('Use set --scene undertow|resonance|DESIGN.json NEW_FOLDER')
+    const design=target==='undertow'?undertow():target==='resonance'?resonance():JSON.parse(readFileSync(target,'utf8'))
+    return compileScene(design,id)
   }
   if(id==='--with-timeline'){ options.unshift(id); id=undefined }
   if(options.length && (options.length!==1 || options[0]!=='--with-timeline'))throw Error('Use set SOURCE NEW_FOLDER [SET_ID] [--with-timeline]')
@@ -138,10 +143,18 @@ export function makeSet(path,target,id,...options){
   return result
 }
 
-export function checkSet(path,target) {
+export function checkSet(path,target,...args) {
   if(!target)throw Error('Use set-check CONVERSION_FOLDER NEW_DIR')
   const folder=resolve(path),out=resolve(target),room=join(folder,'room')
   const {id,linkedTimeline,instances,layouts,stage}=JSON.parse(readFileSync(join(folder,'conversion.json'),'utf8'))
+  if(args.length){
+    const [flag,look,duration]=args
+    if(args.length!==3||!['--live','--live-record'].includes(flag)||typeof look!=='string'||!layouts.includes(look)||
+      !/^[1-9][0-9]{0,2}$/.test(duration)||Number(duration)<3||Number(duration)>120)
+      throw Error('Use set-check FOLDER NEW_DIR --live LOOK SECONDS (3–120)')
+    native(room,'--benchmark-motion-set',join(folder,'set'),id,flag,look+'-landscape',out,duration)
+    return JSON.parse(readFileSync(join(out,'report.json'),'utf8'))
+  }
   mkdirSync(out,{mode:0o700})
   const cues=join(out,'cues.json')
   save(cues,instances||stage?{set:id,start:layouts[0]+'-landscape',

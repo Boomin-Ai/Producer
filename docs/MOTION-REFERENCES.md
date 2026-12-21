@@ -23,3 +23,15 @@ The timeline entries contain the original native composition layers and timing, 
 | observatory | Orbital composition |
 
 Resonance and Undertow Live use the two native worlds. In Flow Live, The Machine Live and Stop Scrolling Live adapt timeline compositions into reusable show graphics. Use the returned authorSet JSON as a starting design. The device benchmark and set-check commands require Dev.
+
+## Reactive live sets
+
+Use any of these names with `node scripts/producer.mjs reference NAME` or the MCP tool `producer_reference` with `{"name":"frequency"}` and the corresponding name. Each design includes two looks for both orientations. Follow the [world authoring guide](MOTION-WORLDS.md) to adapt the layers and camera path.
+
+| Name | Motion |
+| --- | --- |
+| frequency | Rotating fins surround the host |
+| after-hours | Speech lights up the skyline |
+| bloom | Petals open as the audio rises |
+| monolith | Moving concrete walls reveal red light |
+| liquid-gold | Voice sends ripples along a reflective ribbon |

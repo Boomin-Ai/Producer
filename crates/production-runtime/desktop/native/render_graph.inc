@@ -134,12 +134,28 @@ static void encodeUndertow(NRRoom *r,id<MTLRenderCommandEncoder> encoder,const f
 }
 
 static void encodeResonance(NRRoom *r,id<MTLRenderCommandEncoder> encoder,const float *data) {
-    [encoder setVertexBytes:data length:7*sizeof(simd_float4) atIndex:0];
-    [encoder setFragmentBytes:data length:7*sizeof(simd_float4) atIndex:0];
+    [encoder setVertexBytes:data length:36*sizeof(simd_float4) atIndex:0];
+    [encoder setFragmentBytes:data length:36*sizeof(simd_float4) atIndex:0];
     [encoder setRenderPipelineState:r->_resonance[0]];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder setRenderPipelineState:r->_resonance[1]];
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:6144];
+    // An authored world uses seven four-vector layer records. Encode only
+    // occupied instances. Mirrors precede the entire stack to preserve order.
+    if (data[31] > 0) {
+        unsigned layers=(unsigned)fminf(7,data[31]);
+        for (unsigned pass=0;pass<2;++pass) {
+            if (!pass && data[26]<=0) continue;
+            for (unsigned i=0;i<layers;++i) {
+                const float *layer=data+32+16*i;
+                unsigned count=(unsigned)fminf(800,fmaxf(1,layer[1]));
+                unsigned pieces=layer[0]==4 ? 10 : layer[0]==6 ? 4 : 1;
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
+                    vertexCount:6*pieces instanceCount:count baseInstance:(pass*7+i)*800];
+            }
+        }
+    } else {
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:6144];
+    }
     [encoder setRenderPipelineState:r->_resonance[2]];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:1024];
 }

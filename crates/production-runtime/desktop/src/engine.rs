@@ -4378,7 +4378,7 @@ fn render_loop(
                 project.playing_segment.hash(&mut shot);
                 let present=project.guest_video_slots().into_iter().flatten().any(|i|frames[i].is_some());
                 stage_director.frame(stage_controls.unwrap_or(base),delta,resonance_audio,
-                    handle.stage_pulse.load(Ordering::Relaxed),shot.finish(),present)
+                    handle.stage_pulse.load(Ordering::Relaxed),shot.finish(),present).on_transport(state.set_motion_position)
             });
             state.motion_response = stage.map_or(voice, |s|s.response());
             let live_time = (host - origin).max(0.);

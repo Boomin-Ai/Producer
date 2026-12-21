@@ -181,7 +181,10 @@ fn main() -> Result<()> {
                     if let Some(right)=desk.docks.get_mut(&Edge::Right){right.size=330.;}
                     if let Some(left)=desk.docks.get_mut(&Edge::Left){left.size=242.;}
                     desk.validate()?;
-                    if room.room=="resonance"{room.production.title="Resonance".into();}
+                    room.production.title = room.room.split('-').map(|part| {
+                        let mut chars = part.chars();
+                        chars.next().map(|c| c.to_uppercase().to_string() + chars.as_str()).unwrap_or_default()
+                    }).collect::<Vec<_>>().join(" ");
                 }
                 let bytes = serde_json::to_vec_pretty(&room)?;
                 std::fs::create_dir(dir).context("Choose a new rehearsal studio directory")?;

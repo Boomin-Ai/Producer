@@ -169,7 +169,8 @@ mod live;
 /// The default benchmark uses only deterministic fixtures. Only the explicit
 /// --live form opens devices and writes two private Program stills.
 pub(crate) fn benchmark(args: &[String]) -> Result<()> {
-    let live = args.get(2).is_some_and(|flag| flag == "--live");
+    let record = args.get(2).is_some_and(|flag| flag == "--live-record");
+    let live = record || args.get(2).is_some_and(|flag| flag == "--live");
     ensure!(
         args.len() == 2 || (live && matches!(args.len(), 5 | 6)),
         "Expected a portable set and set ID, optionally --live LAYOUT NEW_DIRECTORY [SECONDS]"
@@ -181,7 +182,7 @@ pub(crate) fn benchmark(args: &[String]) -> Result<()> {
     let studio: RoomProject = serde_json::from_slice(&fs::read(dir.path().join("room.json"))?)?;
     if live {
         let seconds = args.get(5).map(|v| v.parse::<u64>()).transpose()?.unwrap_or(12);
-        return live::run(dir.path(), studio, &args[1], &args[3], Path::new(&args[4]), seconds);
+        return live::run(dir.path(), studio, &args[1], &args[3], Path::new(&args[4]), seconds, record);
     }
     let choices=studio.set_layout_choices(&args[1]);
     let choice=choices.iter().find(|c|c.pair.landscape=="conversation-landscape")

@@ -1,3 +1,4 @@
+import {worldExample} from './world.mjs'
 // Only load reviewed examples shipped with Producer. Never resolve user paths.
 import {readFileSync} from 'node:fs'
 import {resonance} from './library/resonance.mjs'
@@ -5,7 +6,10 @@ import {undertow} from './library/undertow.mjs'
 import {applyMotion} from './motion.mjs'
 import {setDesign} from './set.mjs'
 const timelines=['hot-wax','pulse','undertow','in-flow','the-machine','stop-scrolling','observatory']
-const sets=new Map([['resonance',resonance],['undertow-live',undertow]])
+const sets=new Map([['world',worldExample],['resonance',resonance],['undertow-live',undertow]])
+for(const name of ['frequency','after-hours','bloom','monolith','liquid-gold']){
+  sets.set(name,()=>JSON.parse(readFileSync(new URL('./library/worlds/'+name+'.json',import.meta.url))))
+}
 function load(name){
   if(!timelines.includes(name))throw Error('Unknown timeline reference')
   return JSON.parse(readFileSync(new URL('./library/references/'+name+'.json',import.meta.url)))

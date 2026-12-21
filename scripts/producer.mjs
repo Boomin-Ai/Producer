@@ -13,7 +13,7 @@ async function main(){
     case 'serve-dev': return (await import('./authoring/mcp.mjs')).serve(path,arg,rest,{dev:true})
     case 'library': return (await import('./authoring/library.mjs')).library(process.argv.slice(3))
     case 'set': return (await import('./authoring/set.mjs')).makeSet(path,arg,...rest)
-    case 'set-check': return (await import('./authoring/set.mjs')).checkSet(path,arg)
+    case 'set-check': return (await import('./authoring/set.mjs')).checkSet(path,arg,...rest)
     case 'frame': case 'export': {
       if(!arg || rest.length!==(action==='frame'?1:0)) throw Error('Use frame SOURCE NEW_DIR FRAME or export SOURCE NEW_DIR')
       return (await import('./authoring/native.mjs')).nativeDelivery(path,arg,rest[0])
