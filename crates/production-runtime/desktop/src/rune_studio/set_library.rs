@@ -844,7 +844,9 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
         )
         .max_w(300.)
     };
-    let columns = if width >= 1190. {
+    // Three cards per collection keep paired show buttons aligned and the
+    // motion pieces together on the last row of a wide gallery.
+    let columns = if width >= 1190. && library.collection.shelves().is_none() {
         4
     } else if width >= 758. {
         3
@@ -1257,7 +1259,7 @@ pub(super) fn view(s: &Studio, width: f32, current: &str) -> El {
             "Find a creator by handle. Download compatible sets or open the original on the web."
         }
         Collection::Shows => "Choose a rundown to prepare it in Set Controls.",
-        Collection::Installed => "Sets saved here, with links to your other studios below.",
+        Collection::Installed => "Sets saved with this studio.",
     };
     let toolbar = col()
         .gap(6.)
