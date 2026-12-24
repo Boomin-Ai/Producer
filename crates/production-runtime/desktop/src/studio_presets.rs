@@ -109,6 +109,7 @@ impl Setup {
             scene.source_order = ["screen", "movie", "camera"].map(String::from).to_vec();
         }
         project.workspace = self.layout.workspace()?;
+        project.studio_tour = true;
         Ok(())
     }
 }

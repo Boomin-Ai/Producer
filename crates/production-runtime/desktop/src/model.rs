@@ -296,6 +296,10 @@ pub struct RoomProject {
     pub room: String,
     pub canvas: CanvasSettings,
     pub workspace: Workspace,
+    /// Only Producer starter studios have onboarding. Imported rooms and
+    /// old rooms with no provenance should not advertise a tour.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub studio_tour: bool,
     pub production: ProductionDocument,
     pub lanes: Vec<Lane>,
     pub scene: String,
@@ -766,6 +770,7 @@ impl RoomProject {
             room: "native-room-lab".into(),
             canvas: CanvasSettings::default(),
             workspace: Workspace::default(),
+            studio_tour: false,
             production: ProductionDocument(Arc::new(d)),
             lanes: vec![
                 Lane {

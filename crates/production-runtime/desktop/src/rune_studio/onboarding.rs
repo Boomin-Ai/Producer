@@ -385,7 +385,8 @@ pub(super) fn available(s: &Studio) -> bool {
         && s.editor.is_none()
         && s.studio_settings.is_none()
         && s.live.as_ref().is_some_and(|l| {
-            !l.snapshot.recording
+            l.snapshot.project.studio_tour
+                && !l.snapshot.recording
                 && !l.snapshot.take.busy()
                 && !l.broadcast_view.0.active
                 && l.snapshot.producer_rtc["role"] != "guest"
@@ -772,7 +773,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
             let mut snapshot = handle.snapshot();
-            snapshot.project.workspace = layout.workspace().unwrap();
+            Setup { layout, starter: Starter::Classic }.apply(&mut snapshot.project).unwrap();
             let mut state = Studio::new(root.path().into());
             state.page = Page::Studio;
             state.live = Some(Live {

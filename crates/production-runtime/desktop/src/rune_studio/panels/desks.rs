@@ -7,6 +7,7 @@ pub(in crate::rune_studio) struct DeskUi {
     pub center_focus: Option<PanelId>,
     pub name: TextEdit,
     pub confirm: bool,
+    renaming: bool,
     pub monitor_menu: Option<&'static str>,
     pub notices: std::collections::VecDeque<String>,
     unread: u8,
@@ -397,6 +398,7 @@ fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
                 if active {
                     s.desk_ui.menu = !s.desk_ui.menu;
                     s.desk_ui.confirm = false;
+                    s.desk_ui.renaming = false;
                     s.desk_ui.name = TextEdit::default();
                     s.desk_ui.name.text = name.clone();
                 } else {
@@ -440,7 +442,7 @@ fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
         .child(tabs)
         .child(divider())
         .child(
-            tool("add-desk", "plus", "New layout", false, |s| {
+            tool("add-desk", "plus", "New layout from current layout", false, |s| {
                 change(s, WorkspaceCommand::AddDesk)
             })
             .size(28., 26.)
@@ -449,102 +451,102 @@ fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
         )
 }
 
+fn layout_item(
+    key: &'static str, icon: &str, text: &str, tint: u32,
+    act: impl Fn(&mut Studio) + 'static,
+) -> El {
+    row().key(key).role("button").label(text.to_owned())
+        .w_full().h(28.).px(8.).gap(9.).items_center()
+        .radius(frame::CONTROL).focusable(true)
+        .focus_ring(2., 1., color(theme::SLIDER_VALUE))
+        .hover_fill(color(theme::GRIP_HOVER)).press_fill(color(theme::ROW))
+        .child(glyph(icon, 14., if tint == TEXT { MUTED } else { tint }))
+        .child(title(text, 12., 520., tint))
+        .on_press(act)
+}
+
+fn save_desk_name(s: &mut Studio) {
+    let name = s.desk_ui.name.text.trim().to_owned();
+    if !name.is_empty() {
+        change(s, WorkspaceCommand::RenameDesk { name });
+    }
+}
+
 pub(super) fn menu(s: &Studio, ws: &crate::workspace::Workspace, h: f32) -> El {
-    let mut content = col()
-        .w_full()
-        .padding(9.)
-        .gap(6.)
-        .child(button("edit", "Edit layout     ⌘E", false, |s| {
+    let layout = ws.layout;
+    let count = ws.desk_tabs().count();
+    let (index, (_, name, _)) = ws.desk_tabs().enumerate()
+        .find(|(_, (_, _, active))| *active).expect("active layout");
+    let rule = || el().w_full().h(1.).fill(color(theme::TAB_BORDER));
+    let mut content = col().w_full().padding(5.).gap(2.).instant_changes();
+    let mut header = row().w_full().h(30.).items_center().gap(2.).hover_group();
+    if s.desk_ui.renaming {
+        header = header.child(
+            field("desk-name", &s.desk_ui.name, |s| &mut s.desk_ui.name)
+                .label("Layout name").min_w(0.).grow(1.).h(27.).autofocus()
+                .on_submit(|s: &mut Studio, _| save_desk_name(s)))
+            .child(tool("rename-workspace", "done", "Save name", false, save_desk_name)
+                .size(26., 26.).disabled(s.desk_ui.name.text.trim().is_empty()));
+    } else {
+        header = header.child(
+            row().key("rename-layout").role("button").label("Rename layout").help("Rename layout")
+                .min_w(0.).grow(1.).h(27.).px(7.).items_center().gap(6.)
+                .radius(frame::CONTROL).focusable(true).focus_ring(2., 1., color(theme::SLIDER_VALUE))
+                .hover_fill(color(theme::GRIP_HOVER))
+                .child(title(name, 13., 620., TEXT).min_w(0.).shrink().help_when_truncated(name.to_owned()))
+                .child(glyph("edit", 12., MUTED))
+                .on_press(|s: &mut Studio| {
+                    s.desk_ui.confirm = false;
+                    s.desk_ui.renaming = true;
+                }));
+        // Rune also reveals the controls on keyboard focus. Leave no dead
+        // arrow at either end, and never move the anchor while hovering.
+        for (left, key, icon, label, possible) in [
+            (true, "shift-desk-left", "chevron-left", "Move layout left", index > 0),
+            (false, "shift-desk-right", "chevron-right", "Move layout right", index + 1 < count),
+        ] {
+            if possible {
+                header = header.child(tool(key, icon, label, false, move |s| {
+                    change(s, WorkspaceCommand::ShiftDesk { left });
+                }).size(26., 26.).group_opacity(0., 1.));
+            }
+        }
+    }
+    content = content.child(header).child(rule())
+        .child(layout_item("edit", "panels", "Edit layout", TEXT, |s| {
             s.desk_ui.menu = false;
             toggle_docks(s);
-        }))
-        .child(button(
-            "studio-tour", "Studio tour", false, super::super::onboarding::start,
-        ).disabled(!super::super::onboarding::available(s)))
-        .child(button(
-            "duplicate-workspace",
-            "Duplicate workspace",
-            false,
-            |s| change(s, WorkspaceCommand::AddDesk),
-        ))
-        .child(
-            row()
-                .items_center()
-                .gap(5.)
-                .child(
-                    field("desk-name", &s.desk_ui.name, |s| &mut s.desk_ui.name)
-                        .w(152.)
-                        .h(28.),
-                )
-                .child(button("rename-workspace", "Rename", false, |s| {
-                    change(
-                        s,
-                        WorkspaceCommand::RenameDesk {
-                            name: s.desk_ui.name.text.clone(),
-                        },
-                    )
-                })),
-        )
-        .child(
-            row()
-                .gap(4.)
-                .child(
-                    button("shift-desk-left", "← Move left", false, |s| {
-                        change(s, WorkspaceCommand::ShiftDesk { left: true })
-                    })
-                    .grow(1.),
-                )
-                .child(
-                    button("shift-desk-right", "Move right →", false, |s| {
-                        change(s, WorkspaceCommand::ShiftDesk { left: false })
-                    })
-                    .grow(1.),
-                ),
-        );
-    let layout = ws.layout;
-    content = content
-        .child(button(
-            "desk-labels",
-            if layout.panel_labels {
-                "Hide panel labels"
-            } else {
-                "Show panel labels"
-            },
-            layout.panel_labels,
-            move |s| {
+        }).child(el().grow(1.)).child(title("⌘E", 11., 500., MUTED)))
+        .child(layout_item("desk-labels", if layout.panel_labels { "track-hidden" } else { "track-visible" },
+            if layout.panel_labels { "Hide panel labels" } else { "Show panel labels" }, TEXT, move |s| {
                 s.desk_ui.menu = false;
-                room::set_layout(
-                    s,
-                    crate::workspace::RoomLayout {
-                        panel_labels: !layout.panel_labels,
-                        ..layout
-                    },
-                );
-            },
-        ))
-        .child(button("reset-workspace", "Reset this layout", false, |s| {
+                room::set_layout(s, crate::workspace::RoomLayout {
+                    panel_labels: !layout.panel_labels, ..layout
+                });
+            }));
+    if super::super::onboarding::available(s) {
+        content = content.child(layout_item("studio-tour", "studio", "Studio tour", TEXT,
+            super::super::onboarding::start));
+    }
+    content = content.child(rule())
+        .child(layout_item("reset-workspace", "restart", "Reset layout", TEXT, |s| {
             change(s, WorkspaceCommand::Reset)
-        }))
-        .child(
-            button(
-                "delete-workspace",
-                if s.desk_ui.confirm {
-                    "Confirm delete layout"
-                } else {
-                    "Delete workspace…"
-                },
-                false,
-                |s| {
-                    if s.desk_ui.confirm {
-                        change(s, WorkspaceCommand::DeleteDesk);
-                    } else {
-                        s.desk_ui.confirm = true;
-                    }
-                },
-            )
-            .disabled(ws.desk_tabs().count() < 2),
-        );
-    toolbar_dropdown("desk-actions", "desk-settings", rune::Align::Start, 244.)
+        }));
+    if count > 1 {
+        if s.desk_ui.confirm {
+            content = content.child(row().w_full().gap(4.)
+                .child(button("cancel-delete-layout", "Cancel", false, |s| s.desk_ui.confirm = false).grow(1.))
+                .child(button("delete-workspace", "Delete layout", false, |s| {
+                    change(s, WorkspaceCommand::DeleteDesk)
+                }).grow(1.)));
+        } else {
+            content = content.child(layout_item("delete-workspace", "remove-item", "Delete layout…", 0xff7078, |s| {
+                s.desk_ui.renaming = false;
+                s.desk_ui.confirm = true;
+            }));
+        }
+    }
+    toolbar_dropdown("desk-actions", "desk-settings", rune::Align::Start, 218.)
         .modal(true, |s: &mut Studio| s.desk_ui.menu = false)
         .max_h((h - 65.).max(100.))
         .child(content.scroll(Default::default()))
@@ -660,7 +662,13 @@ mod titlebar_tests {
 
     #[test]
     fn layout_actions_stay_visible_and_separate_from_studio_settings() {
-        for w in [580., 860., 1100., 1280., 1720.] {
+        check_width::<580>();
+        check_width::<860>();
+        check_width::<1100>();
+        check_width::<1280>();
+        check_width::<1720>();
+        fn check_width<const WIDTH: u32>() {
+            let w = WIDTH as f32;
             let root = tempfile::tempdir().unwrap();
             let (handle, commands, _plan) = engine::initial_room(root.path()).unwrap();
             let mut state = Studio::new(root.path().into());
@@ -680,7 +688,8 @@ mod titlebar_tests {
             });
             let mut rt = rune::Runtime::new(
                 state,
-                move |s, _| {
+                |s, _| {
+                    let w = WIDTH as f32;
                     let ws = &s.live.as_ref().unwrap().snapshot.project.workspace;
                     let chrome = titlebar(
                         s,
@@ -753,6 +762,29 @@ mod titlebar_tests {
             ));
             click(&mut rt, "desk-settings");
             assert!(rt.state.desk_ui.menu);
+            if let Some(dir) = std::env::var_os("PRODUCER_INSPECTOR_TEST_PNG_DIR") {
+                let path = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&path).unwrap();
+                crate::rune_studio::test_capture::capture(
+                    &mut rt, WIDTH, 540, &path.join(format!("layout-menu-{WIDTH}.png")),
+                );
+            }
+            assert!(rt.find("duplicate-workspace").is_none());
+            assert!(rt.find("desk-name").is_none());
+            assert!(rt.find("studio-tour").is_none());
+            assert!(rt.find("shift-desk-left").is_none());
+            assert!(rt.find("shift-desk-right").is_some());
+            click(&mut rt, "rename-layout");
+            assert!(rt.find("desk-name").is_some());
+            rt.update(|s, _| s.desk_ui.name = TextEdit::new("Demo"));
+            rt.frame(0.04);
+            click(&mut rt, "rename-workspace");
+            assert!(matches!(commands.try_recv().unwrap().command,
+                RoomCommand::Workspace { command: WorkspaceCommand::RenameDesk { name } } if name == "Demo"));
+            click(&mut rt, "desk-settings");
+            click(&mut rt, "delete-workspace");
+            click(&mut rt, "cancel-delete-layout");
+            assert!(commands.try_recv().is_err());
             click(&mut rt, "edit");
             assert!(rt.state.editing_docks && !rt.state.desk_ui.menu);
             assert!(rt.find("studio-settings").is_none());

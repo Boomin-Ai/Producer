@@ -1873,12 +1873,106 @@
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
+<details><summary>Binding2</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;from&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;property&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Property2&quot;
+    },
+    &quot;signal&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;target&quot;: {
+      &quot;description&quot;: &quot;Omit for scene lighting. Object properties always require a stable id.&quot;,
+      &quot;type&quot;: [
+        &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;to&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;signal&quot;,
+    &quot;property&quot;,
+    &quot;from&quot;,
+    &quot;to&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
 <details><summary>Bus</summary><pre><code>{
   &quot;enum&quot;: [
     &quot;program&quot;,
     &quot;monitor&quot;
   ],
   &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>CameraHotkey</summary><pre><code>{
+  &quot;description&quot;: &quot;Unmodified letter and arrow bindings shared by the Set&#x27;s paired outputs.&quot;,
+  &quot;enum&quot;: [
+    &quot;flyForward&quot;,
+    &quot;flyBack&quot;,
+    &quot;truckLeft&quot;,
+    &quot;truckRight&quot;,
+    &quot;raise&quot;,
+    &quot;lower&quot;,
+    &quot;lookLeft&quot;,
+    &quot;lookRight&quot;,
+    &quot;lookUp&quot;,
+    &quot;lookDown&quot;,
+    &quot;orbitLeft&quot;,
+    &quot;orbitRight&quot;,
+    &quot;orbitUp&quot;,
+    &quot;orbitDown&quot;,
+    &quot;reset&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>CameraRole</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;adjustableZoom&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;defaultZoomByLayout&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;format&quot;: &quot;uint16&quot;,
+        &quot;maximum&quot;: 65535,
+        &quot;minimum&quot;: 0,
+        &quot;type&quot;: &quot;integer&quot;
+      },
+      &quot;description&quot;: &quot;Linked output-pair zoom in percent, keyed by the vertical layout ID.&quot;,
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;followCamera&quot;: {
+      &quot;description&quot;: &quot;Keep this selected live camera visible while the show sequence is playing.&quot;,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;label&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;paths&quot;: {
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;,
+      &quot;uniqueItems&quot;: true
+    }
+  },
+  &quot;required&quot;: [
+    &quot;label&quot;,
+    &quot;paths&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
 <details><summary>CanvasFit</summary><pre><code>{
@@ -1888,6 +1982,37 @@
     &quot;contain&quot;
   ],
   &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Carousel</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;description&quot;: &quot;Stage rotation selects a print from the same atlas on both outputs.&quot;,
+  &quot;properties&quot;: {
+    &quot;atlas&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;count&quot;: {
+      &quot;format&quot;: &quot;uint&quot;,
+      &quot;maximum&quot;: 12,
+      &quot;minimum&quot;: 3,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;layouts&quot;: {
+      &quot;description&quot;: &quot;Landscape and vertical layout IDs, in that order.&quot;,
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;maxItems&quot;: 2,
+      &quot;minItems&quot;: 2,
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;atlas&quot;,
+    &quot;count&quot;,
+    &quot;layouts&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
 <details><summary>ClipEnvelope</summary><pre><code>{
@@ -2100,6 +2225,58 @@
   ]
 }</code></pre></details>
 
+<details><summary>ControllerField</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;bindings&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/FieldBinding&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;input&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/FieldInput&quot;
+    },
+    &quot;label&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;label&quot;,
+    &quot;input&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ControllerSection</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;collapsed&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;controls&quot;: {
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;label&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;label&quot;,
+    &quot;controls&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
 <details><summary>Counter</summary><pre><code>{
   &quot;pattern&quot;: &quot;^(0|[1-9][0-9]{0,19})$&quot;,
   &quot;type&quot;: &quot;string&quot;,
@@ -2129,6 +2306,15 @@
     &quot;at&quot;
   ],
   &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Curve</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;linear&quot;,
+    &quot;smooth&quot;,
+    &quot;hold&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
 }</code></pre></details>
 
 <details><summary>EnvelopeKey</summary><pre><code>{
@@ -2364,6 +2550,140 @@
   ]
 }</code></pre></details>
 
+<details><summary>FieldBinding</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;layouts&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;path&quot;: {
+      &quot;description&quot;: &quot;Relative to the layout root. Omit layouts to match across outputs and looks.&quot;,
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;property&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/FieldProperty&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;path&quot;,
+    &quot;property&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>FieldInput</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;default&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;text&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;default&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;default&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;slider&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;max&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;min&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;min&quot;,
+        &quot;max&quot;,
+        &quot;default&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;The zero-based index is the cue and fragment value, independent of copy.&quot;,
+      &quot;properties&quot;: {
+        &quot;default&quot;: {
+          &quot;format&quot;: &quot;uint8&quot;,
+          &quot;maximum&quot;: 255,
+          &quot;minimum&quot;: 0,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;choice&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;options&quot;: {
+          &quot;items&quot;: {
+            &quot;type&quot;: &quot;string&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;options&quot;,
+        &quot;default&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;Two normalized values on a single pad. Reference the companion slider\nby stable id so each axis remains individually addressable in a graph.&quot;,
+      &quot;properties&quot;: {
+        &quot;default&quot;: {
+          &quot;format&quot;: &quot;double&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;position&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;vertical&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;vertical&quot;,
+        &quot;default&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
+<details><summary>FieldProperty</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;text&quot;,
+    &quot;fontSize&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
 <details><summary>Fit</summary><pre><code>{
   &quot;enum&quot;: [
     &quot;contain&quot;,
@@ -2483,10 +2803,39 @@
       },
       &quot;type&quot;: &quot;array&quot;
     },
+    &quot;cinematic&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
     &quot;environment&quot;: {
       &quot;description&quot;: &quot;Optional digest of a 2:1 equirectangular environment image in the room assets.&quot;,
       &quot;type&quot;: [
         &quot;string&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;farClip&quot;: {
+      &quot;description&quot;: &quot;Distance in authored units, with an optional exponential aerial perspective.&quot;,
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
+        &quot;null&quot;
+      ]
+    },
+    &quot;graph&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/SceneGraph&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ],
+      &quot;description&quot;: &quot;Shared object and lighting drivers. Static scenes need no graph.&quot;
+    },
+    &quot;haze&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: [
+        &quot;number&quot;,
         &quot;null&quot;
       ]
     },
@@ -2777,6 +3126,25 @@
 <details><summary>Key</summary><pre><code>{
   &quot;additionalProperties&quot;: false,
   &quot;properties&quot;: {
+    &quot;seconds&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;value&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;seconds&quot;,
+    &quot;value&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>Key2</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
     &quot;at&quot;: {
       &quot;$ref&quot;: &quot;#/$defs/Time&quot;
     },
@@ -2960,6 +3328,17 @@
       &quot;minItems&quot;: 3,
       &quot;type&quot;: &quot;array&quot;
     },
+    &quot;reflection&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Reflection&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ],
+      &quot;description&quot;: &quot;An independently sampled camera or media slot reflected by the material.&quot;
+    },
     &quot;rotation&quot;: {
       &quot;items&quot;: {
         &quot;format&quot;: &quot;float&quot;,
@@ -3079,6 +3458,154 @@
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
+<details><summary>Node2</summary><pre><code>{
+  &quot;oneOf&quot;: [
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;time&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;id&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;cycles&quot;: {
+          &quot;format&quot;: &quot;float&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        },
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;sine&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;phase&quot;: {
+          &quot;default&quot;: 0.0,
+          &quot;format&quot;: &quot;float&quot;,
+          &quot;type&quot;: &quot;number&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;id&quot;,
+        &quot;cycles&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;curve&quot;: {
+          &quot;$ref&quot;: &quot;#/$defs/Curve&quot;,
+          &quot;default&quot;: &quot;linear&quot;
+        },
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;keys&quot;: {
+          &quot;items&quot;: {
+            &quot;$ref&quot;: &quot;#/$defs/Key&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;keys&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;id&quot;,
+        &quot;keys&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;b&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;multiply&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;id&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;b&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;add&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;id&quot;,
+        &quot;a&quot;,
+        &quot;b&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;a&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;id&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;op&quot;: {
+          &quot;const&quot;: &quot;invert&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;op&quot;,
+        &quot;id&quot;,
+        &quot;a&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  ]
+}</code></pre></details>
+
 <details><summary>NodePlacement</summary><pre><code>{
   &quot;additionalProperties&quot;: false,
   &quot;description&quot;: &quot;Frame offsets are measured from the parent anchor to this node&#x27;s pivot.\nFor flow items, the allocated cell is the parent box and offsets are zero.&quot;,
@@ -3158,6 +3685,55 @@
         &quot;kind&quot;,
         &quot;asset&quot;,
         &quot;fit&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;description&quot;: &quot;A portable, random-access RGBA frame source. The authoring process\nrenders CSS, simulation or physical layers into row-major PNG sheets.\nProgram never evaluates scripts or reads files while sampling them.&quot;,
+      &quot;properties&quot;: {
+        &quot;asset&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;columns&quot;: {
+          &quot;format&quot;: &quot;uint16&quot;,
+          &quot;maximum&quot;: 65535,
+          &quot;minimum&quot;: 0,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;fps&quot;: {
+          &quot;format&quot;: &quot;uint16&quot;,
+          &quot;maximum&quot;: 65535,
+          &quot;minimum&quot;: 0,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;frames&quot;: {
+          &quot;format&quot;: &quot;uint16&quot;,
+          &quot;maximum&quot;: 65535,
+          &quot;minimum&quot;: 0,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;kind&quot;: {
+          &quot;const&quot;: &quot;frameSheet&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;looping&quot;: {
+          &quot;default&quot;: false,
+          &quot;type&quot;: &quot;boolean&quot;
+        },
+        &quot;vertical&quot;: {
+          &quot;type&quot;: [
+            &quot;string&quot;,
+            &quot;null&quot;
+          ]
+        }
+      },
+      &quot;required&quot;: [
+        &quot;kind&quot;,
+        &quot;asset&quot;,
+        &quot;columns&quot;,
+        &quot;frames&quot;,
+        &quot;fps&quot;
       ],
       &quot;type&quot;: &quot;object&quot;
     },
@@ -3401,6 +3977,34 @@
   &quot;type&quot;: &quot;string&quot;
 }</code></pre></details>
 
+<details><summary>Property2</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;x&quot;,
+    &quot;y&quot;,
+    &quot;z&quot;,
+    &quot;scaleX&quot;,
+    &quot;scaleY&quot;,
+    &quot;scaleZ&quot;,
+    &quot;rotateX&quot;,
+    &quot;rotateY&quot;,
+    &quot;rotateZ&quot;,
+    &quot;red&quot;,
+    &quot;green&quot;,
+    &quot;blue&quot;,
+    &quot;roughness&quot;,
+    &quot;metallic&quot;,
+    &quot;emission&quot;,
+    &quot;tube&quot;,
+    &quot;lightRed&quot;,
+    &quot;lightGreen&quot;,
+    &quot;lightBlue&quot;,
+    &quot;ambientRed&quot;,
+    &quot;ambientGreen&quot;,
+    &quot;ambientBlue&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
 <details><summary>Range</summary><pre><code>{
   &quot;additionalProperties&quot;: false,
   &quot;properties&quot;: {
@@ -3471,6 +4075,32 @@
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
+<details><summary>Reflection</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;input&quot;: {
+      &quot;format&quot;: &quot;uint8&quot;,
+      &quot;maximum&quot;: 255,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    },
+    &quot;spill&quot;: {
+      &quot;description&quot;: &quot;Diffuse color from the same frame. Zero preserves specular-only materials.&quot;,
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;strength&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;input&quot;,
+    &quot;strength&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
 <details><summary>RenderGraph</summary><pre><code>{
   &quot;additionalProperties&quot;: false,
   &quot;description&quot;: &quot;Ordered current-frame resource dependencies. Future resource lifetimes and\ncompute/geometry pass kinds require explicit admission in a new profile.&quot;,
@@ -3491,6 +4121,40 @@
   &quot;required&quot;: [
     &quot;profile&quot;,
     &quot;passes&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>ReviewAction</summary><pre><code>{
+  &quot;enum&quot;: [
+    &quot;loadProfile&quot;,
+    &quot;pageGrid&quot;,
+    &quot;playPost&quot;,
+    &quot;clearGrid&quot;
+  ],
+  &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>ReviewPlacement</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;grid&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/Rect&quot;,
+      &quot;description&quot;: &quot;Layout-local pixel bounds for the grid and optional playback overlay.&quot;
+    },
+    &quot;player&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Rect&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    }
+  },
+  &quot;required&quot;: [
+    &quot;grid&quot;
   ],
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
@@ -3539,6 +4203,45 @@
   &quot;required&quot;: [
     &quot;parameters&quot;,
     &quot;analytic&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SceneGraph</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;bindings&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Binding2&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;duration&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;looping&quot;: {
+      &quot;default&quot;: false,
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;nodes&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Node2&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;version&quot;: {
+      &quot;format&quot;: &quot;uint8&quot;,
+      &quot;maximum&quot;: 255,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;version&quot;,
+    &quot;duration&quot;,
+    &quot;nodes&quot;,
+    &quot;bindings&quot;
   ],
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
@@ -3718,8 +4421,33 @@
       &quot;default&quot;: {},
       &quot;type&quot;: &quot;object&quot;
     },
+    &quot;cameraHotkeys&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/CameraHotkey&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;cameraRoles&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/CameraRole&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
     &quot;canvasFit&quot;: {
       &quot;$ref&quot;: &quot;#/$defs/CanvasFit&quot;
+    },
+    &quot;carousel&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Carousel&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
+    &quot;controller&quot;: {
+      &quot;$ref&quot;: &quot;#/$defs/SetController&quot;
     },
     &quot;controls&quot;: {
       &quot;default&quot;: [],
@@ -3776,11 +4504,42 @@
       },
       &quot;default&quot;: {},
       &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;tiktokReview&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/TikTokReview&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
     }
   },
   &quot;required&quot;: [
     &quot;layouts&quot;
   ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
+<details><summary>SetController</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;fields&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ControllerField&quot;
+      },
+      &quot;default&quot;: {},
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;sections&quot;: {
+      &quot;default&quot;: [],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ControllerSection&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
@@ -4162,6 +4921,42 @@
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
+<details><summary>TikTokReview</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;actions&quot;: {
+      &quot;default&quot;: [
+        &quot;loadProfile&quot;,
+        &quot;pageGrid&quot;,
+        &quot;playPost&quot;,
+        &quot;clearGrid&quot;
+      ],
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ReviewAction&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;,
+      &quot;uniqueItems&quot;: true
+    },
+    &quot;layouts&quot;: {
+      &quot;additionalProperties&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/ReviewPlacement&quot;
+      },
+      &quot;type&quot;: &quot;object&quot;
+    },
+    &quot;version&quot;: {
+      &quot;default&quot;: 1,
+      &quot;format&quot;: &quot;uint8&quot;,
+      &quot;maximum&quot;: 1,
+      &quot;minimum&quot;: 1,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;layouts&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
 <details><summary>Time</summary><pre><code>{
   &quot;additionalProperties&quot;: false,
   &quot;properties&quot;: {
@@ -4194,7 +4989,7 @@
     },
     &quot;keys&quot;: {
       &quot;items&quot;: {
-        &quot;$ref&quot;: &quot;#/$defs/Key&quot;
+        &quot;$ref&quot;: &quot;#/$defs/Key2&quot;
       },
       &quot;type&quot;: &quot;array&quot;
     },

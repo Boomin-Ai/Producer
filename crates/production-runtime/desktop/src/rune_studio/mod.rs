@@ -1053,6 +1053,12 @@ impl Studio {
         self.camera.stop();
         if let Some(l) = self.live.take() {
             self.nle = Default::default();
+            // A detached test fixture has no worker to signal completion.
+            // Live::drop still closes the handle when returning here.
+            #[cfg(test)]
+            if l.worker.is_none() {
+                return;
+            }
             let h = l.handle.clone();
             drop(l);
             let until = Instant::now() + Duration::from_secs(5);

@@ -258,10 +258,64 @@
       ],
       "type": "object"
     },
+    "Binding2": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "format": "float",
+          "type": "number"
+        },
+        "property": {
+          "$ref": "#/$defs/Property2"
+        },
+        "signal": {
+          "type": "string"
+        },
+        "target": {
+          "description": "Omit for scene lighting. Object properties always require a stable id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "signal",
+        "property",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "Bus": {
       "enum": [
         "program",
         "monitor"
+      ],
+      "type": "string"
+    },
+    "CameraHotkey": {
+      "description": "Unmodified letter and arrow bindings shared by the Set's paired outputs.",
+      "enum": [
+        "flyForward",
+        "flyBack",
+        "truckLeft",
+        "truckRight",
+        "raise",
+        "lower",
+        "lookLeft",
+        "lookRight",
+        "lookUp",
+        "lookDown",
+        "orbitLeft",
+        "orbitRight",
+        "orbitUp",
+        "orbitDown",
+        "reset"
       ],
       "type": "string"
     },
@@ -309,6 +363,36 @@
         "contain"
       ],
       "type": "string"
+    },
+    "Carousel": {
+      "additionalProperties": false,
+      "description": "Stage rotation selects a print from the same atlas on both outputs.",
+      "properties": {
+        "atlas": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint",
+          "maximum": 12,
+          "minimum": 3,
+          "type": "integer"
+        },
+        "layouts": {
+          "description": "Landscape and vertical layout IDs, in that order.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "atlas",
+        "count",
+        "layouts"
+      ],
+      "type": "object"
     },
     "ClipEnvelope": {
       "additionalProperties": false,
@@ -593,6 +677,14 @@
         "at"
       ],
       "type": "object"
+    },
+    "Curve": {
+      "enum": [
+        "linear",
+        "smooth",
+        "hold"
+      ],
+      "type": "string"
     },
     "EnvelopeKey": {
       "additionalProperties": false,
@@ -895,6 +987,57 @@
             "default"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The zero-based index is the cue and fragment value, independent of copy.",
+          "properties": {
+            "default": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "choice",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "options",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Two normalized values on a single pad. Reference the companion slider\nby stable id so each axis remains individually addressable in a graph.",
+          "properties": {
+            "default": {
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "const": "position",
+              "type": "string"
+            },
+            "vertical": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "vertical",
+            "default"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1022,10 +1165,39 @@
           },
           "type": "array"
         },
+        "cinematic": {
+          "type": "boolean"
+        },
         "environment": {
           "description": "Optional digest of a 2:1 equirectangular environment image in the room assets.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "farClip": {
+          "description": "Distance in authored units, with an optional exponential aerial perspective.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "graph": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SceneGraph"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Shared object and lighting drivers. Static scenes need no graph."
+        },
+        "haze": {
+          "format": "float",
+          "type": [
+            "number",
             "null"
           ]
         },
@@ -1309,6 +1481,24 @@
     "Key": {
       "additionalProperties": false,
       "properties": {
+        "seconds": {
+          "format": "float",
+          "type": "number"
+        },
+        "value": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "seconds",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Key2": {
+      "additionalProperties": false,
+      "properties": {
         "at": {
           "$ref": "#/$defs/Time"
         },
@@ -1488,6 +1678,17 @@
           "minItems": 3,
           "type": "array"
         },
+        "reflection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reflection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An independently sampled camera or media slot reflected by the material."
+        },
         "rotation": {
           "items": {
             "format": "float",
@@ -1605,6 +1806,153 @@
       ],
       "type": "object"
     },
+    "Node2": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cycles": {
+              "format": "float",
+              "type": "number"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "sine",
+              "type": "string"
+            },
+            "phase": {
+              "default": 0.0,
+              "format": "float",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "cycles"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "curve": {
+              "$ref": "#/$defs/Curve",
+              "default": "linear"
+            },
+            "id": {
+              "type": "string"
+            },
+            "keys": {
+              "items": {
+                "$ref": "#/$defs/Key"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "keys",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "keys"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "multiply",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "invert",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "a"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "NodePlacement": {
       "additionalProperties": false,
       "description": "Frame offsets are measured from the parent anchor to this node's pivot.\nFor flow items, the allocated cell is the parent box and offsets are zero.",
@@ -1682,6 +2030,55 @@
             "kind",
             "asset",
             "fit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A portable, random-access RGBA frame source. The authoring process\nrenders CSS, simulation or physical layers into row-major PNG sheets.\nProgram never evaluates scripts or reads files while sampling them.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "columns": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fps": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frames": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "frameSheet",
+              "type": "string"
+            },
+            "looping": {
+              "default": false,
+              "type": "boolean"
+            },
+            "vertical": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "asset",
+            "columns",
+            "frames",
+            "fps"
           ],
           "type": "object"
         },
@@ -1920,6 +2317,33 @@
       ],
       "type": "string"
     },
+    "Property2": {
+      "enum": [
+        "x",
+        "y",
+        "z",
+        "scaleX",
+        "scaleY",
+        "scaleZ",
+        "rotateX",
+        "rotateY",
+        "rotateZ",
+        "red",
+        "green",
+        "blue",
+        "roughness",
+        "metallic",
+        "emission",
+        "tube",
+        "lightRed",
+        "lightGreen",
+        "lightBlue",
+        "ambientRed",
+        "ambientGreen",
+        "ambientBlue"
+      ],
+      "type": "string"
+    },
     "Range": {
       "additionalProperties": false,
       "properties": {
@@ -1984,6 +2408,31 @@
         "y",
         "width",
         "height"
+      ],
+      "type": "object"
+    },
+    "Reflection": {
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spill": {
+          "description": "Diffuse color from the same frame. Zero preserves specular-only materials.",
+          "format": "float",
+          "type": "number"
+        },
+        "strength": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input",
+        "strength"
       ],
       "type": "object"
     },
@@ -2085,6 +2534,44 @@
       "required": [
         "parameters",
         "analytic"
+      ],
+      "type": "object"
+    },
+    "SceneGraph": {
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/Binding2"
+          },
+          "type": "array"
+        },
+        "duration": {
+          "format": "float",
+          "type": "number"
+        },
+        "looping": {
+          "default": false,
+          "type": "boolean"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/Node2"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "duration",
+        "nodes",
+        "bindings"
       ],
       "type": "object"
     },
@@ -2258,6 +2745,12 @@
           "default": {},
           "type": "object"
         },
+        "cameraHotkeys": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CameraHotkey"
+          },
+          "type": "object"
+        },
         "cameraRoles": {
           "additionalProperties": {
             "$ref": "#/$defs/CameraRole"
@@ -2266,6 +2759,16 @@
         },
         "canvasFit": {
           "$ref": "#/$defs/CanvasFit"
+        },
+        "carousel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Carousel"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "controller": {
           "$ref": "#/$defs/SetController"
@@ -2794,7 +3297,7 @@
         },
         "keys": {
           "items": {
-            "$ref": "#/$defs/Key"
+            "$ref": "#/$defs/Key2"
           },
           "type": "array"
         },
