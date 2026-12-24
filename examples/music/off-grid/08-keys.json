@@ -1,0 +1,300 @@
+{
+ "name": "Velour",
+ "instrument": "keys",
+ "gain": 0.198,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 0,
+   "key": 46,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 0,
+   "key": 57,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 0,
+   "key": 60,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 0,
+   "key": 62,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 45,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 55,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 64,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 46,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 57,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 62,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 20,
+   "key": 45,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 20,
+   "key": 55,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 20,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 20,
+   "key": 64,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 50,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 57,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 64,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 48,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 57,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 62,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 65,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 46,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 57,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 62,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 45,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 55,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 64,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 50,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 57,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 60,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 64,
+   "length": 3.69,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 50,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 57,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 60,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 64,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 69,
+   "length": 1.94,
+   "velocity": 0.58,
+   "slide": 0
+  }
+ ],
+ "pan": 0.21,
+ "space": 0.46,
+ "detune": 0.15,
+ "cutoff": 3800
+}

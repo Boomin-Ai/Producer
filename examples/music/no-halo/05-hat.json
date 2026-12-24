@@ -1,0 +1,866 @@
+{
+ "name": "Needle",
+ "instrument": "hat",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.2639,
+ "notes": [
+  {
+   "beat": 0.0,
+   "key": 41.52071678089677,
+   "length": 0.105,
+   "velocity": 0.566,
+   "slide": 0
+  },
+  {
+   "beat": 0.516,
+   "key": 42.26829844857971,
+   "length": 0.105,
+   "velocity": 0.817,
+   "slide": 0
+  },
+  {
+   "beat": 1.0,
+   "key": 42.546690709051084,
+   "length": 0.105,
+   "velocity": 0.572,
+   "slide": 0
+  },
+  {
+   "beat": 1.516,
+   "key": 42.0618671616123,
+   "length": 0.105,
+   "velocity": 0.887,
+   "slide": 0
+  },
+  {
+   "beat": 2.0,
+   "key": 41.593284806035626,
+   "length": 0.105,
+   "velocity": 0.561,
+   "slide": 0
+  },
+  {
+   "beat": 2.516,
+   "key": 42.163975677966654,
+   "length": 0.105,
+   "velocity": 0.795,
+   "slide": 0
+  },
+  {
+   "beat": 3.0,
+   "key": 42.48801106267763,
+   "length": 0.105,
+   "velocity": 0.508,
+   "slide": 0
+  },
+  {
+   "beat": 3.516,
+   "key": 41.92860783809761,
+   "length": 0.105,
+   "velocity": 0.851,
+   "slide": 0
+  },
+  {
+   "beat": 4.0,
+   "key": 41.88677671932755,
+   "length": 0.105,
+   "velocity": 0.533,
+   "slide": 0
+  },
+  {
+   "beat": 4.516,
+   "key": 41.5561986845714,
+   "length": 0.105,
+   "velocity": 0.808,
+   "slide": 0
+  },
+  {
+   "beat": 5.0,
+   "key": 42.3611221304675,
+   "length": 0.105,
+   "velocity": 0.559,
+   "slide": 0
+  },
+  {
+   "beat": 6.0,
+   "key": 41.86659385128181,
+   "length": 0.105,
+   "velocity": 0.465,
+   "slide": 0
+  },
+  {
+   "beat": 6.516,
+   "key": 41.85243988495787,
+   "length": 0.105,
+   "velocity": 0.765,
+   "slide": 0
+  },
+  {
+   "beat": 7.0,
+   "key": 41.911900853049964,
+   "length": 0.105,
+   "velocity": 0.541,
+   "slide": 0
+  },
+  {
+   "beat": 7.516,
+   "key": 42.040461244270105,
+   "length": 0.105,
+   "velocity": 0.845,
+   "slide": 0
+  },
+  {
+   "beat": 7.631,
+   "key": 42,
+   "length": 0.058,
+   "velocity": 0.595,
+   "slide": 0
+  },
+  {
+   "beat": 7.748,
+   "key": 41,
+   "length": 0.058,
+   "velocity": 0.69,
+   "slide": 0
+  },
+  {
+   "beat": 7.865,
+   "key": 40,
+   "length": 0.058,
+   "velocity": 0.785,
+   "slide": 0
+  },
+  {
+   "beat": 8.0,
+   "key": 41.55288989567426,
+   "length": 0.105,
+   "velocity": 0.469,
+   "slide": 0
+  },
+  {
+   "beat": 8.262,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 8.516,
+   "key": 42.17085985991827,
+   "length": 0.105,
+   "velocity": 0.724,
+   "slide": 0
+  },
+  {
+   "beat": 9.0,
+   "key": 41.86265009193689,
+   "length": 0.105,
+   "velocity": 0.472,
+   "slide": 0
+  },
+  {
+   "beat": 9.269,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 9.516,
+   "key": 41.75615466323949,
+   "length": 0.105,
+   "velocity": 0.772,
+   "slide": 0
+  },
+  {
+   "beat": 10.0,
+   "key": 41.845408187629765,
+   "length": 0.105,
+   "velocity": 0.471,
+   "slide": 0
+  },
+  {
+   "beat": 10.26,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 10.516,
+   "key": 41.749117851564044,
+   "length": 0.105,
+   "velocity": 0.844,
+   "slide": 0
+  },
+  {
+   "beat": 11.0,
+   "key": 41.978875871775074,
+   "length": 0.105,
+   "velocity": 0.496,
+   "slide": 0
+  },
+  {
+   "beat": 11.516,
+   "key": 42.18989405519295,
+   "length": 0.105,
+   "velocity": 0.896,
+   "slide": 0
+  },
+  {
+   "beat": 12.0,
+   "key": 42.53957015413657,
+   "length": 0.105,
+   "velocity": 0.546,
+   "slide": 0
+  },
+  {
+   "beat": 12.516,
+   "key": 42.036461596199395,
+   "length": 0.105,
+   "velocity": 0.823,
+   "slide": 0
+  },
+  {
+   "beat": 13.0,
+   "key": 42.636850958106024,
+   "length": 0.105,
+   "velocity": 0.493,
+   "slide": 0
+  },
+  {
+   "beat": 13.516,
+   "key": 41.523374680481425,
+   "length": 0.105,
+   "velocity": 0.902,
+   "slide": 0
+  },
+  {
+   "beat": 14.0,
+   "key": 42.15249893069671,
+   "length": 0.105,
+   "velocity": 0.494,
+   "slide": 0
+  },
+  {
+   "beat": 14.516,
+   "key": 42.416566037737205,
+   "length": 0.105,
+   "velocity": 0.811,
+   "slide": 0
+  },
+  {
+   "beat": 15.0,
+   "key": 42.53962537379173,
+   "length": 0.105,
+   "velocity": 0.556,
+   "slide": 0
+  },
+  {
+   "beat": 15.516,
+   "key": 42.566047648400335,
+   "length": 0.105,
+   "velocity": 0.92,
+   "slide": 0
+  },
+  {
+   "beat": 15.631,
+   "key": 42,
+   "length": 0.058,
+   "velocity": 0.595,
+   "slide": 0
+  },
+  {
+   "beat": 15.748,
+   "key": 41,
+   "length": 0.058,
+   "velocity": 0.69,
+   "slide": 0
+  },
+  {
+   "beat": 15.865,
+   "key": 40,
+   "length": 0.058,
+   "velocity": 0.785,
+   "slide": 0
+  },
+  {
+   "beat": 16.0,
+   "key": 41.457813043620206,
+   "length": 0.105,
+   "velocity": 0.509,
+   "slide": 0
+  },
+  {
+   "beat": 16.262,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 16.516,
+   "key": 42.18189179157581,
+   "length": 0.105,
+   "velocity": 0.801,
+   "slide": 0
+  },
+  {
+   "beat": 17.0,
+   "key": 42.137993186685094,
+   "length": 0.105,
+   "velocity": 0.537,
+   "slide": 0
+  },
+  {
+   "beat": 17.269,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 17.516,
+   "key": 42.61246571094382,
+   "length": 0.105,
+   "velocity": 0.828,
+   "slide": 0
+  },
+  {
+   "beat": 18.0,
+   "key": 42.33796167539453,
+   "length": 0.105,
+   "velocity": 0.503,
+   "slide": 0
+  },
+  {
+   "beat": 18.26,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 18.516,
+   "key": 41.69370022730368,
+   "length": 0.105,
+   "velocity": 0.777,
+   "slide": 0
+  },
+  {
+   "beat": 19.0,
+   "key": 42.51129773943847,
+   "length": 0.105,
+   "velocity": 0.471,
+   "slide": 0
+  },
+  {
+   "beat": 19.516,
+   "key": 42.58193896067694,
+   "length": 0.105,
+   "velocity": 0.879,
+   "slide": 0
+  },
+  {
+   "beat": 20.0,
+   "key": 42.52662745127774,
+   "length": 0.105,
+   "velocity": 0.477,
+   "slide": 0
+  },
+  {
+   "beat": 20.516,
+   "key": 41.89955567887688,
+   "length": 0.105,
+   "velocity": 0.874,
+   "slide": 0
+  },
+  {
+   "beat": 21.0,
+   "key": 42.38479896100444,
+   "length": 0.105,
+   "velocity": 0.556,
+   "slide": 0
+  },
+  {
+   "beat": 22.0,
+   "key": 42.329053479279594,
+   "length": 0.105,
+   "velocity": 0.498,
+   "slide": 0
+  },
+  {
+   "beat": 22.516,
+   "key": 42.088540243244324,
+   "length": 0.105,
+   "velocity": 0.913,
+   "slide": 0
+  },
+  {
+   "beat": 23.0,
+   "key": 41.581654544312734,
+   "length": 0.105,
+   "velocity": 0.533,
+   "slide": 0
+  },
+  {
+   "beat": 23.516,
+   "key": 41.7882100222614,
+   "length": 0.105,
+   "velocity": 0.754,
+   "slide": 0
+  },
+  {
+   "beat": 23.631,
+   "key": 42,
+   "length": 0.058,
+   "velocity": 0.595,
+   "slide": 0
+  },
+  {
+   "beat": 23.748,
+   "key": 41,
+   "length": 0.058,
+   "velocity": 0.69,
+   "slide": 0
+  },
+  {
+   "beat": 23.865,
+   "key": 40,
+   "length": 0.058,
+   "velocity": 0.785,
+   "slide": 0
+  },
+  {
+   "beat": 24.0,
+   "key": 42.572812093335834,
+   "length": 0.105,
+   "velocity": 0.538,
+   "slide": 0
+  },
+  {
+   "beat": 24.262,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 24.516,
+   "key": 41.89170554379777,
+   "length": 0.105,
+   "velocity": 0.767,
+   "slide": 0
+  },
+  {
+   "beat": 25.0,
+   "key": 41.37230579465357,
+   "length": 0.105,
+   "velocity": 0.488,
+   "slide": 0
+  },
+  {
+   "beat": 25.269,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 25.516,
+   "key": 41.51147473865024,
+   "length": 0.105,
+   "velocity": 0.916,
+   "slide": 0
+  },
+  {
+   "beat": 26.0,
+   "key": 41.4851767895163,
+   "length": 0.105,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 26.26,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 26.516,
+   "key": 41.36627311416251,
+   "length": 0.105,
+   "velocity": 0.836,
+   "slide": 0
+  },
+  {
+   "beat": 27.0,
+   "key": 42.20628452839823,
+   "length": 0.105,
+   "velocity": 0.54,
+   "slide": 0
+  },
+  {
+   "beat": 27.516,
+   "key": 41.839331373755655,
+   "length": 0.105,
+   "velocity": 0.88,
+   "slide": 0
+  },
+  {
+   "beat": 27.631,
+   "key": 42,
+   "length": 0.058,
+   "velocity": 0.595,
+   "slide": 0
+  },
+  {
+   "beat": 27.748,
+   "key": 41,
+   "length": 0.058,
+   "velocity": 0.69,
+   "slide": 0
+  },
+  {
+   "beat": 27.865,
+   "key": 40,
+   "length": 0.058,
+   "velocity": 0.785,
+   "slide": 0
+  },
+  {
+   "beat": 28.0,
+   "key": 42.57161813143476,
+   "length": 0.105,
+   "velocity": 0.502,
+   "slide": 0
+  },
+  {
+   "beat": 28.516,
+   "key": 42.160889488614785,
+   "length": 0.105,
+   "velocity": 0.761,
+   "slide": 0
+  },
+  {
+   "beat": 29.0,
+   "key": 41.68258302875961,
+   "length": 0.105,
+   "velocity": 0.53,
+   "slide": 0
+  },
+  {
+   "beat": 29.516,
+   "key": 42.1531580225063,
+   "length": 0.105,
+   "velocity": 0.72,
+   "slide": 0
+  },
+  {
+   "beat": 40.0,
+   "key": 42.304619615893785,
+   "length": 0.105,
+   "velocity": 0.565,
+   "slide": 0
+  },
+  {
+   "beat": 41.0,
+   "key": 41.85551729762009,
+   "length": 0.105,
+   "velocity": 0.538,
+   "slide": 0
+  },
+  {
+   "beat": 42.0,
+   "key": 42.01904177058411,
+   "length": 0.105,
+   "velocity": 0.557,
+   "slide": 0
+  },
+  {
+   "beat": 43.0,
+   "key": 42.510433341315995,
+   "length": 0.105,
+   "velocity": 0.572,
+   "slide": 0
+  },
+  {
+   "beat": 48.0,
+   "key": 41.839016554667786,
+   "length": 0.105,
+   "velocity": 0.534,
+   "slide": 0
+  },
+  {
+   "beat": 48.516,
+   "key": 42.26262289375588,
+   "length": 0.105,
+   "velocity": 0.883,
+   "slide": 0
+  },
+  {
+   "beat": 49.0,
+   "key": 42.06219449528161,
+   "length": 0.105,
+   "velocity": 0.539,
+   "slide": 0
+  },
+  {
+   "beat": 49.516,
+   "key": 41.58633612831159,
+   "length": 0.105,
+   "velocity": 0.788,
+   "slide": 0
+  },
+  {
+   "beat": 50.0,
+   "key": 42.64427066354317,
+   "length": 0.105,
+   "velocity": 0.544,
+   "slide": 0
+  },
+  {
+   "beat": 50.516,
+   "key": 41.544898184321895,
+   "length": 0.105,
+   "velocity": 0.881,
+   "slide": 0
+  },
+  {
+   "beat": 51.0,
+   "key": 41.87336194411309,
+   "length": 0.105,
+   "velocity": 0.512,
+   "slide": 0
+  },
+  {
+   "beat": 51.516,
+   "key": 41.477283581741595,
+   "length": 0.105,
+   "velocity": 0.866,
+   "slide": 0
+  },
+  {
+   "beat": 51.631,
+   "key": 42,
+   "length": 0.058,
+   "velocity": 0.595,
+   "slide": 0
+  },
+  {
+   "beat": 51.748,
+   "key": 41,
+   "length": 0.058,
+   "velocity": 0.69,
+   "slide": 0
+  },
+  {
+   "beat": 51.865,
+   "key": 40,
+   "length": 0.058,
+   "velocity": 0.785,
+   "slide": 0
+  },
+  {
+   "beat": 52.0,
+   "key": 41.7392584296709,
+   "length": 0.105,
+   "velocity": 0.562,
+   "slide": 0
+  },
+  {
+   "beat": 52.262,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 52.516,
+   "key": 41.564810479679124,
+   "length": 0.105,
+   "velocity": 0.752,
+   "slide": 0
+  },
+  {
+   "beat": 53.0,
+   "key": 41.586801844180776,
+   "length": 0.105,
+   "velocity": 0.491,
+   "slide": 0
+  },
+  {
+   "beat": 53.269,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 54.0,
+   "key": 42.31778973653309,
+   "length": 0.105,
+   "velocity": 0.485,
+   "slide": 0
+  },
+  {
+   "beat": 54.26,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 54.516,
+   "key": 41.82324897056203,
+   "length": 0.105,
+   "velocity": 0.928,
+   "slide": 0
+  },
+  {
+   "beat": 55.0,
+   "key": 42.366464041156036,
+   "length": 0.105,
+   "velocity": 0.55,
+   "slide": 0
+  },
+  {
+   "beat": 55.516,
+   "key": 41.56962999440697,
+   "length": 0.105,
+   "velocity": 0.753,
+   "slide": 0
+  },
+  {
+   "beat": 56.0,
+   "key": 41.40936459259371,
+   "length": 0.105,
+   "velocity": 0.535,
+   "slide": 0
+  },
+  {
+   "beat": 56.262,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 56.516,
+   "key": 42.39165714929683,
+   "length": 0.105,
+   "velocity": 0.738,
+   "slide": 0
+  },
+  {
+   "beat": 57.0,
+   "key": 41.471760979691815,
+   "length": 0.105,
+   "velocity": 0.499,
+   "slide": 0
+  },
+  {
+   "beat": 57.269,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 57.516,
+   "key": 42.34351805249177,
+   "length": 0.105,
+   "velocity": 0.921,
+   "slide": 0
+  },
+  {
+   "beat": 58.0,
+   "key": 42.42333982166001,
+   "length": 0.105,
+   "velocity": 0.506,
+   "slide": 0
+  },
+  {
+   "beat": 58.26,
+   "key": 44,
+   "length": 0.07,
+   "velocity": 0.49,
+   "slide": 0
+  },
+  {
+   "beat": 58.516,
+   "key": 42.34076853280105,
+   "length": 0.105,
+   "velocity": 0.809,
+   "slide": 0
+  },
+  {
+   "beat": 59.0,
+   "key": 42.26761726040253,
+   "length": 0.105,
+   "velocity": 0.489,
+   "slide": 0
+  },
+  {
+   "beat": 59.516,
+   "key": 42.48907171501918,
+   "length": 0.105,
+   "velocity": 0.92,
+   "slide": 0
+  },
+  {
+   "beat": 59.631,
+   "key": 42,
+   "length": 0.058,
+   "velocity": 0.595,
+   "slide": 0
+  },
+  {
+   "beat": 59.748,
+   "key": 41,
+   "length": 0.058,
+   "velocity": 0.69,
+   "slide": 0
+  },
+  {
+   "beat": 59.865,
+   "key": 40,
+   "length": 0.058,
+   "velocity": 0.785,
+   "slide": 0
+  },
+  {
+   "beat": 60.0,
+   "key": 42.141015768816054,
+   "length": 0.105,
+   "velocity": 0.509,
+   "slide": 0
+  },
+  {
+   "beat": 60.516,
+   "key": 41.35446174769058,
+   "length": 0.105,
+   "velocity": 0.771,
+   "slide": 0
+  },
+  {
+   "beat": 61.0,
+   "key": 41.97218415289709,
+   "length": 0.105,
+   "velocity": 0.486,
+   "slide": 0
+  },
+  {
+   "beat": 61.516,
+   "key": 41.47229196512071,
+   "length": 0.105,
+   "velocity": 0.778,
+   "slide": 0
+  }
+ ],
+ "pan": 0.19,
+ "decay": 0.088,
+ "harshness": 0.2
+}

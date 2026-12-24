@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 mod animation;
 mod creative;
+mod graph;
+pub use graph::*;
 mod composition;
 mod plate;
 mod transition;
@@ -24,6 +26,9 @@ pub struct Edit {
     pub fps: u32,
     pub assets: BTreeMap<String, Asset>,
     pub clips: Vec<Clip>,
+    /// Local show references. Timing is in editorial frames just like clips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_run: Option<ShowRun>,
     #[serde(default)]
     pub titles: Vec<Title>,
     /// Disjoint linked selections. IDs refer to clips or timed overlays in this edit.
@@ -280,6 +285,8 @@ pub struct Transition {
     rename_all_fields = "camelCase"
 )]
 pub enum Op {
+    /// Address one named timeline object without replacing its other properties.
+    Property { target: GraphId, change: GraphChange },
     /// Create or replace a timed title, caption or adjustment layer by ID.
     Title {
         value: Title,
@@ -399,11 +406,61 @@ impl Default for Edit {
             fps: 30,
             assets: BTreeMap::new(),
             clips: Vec::new(),
+            show_run: None,
             titles: Vec::new(),
             groups: Vec::new(),
             lanes: BTreeMap::new(),
             name: "Main".into(),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ShowRun {
+    pub set: String,
+    pub show: String,
+    pub segments: Vec<ShowBlock>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ShowBlock {
+    /// Persistent identity of this occurrence, independent of segment or order.
+    /// Legacy runs resolve missing identities without modifying the source file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub occurrence: String,
+    pub segment: String,
+    pub duration: u64,
+    /// Frame within this occurrence -> reusable set snapshot in source milliseconds.
+    #[serde(default)]
+    pub cues: BTreeMap<u64, u64>,
+}
+
+impl ShowRun {
+    pub fn at(&self, frame: u64) -> Option<(usize, u64)> {
+        let mut offset = frame;
+        for (index, block) in self.segments.iter().enumerate() {
+            if offset < block.duration { return Some((index, offset)); }
+            offset -= block.duration;
+        }
+        None
+    }
+    pub fn duration(&self) -> u64 {
+        self.segments.iter().fold(0u64, |t, b| t.saturating_add(b.duration))
+    }
+    fn validate(&self, max: u64) -> Result<(), String> {
+        let mut ids = std::collections::BTreeSet::new();
+        if !crate::validate::valid_id(&self.set) || !crate::validate::valid_id(&self.show)
+            || self.segments.is_empty() || self.segments.len() > crate::NODES || self.duration() > max
+            || self.segments.iter().any(|b| !crate::validate::valid_id(&b.segment)
+                || (!b.occurrence.is_empty() && (!crate::validate::valid_id(&b.occurrence) || !ids.insert(&b.occurrence)))
+                || b.duration == 0 || b.cues.len() > crate::NODES
+                || b.cues.iter().any(|(&frame,&ms)| frame >= b.duration || ms > 86_400_000))
+        {
+            return Err("Invalid show reference, duration or cue position".into());
+        }
+        Ok(())
     }
 }
 
@@ -419,6 +476,7 @@ impl Edit {
             .iter()
             .map(Clip::end)
             .chain(self.titles.iter().map(Title::end))
+            .chain(self.show_run.iter().map(ShowRun::duration))
             .max()
             .unwrap_or_default()
     }
@@ -651,6 +709,7 @@ impl Edit {
         {
             return Err("Invalid timeline name, frame rate or revision".into());
         }
+        if let Some(run) = &self.show_run { run.validate(self.max_frames())?; }
         if self.lanes.keys().any(|&lane| !valid_lane(lane)) {
             return Err("Invalid lane".into());
         }
@@ -727,7 +786,24 @@ impl Edit {
     /// Local editing can touch many more items than the wire command limit.
     /// Use the same lock checks, boundary validation and single commit as apply.
     pub fn arrange(&self, ops: &[Op], groups: Option<Vec<Vec<String>>>) -> Result<Edit, String> {
+        self.transaction(ops, groups, None)
+    }
+
+    /// Structural edits made by the studio after resolving the local show.
+    /// Keep the commit, validation and revision fence shared with clip edits.
+    pub fn arrange_show(&self, mut run: ShowRun) -> Result<Edit, String> {
+        if !self.show_run.as_ref().is_some_and(|r| r.show == run.show && r.set == run.set) {
+            return Err("The source show changed".into());
+        }
+        run.identify();
+        self.transaction(&[], None, Some(run))
+    }
+
+    fn transaction(&self, ops: &[Op], groups: Option<Vec<Vec<String>>>, run: Option<ShowRun>) -> Result<Edit, String> {
         let mut next = self.clone();
+        if let Some(run) = run {
+            next.show_run = Some(run);
+        }
         if let Some(groups) = groups {
             next.groups = groups;
         }
@@ -785,6 +861,7 @@ impl Edit {
 
     fn change(&mut self, op: &Op) -> Result<(), String> {
         match op {
+            Op::Property { target, change } => self.set_property(target, change)?,
             Op::Title { value } => {
                 if let Some(current) = self.titles.iter_mut().find(|t| t.id == value.id) {
                     current.clone_from(value);

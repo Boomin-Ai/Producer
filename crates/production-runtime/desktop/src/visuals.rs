@@ -7,7 +7,7 @@ pub(crate) fn is_system_font(hash: &str) -> bool {
 }
 
 use crate::{
-    model::{CanvasTransform, RoomProject},
+    model::{CanvasTransform, RoomProject, SetCamera, StageLook, STAGE_LOOK_HOME},
     platform::{Draw, Frame, TextCache, TextSpec},
     speaker_split::{Region, CENTER},
 };
@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{ffi::CString, sync::Arc};
 
 pub const MAX_DRAWS: usize = 1024;
+mod controller;
 // Budget for intermediate color, layer and depth surfaces per output. An
 // eight-pass 1080p graph also needs space for its layer textures.
 const MAX_GRAPH_SURFACE_PIXELS: u64 = 32 * 1024 * 1024;
@@ -26,14 +27,21 @@ pub struct VisualCache {
     root: std::path::PathBuf,
     entries: std::collections::VecDeque<(String, Arc<Visuals>)>,
     profile_labels: bool,
+    graph_pixel_limit: u64,
 }
 impl VisualCache {
     pub fn new(root: &std::path::Path) -> Self {
-        Self { root: root.to_owned(), entries: Default::default(), profile_labels: false }
+        Self { root: root.to_owned(), entries: Default::default(), profile_labels: false, graph_pixel_limit: MAX_GRAPH_SURFACE_PIXELS }
     }
 
     pub(crate) fn for_inspection(root: &std::path::Path) -> Self {
         Self { profile_labels: true, ..Self::new(root) }
+    }
+
+    // Only the disposable offline renderer gets up to eight UHD surfaces per
+    // orientation, including layers and depth. The live budget is unchanged.
+    pub(crate) fn for_uhd_inspection(root: &std::path::Path) -> Self {
+        Self { graph_pixel_limit: 8 * 3840 * 2160, ..Self::for_inspection(root) }
     }
 
     pub fn merge_warmed(&mut self, cache: Self) {
@@ -90,7 +98,8 @@ impl VisualCache {
         let graphs: std::collections::BTreeMap<_, _> = graph_ids.into_iter()
             .map(|name| (name, &set.graphs[name])).collect();
         let graph_fields = graphs.values().flat_map(|g| &g.passes).any(|pass|
-            matches!(pass, GraphPass::Fragment { fields, .. } if fields.iter().any(Option::is_some)));
+            matches!(pass, GraphPass::Fragment { fields, .. } if fields.iter().flatten()
+                .any(|id| !set.controller.fields.contains_key(id))));
         let fields = if graph_fields
             || selected.iter().any(|(_, node)| {
                 node.style
@@ -118,15 +127,15 @@ impl VisualCache {
             .collect();
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&((&project.scene, crate::authored_set::motion::digest(project)), host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, &set.camera_roles, set.canvas_fit, crate::headline::visible(set), project.rendering_show), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
+            Sha256::digest(serde_json::to_vec(&((&project.scene, crate::authored_set::motion::digest(project)), host_shots.then_some(&plan.digest), schedule.map(|s| (&s.layout_changes, &plan.digest)), layout_info, (&graphs, &set.controller, &set.camera_roles, set.canvas_fit, crate::headline::visible(set), project.rendering_show), weather_desk, places_guest, selected, targets, camera_slots, project.rtc_video_slot(), &project.production.assets, &fields))?)
         );
         if let Some(index) = self.entries.iter().position(|(cached, _)| cached == &key) {
-            let entry = self.entries.remove(index).unwrap();
-            let prepared = entry.1.clone();
-            self.entries.push_front(entry);
+            let prepared = self.entries[index].1.with_controls(project)?;
+            self.entries.remove(index);
+            self.entries.push_front((key, prepared.clone()));
             return Ok(prepared);
         }
-        let mut prepared = Visuals::prepare(&self.root, project, plan, &fields, places_guest, self.profile_labels)?;
+        let mut prepared = Visuals::prepare(&self.root, project, plan, &fields, places_guest, self.profile_labels, self.graph_pixel_limit)?;
         if let Some(segment) = schedule {
             let mut pairs = std::collections::BTreeMap::new();
             for change in &segment.layout_changes {
@@ -214,7 +223,11 @@ impl PodcastPair {
     }
 }
 
+mod camera;
+mod sheet;
+pub(crate) use camera::{camera_mix, CameraSlew};
 struct Element {
+    sheet: Option<sheet::Sheet>,
     source_path: Option<Arc<str>>,
     cue: Option<String>,
     solo_headline: Option<(u32, u32)>,
@@ -232,13 +245,24 @@ struct Element {
     content: Option<Draw>,
 }
 pub struct Visuals {
+    pub text: TextCache,
+    pub host_shots: [Option<Arc<Visuals>>; 2],
+    // None reuses the opening pair without introducing an Arc cycle.
+    schedule: Vec<(producer_production_contract::Time, Option<Arc<Visuals>>)> ,
+    bindings: Vec<controller::Binding>,
+    shared: Arc<LayoutData>,
+}
+impl std::ops::Deref for Visuals {
+    type Target = LayoutData;
+    fn deref(&self) -> &Self::Target { &self.shared }
+}
+
+/// Layout assets are immutable and shared across every drag sample.
+pub struct LayoutData {
     pub guest_path: [Arc<str>; 2],
     cue_inputs: std::collections::BTreeMap<String, u16>,
     podcast_pair: [Option<PodcastPair>; 2],
-    pub host_shots: [Option<Arc<Visuals>>; 2],
     pub pair: crate::model::SetLayoutPair,
-    // None reuses the opening pair without introducing an Arc cycle.
-    schedule: Vec<(producer_production_contract::Time, Option<Arc<Visuals>>)> ,
     outputs: [Vec<Element>; 2],
     viewport: [CanvasTransform; 2],
     terminal: [Option<Draw>; 2],
@@ -247,7 +271,6 @@ pub struct Visuals {
     pub(crate) role_inputs: [bool; 4],
     pub places_guest: bool,
     speaker_split: bool,
-    pub text: TextCache,
     pub(crate) resonance: Option<crate::render_graph::resonance::Controls>,
     pub(crate) motion_scene: Option<crate::render_graph::procedural::Scene>,
     pub(crate) motion_badge: Option<crate::authored_set::motion::Track>,
@@ -337,12 +360,13 @@ impl Visuals {
         std::array::from_fn(|index| self.guest_slots.iter().any(|output| output[index]))
     }
     pub fn has_speaker_split(&self) -> bool { self.speaker_split }
-    fn prepare(root: &std::path::Path, project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool, profile_labels: bool) -> Result<Self> {
+    fn prepare(root: &std::path::Path, project: &RoomProject, plan: &Plan, fields: &crate::weather::Fields, places_guest: bool, profile_labels: bool, graph_pixel_limit: u64) -> Result<Self> {
         let weather_desk = project.production.sets.get(&project.scene)
             .is_some_and(|set| set.theme.contains_key("weather-desk"));
         let mut cue_inputs = std::collections::BTreeMap::<String, u16>::new();
         let mut programs = std::collections::HashMap::new();
         let mut graph_specs = Vec::<crate::platform::GraphSpec>::new();
+        let mut bindings = Vec::new();
         let mut pass_labels = Vec::new();
         let mut terminal = [None; 2];
         let mut viewport = [CanvasTransform::IDENTITY; 2];
@@ -408,6 +432,7 @@ impl Visuals {
                 base.group=n.path[prefix.len()..].split('/').nth(1).and_then(|n|groups.get(n)).copied().unwrap_or(0);
                 base.metrics = [0., n.frame.width as f32, n.frame.height as f32, 0.];
                 let mut fill = None;
+                let mut sheet = None;
                 if let Some(style) = &n.style {
                     base.metrics[0] = style.radius as f32;
                     base.surface[1] = style.grain as f32;
@@ -430,6 +455,13 @@ impl Visuals {
                                 && project.production.assets[asset].hash == "9e8e67a0d7bc82fef4d42b38411cb4e11b3061be05235bc7ddfa924f1e78f31d" => {
                                 base.color = [215./255., 184./255., 128./255., 0.51];
                                 base.material = [3., 1.6, 14., 0.];
+                            }
+                            Paint::FrameSheet { asset, vertical, columns, frames, fps, looping } => {
+                                let id = if out == 1 { vertical.as_ref().unwrap_or(asset) } else { asset };
+                                let (slot,w,h) = image_slot(root,project,id,&mut image_slots,&mut images,&mut specs,&mut pixels)?;
+                                sheet = Some(sheet::Sheet::new(w,h,*columns,*frames,*fps,*looping)?);
+                                base.kind = 3;
+                                base.source = slot;
                             }
                             Paint::Image { asset, fit } => {
                                 let (slot,w,h)=image_slot(root,project,asset,&mut image_slots,&mut images,&mut specs,&mut pixels)?;
@@ -583,6 +615,7 @@ impl Visuals {
                     })
                 } else { None };
                 outputs[out].push(Element {
+                    sheet,
                     source_path: n.source.as_ref().map(|source| format!("{out}/{}/{source}", n.path).into()),
                     cue,
                     solo_headline, podcast_panel: PodcastPanel::for_node(key),
@@ -614,7 +647,7 @@ impl Visuals {
                 graph_pixels +=
                     u64::from(width) * u64::from(height) * definition.passes.len() as u64;
                 anyhow::ensure!(
-                    graph_pixels <= MAX_GRAPH_SURFACE_PIXELS && first + definition.passes.len() <= 64,
+                    graph_pixels <= graph_pixel_limit && first + definition.passes.len() <= 64,
                     "graph target budget exceeded at {}",
                     graph
                 );
@@ -622,11 +655,11 @@ impl Visuals {
                 let mut produced = std::collections::HashMap::new();
                 for pass in &definition.passes {
                     let inputs=pass.inputs();
-                    let (id, geometry, source, entry, params) = match pass {
+                    let (id, geometry, source, entry, mut params) = match pass {
                         GraphPass::Composite { .. } => bail!("composite must be a terminal layout graph"),
                         GraphPass::Geometry { id,scene,.. } => {
                             graph_pixels += u64::from(width) * u64::from(height);
-                            anyhow::ensure!(graph_pixels <= MAX_GRAPH_SURFACE_PIXELS,"geometry depth target exceeds graph budget");
+                            anyhow::ensure!(graph_pixels <= graph_pixel_limit,"geometry depth target exceeds graph budget");
                             strings.push(CString::new(crate::glb::prepare(root, scene)?)?);
                             (id,strings.last().unwrap().as_ptr(),c_geometry_shader(),std::ptr::null(),[0.;4])
                         }
@@ -666,7 +699,7 @@ impl Visuals {
                                 } else {
                                     graph_pixels += u64::from(width) * u64::from(height);
                                     anyhow::ensure!(
-                                        graph_pixels <= MAX_GRAPH_SURFACE_PIXELS && graph_specs.len() < 64,
+                                        graph_pixels <= graph_pixel_limit && graph_specs.len() < 64,
                                         "output graph exceeds texture budget"
                                     );
                                     let index = graph_specs.len() as i32;
@@ -692,7 +725,7 @@ impl Visuals {
                                 live_slot(project, id)?.map_or(-1, |slot| slot as i32)
                             }
                             GraphInput::Image { asset } => {
-                                8 + image_slot(
+                                let image = image_slot(
                                     root,
                                     project,
                                     asset,
@@ -701,12 +734,21 @@ impl Visuals {
                                     &mut specs,
                                     &mut pixels,
                                 )?
-                                .0 as i32
+                                .0 as i32;
+                                // -1 is unbound. Encode the fallback slot on this
+                                // input only, even if other assets share its digest.
+                                if asset == "audience-seat" { -2 - image } else { 8 + image }
                             }
                             GraphInput::Pass { id } => 136 + produced[id],
                         };
                     }
                     anyhow::ensure!(graph_specs.len() < 64, "too many native graph targets");
+                    if let GraphPass::Fragment { fields, .. } = pass {
+                        if let Some(bound) = controller::Binding::new(project, graph_specs.len() as u32, fields, params) {
+                            params = bound.values;
+                            bindings.push(bound);
+                        }
+                    }
                     produced.insert(id.clone(), graph_specs.len() as i32);
                     if profile_labels { pass_labels.push(format!("{graph}/{id}")); }
                     graph_specs.push(crate::platform::GraphSpec {
@@ -758,24 +800,27 @@ impl Visuals {
         });
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
         Ok(Self {
-            resonance: crate::authored_set::motion::resonance(project)?,
-            motion_scene: crate::authored_set::motion::prepare_scene(project)?,
-            motion_badge: crate::authored_set::motion::prepare(project)?,
-            guest_path: pair.ids().map(|id| format!("fallback/{}/{id}/rtc-guest",project.scene).into()),
-            cue_inputs,
-            pair: project.output_layout_pair(),
             schedule: Vec::new(),
-            podcast_pair,
             host_shots: [None, None],
-            outputs,
-            viewport,
-            guest_slots,
-            role_inputs,
-            places_guest,
-            speaker_split,
-            terminal,
             text,
-            pass_labels,
+            bindings,
+            shared: Arc::new(LayoutData {
+                resonance: crate::authored_set::motion::resonance(project)?,
+                motion_scene: crate::authored_set::motion::prepare_scene(project)?,
+                motion_badge: crate::authored_set::motion::prepare(project)?,
+                guest_path: pair.ids().map(|id| format!("fallback/{}/{id}/rtc-guest",project.scene).into()),
+                cue_inputs,
+                pair: project.output_layout_pair(),
+                podcast_pair,
+                outputs,
+                viewport,
+                guest_slots,
+                role_inputs,
+                places_guest,
+                speaker_split,
+                terminal,
+                pass_labels,
+            }),
         })
     }
     pub fn update_cue_readiness(&self, set: &str, frames: &[Option<Arc<Frame>>; 8], active: [bool; 8],
@@ -802,7 +847,7 @@ impl Visuals {
         camera_wave: bool,
         out: &mut Vec<Draw>,
     ) {
-        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None,None,None)
+        self.draw_transition(plan,samples,output,size,frames,active,production_seconds,production_seconds,production_seconds,camera_wave,out,None,None,CENTER,[100; 3],None,None,None,None,None)
     }
     pub fn draw_transition(
         &self,
@@ -824,6 +869,8 @@ impl Visuals {
         camera_zoom: Option<&std::collections::BTreeMap<String, u16>>,
         cue_visibility: Option<&crate::global_cues::Visibility>,
         mut live: Option<&mut crate::live_sources::FrameEdits>,
+        set_camera: Option<SetCamera>,
+        stage_look: Option<StageLook>,
     ) {
         out.clear();
         let progress = graph_progress.unwrap_or_else(|| transition.map_or(1., |(_, p)| p));
@@ -933,6 +980,11 @@ impl Visuals {
                     };
                     fit_source(&mut d, node.fit, frame.width, frame.height, size);
                 }
+                if d.kind == 3 {
+                    if let Some(sheet) = e.sheet {
+                        d.uv = sheet.uv(set_motion_seconds);
+                    }
+                }
                 let percent = if let Some((role, default)) = e.zoom_role.as_ref().filter(|_| d.kind == 1) {
                     camera_zoom.and_then(|values| values.get(role)).copied().unwrap_or(*default)
                 } else {
@@ -960,7 +1012,7 @@ impl Visuals {
                     d.material[3] = (production_seconds.rem_euclid(period) / period
                         * std::f64::consts::TAU) as f32;
                 }
-                if d.kind == 4 { set_graph_clock(&mut d, active, production_seconds, timeline_seconds, transition.map_or(1.,|(_,p)|p)); }
+                if d.kind == 4 { set_graph_frame(&mut d, active, production_seconds, timeline_seconds, transition.map_or(1.,|(_,p)|p), set_camera, stage_look); }
                 if camera_wave && e.wave_border {
                     d.material = [2., 0., 0., production_seconds.rem_euclid(4.) as f32];
                 }
@@ -987,12 +1039,34 @@ impl Visuals {
             }
         }
         if let Some(mut d)=self.terminal[output] {
-            set_graph_clock(&mut d,active,production_seconds,set_motion_seconds,progress);
+            let seconds = match &self.motion_badge {
+                Some(track) => match track.geometry_seconds(set_motion_seconds) {
+                    Some(local) => local,
+                    None => return,
+                },
+                None => set_motion_seconds,
+            };
+            set_graph_frame(&mut d,active,production_seconds,seconds,progress,set_camera,stage_look);
             out.push(d);
         }
     }
 }
-fn set_graph_clock(d: &mut Draw, active: [bool; 8], live: f64, timeline: f64, progress: f32) {
+fn set_graph_frame(d: &mut Draw, active: [bool; 8], live: f64, timeline: f64, progress: f32,
+                   camera: Option<SetCamera>, stage_look: Option<StageLook>) {
+    // Only video clips use clip_grade. Graph markers carry stage uniforms
+    // here until Metal resolves the graph to its texture for composition.
+    d.clip_grade = stage_look.unwrap_or(STAGE_LOOK_HOME);
+    // Graph draws (4 and 5) have no gradient. Reuse its two vec4s without
+    // changing NRDraw's stride or touching layer masks, UVs or live controls.
+    if let Some(camera) = camera {
+        let [x, y, z] = camera.eye;
+        d.color = [x, y, z, camera.fov];
+        let [x, y, z] = camera.target;
+        d.color_to = [x, y, z, 0.];
+    } else {
+        d.color = [0.; 4];
+        d.color_to = [0.; 4];
+    }
     d.accent[1] = active
         .iter()
         .enumerate()
@@ -1077,6 +1151,15 @@ pub(crate) fn fit_source(d: &mut Draw, fit: Option<Fit>, width: usize, height: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_offline_uhd_has_a_larger_graph_budget() {
+        let root = std::path::Path::new(".");
+        assert_eq!(VisualCache::new(root).graph_pixel_limit, 32 * 1024 * 1024);
+        assert_eq!(VisualCache::for_inspection(root).graph_pixel_limit, MAX_GRAPH_SURFACE_PIXELS);
+        assert_eq!(VisualCache::for_uhd_inspection(root).graph_pixel_limit, 8 * 3840 * 2160);
+    }
+
     #[test]
     fn unbound_cohost_camera_stays_empty_and_binds_independently_of_host_and_guest() {
         use producer_production_contract::{Role, Source};
@@ -1149,6 +1232,35 @@ mod tests {
         assert!((d.uv[2] - 0.31640625).abs() < 0.0001);
     }
     #[test]
+    fn graph_camera_preserves_clocks_and_existing_compositor_controls() {
+        let camera = SetCamera { eye: [1., 2., 3.], target: [4., 5., 6.], fov: 44. };
+        for (kind, clock, seconds) in [(4, 1., 5.), (5, 2., 8.)] {
+            let mut draw = Draw::solid([0., 0., 1., 1.], [0.; 4]);
+            draw.kind = kind;
+            draw.accent[0] = clock;
+            draw.material = [0.3, 0.4, 0.5, 0.6];
+            draw.uv = [0.1, 0.2, 0.3, 0.4];
+            draw.opacity = 0.7;
+            draw.surface = [1., 2., 3., 4.];
+            let before = draw;
+            let look = [1.2, 0.35, 0.75, 3.];
+            set_graph_frame(&mut draw, [true; 8], 8., 5., 0.5, Some(camera), Some(look));
+            assert_eq!(draw.accent, [clock, 255., seconds, 0.5]);
+            assert_eq!(draw.color, [1., 2., 3., 44.]);
+            assert_eq!(draw.color_to, [4., 5., 6., 0.]);
+            assert_eq!(draw.clip_grade, look);
+            assert_eq!(draw.material, before.material);
+            assert_eq!(draw.uv, before.uv);
+            assert_eq!(draw.opacity, before.opacity);
+            assert_eq!(draw.surface, before.surface);
+            set_graph_frame(&mut draw, [false; 8], 9., 6., 0.6, None, None);
+            assert_eq!(draw.clip_grade, [1., 0., 0., 0.]);
+            assert_eq!(draw.color, [0.; 4]);
+            assert_eq!(draw.color_to, [0.; 4]);
+        }
+    }
+
+    #[test]
     fn draw_matches_native_shader_prefix_and_compositor_stride() {
         use std::mem::{offset_of, size_of};
         assert_eq!(offset_of!(Draw, clip_grade), 144);
@@ -1177,7 +1289,7 @@ mod resource_tests {
             assert!(visuals.has_guest_slot(output));
             visuals.draw_transition(
                 &plan, &[], output, size, &std::array::from_fn(|_| None), [false; 8],
-                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None, None, None,
+                0., 0., 0., false, &mut draws, None, None, 0.64, [100; 3], None, None, None, None, None,
             );
             assert_eq!(draws.len(), 3);
             for region in [Region::Host, Region::Guest, Region::Divider] {

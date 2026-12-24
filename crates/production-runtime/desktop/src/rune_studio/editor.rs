@@ -1,4 +1,5 @@
 use super::*;
+mod hotkeys;
 use crate::model::SetLayoutPair;
 use producer_production_contract::{Content, Fit, Flow, Node, Rect, Set, Size};
 fn node_at_mut<'a>(set: &'a mut Set, layout: &str, path: &[usize]) -> Option<&'a mut Node> {
@@ -166,6 +167,7 @@ struct Field {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InspectorPage {
     Layout,
+    Hotkeys,
     Sources,
     Fields,
     Dock,
@@ -497,9 +499,12 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     let dirty = e.draft != e.saved;
     let mut root = col().w_full().h_full().min_h(0.);
     let mut header = row().gap(8.).px(4.).flex_wrap().items_center()
-        .child(title("Set editor", 19., 650., TEXT))
-        .child(title(crate::model::set_label(&e.id), 13., 550., MUTED))
-        .child(button("set-picker", "Browse sets", false, |s| {
+        .child(title("SET EDITOR", 10., 650., MINT))
+        .child(title(crate::model::set_label(&e.id), 18., 650., TEXT))
+        .child(button("inspect-hotkeys", "Hotkeys", e.inspector == InspectorPage::Hotkeys, |s| {
+            if let Some(e) = &mut s.editor { e.inspector = InspectorPage::Hotkeys; }
+        }))
+        .child(button("set-picker", "Library", false, |s| {
             let e = s.editor.as_mut().unwrap();
             if e.saved == e.draft && !e.saving {
                 e.picker = true;
@@ -560,13 +565,13 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
             Some(RoomCommand::SetMount { id: Some(e.id.clone()), layout: Some(e.pair.clone()) })
         };
         if let Some(cmd) = action {
-            header = header.child(button("show-set", "Show on output", true, move |s| {
+            header = header.child(button("show-set", "Take to Program", true, move |s| {
                 s.set_selection = None;
                 s.send(cmd.clone());
             }).disabled(!e.ready || dirty || e.saving));
         }
     }
-    header = header.child(button("close-editor", "Close", false, close));
+    header = header.child(button("close-editor", "Done", false, close));
     let horizontal_rule = || el().w_full().h(1.).fill(color(theme::SEAM));
     let vertical_rule = || el().w(1.).h_full().fill(color(theme::SEAM));
     root = root.child(theme::frosted(col()).padding(10.).child(header)).child(horizontal_rule());
@@ -607,7 +612,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
     }
     let layout_browser = if wide {
         theme::frosted(col()).key("editor-library").w(library_width).min_h(0.).padding(11.).gap(10.)
-            .child(title("Layouts", 14., 650., TEXT))
+            .child(title(format!("Layouts   {}",visible), 14., 650., TEXT))
             .child(text_input(&e.layout_search, TextStyle::new(12., 450.)).key("editor-layout-search")
                 .label("Search layouts").placeholder("Search layouts", color(MUTED)).px(6.).h(27.)
                 .radius(5.).fill(color(SURFACE)).color(color(TEXT))
@@ -630,7 +635,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         let mut screen = el()
             .size(h * ratios[i], h)
             .fill(color(BG))
-            .border(1., color(if e.output == i { theme::SLIDER_RAIL } else { theme::SEAM }))
+            .border(1., color(if e.output == i { MINT } else { theme::SEAM }))
             .native_surface(&l.surfaces[i], SurfaceFit::Fit);
         let layout_id = e.pair.ids()[i];
         if let (Some(layout), Some(bounds)) =
@@ -912,6 +917,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         }));
     }
     let content = match e.inspector {
+        InspectorPage::Hotkeys => hotkeys::view(e),
         InspectorPage::Layout => framing,
         InspectorPage::Sources => sources,
         InspectorPage::Fields => fields,
@@ -930,7 +936,7 @@ pub(super) fn view(s: &Studio, width: f32, height: f32) -> El {
         },
     };
     let inspector_body = theme::frosted(col()).key("editor-inspector").min_h(0.).min_w(0.)
-        .child(col().padding(10.).gap(8.).child(tabs).child(title(current_label, 16., 630., TEXT)))
+        .child(col().padding(10.).gap(8.).child(title(current_label, 16., 630., TEXT)).child(title(if e.output==0 {"Landscape  ·  16:9"} else {"Portrait  ·  9:16"},11.,560.,MINT)).child(tabs))
         .child({
             let content = content.grow(1.).min_h(0.).scroll(Default::default());
             if e.saving { content.inert() } else { content }

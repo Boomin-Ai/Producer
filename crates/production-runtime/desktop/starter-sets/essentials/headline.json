@@ -1,0 +1,122 @@
+{
+  "op": "authorSet",
+  "id": "headline",
+  "looks": [
+    {
+      "id": "main",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "vertical": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "strap",
+          "landscape": [
+            0,
+            0.855,
+            1,
+            0.145
+          ],
+          "vertical": [
+            0,
+            0.815,
+            1,
+            0.115
+          ],
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "ink": {
+                "color": "#F8FAF5",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "group"
+          }
+        },
+        {
+          "id": "headline",
+          "landscape": [
+            0.02,
+            0.86,
+            0.96,
+            0.13
+          ],
+          "vertical": [
+            0.03,
+            0.82,
+            0.94,
+            0.1
+          ],
+          "style": {
+            "text": {
+              "fontSize": 62,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#191B1E",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "LIVE UPDATE"
+          }
+        }
+      ]
+    }
+  ],
+  "controller": {
+    "fields": {
+      "headline": {
+        "label": "Headline",
+        "input": {
+          "kind": "text",
+          "default": "LIVE UPDATE"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "headline",
+            "property": "text"
+          }
+        ]
+      }
+    },
+    "sections": [
+      {
+        "id": "copy",
+        "label": "On-screen text",
+        "collapsed": false,
+        "controls": [
+          "headline"
+        ]
+      }
+    ]
+  }
+}

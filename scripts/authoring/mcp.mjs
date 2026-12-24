@@ -5,12 +5,14 @@ import {join} from 'node:path'
 import {realpathSync,mkdtempSync,rmSync,lstatSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
+import {geometrySchema,geometryPlan} from './geometry-kit.mjs'
 import {session} from './session.mjs'
 const object=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false})
 const plan={type:'object',description:'producer.author/1 plan. Call producer_contract for examples.'}
 const slug={type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'}
 const liveArgs=object({expected:{type:'object'},operations:{type:'array',minItems:1,maxItems:512,items:{type:'object'}}},['expected','operations'])
 const devTools=[
+  ['geometry','Compile text outlines or an SVG path to an editable Producer plan with beat contacts on the active source. Use producer_preview before applying.',object({recipe:geometrySchema},['recipe'])],
   ['world','Compile a standalone world draft without opening devices. Start from producer_reference with name world.',object({slug,design:{type:'object'}},['slug','design'])],
   ['library','Search editable compositions',object({query:{type:'string'}})],
   ['build','Expand library cues to editable motion entries',object({cues:{type:'array',items:{type:'object'}}},['cues'])],
@@ -72,6 +74,9 @@ export async function serve(input,output,libraries,{dev=false}={}){
         if(!Number.isInteger(index)||!paths[index]) throw Error('Unknown library')
         if(['apply','world'].includes(action) && (typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug))) throw Error('Invalid draft name')
         const reply=value=>send({result:{content:[{type:'text',text:JSON.stringify(value)}]}})
+        if(action==='geometry'){
+          reply(geometryPlan(a.recipe,session(input)('inspect')));continue
+        }
         if(action==='world'){
           if(!a.design?.resonance?.world) throw Error('Expected a world design')
           const {compileScene}=await import('./set.mjs')

@@ -1,0 +1,22 @@
+{
+  "name": "Platform Steps",
+  "bpm": 104.0,
+  "beats": 64.0,
+  "instrument": "tom",
+  "gain": 0.5,
+  "pan": -0.13,
+  "delay": 0.07,
+  "space": 0.12,
+  "notes": [
+    {"beat": 23.295, "length": 0.215, "key": 48, "velocity": 0.62},
+    {"beat": 23.555, "length": 0.215, "key": 45, "velocity": 0.75},
+    {"beat": 23.786, "length": 0.215, "key": 40, "velocity": 0.79},
+    {"beat": 38.293, "length": 0.215, "key": 52, "velocity": 0.51},
+    {"beat": 38.532, "length": 0.215, "key": 48, "velocity": 0.64},
+    {"beat": 38.79, "length": 0.215, "key": 45, "velocity": 0.75},
+    {"beat": 39.03, "length": 0.215, "key": 40, "velocity": 0.86},
+    {"beat": 55.295, "length": 0.215, "key": 48, "velocity": 0.62},
+    {"beat": 55.555, "length": 0.215, "key": 45, "velocity": 0.75},
+    {"beat": 55.786, "length": 0.215, "key": 40, "velocity": 0.79}
+  ]
+}

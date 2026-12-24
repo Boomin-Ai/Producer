@@ -6,6 +6,84 @@ use render::Target;
 use std::process::Command;
 
 #[test]
+fn closing_timeline_tab_with_an_empty_fallback_restores_program() -> Result<()> {
+    let mut n = Session::default();
+    n.add_tab(false);
+    Arc::make_mut(&mut n.edit).titles.push(serde_json::from_value(serde_json::json!({
+        "id": "title", "text": "Test", "start": 0, "duration": 90
+    }))?);
+    n.toggle_play();
+    assert!(n.playing && n.private());
+    n.close_tab(false);
+    assert_eq!(n.edit.duration(), 0);
+    assert!(!n.private() && !n.playing);
+    Ok(())
+}
+
+#[test]
+fn closing_timeline_returns_review_to_program_and_stops_the_private_clock() -> Result<()> {
+    use crate::workspace::{PanelId, WorkspaceCommand};
+    let root = tempfile::tempdir()?;
+    let (handle, commands, _) = crate::engine::initial_room(root.path())?;
+    let mut snapshot = handle.snapshot();
+    snapshot.project.workspace.apply(WorkspaceCommand::Visibility {
+        panel: PanelId::Timeline,
+        visible: false,
+    })?;
+    let mut n = Session::default();
+    n.root = root.path().to_owned();
+    n.visible = true;
+    Arc::make_mut(&mut n.edit).titles.push(serde_json::from_value(serde_json::json!({
+        "id": "title", "text": "Test", "start": 0, "duration": 90
+    }))?);
+    n.seek(23);
+    n.review(Some(n.edit.clone()));
+    n.shuttle(-1);
+    assert!(n.private() && n.playing && n.shuttle_clock.is_some());
+    n.tick(handle, &snapshot);
+    assert!(!n.private() && !n.playing && n.shuttle_clock.is_none());
+    assert!(n.reviewed().is_none());
+    assert_eq!(n.position, 23);
+    assert!(commands.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn live_show_excludes_private_playback_even_on_an_unrelated_edit() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (handle, commands, _) = crate::engine::initial_room(root.path())?;
+    let mut snapshot = handle.snapshot();
+    let mut n = Session::default();
+    n.root = root.path().to_owned();
+    Arc::make_mut(&mut n.edit).titles.push(serde_json::from_value(serde_json::json!({
+        "id": "title", "text": "Other edit", "start": 0, "duration": 90
+    }))?);
+    n.seek(23);
+    n.toggle_play();
+    assert!(n.private() && n.playing);
+    snapshot.program_kind = "show".into();
+    snapshot.program_playing = true;
+    n.tick(handle.clone(), &snapshot);
+    assert!(!n.private() && !n.playing);
+    assert!(!n.program_follow);
+    n.monitor(true);
+    n.toggle_play();
+    n.shuttle(-1);
+    n.shuttle(1);
+    assert!(n.private() && !n.playing && n.shuttle_clock.is_none());
+    assert_eq!(n.status, SHOW_PLAYING_HINT);
+    assert_eq!(n.position, 23);
+    n.monitor(false);
+    snapshot.program_playing = false;
+    n.tick(handle, &snapshot);
+    assert!(!n.playing);
+    n.toggle_play();
+    assert!(n.private() && n.playing);
+    assert!(commands.try_recv().is_err(), "Private controls changed Program");
+    Ok(())
+}
+
+#[test]
 fn auxiliary_scrubbing_and_playback_keep_program_and_merge_only_visible_timeline_views() -> Result<()> {
     use crate::workspace::{MonitorRoute, MonitorTarget, PanelId, WorkspaceCommand};
     let root = tempfile::tempdir()?;

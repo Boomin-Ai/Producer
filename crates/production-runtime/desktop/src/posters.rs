@@ -6,6 +6,53 @@ use std::{
     time::Instant,
 };
 
+/// Select a frame in a source segment on the private copy. Program's retimed
+/// editorial occurrences are evaluated separately by the Program renderer.
+pub(crate) fn select_show_frame(
+    project: &mut model::RoomProject,
+    show: &str,
+    segment: &str,
+    seconds: f64,
+) -> Result<model::SetLayoutPair> {
+    let time = model::time(seconds)?;
+    project.enter_segment(show, segment)?;
+    let part = project.active_segment()?.context("Missing show segment")?;
+    ensure!(
+        project.segment_duration(show, part).is_none_or(|duration| seconds <= duration),
+        "Preview time exceeds the segment duration"
+    );
+    if let Some(cue) = cue_at(project, time).cloned() {
+        cue.apply(project)?;
+    }
+    let pair = project.show_layout_at(seconds).context("Missing Show layout")?;
+    project.shot_override = Some(pair.clone());
+    Ok(pair)
+}
+
+fn cue_at(project: &model::RoomProject, time: producer_production_contract::Time) -> Option<&engine::show_lane::Cue> {
+    let (show, segment) = project.playing_segment.as_ref()?;
+    let ms = time.ticks().max(0) as u64 * 1000 / u64::from(time.rate());
+    engine::show_lane::lane(project, show, segment)?.range(..=ms).next_back().map(|(_, cue)| cue)
+}
+
+pub(crate) fn camera_at(
+    project: &model::RoomProject,
+    pair: &model::SetLayoutPair,
+    seconds: f64,
+) -> Option<model::SetCamera> {
+    project.timed_set_camera(pair, seconds)
+        .or_else(|| project.set_camera_override(&project.scene, pair))
+}
+
+pub(crate) fn stage_look_at(
+    project: &model::RoomProject,
+    pair: &model::SetLayoutPair,
+    seconds: f64,
+) -> Option<model::StageLook> {
+    project.timed_stage_look(pair, seconds)
+        .or_else(|| project.stage_look(&project.scene, pair))
+}
+
 pub fn run(args: &[String], rehearsal: bool, outputs: bool) -> Result<()> {
     let out = Path::new(args.first().context("Expected output directory")?);
     let room: model::RoomProject =
@@ -70,11 +117,18 @@ pub fn run(args: &[String], rehearsal: bool, outputs: bool) -> Result<()> {
         }
         return Ok(());
     }
+    if args.get(1).is_some_and(|s| s == "--show") {
+        ensure!(args.len() == 5, "Expected destination --show SHOW SEGMENT SECONDS");
+        let seconds = args[4].parse::<f64>()?;
+        let mut timed = room;
+        select_show_frame(&mut timed, &args[2], &args[3], seconds)?;
+        return capture(&native, &mut cache, &timed.live_set()?, out, seconds, 1);
+    }
     if let Some(label) = args.get(1) {
         let pair = project
             .set_layout_choices(&project.scene)
             .into_iter()
-            .find(|c| c.label == *label)
+            .find(|c| c.label == *label || c.pair.ids().contains(&label.as_str()))
             .context("Unknown layout")?
             .pair;
         project.mount_set(Some(project.scene.clone()), Some(pair))?;
@@ -107,6 +161,8 @@ pub(crate) struct PosterSample {
 
 struct ReviewPair {
     sample: PosterSample,
+    camera: Option<model::SetCamera>,
+    stage_look: Option<model::StageLook>,
     resources: std::sync::Weak<visuals::Visuals>,
     samples: Vec<Option<producer_production_core::compile::Sample>>,
     wave: bool,
@@ -125,11 +181,16 @@ impl ReviewRenderer {
     ) -> Result<serde_json::Value> {
         let start = Instant::now();
         let prepared = self.cache.prepare(live, plan)?;
+        // Viewpoint and stage controls change pixels while reusing GPU resources.
+        let camera = camera_at(live, &prepared.pair, sample.seconds);
+        let stage_look = stage_look_at(live, &prepared.pair, sample.seconds);
         let prepare_ms = start.elapsed().as_secs_f64() * 1000.;
         let files = ["landscape.png", "portrait.png"].map(|name| dir.join(name));
         self.posters.retain(|p| p.resources.strong_count() > 0);
         if let Some(hit) = self.posters.iter().find(|p| {
             p.sample == sample
+                && p.camera == camera
+                && p.stage_look == stage_look
                 && p.wave == wave
                 && p.samples == samples
                 && p.resources.ptr_eq(&std::sync::Arc::downgrade(&prepared))
@@ -153,11 +214,14 @@ impl ReviewRenderer {
             sample.connected,
             wave,
             sample.max_dimension,
+            None,
         )?;
         let capture_ms = capture.elapsed().as_secs_f64() * 1000.;
         let images = [std::fs::read(&files[0])?, std::fs::read(&files[1])?];
         if images.iter().map(Vec::len).sum::<usize>() <= 4 * 1024 * 1024 {
             self.posters.push_front(ReviewPair {
+                camera,
+                stage_look,
                 resources: std::sync::Arc::downgrade(&prepared),
                 samples: samples.to_vec(),
                 wave,
@@ -222,7 +286,7 @@ pub(crate) fn layout_thumbnail(
         .find(|c| c.pair.ids().contains(&landscape)).context("Unknown layout thumbnail")?.pair;
     let portrait = landscape == pair.vertical;
     project.mount_set(Some(id.to_owned()), Some(pair))?;
-    let live = project.live_set()?;
+    let mut live = project.live_set()?;
     let plan = live.compile()?;
     let small = |size: OutputSize| {
         let ratio = f64::from(max_dimension) / f64::from(size.width.max(size.height).max(1));
@@ -230,6 +294,16 @@ pub(crate) fn layout_thumbnail(
         OutputSize { width: dimension(size.width), height: dimension(size.height) }
     };
     let targets = [small(live.canvas.landscape), small(live.canvas.vertical)];
+    // The terminal pass of an output graph writes directly to the destination.
+    // Its Metal surface must match that destination exactly. Keep the authored
+    // plan intact and prepare only the private thumbnail copy at poster size.
+    let set = &live.production.sets[&live.scene];
+    if live.output_layouts().iter().any(|(name, _)| {
+        set.output_graphs.get(*name).is_some_and(|id| !set.graphs[id].is_composite())
+    }) {
+        live.canvas.landscape = targets[0];
+        live.canvas.vertical = targets[1];
+    }
     let scratch = tempfile::tempdir()?;
     with_renderer_slot(THUMBNAILS.get_or_init(Default::default), room, targets, |r| {
         let prepared = r.cache.prepare(&live, &plan)?;
@@ -241,7 +315,7 @@ pub(crate) fn layout_thumbnail(
             host: true, guest: true, pictures: Some(pictures), screen: Some(screen),
         };
         capture_outputs(&r.native, &live, &plan, &prepared, scratch.path(), r.generation,
-            engine::camera_border_wave(room)?, 0, sample, &targets[..if portrait { 2 } else { 1 }])
+            engine::camera_border_wave(room)?, 0, sample, &targets[..if portrait { 2 } else { 1 }], None)
     })?;
     Ok(image::open(scratch.path().join(if portrait { "portrait.png" } else { "landscape.png" }))?.into_rgba8())
 }
@@ -254,9 +328,11 @@ pub(crate) fn inspect_pair(
     connected: bool,
     max_dimension: u32,
     profile_gpu: bool,
+    audience_member: Option<&platform::TextCache>,
+    uhd: bool,
 ) -> Result<(u64, Option<serde_json::Value>)> {
     let sizes = [live.canvas.landscape, live.canvas.vertical];
-    with_review_renderer(room, sizes, |r| {
+    let draw = |r: &mut ReviewRenderer| -> Result<_> {
         let plan = live.compile()?;
         let prepared = r.cache.prepare(live, &plan)?;
         r.generation += 1;
@@ -273,6 +349,7 @@ pub(crate) fn inspect_pair(
             connected,
             wave,
             max_dimension,
+            audience_member,
         );
         if profile_gpu { r.native.set_rehearsal_timing(false); }
         captured?;
@@ -293,6 +370,18 @@ pub(crate) fn inspect_pair(
             Some(serde_json::Value::Object(report))
         } else { None };
         Ok((r.native.device_registry_id(), profile))
+    };
+    if !uhd {
+        return with_review_renderer(room, sizes, draw);
+    }
+
+    // The native renderer retains intermediate Metal surfaces between draws.
+    // Serialize UHD captures and drop the entire slot on both success and error.
+    static UHD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = UHD.lock().map_err(|_| anyhow::anyhow!("4K renderer stopped"))?;
+    with_renderer_slot(&std::sync::Mutex::new(None), room, sizes, |r| {
+        r.cache = visuals::VisualCache::for_uhd_inspection(room);
+        draw(r)
     })
 }
 
@@ -349,6 +438,12 @@ pub(crate) fn inspect_layout_pairs(
                 .render(&live, &plan, &samples, wave, &dir, sample)
                 .with_context(|| format!("{} output rehearsal", choice.label))?;
             pair_receipt["pair"] = serde_json::json!(&choice.pair);
+            if let Some(camera) = camera_at(&live, &choice.pair, sample.seconds) {
+                pair_receipt["setCamera"] = serde_json::json!(camera);
+            }
+            if let Some(look) = stage_look_at(&live, &choice.pair, sample.seconds) {
+                pair_receipt["stageLook"] = serde_json::json!(look);
+            }
             pair_receipt["prepareAndRenderMs"] =
                 serde_json::json!(start.elapsed().as_secs_f64() * 1000.);
             receipts.push(pair_receipt);
@@ -454,6 +549,7 @@ fn capture(
         false,
         engine::camera_border_wave(&root())?,
         0,
+        None,
     )
 }
 
@@ -468,6 +564,7 @@ pub(crate) fn capture_prepared(
     fixtures: bool,
     wave: bool,
     max_dimension: u32,
+    audience_member: Option<&platform::TextCache>,
 ) -> Result<()> {
     let sample = FrameSample {
         voice: 0.,
@@ -481,7 +578,8 @@ pub(crate) fn capture_prepared(
         pictures: None,
         screen: None,
     };
-    capture_sample(
+    let targets = [project.canvas.landscape, project.canvas.vertical];
+    capture_outputs(
         native,
         project,
         plan,
@@ -491,6 +589,8 @@ pub(crate) fn capture_prepared(
         wave,
         max_dimension,
         sample,
+        &targets,
+        audience_member,
     )
 }
 
@@ -519,7 +619,7 @@ pub(crate) fn capture_sample(
     sample: FrameSample<'_>,
 ) -> Result<()> {
     let targets = [project.canvas.landscape, project.canvas.vertical];
-    capture_outputs(native, project, plan, visuals, out, generation, wave, max_dimension, sample, &targets)
+    capture_outputs(native, project, plan, visuals, out, generation, wave, max_dimension, sample, &targets, None)
 }
 
 fn capture_outputs(
@@ -533,6 +633,7 @@ fn capture_outputs(
     max_dimension: u32,
     sample: FrameSample<'_>,
     targets: &[producer_native_media::boundary::OutputSize],
+    audience_member: Option<&platform::TextCache>,
 ) -> Result<()> {
     let mut frames = std::array::from_fn(|_| None);
     let picture = |guest| match sample.pictures {
@@ -549,10 +650,14 @@ fn capture_outputs(
     let active = std::array::from_fn(|slot| frames[slot].is_some());
     let seq = &plan.sequences["main"];
     let mut samples = vec![None; seq.tracks.len()];
-    seq.evaluate_into(model::time(sample.timeline)?, &mut samples)
+    let time = model::time(sample.timeline)?;
+    seq.evaluate_into(time, &mut samples)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     std::fs::create_dir_all(out)?;
     let camera_zoom = project.camera_framing.get(&project.scene).and_then(|layouts| layouts.get(&visuals.pair.vertical));
+    let set_camera = camera_at(project, &visuals.pair, sample.timeline);
+    let stage_look = stage_look_at(project, &visuals.pair, sample.timeline);
+    let visible = cue_at(project, time).map(|cue| &cue.visible);
     for (i, ((_, size), target)) in project.output_layouts().into_iter().zip(targets).enumerate() {
         let mut draws = Vec::new();
         visuals.draw_transition(
@@ -571,7 +676,7 @@ fn capture_outputs(
             sample.progress,
             crate::speaker_split::CENTER,
             [100; 3],
-            camera_zoom, None, None,
+            camera_zoom, visible, None, set_camera, stage_look,
         );
         let completions = native.shared.poster_frames.get_or_init(Default::default);
         let submitted = platform::host_time();
@@ -590,6 +695,7 @@ fn capture_outputs(
                     scene,live:sample.live,timeline:sample.set_motion,voice:sample.voice,
                 }).map(crate::platform::World::Undertow).or_else(||visuals.resonance.map(|c|
                     crate::platform::World::Resonance(c.still(sample.live,sample.voice)))) ,
+                audience_member,
             ),
             "Render refused"
         );
@@ -649,6 +755,7 @@ pub fn filmstrip(args: &[String]) -> Result<()> {
                 false,
                 engine::camera_border_wave(&root())?,
                 0,
+                None,
             )?;
         }
         documents.push(format!("{:x}", Sha256::digest(bytes)));

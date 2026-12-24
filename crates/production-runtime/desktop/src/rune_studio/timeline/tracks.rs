@@ -2,6 +2,11 @@
 //! Long media never creates an element proportional to the source duration.
 use super::*;
 mod cuts;
+mod show;
+mod drag;
+pub(super) mod roll;
+pub(super) mod music_row;
+pub(super) use show::RunDrag;
 mod editing;
 mod envelopes;
 pub(crate) mod groups;
@@ -105,48 +110,52 @@ fn ruler(s: &Studio, view: View) -> El {
                 seek(s, tx, view, d.x, d.phase == Phase::Up);
             }
         });
-    let fps = n.edit.fps as u64;
-    let mut major = [
-        1,
-        2,
-        5,
-        10,
-        15,
-        fps,
-        fps * 2,
-        fps * 5,
-        fps * 10,
-        fps * 15,
-        fps * 30,
-        fps * 60,
-    ]
-    .into_iter()
-    .find(|&i| i as f64 >= view.delta(89.))
-    .unwrap_or(fps * 60);
-    while (major as f64) < view.delta(89.) {
-        major *= 2;
-    }
-    let minor = if major % 5 == 0 {
-        major / 5
-    } else if major % 2 == 0 {
-        major / 2
-    } else {
-        major
-    };
-    let mut f = (view.first as u64 / major) * major;
-    while view.x(f) < view.width {
-        let x = view.x(f);
-        rail = rail
-            .child(el().absolute(x, 13.).size(1., 10.).fill(color(theme::GRIP)))
-            .child(title(timecode(f, n.edit.fps), 10., 500., GRAY).absolute(x + 4., 2.));
-        for sub in (minor..major).step_by(minor as usize) {
-            rail = rail.child(
-                el().absolute(view.x(f + sub), 19.)
-                    .size(1., 4.)
-                    .fill(color(theme::SEAM)),
-            );
+    if roll::current(s).is_some(){
+        rail=roll::ruler(s,view,rail);
+    }else{
+        let fps = n.edit.fps as u64;
+        let mut major = [
+            1,
+            2,
+            5,
+            10,
+            15,
+            fps,
+            fps * 2,
+            fps * 5,
+            fps * 10,
+            fps * 15,
+            fps * 30,
+            fps * 60,
+        ]
+        .into_iter()
+        .find(|&i| i as f64 >= view.delta(89.))
+        .unwrap_or(fps * 60);
+        while (major as f64) < view.delta(89.) {
+            major *= 2;
         }
-        f += major;
+        let minor = if major % 5 == 0 {
+            major / 5
+        } else if major % 2 == 0 {
+            major / 2
+        } else {
+            major
+        };
+        let mut f = (view.first as u64 / major) * major;
+        while view.x(f) < view.width {
+            let x = view.x(f);
+            rail = rail
+                .child(el().absolute(x, 13.).size(1., 10.).fill(color(theme::GRIP)))
+                .child(title(timecode(f, n.edit.fps), 10., 500., GRAY).absolute(x + 4., 2.));
+            for sub in (minor..major).step_by(minor as usize) {
+                rail = rail.child(
+                    el().absolute(view.x(f + sub), 19.)
+                        .size(1., 4.)
+                        .fill(color(theme::SEAM)),
+                );
+            }
+            f += major;
+        }
     }
     if n.reviewed().is_some() {
         for &(a, b) in &n.review_ranges {
@@ -182,9 +191,9 @@ fn ruler(s: &Studio, view: View) -> El {
         .h(RULER)
         .child(
             row().items_center().w(HEADER).gap(2.).child(
-                chip("edit-add-lane", "+ Lane", false, lanes::add)
+                if instruments::active(s) { title("  Instruments", 11., 600., MINT) } else { chip("edit-add-lane", "+ Lane", false, lanes::add)
                     .disabled(n.reviewed().is_some() || lanes::available(s).is_none())
-                    .help("Add a lane for video, images or audio"),
+                    .help("Add a lane for video, images or audio") },
             ),
         )
         .child(rail)
@@ -209,6 +218,9 @@ pub(super) fn any_expanded(s: &Studio) -> bool {
 // Row order is different above and below the video/audio boundary. Linked
 // audio rows may even be sparse (e.g. V1 and V3 have audio but V2 does not).
 fn lane_rows(s: &Studio) -> Vec<(i32, bool)> {
+    if instruments::active(s) {
+        return instruments::lane(s).map(|l| vec![(l,true)]).unwrap_or_default();
+    }
     let n = &s.nle;
     let doc = display(s);
     let mut visible = std::collections::BTreeSet::new();
@@ -219,7 +231,9 @@ fn lane_rows(s: &Studio) -> Vec<(i32, bool)> {
     visible.extend(doc.lanes.keys().copied());
     if let Some((lane,_,_))=n.voice.recording(){visible.insert(lane);}
     visible.extend(doc.clips.iter().map(|c| c.lane));
-    if visible.is_empty() && doc.titles.is_empty() {
+    let hidden = music_row::hidden(s);
+    visible.retain(|lane| !hidden.contains(lane));
+    if hidden.is_empty() && visible.is_empty() && doc.titles.is_empty() {
         visible.insert(1);
     }
     let mut rows: Vec<_> = visible
@@ -348,6 +362,7 @@ fn playhead(s: &Studio, view: View, height: f32, key: String) -> El {
 }
 
 fn row_height(s: &Studio, lane: i32, auto: f32) -> f32 {
+    if instruments::active(s) { return auto; }
     s.nle.ui.lane_heights.get(&lane).copied().unwrap_or(auto)
 }
 
@@ -360,12 +375,13 @@ fn vertical_layout(
 ) -> (Vertical, f32) {
     let (mut v, auto) = Vertical::new(
         s.nle.ui.track_y,
-        height,
-        overlays,
+        height - if music_row::lanes(s).is_empty() { 0. } else { TEXT_ROW },
+        overlays + show::rows(s),
         rows.len(),
         scrollable,
         s.panel_view(PanelId::Timeline),
     );
+    let auto = if instruments::active(s) { v.viewport.max(1.) } else { auto };
     let content = v.overlays + rows.iter().map(|r| row_height(s, r.0, auto)).sum::<f32>();
     v.limit = (content - v.viewport).max(0.);
     v.offset = s.nle.ui.track_y.clamp(0., v.limit);
@@ -383,7 +399,8 @@ fn row_geometry(s: &Studio, view: View) -> Vec<((i32, bool), f32, f32)> {
         false,
         s.panel_view(PanelId::Timeline),
     );
-    let mut y = v.overlays;
+    let auto = if instruments::active(s) { v.viewport.max(1.) } else { auto };
+    let mut y = v.overlays - show::rows(s) as f32 * TEXT_ROW;
     rows.into_iter()
         .map(|r| {
             let h = row_height(s, r.0, auto);
@@ -401,8 +418,10 @@ fn target_lane(
     y: f32,
     height: f32,
 ) -> i32 {
+    if instruments::active(s) { return from.0; }
     if s.nle.ui.lane_heights.is_empty() {
-        return drop_lane(rows, from, y, height);
+        let target = drop_lane(rows, from, y, height);
+        return if music_row::hidden(s).contains(&target) {from.0} else {target};
     }
     let geometry = row_geometry(s, view);
     let Some((_, top, _)) = geometry.iter().find(|r| r.0 == from) else {
@@ -412,15 +431,16 @@ fn target_lane(
     if at < view.vertical.overlays {
         return rows[0].0.max(0) + 1;
     }
-    geometry
+    let target = geometry
         .iter()
         .find(|(_, top, h)| at < top + h)
         .map(|r| r.0 .0)
-        .unwrap_or_else(|| (rows[rows.len() - 1].0 - 1).min(-1))
+        .unwrap_or_else(|| (rows[rows.len() - 1].0 - 1).min(-1));
+    if music_row::hidden(s).contains(&target) {from.0} else {target}
 }
 
 pub(super) fn scroll_lanes(s: &mut Studio, height: f32, dy: f32) {
-    if dy == 0. {
+    if dy == 0. || instruments::active(s) {
         return;
     }
     let doc = display(s);
@@ -435,9 +455,24 @@ pub(super) fn menus(s: &Studio, root: El) -> El {
     if s.nle.reviewed().is_some() || s.nle.source_preview() || s.nle.ui.shortcuts {
         return root;
     }
+    if let Some(menu)=show::menu(s) {return root.child(menu);}
     if s.nle.ui.view_menu { return root.child(super::view_options(s)); }
     if let Some(menu) = lanes::popup(s) { return root.child(menu); }
     groups::show_menu(s, cuts::decorate(s, root))
+}
+
+// Keep the last playing page when the transport stops. A temporary viewport
+// inside canvas alone would snap back on pause or on the next note edit.
+pub(super) fn follow_score(s:&mut Studio) {
+    if !s.nle.playing || roll::current(s).is_none() {return;}
+    let n=&mut s.nle;
+    let span=span(&n.edit,n.ui.zoom);
+    let position=n.position as f64;
+    let start=n.ui.first;
+    if !(start..start+span).contains(&position) {
+        n.ui.first=((position/span).floor()*span).min(pan_limit(n.edit.duration(),span));
+        n.ui.score.y=None;
+    }
 }
 
 pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
@@ -449,16 +484,17 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
     if recording.is_some() {span=span.max((doc.fps*10) as f64).max(end as f64*1.035);}
     let max_first = pan_limit(end, span);
     let mut first = n.ui.first.min(max_first);
-    if n.playing && !(first..first + span).contains(&(n.position as f64)) {
+    if (n.playing || n.program_follow) && !(first..first + span).contains(&(n.position as f64)) {
         first = (n.position as f64 / span)
             .floor()
             .mul_add(span, first % 1.)
             .min(max_first);
     }
     let lanes = lane_rows(s);
-    let overlays = text_rows(doc);
+    let overlays = if instruments::active(s) { vec![] } else { text_rows(doc) };
     let scrollable = height >= 86. && max_first > 0.;
-    let (vertical, h) = vertical_layout(s, height, overlays.len(), &lanes, scrollable);
+    let (mut vertical, h) = vertical_layout(s, height, overlays.len(), &lanes, scrollable);
+    roll::layout(s,&mut vertical,first,span);
     let view = View {
         vertical,
         first,
@@ -474,6 +510,9 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
         .fill(color(CANVAS))
         .clip_rounded(0.)
         .child(ruler(s, view));
+    if instruments::active(s) && lanes.is_empty() {
+        return body.child(instruments::empty(s));
+    }
     if doc.duration() == 0 && n.reviewed().is_some() {
         return body.child(title("This draft contains no clips.", 12., 450., GRAY));
     }
@@ -490,25 +529,31 @@ pub(super) fn canvas(s: &Studio, width: f32, height: f32) -> El {
                 })),
         );
     }
-    let preview = groups::Preview::new(s);
-    let mut tracks = col().key("track-content").instant_changes();
-    for (index, items) in overlays.iter().enumerate() {
-        tracks = tracks.child(text_row(s, items, view, index, &preview));
+    if roll::current(s).is_some(){
+        body=body.child(roll::canvas(s,view,width));
+    }else{
+        let preview = groups::Preview::new(s);
+        let mut tracks = col().key("track-content").instant_changes();
+        for (index, items) in overlays.iter().enumerate() {
+            tracks = tracks.child(text_row(s, items, view, index, &preview));
+        }
+        for &(lane, audio) in &lanes {
+            tracks = tracks.child(track(
+                s,
+                lane,
+                audio,
+                view,
+                row_height(s, lane, h),
+                &lanes,
+                &preview,
+            ));
+        }
+        if show::rows(s)>0 {tracks=tracks.child(show::lane(s,view));}
+        body = body.child(vertical.wrap(tracks, width));
+        body = navigation::skim_line(s, view, body);
+        body = groups::decorate(s, body, view);
+        if let Some(music) = music_row::draw(s,view) { body = body.child(music); }
     }
-    for &(lane, audio) in &lanes {
-        tracks = tracks.child(track(
-            s,
-            lane,
-            audio,
-            view,
-            row_height(s, lane, h),
-            &lanes,
-            &preview,
-        ));
-    }
-    body = body.child(vertical.wrap(tracks, width));
-    body = navigation::skim_line(s, view, body);
-    body = groups::decorate(s, body, view);
     if !scrollable {
         return body;
     }
@@ -605,8 +650,8 @@ fn track(
             if flags.muted { "Unmute" } else { "Mute" },
             flags.muted,
         ));
-        if flags.solo {
-            buttons.push(("S", "Turn off solo", true));
+        if flags.solo || instruments::active(s) {
+            buttons.push(("S", if flags.solo { "Turn off solo" } else { "Solo" }, flags.solo));
         }
     }
     if flags.locked {
@@ -1440,7 +1485,7 @@ fn edit_drag(
 ) {
     if d.phase == Phase::Down {
         s.nle.end_source();
-        d.data = view.first as f32;
+        drag::begin(d, view, tx);
         if !groups::begin(s, id, tx.mods()) {
             d.data = -1.;
         }
@@ -1449,6 +1494,7 @@ fn edit_drag(
         return;
     }
     let use_magnet = groups::magnetic(s);
+    let mut travel = view.delta(d.dx);
     let destination = if let Drag::Move(audio) = mode {
         let Some(from) = s.nle.edit.clips.iter().find(|c| c.id == id) else {
             return;
@@ -1456,31 +1502,13 @@ fn edit_drag(
         let rows = lane_rows(s);
         let source = (from.lane, audio);
         let target = target_lane(s, view, &rows, source, d.y + 2., height);
-        // Keep the grab point attached to the same source frame as the viewport
-        // pans. Purely vertical lifts never shift clip timing near the edges.
+        travel = drag::travel(&mut s.nle.ui, view, d, tx, from.start as f64, true);
         if d.phase != Phase::Down && d.phase != Phase::Up && !d.cancelled() {
-            let edge_delta = |p: f32, size: f32| {
-                let band = (size * 0.2).min(22.);
-                if p < band {
-                    (p - band).max(-14.)
-                } else {
-                    (p - size + band).clamp(0., 14.)
-                }
-            };
-            if d.dx.abs() >= 3. {
-                let original_view = View {
-                    first: f64::from(d.data),
-                    ..view
-                };
-                let px = original_view.x(from.start).max(0.) + d.start_x + d.dx;
-                s.nle.ui.first = (view.first + view.delta(edge_delta(px, view.width)))
-                    .clamp(0., pan_limit(view.end, view.span));
-            }
             if let Some(index) = rows.iter().position(|&r| r == source) {
                 let v = view.vertical;
                 let y = row_geometry(s, view)[index].1 + d.y + 2. - v.offset;
                 if d.dy.abs() > 3. {
-                    s.nle.ui.track_y = (v.offset + edge_delta(y, v.viewport)).clamp(0., v.limit);
+                    s.nle.ui.track_y = (v.offset + drag::edge(y, v.viewport)).clamp(0., v.limit);
                 }
             }
             if s.nle.ui.first != view.first || s.nle.ui.track_y != view.vertical.offset {
@@ -1560,12 +1588,7 @@ fn edit_drag(
     if let Some(lane) = destination {
         c.lane = lane;
     }
-    let pan = if destination.is_some() {
-        view.first - f64::from(d.data)
-    } else {
-        0.
-    };
-    let delta = (view.delta(d.dx) + pan + trim_pan).round() as i64;
+    let delta = (travel + trim_pan).round() as i64;
     let snap = |at| {
         if n.ui.free {
             at
@@ -2209,6 +2232,71 @@ mod tests {
         assert!(ui.state.nle.edit.clips.is_empty());
         ui.update(|s, _| s.nle.undo());
         assert_eq!(ui.state.nle.edit.clips.len(), 1);
+    }
+
+    #[test]
+    fn beat_focus_hides_edit_lanes_and_restores_them() {
+        let (_tmp, desk) = desk(0, false, false);
+        let mut ui = rune::Runtime::new(
+            desk.state,
+            |s, _| menus(s, super::super::panel(s, 1100., 300.)),
+            (1100., 300.),
+            rune::Env::default(),
+        );
+        ui.frame(0.);
+        rune::render::cpu_boot::attach_text(&mut ui.text.atlas);
+        let click = |ui: &mut rune::Runtime<Studio>, key: &str| {
+            let (x, y) = ui.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            ui.pointer_move(x, y);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.04);
+            ui.settle_all();
+        };
+        click(&mut ui, "edit-add-lane");
+        assert_eq!(lane_rows(&ui.state), vec![(2, false), (1, false)]);
+        click(&mut ui, "edit-instruments");
+        assert!(lane_rows(&ui.state).is_empty());
+        assert!(ui.find("music-add").is_some());
+        click(&mut ui, "music-back");
+        ui.update(|s, _| {
+            let n = &mut s.nle;
+            Arc::make_mut(&mut n.edit).assets.insert(
+                "music".into(),
+                Asset {
+                    id: "music".into(),
+                    name: "Score".into(),
+                    audio: true,
+                    frames: 600,
+                    hash: "a".repeat(64),
+                    ..Default::default()
+                },
+            );
+            let audio = Clip {
+                id: "score".into(),
+                asset: "music".into(),
+                lane: 2,
+                duration: 110,
+                ..Default::default()
+            };
+            let ops = editing::plan(&n.edit, None, &audio, DropMode::Safe).unwrap();
+            n.apply(ops);
+        });
+        ui.frame(0.02);
+        assert_eq!(lane_rows(&ui.state), vec![(2, true), (1, false)]);
+        assert!(ui.find("tile-score-true").is_some());
+        let before = ui.state.nle.edit.clone();
+        click(&mut ui, "edit-instruments");
+        assert!(lane_rows(&ui.state).is_empty());
+        assert!(ui.find("tile-score-true").is_none());
+        assert!(ui.find("edit-add-lane").is_none());
+        assert!(ui.find("music-choose").is_none());
+        assert!(ui.find("music-empty").is_some());
+        click(&mut ui,"music-up");
+        assert_eq!(ui.state.nle.ui.tempo,121);
+        click(&mut ui, "music-back");
+        assert_eq!(lane_rows(&ui.state), vec![(2, true), (1, false)]);
+        assert_eq!(ui.state.nle.edit, before);
     }
 
     #[test]

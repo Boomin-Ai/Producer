@@ -1,0 +1,128 @@
+{
+  "name": "Timpani",
+  "instrument": "tom",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0.045,
+  "gain": 0.355,
+  "space": 0.39,
+  "harshness": 0.08,
+  "detune": 0.09,
+  "cutoff": 3150,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 7.53,
+      "key": 39,
+      "length": 0.45,
+      "velocity": 0.47,
+      "slide": 0
+    },
+    {
+      "beat": 8.015,
+      "key": 31,
+      "length": 0.71,
+      "velocity": 0.82,
+      "slide": 0
+    },
+    {
+      "beat": 11.5,
+      "key": 37,
+      "length": 0.37,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 12.02,
+      "key": 36,
+      "length": 0.61,
+      "velocity": 0.72,
+      "slide": 0
+    },
+    {
+      "beat": 15,
+      "key": 43,
+      "length": 0.42,
+      "velocity": 0.39,
+      "slide": 0
+    },
+    {
+      "beat": 15.49,
+      "key": 42,
+      "length": 0.38,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 16.02,
+      "key": 34,
+      "length": 0.62,
+      "velocity": 0.9,
+      "slide": 0
+    },
+    {
+      "beat": 18.01,
+      "key": 41,
+      "length": 0.58,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 19.5,
+      "key": 41,
+      "length": 0.42,
+      "velocity": 0.53,
+      "slide": 0
+    },
+    {
+      "beat": 20.01,
+      "key": 33,
+      "length": 0.53,
+      "velocity": 0.79,
+      "slide": 0
+    },
+    {
+      "beat": 21.01,
+      "key": 40,
+      "length": 0.42,
+      "velocity": 0.49,
+      "slide": 0
+    },
+    {
+      "beat": 22,
+      "key": 45,
+      "length": 0.23,
+      "velocity": 0.33,
+      "slide": 0
+    },
+    {
+      "beat": 22.25,
+      "key": 40,
+      "length": 0.22,
+      "velocity": 0.46,
+      "slide": 0
+    },
+    {
+      "beat": 22.51,
+      "key": 45,
+      "length": 0.2,
+      "velocity": 0.62,
+      "slide": 0
+    },
+    {
+      "beat": 22.745,
+      "key": 40,
+      "length": 0.26,
+      "velocity": 0.79,
+      "slide": 0
+    },
+    {
+      "beat": 24.01,
+      "key": 31,
+      "length": 0.96,
+      "velocity": 0.93,
+      "slide": 0
+    }
+  ],
+  "release": 0.35
+}

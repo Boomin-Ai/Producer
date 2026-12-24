@@ -1,0 +1,25 @@
+{
+  "format": "producer.stage/1",
+  "name": "The Exchange",
+  "mark": ["ATTENTION", "IS", "CURRENCY"],
+  "palette": {
+    "brass": "D4A775",
+    "wood": "652D18",
+    "key": "FFF0D5",
+    "fill": "8053DD",
+    "signal": "CDF84B",
+    "floor": "141218"
+  },
+  "seed": 817,
+  "lens": 31.5,
+  "exposure": 0.18,
+  "louvers": {"mass": 0.71, "stiffness": 7.5, "drag": 0.96, "excursion": 28.0},
+  "wide": {
+    "host": [0.055, 0.178, 0.495, 0.646],
+    "data": [0.565, 0.178, 0.38, 0.646]
+  },
+  "tall": {
+    "host": [0.063, 0.137, 0.874, 0.407],
+    "data": [0.063, 0.562, 0.874, 0.322]
+  }
+}

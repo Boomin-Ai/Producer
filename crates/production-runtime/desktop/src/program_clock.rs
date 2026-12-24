@@ -15,6 +15,7 @@ pub struct Scene {
     pub voice: f32,
     pub resonance: Option<crate::render_graph::resonance::Frame>,
     pub dj_title: Option<Arc<platform::TextCache>>,
+    pub audience_member: Option<Arc<platform::TextCache>>,
     pub revision: u64,
     pub outgoing: Option<platform::OutgoingScene>,
     pub guest_slot: Option<usize>,
@@ -59,7 +60,8 @@ fn render_worker(target: RenderTarget, state: Arc<State>, relief: bool)
                     slot.scene.outgoing.as_ref(),slot.scene.visuals.motion_badge.as_ref().zip(slot.scene.set_time),
                     slot.scene.visuals.motion_scene.as_ref().zip(slot.scene.set_time).map(|(scene,timeline)|
                         crate::render_graph::procedural::Sample {scene,live:slot.scene.live_time,timeline,voice:slot.scene.voice}).map(platform::World::Undertow)
-                        .or_else(||slot.scene.resonance.map(platform::World::Resonance))) {
+                        .or_else(||slot.scene.resonance.map(platform::World::Resonance)),
+                    slot.scene.audience_member.as_deref()) {
                     slot.accepted.fetch_or(bit,Ordering::Release);
                     state.sent.fetch_add(1,Ordering::Relaxed);
                 }

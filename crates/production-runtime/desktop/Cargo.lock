@@ -2610,6 +2610,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "producer-music"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+]
+
+[[package]]
 name = "producer-native-media"
 version = "0.1.0"
 dependencies = [
@@ -2622,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "producer-native-room"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2635,6 +2643,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-video",
  "producer-assistant-runtime",
+ "producer-music",
  "producer-native-media",
  "producer-production-contract",
  "producer-production-core",

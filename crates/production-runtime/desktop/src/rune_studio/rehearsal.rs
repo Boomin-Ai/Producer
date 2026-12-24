@@ -375,6 +375,43 @@ mod tests {
     }
 
     #[test]
+    fn show_controls_and_timeline_close_restore_program_before_the_next_snapshot() -> anyhow::Result<()> {
+        let mut project = crate::model::RoomProject::demo();
+        project.workspace.apply(WorkspaceCommand::CenterMonitor)?;
+        project.workspace.layout.pin_program = false;
+        let (_root, mut rt, next) = runtime(project, vec![]);
+        let s = &mut rt.state;
+        Arc::make_mut(&mut s.nle.edit).titles.push(serde_json::from_value(serde_json::json!({
+            "id": "title", "text": "Private", "start": 0, "duration": 90
+        }))?);
+        for command in [
+            RoomCommand::ShowPlayback {
+                show: "native-show".into(), segment: "teaching".into(), playing: true,
+            },
+            RoomCommand::RunSegment {
+                show: "native-show".into(), segment: "teaching".into(),
+                paused: false, restart: true, layout: None,
+            },
+            RoomCommand::Workspace {
+                command: WorkspaceCommand::Visibility { panel: PanelId::Timeline, visible: false },
+            },
+        ] {
+            s.nle.seek(10);
+            s.nle.toggle_play();
+            assert!(s.nle.private() && s.nle.playing);
+            let l = s.live.as_ref().unwrap();
+            l.sync_monitor_outputs(true, false);
+            assert_eq!(l.handle.monitor_outputs.load(Ordering::Acquire), 0);
+            s.send(command);
+            assert!(!s.nle.private() && !s.nle.playing);
+            let l = s.live.as_ref().unwrap();
+            assert_ne!(l.handle.monitor_outputs.load(Ordering::Acquire), 0);
+            assert!(next().is_some() && next().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rundown_integrates_transport_and_take_without_double_dispatch() -> anyhow::Result<()> {
         use crate::workspace::PanelView;
         let mut p = crate::model::RoomProject::demo();
@@ -416,7 +453,7 @@ mod tests {
             rt.pointer_up(x, y);
             settle(rt);
         };
-        for width in [180., 297., 390., 0.] {
+        for width in [180., 285., 297., 390., 0.] {
             let ws = &mut rt.state.live.as_mut().unwrap().snapshot.project.workspace;
             if width > 0. {
                 ws.docks.get_mut(&Edge::Left).unwrap().size = width;
@@ -454,6 +491,17 @@ mod tests {
                     "{control} outside {host} at width {width}"
                 );
             }
+            let [play_x, play_y, play_w, _] = bounds("show-native-show-play-pause");
+            let [_, time_y, _, time_h] = bounds("segment-time");
+            assert!(play_y >= time_y + time_h, "transport overlaps timer at {width}");
+            let [prev_x, _, prev_w, _] = bounds("show-native-show-previous");
+            let [next_x, _, _, _] = bounds("show-native-show-next");
+            assert!(prev_x + prev_w <= play_x + 1. && play_x + play_w <= next_x + 1.);
+            let [name_x, _, name_w, _] = bounds("set-header-title");
+            let [tools_x, _, _, _] = bounds("set-tools");
+            assert!(name_w > 0. && name_x + name_w <= tools_x + 1.);
+            assert!(rt.find("prepare-set").is_none());
+            assert!(rt.find("sets-library").is_none());
             drop(elements);
             click(&mut rt, "show-native-show-play-pause");
             assert!(
@@ -500,6 +548,107 @@ mod tests {
             matches!(next(),Some(RoomCommand::RunSegment {segment,restart:true,..}) if segment=="teaching")
         );
         assert!(next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn native_run_timeline_view() -> anyhow::Result<()> {
+        let Some(dir)=std::env::var_os("PRODUCER_SHOW_LANE_CAPTURE").map(PathBuf::from) else { return Ok(()) };
+        let root=dir.join("../Studio").canonicalize()?;
+        let p:crate::model::RoomProject=serde_json::from_slice(&std::fs::read(root.join("room.json"))?)?;
+        let (_root, rt, _next)=runtime(p,vec![]);
+        let mut s=rt.state;
+        s.nle.attach(&root);
+        s.nle.disable_fixture_saves();
+        s.nle.position=9*s.nle.edit.fps as u64;
+        timeline::setup(Arc::new(||{}));
+        let mut rt=rune::Runtime::new(s,|s,_|timeline::panel(s,1160.,205.),(1160.,205.),rune::Env::default());
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        settle(&mut rt);
+        assert!(rt.find("sequence-tabs").is_some() && rt.find("timeline-ruler").is_some());
+        assert!(rt.find("program-timeline").is_none());
+        let (a,y)=rt.find("run-block-0").unwrap();
+        let (b,_)=rt.find("run-block-1").unwrap();
+        let (c,_)=rt.find("run-block-2").unwrap();
+        assert!(a<b && b<c);
+        let (edge,_)=rt.find("run-trim-1").unwrap();
+        test_capture::capture(&mut rt,1160,205,&dir.join("timeline.png"));
+        rt.pointer_down(edge,y-4.);
+        rt.pointer_move(edge-60.,y-4.);
+        rt.pointer_up(edge-60.,y-4.);
+        settle(&mut rt);
+        assert!(rt.state.nle.edit.show_run.as_ref().unwrap().segments[1].duration<900);
+        rt.state.nle.undo();
+        assert_eq!(rt.state.nle.edit.show_run.as_ref().unwrap().segments[1].duration,900);
+        Ok(())
+    }
+
+    #[test]
+    fn set_accordion_rehearsal() -> anyhow::Result<()> {
+        let Some(dir) = std::env::var_os("PRODUCER_ACCORDION_CAPTURE").map(PathBuf::from) else {
+            return Ok(());
+        };
+        let p: crate::model::RoomProject =
+            serde_json::from_slice(&std::fs::read(dir.join("../Studio/room.json"))?)?;
+        let (_root, mut rt, _next) = runtime(p, vec![]);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.state.page = Page::Studio;
+        let snap = &mut rt.state.live.as_mut().unwrap().snapshot;
+        snap.program_kind = "set".into();
+        snap.program_layout = snap.project.mounted_layout.clone();
+        let key = snap.project.scene.clone();
+        rt.state.folded_shots.insert(key.clone());
+        rt.state.folded_global_controls.insert(key.clone());
+        rt.state.controller_folds.insert(format!("bindings/{key}"));
+        for name in ["names", "question"] {
+            rt.state.controller_folds.insert(format!("controller/{key}/sections/{name}"));
+        }
+        settle(&mut rt);
+        test_capture::capture(&mut rt, 285, 472, &dir.join("set-closed.png"));
+        for name in ["names", "question"] {
+            let (x, y) = rt.find(&format!("controller/{key}/sections/{name}")).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(&mut rt);
+            if name == "names" {
+                test_capture::capture(&mut rt, 285, 510, &dir.join("lower-thirds.png"));
+            }
+        }
+        test_capture::capture(&mut rt, 285, 570, &dir.join("set-open.png"));
+        Ok(())
+    }
+
+    // Optional local visual check. Use a copy in memory and never send a cue to Program.
+    #[test]
+    fn rundown_preview_at_operator_widths() -> anyhow::Result<()> {
+        let Some(dir) = std::env::var_os("PRODUCER_RUNDOWN_CAPTURE").map(PathBuf::from) else {
+            return Ok(());
+        };
+        let p: crate::model::RoomProject =
+            serde_json::from_slice(&std::fs::read(dir.join("../Studio/room.json"))?)?;
+        let (_root, mut rt, _next) = runtime(p, vec![]);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        rt.state.page = Page::Studio;
+        for width in [180, 285, 390] {
+            let snap = &mut rt.state.live.as_mut().unwrap().snapshot;
+            snap.program_kind = "show".into();
+            snap.program_segment = Some(("attention-is-currency".into(), "opening-bell".into()));
+            snap.program_layout = snap.project.mounted_layout.clone();
+            snap.program_playing = true;
+            snap.program_position = 30.;
+            snap.show_elapsed = 30.;
+            snap.project.workspace.docks.get_mut(&Edge::Left).unwrap().size = width as f32;
+            settle(&mut rt);
+            assert!(rt.find("run-attention-is-currency-opening-bell").is_some());
+            test_capture::capture(&mut rt, 1320, 810, &dir.join(format!("header-{width}.png")));
+            test_capture::capture(&mut rt, width as u32, 310, &dir.join(format!("dock-{width}.png")));
+            if width == 285 {
+                rt.state.live.as_mut().unwrap().snapshot.program_playing = false;
+                settle(&mut rt);
+                test_capture::capture(&mut rt, 1320, 810, &dir.join("header-paused.png"));
+                test_capture::capture(&mut rt, 285, 310, &dir.join("dock-paused.png"));
+            }
+        }
         Ok(())
     }
 

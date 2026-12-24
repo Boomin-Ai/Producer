@@ -1,0 +1,245 @@
+{
+ "name": "Nave",
+ "instrument": "pad",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.08746,
+ "notes": [
+  {
+   "beat": 0,
+   "key": 60,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 0,
+   "key": 68,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 0,
+   "key": 75,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 56,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 65,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 72,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 8,
+   "key": 51,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 8,
+   "key": 60,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 8,
+   "key": 70,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 12,
+   "key": 55,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 12,
+   "key": 64,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 12,
+   "key": 73,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 60,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 68,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 75,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 56,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 65,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 72,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 51,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 60,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 70,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 44,
+   "key": 55,
+   "length": 1.62,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 44,
+   "key": 64,
+   "length": 1.62,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 44,
+   "key": 73,
+   "length": 1.62,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 48,
+   "key": 60,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 48,
+   "key": 68,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 48,
+   "key": 75,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 52,
+   "key": 56,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 52,
+   "key": 65,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 52,
+   "key": 72,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 56,
+   "key": 51,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 56,
+   "key": 60,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  },
+  {
+   "beat": 56,
+   "key": 70,
+   "length": 3.25,
+   "velocity": 0.64,
+   "slide": 0
+  }
+ ],
+ "cutoff": 1350,
+ "attack": 0.24,
+ "detune": 0.26,
+ "pan": -0.09,
+ "space": 0.74
+}

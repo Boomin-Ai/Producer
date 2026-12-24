@@ -1,0 +1,28 @@
+{
+  "name": "Horizon",
+  "bpm": 104.0,
+  "beats": 64.0,
+  "instrument": "strings",
+  "gain": 0.15,
+  "pan": 0.06,
+  "delay": 0.04,
+  "space": 0.29,
+  "attack": 0.14,
+  "release": 0.29,
+  "notes": [
+    {"beat": 40.056, "length": 3.61, "key": 64, "velocity": 0.55},
+    {"beat": 40.056, "length": 3.61, "key": 72, "velocity": 0.55},
+    {"beat": 44.056, "length": 3.61, "key": 62, "velocity": 0.55},
+    {"beat": 44.056, "length": 3.61, "key": 71, "velocity": 0.55},
+    {"beat": 48.056, "length": 3.61, "key": 60, "velocity": 0.55},
+    {"beat": 48.056, "length": 3.61, "key": 69, "velocity": 0.55},
+    {"beat": 52.056, "length": 2.61, "key": 59, "velocity": 0.55},
+    {"beat": 52.056, "length": 2.61, "key": 68, "velocity": 0.55},
+    {"beat": 56.056, "length": 1.73, "key": 60, "velocity": 0.55},
+    {"beat": 56.056, "length": 1.73, "key": 69, "velocity": 0.55},
+    {"beat": 58.193, "length": 1.54, "key": 59, "velocity": 0.59},
+    {"beat": 58.193, "length": 1.54, "key": 68, "velocity": 0.59},
+    {"beat": 60.056, "length": 1.73, "key": 64, "velocity": 0.55},
+    {"beat": 60.056, "length": 1.73, "key": 72, "velocity": 0.55}
+  ]
+}

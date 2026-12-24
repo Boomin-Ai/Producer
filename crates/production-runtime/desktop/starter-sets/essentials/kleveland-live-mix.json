@@ -1,0 +1,342 @@
+{
+  "op": "authorSet",
+  "id": "kleveland-live-mix",
+  "looks": [
+    {
+      "id": "main",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0.018,
+            0.304,
+            0.653,
+            0.61
+          ],
+          "vertical": [
+            0.025,
+            0.16,
+            0.95,
+            0.42
+          ],
+          "style": {
+            "radius": 12
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "artist",
+          "landscape": [
+            0.02,
+            0.03,
+            0.65,
+            0.246
+          ],
+          "vertical": [
+            0.03,
+            0.018,
+            0.94,
+            0.135
+          ],
+          "style": {
+            "text": {
+              "fontSize": 118,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#DFDFE3",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "KLEVELAND"
+          }
+        },
+        {
+          "id": "playing",
+          "landscape": [
+            0.69,
+            0.304,
+            0.3,
+            0.06
+          ],
+          "vertical": [
+            0.04,
+            0.62,
+            0.92,
+            0.05
+          ],
+          "style": {
+            "text": {
+              "fontSize": 28,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#A1A5B0",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "NOW PLAYING"
+          }
+        },
+        {
+          "id": "track",
+          "landscape": [
+            0.69,
+            0.37,
+            0.3,
+            0.1
+          ],
+          "vertical": [
+            0.04,
+            0.68,
+            0.92,
+            0.07
+          ],
+          "style": {
+            "text": {
+              "fontSize": 42,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FFFFFF",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "Live Mix"
+          }
+        },
+        {
+          "id": "next",
+          "landscape": [
+            0.69,
+            0.55,
+            0.3,
+            0.06
+          ],
+          "vertical": [
+            0.04,
+            0.78,
+            0.92,
+            0.04
+          ],
+          "style": {
+            "text": {
+              "fontSize": 26,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#A1A5B0",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "UP NEXT"
+          }
+        },
+        {
+          "id": "queue",
+          "landscape": [
+            0.69,
+            0.62,
+            0.3,
+            0.09
+          ],
+          "vertical": [
+            0.04,
+            0.84,
+            0.92,
+            0.05
+          ],
+          "style": {
+            "text": {
+              "fontSize": 38,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FFFFFF",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "\u2014"
+          }
+        },
+        {
+          "id": "follow",
+          "landscape": [
+            0.02,
+            0.93,
+            0.65,
+            0.06
+          ],
+          "vertical": [
+            0.04,
+            0.92,
+            0.92,
+            0.06
+          ],
+          "style": {
+            "text": {
+              "fontSize": 24,
+              "weight": 700,
+              "align": "center",
+              "ink": {
+                "color": "#FFFFFF",
+                "opacity": 1
+              }
+            }
+          },
+          "content": {
+            "kind": "text",
+            "value": "FOLLOW FOR THE FULL MIX"
+          }
+        }
+      ]
+    }
+  ],
+  "resonance": {
+    "palette": 1,
+    "light": 0.55,
+    "motion": 0.5,
+    "music": 1.5,
+    "voice": 0.45
+  },
+  "controller": {
+    "fields": {
+      "artist": {
+        "label": "Artist",
+        "input": {
+          "kind": "text",
+          "default": "KLEVELAND"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "artist",
+            "property": "text"
+          }
+        ]
+      },
+      "playing": {
+        "label": "Playing",
+        "input": {
+          "kind": "text",
+          "default": "NOW PLAYING"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "playing",
+            "property": "text"
+          }
+        ]
+      },
+      "track": {
+        "label": "Track",
+        "input": {
+          "kind": "text",
+          "default": "Live Mix"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "track",
+            "property": "text"
+          }
+        ]
+      },
+      "next": {
+        "label": "Next",
+        "input": {
+          "kind": "text",
+          "default": "UP NEXT"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "next",
+            "property": "text"
+          }
+        ]
+      },
+      "queue": {
+        "label": "Queue",
+        "input": {
+          "kind": "text",
+          "default": "\u2014"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "queue",
+            "property": "text"
+          }
+        ]
+      },
+      "follow": {
+        "label": "Follow",
+        "input": {
+          "kind": "text",
+          "default": "FOLLOW FOR THE FULL MIX"
+        },
+        "bindings": [
+          {
+            "layouts": [
+              "main-landscape",
+              "main-vertical"
+            ],
+            "path": "follow",
+            "property": "text"
+          }
+        ]
+      }
+    },
+    "sections": [
+      {
+        "id": "copy",
+        "label": "On-screen text",
+        "collapsed": false,
+        "controls": [
+          "artist",
+          "playing",
+          "track",
+          "next",
+          "queue",
+          "follow"
+        ]
+      }
+    ]
+  }
+}

@@ -7,6 +7,7 @@
 import {createHash, randomUUID} from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
+import properties from './authoring/native-properties.mjs'
 
 const usage = `producer-story.mjs inspect SOURCE.produceredit
 producer-story.mjs words SOURCE.produceredit LANE
@@ -19,10 +20,8 @@ const id = /^[a-z][a-z0-9-]{0,63}$/
 const unit = [0, 1]
 const placement = {x: unit, y: unit, size: [0.01, 0.30]}
 const graphics = {...placement, opacity: unit}
-const layerBounds = {
-  x: [-1, 2], y: [-1, 2], size: [0, 4], angle: [-3600, 3600],
-  opacity: unit, width: unit, speed: [-10, 10], detail: unit,
-}
+export const motionKinds = Object.freeze(properties.kinds)
+export const layerBounds = Object.freeze(properties.layerBounds)
 function requireThat(ok, reason) {
   if (!ok) throw new Error(reason)
 }
@@ -77,17 +76,34 @@ function keys(items, duration, bounds, where) {
 export function composition(cue) {
   const ids = new Set()
   for (const layer of list(cue.layers, 1, 16, 'layers')) {
-    fields(layer, ['id', 'kind', 'shutter', 'blend', 'color', 'accent', 'keys', 'nodes', 'invert', 'strokeOnly', ...Object.keys(layerBounds)], 'layer')
+    fields(layer, ['id', 'kind', 'shutter', 'blend', 'color', 'accent', 'keys', 'nodes', 'pose', 'brush', 'invert', 'strokeOnly', 'form', 'finish', 'environment', 'lockSpacing', ...Object.keys(layerBounds)], 'layer')
     requireThat(typeof layer.id === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(layer.id)
       && !ids.has(layer.id), 'Invalid or duplicate layer ID')
     ids.add(layer.id)
-    oneOf(layer.kind, ['fill', 'sky', 'particle', 'flare', 'trail', 'burst', 'ring', 'disc', 'box',
-      'waves', 'ridge', 'grain', 'turbine', 'mercury', 'radial', 'bounce', 'capsule', 'polygon',
-      'ribbon', 'neon', 'iris', 'prism', 'haze', 'path', 'mask'], 'layer.kind')
+    oneOf(layer.kind, motionKinds, 'layer.kind')
+    if ('lockSpacing' in layer) requireThat(typeof layer.lockSpacing === 'boolean', 'Invalid lockSpacing')
+    if ('environment' in layer) {
+      requireThat(layer.kind === 'path', 'Only paths accept lighting probes')
+      const colors = list(layer.environment, 0, 256, 'environment')
+      requireThat(colors.length % 16 === 0, 'Expected complete 4 by 4 lighting probes')
+      for (const sample of colors) color(sample, 'environment color')
+    }
+    if (layer.kind === 'path' && !('form' in layer)) {
+      if ('finish' in layer) {
+        oneOf(layer.finish, ['', 'gloss', 'glass', 'chrome'], 'path finish')
+        requireThat(!layer.finish || !layer.strokeOnly, 'Only filled paths accept a finish')
+      }
+    } else if ('form' in layer || 'finish' in layer) {
+      requireThat(layer.kind === 'solid', 'Only solids take form and finish')
+      if ('form' in layer) oneOf(layer.form, ['', 'play', 'tile', 'key', 'heart', 'ring', 'star', 'arrow', 'triangle', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'], 'form')
+      if ('finish' in layer) oneOf(layer.finish, ['', 'glass', 'chrome'], 'finish')
+    }
     const vector = layer.kind === 'path' || layer.kind === 'mask'
     if (vector) {
       const domain = [-4, 4]
-      for (const node of list(layer.nodes, 3, 32, 'nodes')) {
+      const nodes = list(layer.nodes, 3, 32, 'nodes')
+      const pose = 'pose' in layer ? list(layer.pose, nodes.length, nodes.length, 'pose') : []
+      for (const node of [...nodes, ...pose]) {
         fields(node, ['x', 'y', 'incoming', 'outgoing'], 'node')
         range(node.x, domain, 'node.x')
         range(node.y, domain, 'node.y')
@@ -96,7 +112,11 @@ export function composition(cue) {
           for (const n of list(node[handle], 2, 2, handle)) range(n, domain, handle)
         }
       }
-    } else requireThat(!('nodes' in layer), 'Only paths and masks accept nodes')
+    } else requireThat(!('nodes' in layer || 'pose' in layer), 'Only paths and masks accept nodes or a pose')
+    if ('brush' in layer) {
+      requireThat(layer.kind === 'path', 'Only paths accept brush')
+      range(layer.brush, [0, 1], 'brush')
+    }
     for (const [flag, kind] of [['invert', 'mask'], ['strokeOnly', 'path']]) {
       if (flag in layer) requireThat(layer.kind === kind && typeof layer[flag] === 'boolean', 'Invalid ' + flag)
     }

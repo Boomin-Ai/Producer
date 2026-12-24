@@ -21,7 +21,7 @@ pub(in crate::rune_studio) struct DeskUi {
 }
 
 impl DeskUi {
-    pub(super) fn switching(&self) -> bool {
+    pub(in crate::rune_studio) fn switching(&self) -> bool {
         self.selection.is_some()
     }
 
@@ -242,6 +242,11 @@ pub(super) fn titlebar(
             .size(28., 28.)
         };
         chrome = chrome
+            .child(if w >= 1050. {
+                action("studio-library", "panels", "Library", "Sets and shows", super::super::set_library::open)
+            } else {
+                tool("studio-library", "panels", "Sets and shows", false, super::super::set_library::open).size(28.,28.)
+            })
             .child(settings)
             .child(
                 tool(
@@ -267,7 +272,7 @@ pub(super) fn titlebar(
     }
     // Budget status pills from the remaining space, after reserving both action groups.
     if w >= 1100. {
-        chrome = chrome.child(super::super::channels::indicators(s, w - 670.));
+        chrome = chrome.child(super::super::channels::indicators(s, w - 758.));
     }
     chrome
         .child(
@@ -282,8 +287,8 @@ pub(super) fn titlebar(
 }
 
 fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
-    let mut bar = row().items_center().gap(3.).instant_changes();
     if s.editing_docks {
+        let mut bar = row().items_center().gap(3.).instant_changes();
         let name = ws
             .desk_tabs()
             .find(|(_, _, active)| *active)
@@ -354,15 +359,11 @@ fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
         .role("tablist")
         .label("Workspace")
         .items_center()
-        .h(34.)
-        .padding(3.)
-        .radius(10.)
-        .fill(color(BG))
-        .border(1., color(theme::TAB_BORDER))
+        .h(28.)
         .gap(1.)
         .max_w(
             (w * 0.32)
-                .min(w - if w < 860. { 490. } else { 685. })
+                .min(w - if w < 860. { 450. } else { 585. })
                 .clamp(95., 475.),
         )
         .scroll_x();
@@ -423,25 +424,28 @@ fn tabs(s: &Studio, ws: &crate::workspace::Workspace, w: f32) -> El {
         }
         tabs = tabs.child(tab);
     }
-    let compact = w < 860.;
-    bar.child(tabs)
-        .child(action(
-            "add-desk",
-            "plus",
-            if compact { "New" } else { "New layout" },
-            "Create a workspace from this layout",
-            |s| change(s, WorkspaceCommand::AddDesk),
-        ))
+    // Only the tabs scroll. Keep the create button pinned inside the switch.
+    row()
+        .key("workspace-switch")
+        .instant_changes()
+        .role("group")
+        .label("Layouts")
+        .items_center()
+        .h(34.)
+        .padding(3.)
+        .radius(10.)
+        .fill(color(BG))
+        .border(1., color(theme::TAB_BORDER))
+        .gap(3.)
+        .child(tabs)
+        .child(divider())
         .child(
-            action(
-                "edit-layout",
-                "edit",
-                if compact { "Edit" } else { "Edit layout" },
-                "Edit current layout",
-                toggle_docks,
-            )
-            .shortcut_hint("⌘E")
-            .fill(color(theme::ROW)),
+            tool("add-desk", "plus", "New layout", false, |s| {
+                change(s, WorkspaceCommand::AddDesk)
+            })
+            .size(28., 26.)
+            .radius(7.)
+            .help("Create a layout from the current one"),
         )
 }
 
@@ -676,17 +680,24 @@ mod titlebar_tests {
             });
             let mut rt = rune::Runtime::new(
                 state,
-                |s, cx| {
-                    titlebar(
+                move |s, _| {
+                    let ws = &s.live.as_ref().unwrap().snapshot.project.workspace;
+                    let chrome = titlebar(
                         s,
-                        &s.live.as_ref().unwrap().snapshot.project.workspace,
-                        cx.layout_size("studio-titlebar").map_or(580., |v| v[0]),
+                        ws,
+                        w,
                         "Broadcast House • Attention Is Currency • A long studio name",
                         false,
                         false,
-                    )
+                    );
+                    let view = col().w_full().h_full().child(chrome);
+                    if s.desk_ui.menu {
+                        view.child(menu(s, ws, 540.))
+                    } else {
+                        view
+                    }
                 },
-                (w, 47.),
+                (w, 540.),
                 rune::Env::default(),
             );
             rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
@@ -723,15 +734,28 @@ mod titlebar_tests {
                 &[
                     "workspace-tabs",
                     "add-desk",
-                    "edit-layout",
+                    "studio-library",
                     "studio-settings",
                     "channels",
                     "record",
                     "broadcast",
                 ],
             );
-            click(&mut rt, "edit-layout");
-            assert!(rt.state.editing_docks && rt.find("studio-settings").is_none());
+            assert!(rt.find("edit-layout").is_none());
+            let [left, top, width, height] = rt.presented("workspace-switch").unwrap().0;
+            let [x, y, pw, ph] = rt.presented("add-desk").unwrap().0;
+            assert!(x > left && y >= top && y + ph <= top + height);
+            assert!((0.0..=5.0).contains(&(left + width - x - pw)));
+            click(&mut rt, "add-desk");
+            assert!(matches!(
+                commands.try_recv().unwrap().command,
+                RoomCommand::Workspace { command: WorkspaceCommand::AddDesk }
+            ));
+            click(&mut rt, "desk-settings");
+            assert!(rt.state.desk_ui.menu);
+            click(&mut rt, "edit");
+            assert!(rt.state.editing_docks && !rt.state.desk_ui.menu);
+            assert!(rt.find("studio-settings").is_none());
             check(
                 &rt,
                 &[

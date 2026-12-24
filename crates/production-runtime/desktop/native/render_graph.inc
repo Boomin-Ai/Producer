@@ -203,11 +203,14 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
             if(d.kind==4){
                 if(d.source>=64 || !graphOutputs[d.source])continue;
                 texture=graphOutputs[d.source];d.kind=3;
+                // The graph consumed stageLook. Its output is already shaded.
+                memset(d.clip_grade,0,sizeof(d.clip_grade));
             }
-            BOOL camera = d.kind == 1 && r->_cameraBlit && d.material[0] == 0 &&
+            // Plain live frames and RGBA surfaces share the exact texture, mask and opacity path.
+            BOOL blit = (d.kind == 1 || d.kind == 3) && r->_cameraBlit && d.material[0] == 0 &&
                 d.surface[1] == 0 && d.metrics[3] == 0 && d.clip_grade[0] == 0 &&
                 d.clip_grade[1] == 0 && d.clip_grade[2] == 0 && d.clip_grade[3] == 0;
-            id<MTLRenderPipelineState> pipeline = camera ? r->_cameraBlit : r->_pipeline;
+            id<MTLRenderPipelineState> pipeline = blit ? r->_cameraBlit : r->_pipeline;
             if (pipeline != bound) {
                 [encoder setRenderPipelineState:pipeline];
                 bound = pipeline;
@@ -222,7 +225,7 @@ static BOOL encodeLayers(NRRoom *r,id<MTLCommandBuffer> command,id<MTLTexture> t
 
 static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,id<MTLTexture> destination,
                          const NRDraw *draws,size_t count,NRVisualResources *resources,
-                         id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile, const NRWorld *school) {
+                         id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile, const NRWorld *school,id<MTLTexture> audienceMember) {
     @synchronized(r->_commitGate[output]) {
         BOOL explicitOutput=NO, movedVideo=NO;
         uint32_t cueGroup=0;
@@ -232,6 +235,7 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
             if(draw->kind!=4 && draw->kind!=5)continue;
             if(draw->kind==5){explicitOutput=YES;cueGroup=draw->group;}
             if(draw->reserved>draw->source || draw->source>=resources.passes.count)return NO;
+            NRCameraBasis basis=graphCameraBasis(draw);
             for(uint32_t slot=draw->reserved;slot<=draw->source;slot++){
                 NRFragmentPass *p=resources.passes[slot];
                 BOOL final=draw->kind==5 && slot==draw->source;
@@ -283,37 +287,46 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                 for(int k=0;k<2;k++){
                     int idx=p->inputs[k];
                     id<MTLTexture> tex=nil;
-                    if(idx>=0 && idx<8 && (((uint32_t)draw->accent[1])&(1u<<idx)))tex=live[idx];
+                    if(idx<=-2) {
+                        // A session-only member temporarily replaces this exact
+                        // image input. The authored texture remains immutable.
+                        size_t fallback=-(idx+2);
+                        tex=audienceMember ?: (fallback<resources.images.count ? resources.images[fallback] : nil);
+                    } else if(idx>=0 && idx<8 && (((uint32_t)draw->accent[1])&(1u<<idx)))tex=live[idx];
                     else if(idx>=8 && idx<136 && (size_t)(idx-8)<resources.images.count)tex=resources.images[idx-8];
                     else if(idx>=136 && idx-136<(int)slot)tex=results[idx-136];
                     [enc setFragmentTexture:(tex?:r->_graphEmpty) atIndex:k];
                 }
                 if(p->geometry) {
                     NRGeometry *g=p->geometry;
-                    float cameraTime=draw->accent[0]==2.f ? draw->accent[3] : draw->accent[2];
-                    NRShot shot=evaluateShot(g,cameraTime,(float)p->width/p->height,draw->accent[0]==2.f);
-                    // Mesh animation keeps playing when a layout camera settles.
-                    shot.eye.w=draw->accent[2];
+                    NRShot shot=graphShot(g,(float)p->width/p->height,draw,basis);
+                    NRInstance scratch[64];
+                    const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
                     [enc setDepthStencilState:g->depthState];
                     [enc setVertexBuffer:g->grid offset:0 atIndex:0];
                     [enc setVertexBytes:&shot length:sizeof(shot) atIndex:1];
                     [enc setFragmentBytes:&shot length:sizeof(shot) atIndex:1];
                     [enc setFragmentTexture:(g->environment ?: r->_graphEmpty) atIndex:2];
-                    const NRInstance *obj=g->objects.bytes;
                     for(NSUInteger n=0;n<g->objects.length/sizeof(*obj);n++,obj++){
+                        if(!graphMeshVisible(shot,obj,g->radii[n]))continue;
                         [enc setVertexBytes:obj length:sizeof(*obj) atIndex:2];
                         [enc setFragmentBytes:obj length:sizeof(*obj) atIndex:2];
                         id<MTLBuffer> imported=g->imported[@(n)];
                         [enc setVertexBuffer:(imported ?: g->grid) offset:0 atIndex:0];
                         if(imported){
-                            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(obj->detail.z==5 ? ((const uint32_t *)imported.contents)[1] : imported.length/64)];
+                            // Indexed poses let adjacent terrain triangles reuse transformed vertices.
+                            if(obj->detail.z==5){
+                                [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                                    indexCount:((const uint32_t *)imported.contents)[1]
+                                    indexType:MTLIndexTypeUInt32 indexBuffer:imported indexBufferOffset:16];
+                            } else [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:imported.length/64];
                             continue;
                         }
                         BOOL flat=obj->detail.z>=2;
                         [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:flat?6:g->indexCount indexType:MTLIndexTypeUInt16 indexBuffer:g->indices indexBufferOffset:flat?g->flatIndexOffset:0];
                     }
                 } else {
-                    float uniforms[20]={(float)p->width,(float)p->height,draw->accent[2],draw->accent[3]};
+                    float uniforms[40]={(float)p->width,(float)p->height,draw->accent[2],draw->accent[3]};
                     memcpy(uniforms+4,p->params,sizeof(p->params));
                     uniforms[8]=fmaxf(1.f,draw->surface[3]);
                     uniforms[9]=draw->surface[2];
@@ -326,6 +339,12 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                         // WGSL aligns the DJ vec4 to the next sixteen-byte boundary.
                         memcpy(uniforms+16,draw->material,4*sizeof(float));
                     }
+                    // Both embedded and terminal graphs share the geometry camera.
+                    memcpy(uniforms+20,draw->color,sizeof(draw->color));
+                    memcpy(uniforms+24,draw->color_to,sizeof(draw->color_to));
+                    memcpy(uniforms+28,&basis.right,sizeof(basis.right));
+                    memcpy(uniforms+32,&basis.up,sizeof(basis.up));
+                    memcpy(uniforms+36,draw->clip_grade,sizeof(draw->clip_grade));
                     [enc setFragmentBytes:uniforms length:sizeof(uniforms) atIndex:0];
                     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                 }

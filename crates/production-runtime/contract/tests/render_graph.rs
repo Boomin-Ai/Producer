@@ -126,3 +126,45 @@ fn geometry_requires_its_profile_and_valid_shot_resources() {
     bad["passes"][0]["scene"]["objects"][0]["input"]=json!(0);
     assert!(!check(bad));
 }
+
+#[test]
+fn carousel_validates_post_count_and_shared_atlas_on_both_outputs() {
+    use producer_production_contract::{Asset, AssetKind, Carousel, Set};
+    let mut room = fixture::classic_like();
+    room.assets.insert("covers".into(), Asset {
+        hash: "e".repeat(64), kind: AssetKind::Image, available: None,
+    });
+    let set = room.sets.get_mut("classic").unwrap();
+    let mut raw = serde_json::to_value(&*set).unwrap();
+    assert!(raw.get("carousel").is_none());
+    raw["carousel"] = json!({"atlas":"covers", "count":5, "layouts":["wide", "tall"]});
+    *set = serde_json::from_value::<Set>(raw).unwrap();
+    let mut prints = graph();
+    let GraphPass::Fragment { inputs, .. } = &mut prints.passes[0] else { unreachable!() };
+    inputs.push(GraphInput::Image { asset: "covers".into() });
+    set.graphs.insert("prints".into(), prints);
+    set.output_graphs.insert("wide".into(), "prints".into());
+    set.output_graphs.insert("tall".into(), "prints".into());
+    validate_document(&room).unwrap();
+    for count in [0, 2, 3, 6, 12, 13] {
+        let mut edited = room.clone();
+        edited.sets.get_mut("classic").unwrap().carousel.as_mut().unwrap().count = count;
+        assert_eq!(validate_document(&edited).is_ok(), (3..=12).contains(&count));
+    }
+    for (atlas, layouts) in [
+        ("movie", ["wide", "tall"]),
+        ("covers", ["wide", "wide"]),
+        ("covers", ["tall", "wide"]),
+        ("covers", ["wide", "missing"]),
+    ] {
+        let mut edited = room.clone();
+        edited.sets.get_mut("classic").unwrap().carousel = Some(Carousel {
+            atlas: atlas.into(), count: 5, layouts: layouts.map(str::to_owned),
+        });
+        assert!(validate_document(&edited).is_err());
+    }
+    let set = room.sets.get_mut("classic").unwrap();
+    set.graphs.insert("plain".into(), graph());
+    set.output_graphs.insert("tall".into(), "plain".into());
+    assert!(validate_document(&room).is_err());
+}

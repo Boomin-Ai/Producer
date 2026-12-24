@@ -1,0 +1,86 @@
+{
+  "name": "Heart",
+  "instrument": "kick",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0,
+  "gain": 0.59,
+  "space": 0.035,
+  "harshness": 0.11,
+  "detune": 0,
+  "cutoff": 4600,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 8,
+      "key": 34,
+      "length": 0.54,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 12,
+      "key": 34,
+      "length": 0.54,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 16,
+      "key": 34,
+      "length": 0.54,
+      "velocity": 0.77,
+      "slide": 0
+    },
+    {
+      "beat": 20,
+      "key": 34,
+      "length": 0.54,
+      "velocity": 0.77,
+      "slide": 0
+    },
+    {
+      "beat": 24,
+      "key": 34,
+      "length": 0.54,
+      "velocity": 0.98,
+      "slide": 0
+    },
+    {
+      "beat": 10.74,
+      "key": 37,
+      "length": 0.41,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 15.5,
+      "key": 37,
+      "length": 0.41,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 17.5,
+      "key": 37,
+      "length": 0.41,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 18.75,
+      "key": 37,
+      "length": 0.41,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 21.5,
+      "key": 37,
+      "length": 0.41,
+      "velocity": 0.54,
+      "slide": 0
+    }
+  ],
+  "punch": 0.14
+}

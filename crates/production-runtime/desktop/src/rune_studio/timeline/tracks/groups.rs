@@ -145,10 +145,17 @@ fn select(s: &mut Studio, mut items: Ids, preferred: &str) {
 }
 
 pub(crate) fn select_all(s: &mut Studio) {
+    if instruments::active(s) {
+        let lane = instruments::lane(s);
+        let ids = s.nle.edit.clips.iter().filter(|c| Some(c.lane)==lane).map(|c|c.id.clone()).collect();
+        return select(s, ids, "");
+    }
     let doc = &s.nle.edit;
+    let hidden = music_row::hidden(s);
     let all = doc
         .clips
         .iter()
+        .filter(|c| !hidden.contains(&c.lane))
         .map(|c| c.id.clone())
         .chain(doc.titles.iter().map(|t| t.id.clone()))
         .collect();

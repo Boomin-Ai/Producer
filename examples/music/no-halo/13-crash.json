@@ -1,0 +1,46 @@
+{
+ "name": "Wash",
+ "instrument": "crash",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.13572,
+ "notes": [
+  {
+   "beat": 0,
+   "key": 48,
+   "length": 0.9,
+   "velocity": 0.76,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 48,
+   "length": 0.9,
+   "velocity": 0.76,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 48,
+   "length": 0.9,
+   "velocity": 0.76,
+   "slide": 0
+  },
+  {
+   "beat": 48,
+   "key": 48,
+   "length": 0.9,
+   "velocity": 0.76,
+   "slide": 0
+  },
+  {
+   "beat": 62,
+   "key": 46,
+   "length": 0.8,
+   "velocity": 0.66,
+   "slide": 0
+  }
+ ],
+ "space": 0.48,
+ "pan": 0.15
+}

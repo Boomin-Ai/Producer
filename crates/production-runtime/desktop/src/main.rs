@@ -1,4 +1,6 @@
+use producer_music as music;
 mod global_cues;
+mod audience_badge;
 mod marquee;
 mod headline;
 mod glb;
@@ -7,6 +9,7 @@ mod virtual_camera;
 #[cfg(debug_assertions)]
 mod authoring_bench;
 mod posters;
+mod post_carousel;
 mod inspect_picture;
 mod aic_layout;
 mod render_graph;
@@ -21,6 +24,7 @@ mod program_clock;
 mod assets;
 mod assistant;
 mod authored_set;
+mod studio_build;
 mod assistant_log;
 mod assistant_image;
 mod clips;
@@ -112,6 +116,16 @@ fn main() -> Result<()> {
     #[cfg(all(debug_assertions,target_os="macos"))]
     if nle::agent_export()? { return Ok(()); }
     match args.get(1).map(String::as_str) {
+        #[cfg(all(debug_assertions,target_os="macos"))]
+        Some("studio-capture") => return rune_studio::studio_capture::run(&args[2..]),
+        #[cfg(debug_assertions)]
+        Some("music-master") => return nle::instruments::master_project(&args[2..]),
+        #[cfg(debug_assertions)]
+        Some("music-project") => return nle::instruments::create_project(&args[2..]),
+        #[cfg(debug_assertions)]
+        Some("music-presets") => return nle::instruments::presets(&args[2..]),
+        #[cfg(debug_assertions)]
+        Some("--benchmark-graph-studio") => return engine::show_preview::benchmark_studio(&args[2..]),
         #[cfg(debug_assertions)]
         Some("--benchmark-motion-set") => return engine::motion_rehearsal::benchmark(&args[2..]),
         #[cfg(debug_assertions)]
@@ -138,6 +152,10 @@ fn main() -> Result<()> {
         Some("--import-authored-set") => {
             anyhow::ensure!((3..=4).contains(&args.len()),"Expected package folder and optional new set ID");
             return authored_set::package::import(&root(),std::path::Path::new(&args[2]),args.get(3).map(String::as_str));
+        }
+        Some("--build-studio") => {
+            anyhow::ensure!(args.len() == 4, "Expected source folder and new studio destination");
+            return studio_build::build(args[2].as_ref(), args[3].as_ref());
         }
         Some("--rehearse-authored-set") => {
             anyhow::ensure!(matches!(args.len(), 4 | 5 | 7), "Expected design JSON, preview directory, optional new studio directory and optional project and timeline IDs");

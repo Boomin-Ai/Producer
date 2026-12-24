@@ -302,12 +302,279 @@ pub(super) fn panel(s: &Studio, t: &Title, world: &GeometryScene, width: f32) ->
         ));
     }
     if !scene.inputs.is_empty() {
+        if n.live_stage_available {
+            body = body.child(
+                tabs()
+                    .child(tab(
+                        "input-camera",
+                        "Live camera",
+                        !n.preview_from_recording,
+                        |s| s.nle.preview_from_recording = false,
+                    ))
+                    .child(tab(
+                        "input-media",
+                        "Recorded",
+                        n.preview_from_recording,
+                        |s| s.nle.preview_from_recording = true,
+                    )),
+            );
+        }
         body = body
             .child(el().w_full().h(1.).fill(color(LINE)))
             .child(title("Screens", 11., 650., GRAY));
         for (slot, input) in scene.inputs.iter().enumerate() {
             body = body.child(screen_input(s, slot, input));
         }
+    }
+    body = body.child(object_controls(s, t, world, width));
+    if let Some(graph) = &world.graph {
+        if !graph.bindings.is_empty() {
+            body = body.child(driver_controls(s, t, graph, width));
+        }
+    }
+    body
+}
+
+// Editing the range leaves signal sharing and authored key times intact.
+// Route changes through the same revision and undo path as camera keys.
+fn driver_controls(
+    s: &Studio,
+    t: &Title,
+    graph: &producer_production_contract::geometry::graph::SceneGraph,
+    width: f32,
+) -> El {
+    let count = graph.bindings.len();
+    let i = s
+        .nle
+        .ui
+        .title
+        .as_ref()
+        .unwrap()
+        .motion
+        .binding
+        .min(count - 1);
+    let binding = &graph.bindings[i];
+    let select = |index: usize| {
+        move |s: &mut Studio| {
+            if let Some(ui) = s.nle.ui.title.as_mut() {
+                ui.motion.binding = index;
+            }
+        }
+    };
+    let name = binding.target.as_deref().unwrap_or("Scene");
+    let field = serde_json::to_value(binding.property).unwrap_or_default();
+    let mut body = col()
+        .w_full()
+        .gap(4.)
+        .child(el().w_full().h(1.).fill(color(LINE)))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(4.)
+                .child(title(format!("Drivers  {} / {}", i + 1, count), 11., 600., MINT).grow(1.))
+                .child(
+                    chip("driver-prev", "Prev", false, select(i.saturating_sub(1)))
+                        .disabled(i == 0),
+                )
+                .child(chip("driver-next", "Next", false, select(i + 1)).disabled(i + 1 == count)),
+        )
+        .child(title(
+            format!("{}  ·  {}", name, field.as_str().unwrap_or_default()),
+            12.,
+            600.,
+            TEXT,
+        ))
+        .child(title(
+            format!("Signal  {}", binding.signal),
+            11.,
+            500.,
+            GRAY,
+        ));
+    let (_, min, max) = binding.property.limits();
+    for (label, endpoint, current) in [("From", false, binding.from), ("To", true, binding.to)] {
+        let base = t.clone();
+        let step = if max > 1000. { 0.5 } else { 0.001 };
+        body = body.child(slider(
+            s,
+            width,
+            label,
+            current as f64,
+            min as f64,
+            max as f64,
+            step,
+            0_f64.clamp(min as f64, max as f64),
+            format!("{current:.3}"),
+            move |value| {
+                let mut next = base.clone();
+                let world = next.style.motion.as_mut().unwrap().world.as_mut().unwrap();
+                let b = &mut world.graph.as_mut().unwrap().bindings[i];
+                if endpoint {
+                    b.to = value as f32;
+                } else {
+                    b.from = value as f32;
+                }
+                Op::Title { value: next }
+            },
+        ));
+    }
+    body
+}
+
+// Use contract bounds and a single undoable title edit. A driven property has one
+// writer, so take the user to that range rather than changing an invisible base.
+fn object_controls(s: &Studio, t: &Title, world: &GeometryScene, width: f32) -> El {
+    use producer_production_contract::geometry::graph::Property::*;
+    let ui = &s.nle.ui.title.as_ref().unwrap().motion;
+    let count = world.objects.len();
+    if count == 0 {
+        return col();
+    }
+    let i = ui.object.min(count - 1);
+    let object = &world.objects[i];
+    let select = |index: usize| {
+        move |s: &mut Studio| {
+            if let Some(ui) = s.nle.ui.title.as_mut() {
+                ui.motion.object = index;
+            }
+        }
+    };
+    let mut body = col()
+        .w_full()
+        .gap(4.)
+        .child(el().w_full().h(1.).fill(color(LINE)))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(4.)
+                .child(title(format!("Object  {} / {}", i + 1, count), 11., 600., MINT).grow(1.))
+                .child(
+                    chip("object-prev", "Prev", false, select(i.saturating_sub(1)))
+                        .disabled(i == 0),
+                )
+                .child(chip("object-next", "Next", false, select(i + 1)).disabled(i + 1 == count)),
+        )
+        .child(title(object.id.clone(), 12., 600., TEXT));
+    let mut pages = tabs();
+    for (j, label) in ["Surface", "Transform", "Light"].into_iter().enumerate() {
+        pages = pages.child(tab(
+            &format!("object-page-{j}"),
+            label,
+            ui.material_page == j,
+            move |s| {
+                if let Some(ui) = s.nle.ui.title.as_mut() {
+                    ui.motion.material_page = j;
+                }
+            },
+        ));
+    }
+    body = body.child(pages);
+    type Access = fn(&mut GeometryScene, usize) -> &mut f32;
+    let mut fields: Vec<(
+        &'static str,
+        Option<producer_production_contract::geometry::graph::Property>,
+        Access,
+    )> = match ui.material_page {
+        1 => vec![
+            ("Move X", Some(X), |w, i| &mut w.objects[i].position[0]),
+            ("Move Y", Some(Y), |w, i| &mut w.objects[i].position[1]),
+            ("Move Z", Some(Z), |w, i| &mut w.objects[i].position[2]),
+            ("Size X", Some(ScaleX), |w, i| &mut w.objects[i].scale[0]),
+            ("Size Y", Some(ScaleY), |w, i| &mut w.objects[i].scale[1]),
+            ("Size Z", Some(ScaleZ), |w, i| &mut w.objects[i].scale[2]),
+            ("Turn X", Some(RotateX), |w, i| {
+                &mut w.objects[i].rotation[0]
+            }),
+            ("Turn Y", Some(RotateY), |w, i| {
+                &mut w.objects[i].rotation[1]
+            }),
+            ("Turn Z", Some(RotateZ), |w, i| {
+                &mut w.objects[i].rotation[2]
+            }),
+        ],
+        2 => vec![
+            ("Key red", Some(LightRed), |w, _| &mut w.light_color[0]),
+            ("Key green", Some(LightGreen), |w, _| &mut w.light_color[1]),
+            ("Key blue", Some(LightBlue), |w, _| &mut w.light_color[2]),
+            ("Fill red", Some(AmbientRed), |w, _| &mut w.ambient[0]),
+            ("Fill green", Some(AmbientGreen), |w, _| &mut w.ambient[1]),
+            ("Fill blue", Some(AmbientBlue), |w, _| &mut w.ambient[2]),
+        ],
+        _ => vec![
+            ("Red", Some(Red), |w, i| &mut w.objects[i].color[0]),
+            ("Green", Some(Green), |w, i| &mut w.objects[i].color[1]),
+            ("Blue", Some(Blue), |w, i| &mut w.objects[i].color[2]),
+            ("Metallic", Some(Metallic), |w, i| {
+                &mut w.objects[i].metallic
+            }),
+            ("Roughness", Some(Roughness), |w, i| {
+                &mut w.objects[i].roughness
+            }),
+            ("Emission", Some(Emission), |w, i| {
+                &mut w.objects[i].emission
+            }),
+        ],
+    };
+    if ui.material_page == 0 {
+        if object.reflection.is_some() {
+            fields.push(("Reflection", None, |w, i| {
+                &mut w.objects[i].reflection.as_mut().unwrap().strength
+            }));
+            fields.push(("Spill", None, |w, i| {
+                &mut w.objects[i].reflection.as_mut().unwrap().spill
+            }));
+        }
+        if matches!(
+            object.mesh,
+            producer_production_contract::geometry::Mesh::Torus
+        ) {
+            fields.push(("Tube", Some(Tube), |w, i| &mut w.objects[i].tube));
+        }
+    }
+    let mut copy = world.clone();
+    let base = std::rc::Rc::new(t.clone());
+    for (label, property, access) in fields {
+        let (local, min, max) = property.map(|p| p.limits()).unwrap_or((true, 0., 1.));
+        let target = local.then_some(&object.id);
+        if let Some((index, b)) = world
+            .graph
+            .iter()
+            .flat_map(|g| g.bindings.iter())
+            .enumerate()
+            .find(|(_, b)| Some(b.property) == property && b.target.as_ref() == target)
+        {
+            body = body.child(chip(
+                &format!("object-binding-{index}"),
+                &format!("{label} · {}", b.signal),
+                ui.binding == index,
+                move |s| {
+                    if let Some(ui) = s.nle.ui.title.as_mut() {
+                        ui.motion.binding = index;
+                    }
+                },
+            ));
+            continue;
+        }
+        let current = *access(&mut copy, i) as f64;
+        let base = base.clone();
+        body = body.child(slider(
+            s,
+            width,
+            label,
+            current,
+            min as f64,
+            max as f64,
+            0.001,
+            current,
+            format!("{current:.3}"),
+            move |v| {
+                let mut next = (*base).clone();
+                let w = next.style.motion.as_mut().unwrap().world.as_mut().unwrap();
+                *access(w, i) = v as f32;
+                Op::Title { value: next }
+            },
+        ));
     }
     body
 }

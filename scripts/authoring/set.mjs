@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto'
+import {validateGeometry} from './scene-graph.mjs'
 import {validateWorld} from './world.mjs'
 // Build a standalone native set through the same design compiler as the editor.
 import {execFileSync} from 'node:child_process'
@@ -23,17 +25,41 @@ const all=[0,0,1,1]
 const input=(id,source,w,t,edge)=>layer(id,w,t,
   {radius:22,border:{width:2,ink:ink(edge,.75)}},{kind:'source',source,fit:'cover'})
 
-export function setDesign(edit,id='motion-live'){
+export function setDesign(edit,id='motion-live',{timed=false,sources=[]}={}){
   if(!/^[a-z][a-z0-9-]{0,63}$/.test(id)||['constructor','prototype'].includes(id))throw Error('Invalid set ID')
   const titles=[...edit.titles??[]].sort((a,b)=>a.start-b.start)
-  let frame=0
-  const cues=titles.filter(t=>t.style?.motion?.composition).map(t=>{
-    if(t.style.motion.world||t.style.motion.inputs?.length)throw Error('Set badges need shapes without world or media bindings')
-    const cue={...structuredClone(t),start:frame}
-    frame+=t.duration
+  let frame=0,scene,geometryCue
+  const concurrent=[]
+  const layers=titles.filter(t=>t.style?.motion?.composition)
+  const cues=layers.map(t=>{
+    const cue=structuredClone(t),m=cue.style.motion
+    if(!timed && (m.world||m.inputs?.length))throw Error('Set badges need shapes without world or media bindings. Use --timed for a single geometry scene.')
+    if(timed){
+      for(let i=concurrent.length-1;i>=0;i--)if(concurrent[i].end<=t.start)concurrent.splice(i,1)
+      concurrent.push({end:t.start+t.duration,count:m.composition.layers.length})
+      if(concurrent.reduce((sum,v)=>sum+v.count,0)>16)throw Error('Timed set exceeds 16 simultaneous layers at frame '+t.start)
+    }
+    if(m.world){
+      if(scene)throw Error('Use one geometry cue per set with optional 2D layers')
+      geometryCue=t.id
+      if(sources.length!==(m.inputs??[]).length||sources.some(s=>!['camera','rtc-guest','screen'].includes(s)))
+        throw Error('Use --sources= with one live role per video input, in slot order')
+      scene=m.world
+      validateGeometry(scene,sources.length)
+      if(sources.some((_,i)=>!scene.objects.some(o=>o.input===i||o.reflection?.input===i)))
+        throw Error('Remove unused geometry video inputs')
+      // Only portable geometry and role names cross the package boundary.
+      delete m.world
+      delete m.inputs
+    }else if(m.inputs?.length)throw Error('Media bindings require a geometry scene')
+    if(!timed)cue.start=frame
+    frame=cue.start+cue.duration
     return cue
   })
+  if(!scene&&sources.length)throw Error('Live roles require a geometry scene')
   if(!cues.length||cues.length>64)throw Error('Choose 1–64 native Motion compositions for the set')
+  const duration=[...titles,...edit.clips??[]].reduce((n,t)=>Math.max(n,t.start+t.duration),
+    edit.showRun?.segments.reduce((n,b)=>n+b.duration,0)??0)
   const palette=cues.flatMap(t=>t.style.motion.composition.layers.flatMap(l=>[l.color,l.accent]))
   const accent=palette.find(c=>{
     if(!/^#[0-9a-f]{6}$/i.test(c))return false
@@ -82,9 +108,12 @@ export function setDesign(edit,id='motion-live'){
       input('host','camera',[.73,.194,.235,.67],[.035,.585,.93,.295],accent)
     ])
   ]
+  if(scene)looks.unshift({id:'stage',material:'display',layers:[]})
   // Source values must agree in every look for a single shared text field.
   const field=(label,path,value)=>({label,input:{kind:'text',default:value},bindings:[{path,property:'text'}]})
-  return {op:'authorSet',id,looks,motionBadge:{fps:edit.fps,cues,heroLook:'headline'},
+  return {op:'authorSet',id,looks,
+    ...(scene?{materials:{display:{kind:'dimensionalDisplay',clock:'timeline',sources:[...sources],scene}}}:{}),
+    motionBadge:{fps:edit.fps,cues,heroLook:'headline',...(timed?{timed:true,duration}:{}),...(scene?{fullLook:'stage',geometryCue}:{})},
     controller:{fields:{title:field('Show title','title',title),topic:field('Topic','topic',topic)},
       sections:[{id:'copy',label:'Show copy',controls:['title','topic']}]}}
 }
@@ -105,7 +134,9 @@ export function compileScene(design,id){
     save(file,design)
     native(room,'--rehearse-authored-set',file,'-',room)
     native(room,'--export-authored-set',design.id,pkg)
+    const geometryLook=design.looks.find(l=>design.materials?.[l.material]?.kind==='dimensionalDisplay')?.id
     const result={id:design.id,room,package:pkg,design:file,layouts:design.looks.map(l=>l.id),
+      ...(geometryLook?{stage:'geometry',geometryLook}:{}),
       ...(design.resonance?{stage:'resonance'}:design.motionScene?{instances:design.motionScene.instances.map(i=>i.id)}:{})}
     save(join(out,'conversion.json'),result)
     return result
@@ -116,37 +147,75 @@ export function makeSet(path,target,id,...options){
     const design=target==='undertow'?undertow():target==='resonance'?resonance():JSON.parse(readFileSync(target,'utf8'))
     return compileScene(design,id)
   }
-  if(id==='--with-timeline'){ options.unshift(id); id=undefined }
-  if(options.length && (options.length!==1 || options[0]!=='--with-timeline'))throw Error('Use set SOURCE NEW_FOLDER [SET_ID] [--with-timeline]')
+  if(id?.startsWith('--')){options.unshift(id);id=undefined}
+  const linked=options.includes('--with-timeline'),timed=options.includes('--timed')
+  const withShow=options.includes('--show')
+  const roles=options.filter(s=>s.startsWith('--sources='))
+  if(options.length!==Number(linked)+Number(timed)+Number(roles.length>0)+Number(withShow))
+    throw Error('Use set SOURCE NEW_FOLDER [SET_ID] [--with-timeline] [--timed] [--sources=camera,rtc-guest] [--show]')
+  const sources=roles.length?roles[0].slice(10).split(','):[]
   if(!target)throw Error('Use set SOURCE.produceredit NEW_FOLDER [SET_ID]')
   const {edit,sha256,project}=source(path)
-  if(options.length&&!project)throw Error('A linked Set needs a producer.project/2 timeline')
-  const design=setDesign(edit,id)
+  if(linked&&!project)throw Error('A linked Set needs a producer.project/2 timeline')
+  const design=setDesign(edit,id,{timed,sources})
+  const geometry=!!design.materials?.display
+  if(linked&&geometry)design.materials.display.clock='timeline'
+  if(withShow&&(!linked||!geometry||!timed||edit.fps!==30))throw Error('Use --show on a 30 fps geometry edit with --timed --with-timeline')
+  let show
   const out=resolve(target), room=join(out,'room'), pkg=join(out,'set'), file=join(out,'design.json')
   mkdirSync(out,{mode:0o700})
   save(file,design)
-  native(room,'--rehearse-authored-set',file,'-',room,...(options.length?[project.id,project.active]:[]))
+  native(room,'--rehearse-authored-set',file,'-',room,...(linked?[project.id,project.active]:[]))
   native(room,'--export-authored-set',design.id,pkg)
-  if(options.length){
+  if(linked){
     // Only the local room references source media. The portable Set stays independent.
     stage(path,join(out,'timeline'))
     renameSync(join(out,'timeline','Editorial'),join(room,'Editorial'))
     rmdirSync(join(out,'timeline'))
+    if(withShow)show=attachShow(room,design)
     save(join(room,'last-studio.json'),'')
   }
-  const result={id:design.id,sha256,room,package:pkg,design:file,layouts:design.looks.map(l=>l.id),
-    timeline:options.length?join(room,'Editorial','current.json'):null,
-    linkedTimeline:options.length?{project:project.id,tab:project.active}:null,
+  const result={id:design.id,sha256,show,room,package:pkg,design:file,layouts:design.looks.map(l=>l.id),
+    ...(geometry?{stage:'geometry',geometryLook:'stage'}:{}),
+    timeline:linked?join(room,'Editorial','current.json'):null,
+    linkedTimeline:linked?{project:project.id,tab:project.active}:null,
     motion:design.motionBadge.cues.map(t=>t.id),fps:edit.fps,
-    note:'Badge loops native compositions in sequence. Camera, guest and screen slots replace recorded media. No audio, capture or broadcast.'}
+    note:timed?'Timed native layers preserve frame gaps. No audio, capture or broadcast.':'Badge loops native compositions in sequence. Camera, guest and screen slots replace recorded media. No audio, capture or broadcast.'}
   save(join(out,'conversion.json'),result)
   return result
+}
+
+// Both documents are new and private. Never modify the source project or portable set.
+function attachShow(room,design){
+  const roomFile=join(room,'room.json'), timeline=join(room,'Editorial','current.json')
+  const studio=JSON.parse(readFileSync(roomFile)),doc=JSON.parse(readFileSync(timeline))
+  const set=design.id,show='rehearsal',tab=randomUUID()
+  const pair=look=>({landscape:look+'-landscape',vertical:look+'-vertical'})
+  const frames=design.motionBadge.duration
+  const shots=[['open','Stage','stage',frames],['solo','Host','host',150],
+    ['feature','Feature','stage',frames],['headline','Headline','headline',150],['close','Finale','stage',frames]]
+  studio.production.shows??={}
+  if(studio.production.shows[show])throw Error('Rehearsal already exists')
+  studio.production.shows[show]={set,authority:'local',segments:shots.map(([id,title,look])=>({
+    id,title,sequence:'main',...pair(look)}))}
+  studio.mountedLayout=pair('stage')
+  Object.assign(studio.roomScenes[studio.activeScene],{mountedShow:show,mountedLayout:studio.mountedLayout})
+  studio.lastShowSegments={...studio.lastShowSegments,[show]:'open'}
+  studio.workspace.desks.active=studio.workspace.desks.entries.find(d=>d.editing).id
+  studio.workspace.panels.timeline.visible=true
+  studio.workspace.docks.bottom.active='timeline'
+  const edit={name:'Show run',fps:30,revision:0,assets:{},clips:[],titles:[],
+    showRun:{set,show,segments:shots.map(([segment,,,duration])=>({segment,duration,cues:{}}))}}
+  doc.project.tabs.push({id:tab,closed:false,view:{},edit})
+  writeFileSync(timeline,JSON.stringify(doc))
+  writeFileSync(roomFile,JSON.stringify(studio))
+  return {id:show,tab,segments:edit.showRun.segments}
 }
 
 export function checkSet(path,target,...args) {
   if(!target)throw Error('Use set-check CONVERSION_FOLDER NEW_DIR')
   const folder=resolve(path),out=resolve(target),room=join(folder,'room')
-  const {id,linkedTimeline,instances,layouts,stage}=JSON.parse(readFileSync(join(folder,'conversion.json'),'utf8'))
+  const {id,linkedTimeline,instances,layouts,stage,geometryLook}=JSON.parse(readFileSync(join(folder,'conversion.json'),'utf8'))
   if(args.length){
     const [flag,look,duration]=args
     if(args.length!==3||!['--live','--live-record'].includes(flag)||typeof look!=='string'||!layouts.includes(look)||
@@ -157,7 +226,11 @@ export function checkSet(path,target,...args) {
   }
   mkdirSync(out,{mode:0o700})
   const cues=join(out,'cues.json')
-  save(cues,instances||stage?{set:id,start:layouts[0]+'-landscape',
+  save(cues,geometryLook?{set:id,start:geometryLook+'-landscape',
+    cues:[{at:0,host:true,guest:true},{at:1,host:true,guest:true},
+      ...layouts.filter(name=>name!==geometryLook).map((name,i)=>({at:2+i,host:true,guest:true,layout:name+'-landscape'})),
+      {at:2+layouts.length,host:true,guest:true,layout:geometryLook+'-landscape'}]
+  }:instances||stage?{set:id,start:layouts[0]+'-landscape',
     cues:[{at:0,host:true,guest:false,voice:0},
       ...layouts.map((name,i)=>({at:i*.8,host:true,guest:stage==='resonance'&&name==='duet',voice:1,layout:name+'-landscape'}))]
   }:{set:id,start:'conversation-landscape',cues:[

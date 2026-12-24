@@ -11,6 +11,7 @@ struct Instance {
     float4 position, size, rotation, color;
     float4 surface; // roughness, metallic, emission, minor radius
     float4 detail;  // engraving frequency XY, primitive, input slot
+    float4 reflection; // source slot, specular strength, diffuse spill
 };
 struct Vertex {
     float4 clip [[position]];
@@ -36,10 +37,10 @@ vertex Vertex mesh_vertex(uint index [[vertex_id]],device const float2 *grid [[b
     out.albedoMetal=float4(obj.color.rgb,obj.surface.y);out.emissionRough=float4(0,0,0,obj.surface.x);
     if(clip){
         device const uint *header=reinterpret_cast<device const uint *>(grid);
-        uint count=header[0],indices=header[1],frames=header[2],fps=header[3],id=header[4+index];
+        uint count=header[0],indices=header[1],frames=header[2],fps=header[3],id=index;
         device const uchar4 *colors=reinterpret_cast<device const uchar4 *>(header+4+indices);
         device const short *poses=reinterpret_cast<device const short *>(colors+count);
-        float time=fmod(max(0.0,shot.eye.w+obj.position.w)*float(fps),float(frames));
+        float time=frames==1 ? 0.0 : fmod(max(0.0,shot.eye.w+obj.position.w)*float(fps),float(frames));
         uint frame=uint(time);
         device const short *a=poses+8*(frame*count+id);
         device const short *b=poses+8*(((frame+1)%frames)*count+id);
@@ -159,7 +160,30 @@ static inline float3 celestialFinish(float3 lit,float3 base,float3 n,float3 view
     return lit-hot+hot/(1.f+2.5f*hot);
 }
 
+// Four broad light lobes from this frame only. No readback, history or
+// dependence on output aspect. Alpha gates each tap before interpolation.
+#ifdef NR_WORLD_SOFTWARE
+typedef simd_float4 SpillTap;
+#else
+typedef float4 SpillTap;
+#endif
+typedef struct { float3 tl,tr,bl,br; } SpillProbe;
+static inline float3 spillEnergy(SpillTap tap) {
+    return tap.xyz*tap.xyz*tap.w;
+}
+static inline float3 sourceSpill(float3 lit,float3 base,float3 n,float metal,float amount,SpillProbe p) {
+    float x=.5f+.4f*n.x, y=.5f-.4f*n.y;
+    float3 bounce=((1.f-x)*p.tl+x*p.tr)*(1.f-y)+((1.f-x)*p.bl+x*p.br)*y;
+    bounce*=amount*(.55f+.45f*n.z)*(1.f-.42f*metal)*(.6f+.4f*base);
+    return (lit+bounce)/(1.f+bounce);
+}
+
 #ifndef NR_WORLD_SOFTWARE
+static inline SpillProbe sampleSpill(texture2d<float> image,sampler s) {
+    SpillProbe p={spillEnergy(image.sample(s,float2(.25,.25))),spillEnergy(image.sample(s,float2(.75,.25))),
+                  spillEnergy(image.sample(s,float2(.25,.75))),spillEnergy(image.sample(s,float2(.75,.75)))};
+    return p;
+}
 fragment float4 mesh_surface(Vertex in [[stage_in]],constant Shot &shot [[buffer(1)]],
              constant Instance &obj [[buffer(2)]],texture2d<float> first [[texture(0)]],
              texture2d<float> second [[texture(1)]],texture2d<float> environmentMap [[texture(2)]],sampler linear_sample [[sampler(0)]]) {
@@ -198,6 +222,19 @@ fragment float4 mesh_surface(Vertex in [[stage_in]],constant Shot &shot [[buffer
         rgb=c*(shot.ambient.rgb+nl*shot.sunlight.rgb)*(1-metal)+environment*mix(float3(.04),c,metal)+in.emissionRough.rgb;
         rgb=sqrt(saturate(rgb/(0.65+rgb)));
     }
+    if(obj.reflection.z>0) {
+        SpillProbe p=obj.reflection.x<.5 ? sampleSpill(first,linear_sample) : sampleSpill(second,linear_sample);
+        rgb=sourceSpill(rgb,in.albedoMetal.xyz,n,in.albedoMetal.w,obj.reflection.z,p);
+    }
+    // Project a source onto a virtual plane in the reflected view direction.
+    // Transparent and disconnected sources leave the base material untouched.
+    if(obj.reflection.y>0) {
+        float3 r=reflect(-view,n);
+        float2 uv=0.5+float2(-r.x,-r.y)*0.5;
+        float4 reflected=obj.reflection.x<0.5 ? first.sample(linear_sample,uv):second.sample(linear_sample,uv);
+        float gain=obj.reflection.y*(1.0-obj.surface.x)*smoothstep(-0.1,0.25,r.z);
+        rgb=mix(rgb,reflected.rgb,gain*reflected.a);
+    }
     if(obj.detail.w>=0) {
         bool a=obj.detail.w<0.5;
         float2 extent=a ? float2(first.get_width(),first.get_height()):float2(second.get_width(),second.get_height());
@@ -205,6 +242,13 @@ fragment float4 mesh_surface(Vertex in [[stage_in]],constant Shot &shot [[buffer
         float2 uv=0.5+(in.uv-0.5)*min(float2(aspect,1/aspect),1.0);
         float4 video=a ? first.sample(linear_sample,uv):second.sample(linear_sample,uv);
         rgb=mix(rgb,video.rgb,video.a);
+    }
+    if(shot.sun.w>0.) {
+        float range=length(shot.eye.xyz-in.world);
+        float mist=1.-exp(-range*shot.sun.w);
+        float forwardGlow=pow(saturate(dot(-view,l)),8.);
+        float3 horizon=mix(float3(.59,.735,.84),float3(1.,.839,.635),forwardGlow);
+        rgb=mix(rgb,horizon,mist);
     }
     return float4(rgb,1);
 }

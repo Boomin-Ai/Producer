@@ -25,6 +25,8 @@ mod playback;
 pub(crate) use playback::inspect::{Inspection, ScrubAudio};
 pub(crate) use playback::decoder::DecoderShutdown;
 mod project;
+pub(crate) mod instruments;
+pub(crate) mod show_run;
 mod render;
 pub(crate) use render::motion::Plan as MotionPlan;
 pub(crate) mod review;
@@ -101,7 +103,18 @@ enum Output {
     Return,
 }
 
+pub(crate) const SHOW_PLAYING_HINT: &str = "Pause the show in Set Controls to play the timeline";
+
 pub(crate) struct Session {
+    pub(crate) music: instruments::Music,
+    followed_show: Option<Option<(String,String)>>,
+    pub(crate) program_follow: bool,
+    pub(crate) show_playing: bool,
+    program_seen: Option<(u64,bool)>,
+    pub(crate) live_stage_available: bool,
+    pub(crate) preview_from_recording: bool,
+    live_stage: bool,
+    pub(crate) show_picture: crate::engine::show_preview::Player,
     pub edit: Arc<Edit>,
     pub(crate) voice:voice::Recorder,
     pub(crate) capture: live::Capture,
@@ -161,7 +174,16 @@ impl Default for Session {
     fn default() -> Self {
         let (tx, rx) = mpsc::sync_channel(128);
         let session = Self {
+            followed_show: None,
+            program_follow: false,
+            show_playing: false,
+            program_seen: None,
+            live_stage_available: false,
+            preview_from_recording: false,
+            live_stage: false,
+            show_picture: Default::default(),
             edit: Default::default(),
+            music: Default::default(),
             voice: voice::Recorder::configured(),
             capture: Default::default(),
             review_media: Default::default(),
@@ -253,6 +275,7 @@ impl Session {
             surface.set_waker(signal.clone());
         }
         self.player.display = Some(batch);
+        self.show_picture.wake = Some(wake.clone());
         self.monitor_waker = Some(wake);
     }
 
@@ -264,7 +287,7 @@ impl Session {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(debug_assertions,target_os="macos")))]
     pub(crate) fn pump_import(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             self.event(msg);
@@ -402,7 +425,7 @@ impl Session {
                         if task.asset.video {
                             let _ = proxy.send(task.clone());
                         }
-                        if task.asset.audio && task.asset.words.is_empty() && task.path.is_file() {
+                        if task.asset.audio && !task.asset.id.starts_with("inst-") && task.asset.words.is_empty() && task.path.is_file() {
                             let _ = speech.send(task.clone());
                         }
                         if covers.send(task).is_err() {
@@ -557,6 +580,13 @@ impl Session {
     pub fn private(&self) -> bool {
         self.timeline || self.review.is_some()
     }
+    // A transport handoff also stops an auxiliary timeline. A simple viewer
+    // switch below may leave it running while the main viewer watches Program.
+    pub(crate) fn select_program(&mut self) {
+        self.timeline = false;
+        self.end_source();
+        self.review(None);
+    }
     pub fn monitor(&mut self, private: bool) {
         self.timeline = private;
         // A second timeline view keeps ownership of ordinary playback. Avoid
@@ -572,8 +602,7 @@ impl Session {
             return;
         }
         if !private {
-            self.end_source();
-            self.review(None);
+            self.select_program();
         } else {
             self.refresh();
         }
@@ -713,6 +742,11 @@ impl Session {
         self.focus_timeline();
         self.refresh();
     }
+    fn show_only(&self) -> bool {
+        (self.live_stage || self.edit.show_run.is_some() && self.edit.titles.is_empty()) && self.edit.clips.is_empty()
+            && self.review.is_none() && self.adjustment.is_none() && !self.source_preview()
+            && self.aux_timeline.is_none()
+    }
     pub fn scrub(&mut self, frame: u64) {
         self.player.stats.telemetry.input(telemetry::Mode::Scrub, Instant::now());
         self.position = frame.min(self.current().duration());
@@ -720,6 +754,13 @@ impl Session {
         self.playing = false;
         self.shuttle_clock = None;
         self.dirty = true;
+        // The private show compositor already reads position on every tick.
+        // Do not allocate another pair of empty movie surfaces during a drag.
+        if self.show_only() {
+            self.player.stop();
+            self.dirty = false;
+            return;
+        }
         self.player.skim(
             &self.current(),
             self.position,
@@ -732,6 +773,10 @@ impl Session {
     /// J/K/L. Normal forward runs the A/V decoder. Fast and reverse shuttle
     /// use the monotonic clock and skim frames, never time-stretched output.
     pub fn shuttle(&mut self, direction: i8) {
+        if direction != 0 && self.show_playing {
+            self.status = SHOW_PLAYING_HINT.into();
+            return;
+        }
         let end = self.current().duration();
         let speed = self
             .shuttle_clock
@@ -775,7 +820,7 @@ impl Session {
         self.position = at;
         if at == 0 || at == edit.duration() {
             self.refresh();
-        } else {
+        } else if !self.show_only() {
             self.player
                 .skim(&edit, at, self.view, &self.surfaces, &self.paths);
         }
@@ -785,6 +830,10 @@ impl Session {
         let input = Instant::now();
         if self.playing {
             self.refresh();
+            return;
+        }
+        if self.show_playing {
+            self.status = SHOW_PLAYING_HINT.into();
             return;
         }
         let length = self.current().duration();
@@ -842,6 +891,7 @@ impl Session {
     }
 
     pub fn export(&mut self) {
+        if self.edit.show_run.is_some() { self.status="Show runs are available in private preview only".into(); return; }
         if self.edit.duration() == 0 {
             self.status = "Add a clip before exporting".into();
             return;
@@ -849,6 +899,7 @@ impl Session {
         self.dialog = Some(Dialog::Export)
     }
     pub fn show_output(&mut self) {
+        if self.edit.show_run.is_some() { self.status="Show runs are available in private preview only".into(); return; }
         if self.review.is_some() || self.edit.duration() == 0 || self.rendering.is_some() {
             self.status = "Choose a committed timeline with media first".into();
             return;
@@ -1183,7 +1234,14 @@ impl Session {
         if self.root != handle.root {
             self.attach(&handle.root);
         }
-        let mut changed = self.ui.poll_precision() | self.poll_voice();
+        let running = snapshot.program_kind == "show" && snapshot.program_playing;
+        let transport_changed = running != self.show_playing;
+        self.show_playing = running;
+        if transport_changed && !running && self.status == SHOW_PLAYING_HINT {
+            self.status.clear();
+        }
+        let mut changed = self.ui.poll_precision() | self.poll_voice() | self.poll_music();
+        changed |= transport_changed;
         #[cfg(all(debug_assertions, target_os = "macos"))]
         if let Some(mut inbox) = self.agent_edit.take() {
             changed |= inbox.poll(self, snapshot.take.busy());
@@ -1201,10 +1259,13 @@ impl Session {
             changed = true;
         }
         changed |= self.capture.tick(&handle, &snapshot.take, self.edit.fps, visible);
-        if visible != self.visible {
+        let dock_changed = visible != self.visible;
+        if dock_changed {
             self.visible = visible;
-            self.timeline = visible && aux.is_none() && !snapshot.take.busy() && !self.capture.running;
-            self.refresh();
+            if visible {
+                self.timeline = !running && aux.is_none() && !snapshot.take.busy() && !self.capture.running;
+                self.refresh();
+            }
             changed = true;
         }
         let main = snapshot.project.canvas.view;
@@ -1224,6 +1285,15 @@ impl Session {
             self.event(msg);
             changed = true;
         }
+        changed |= self.follow_show(&snapshot.project, visible);
+        // The mounted show can start from another controller while a different
+        // edit is open. Matching a show block is only needed to follow its frame.
+        let closing = dock_changed && !visible;
+        let select_live = running && (transport_changed || dock_changed) && self.private();
+        if closing || select_live || (running && self.playing) {
+            self.select_program();
+            changed = true;
+        }
         self.sync_motion(&handle, snapshot);
         if !visible { self.capture.stop_auto_add(); }
         changed |= self.append_ready();
@@ -1239,10 +1309,34 @@ impl Session {
             }
         }
         if let Some(intent) = self.intent.take() {
-            self.output(handle, snapshot.program_revision, intent);
+            self.output(handle.clone(), snapshot.program_revision, intent);
             changed = true;
         }
+        let linked = snapshot.project.motion_link.as_ref().filter(|l|
+            self.project_id()==l.project && self.timeline_id()==l.tab && self.edit.show_run.is_none()
+            && self.edit.titles.iter().any(|t| t.style.motion.as_ref().is_some_and(|m| m.world.is_some() && !m.inputs.is_empty())));
+        self.live_stage_available = linked.is_some() && snapshot.captured_camera_id.is_some();
+        let stage = linked.filter(|_| self.live_stage_available && !self.preview_from_recording &&
+            self.review.is_none() && !self.source_preview() && self.adjustment.is_none() &&
+            self.private() && visible && self.edit.titles.iter().all(|t| t.style.motion.as_ref().is_some_and(|m| m.composition.is_some())));
+        if self.live_stage != stage.is_some() {
+            let resume = self.playing;
+            self.live_stage = stage.is_some();
+            self.refresh();
+            self.playing = resume;
+            changed = true;
+        }
+        // Camera-only shows have no media decoder to clock. Keep their playhead on the
+        // same transport as scrubbing, even when the panel redraw is coalesced.
+        if self.private() && self.dirty && self.playing && self.show_only() && self.shuttle_clock.is_none() {
+            self.player.stop();
+            self.shuttle_clock = Some((Instant::now(), self.position, 1));
+            self.dirty = false;
+        }
         changed |= self.advance_shuttle(Instant::now());
+        if self.private() && self.dirty && !self.playing && self.show_only() {
+            self.dirty = false;
+        }
         if (self.private() || aux.is_some()) && self.dirty && Instant::now() >= self.due && !self.awaiting_hd() {
             self.dirty = false;
             changed = true;
@@ -1279,6 +1373,15 @@ impl Session {
                 changed=true;
             }
         }
+        changed |= self.follow_program(snapshot, visible);
+        // The Monitor can explicitly select Timeline with its dock closed.
+        // Keep the native shot renderer attached for that private view.
+        let active = self.private() && !self.source_preview() && self.review.is_none();
+        changed |= if let Some(link) = stage {
+            self.show_picture.drive(&handle,snapshot,&self.edit,self.position,active,Some(&link.set))
+        } else {
+            self.show_picture.update(&handle,snapshot,&self.edit,self.position,active)
+        };
         changed
     }
 }
@@ -1409,3 +1512,34 @@ fn timeline_import_targets_only_the_requesting_tab() {
 mod agent_export;
 #[cfg(all(debug_assertions,target_os="macos"))]
 pub(crate) use agent_export::agent_export;
+
+#[cfg(all(debug_assertions, target_os = "macos"))]
+impl Session {
+    /// Offscreen export has no device clock. Submit a full quality paused
+    /// seek and wait for both new pictures before advancing the UI clock.
+    pub(crate) fn capture_seek(&mut self, frame: u64, pictures: bool) -> Result<()> {
+        self.seek(frame);
+        if !pictures { return Ok(()); }
+        let before = self.surfaces.each_ref().map(|s| s.latest().map(|f| f.id));
+        self.player.select_quality("1080p");
+        self.player.start(self.edit.clone(), self.paths.clone(), frame, false,
+            CanvasView::Both, self.surfaces.clone());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.surfaces.iter().enumerate().any(|(i,s)| s.latest().map(|f| f.id)==before[i]) {
+            if let Some((_, _, Some(error))) = self.player.poll() {
+                anyhow::bail!("Frame {frame}: {error}");
+            }
+            anyhow::ensure!(Instant::now()<deadline, "Timed out waiting for frame {frame}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(debug_assertions, target_os = "macos"))]
+impl Session {
+    pub(crate) fn capture_snapshot(&self) -> impl FnOnce(&Path) -> Result<()> + Send + 'static {
+        let (edit, paths, meta) = (self.edit.clone(), self.paths.clone(), self.metadata());
+        move |root| storage::save_project(root, &edit, &paths, Some(meta))
+    }
+}

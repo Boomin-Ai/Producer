@@ -22,7 +22,36 @@ enum OutputRequest { OutputFrameTiming }
 // The dev director client uses the same authored candidate and revision fence as the native assistant.
 #[derive(serde::Deserialize)]
 #[serde(tag="op", rename_all="camelCase", deny_unknown_fields)]
-enum AuthorRequest { ReviewSetCandidate { candidate: serde_json::Value }, SaveSetCandidate { revision: u64, candidate: serde_json::Value } }
+enum AuthorRequest {
+    ReviewSetCandidate { candidate: serde_json::Value },
+    SaveSetCandidate { revision: u64, candidate: serde_json::Value },
+    #[cfg(debug_assertions)]
+    PlayLocalShow { show: String },
+}
+
+#[cfg(debug_assertions)]
+fn play_local_show(handle: &Handle, show: &str) -> Result<serde_json::Value> {
+    use anyhow::ensure;
+    ensure!(
+        std::env::var("PRODUCER_DEV_OPEN_LOCAL_ROOM").as_deref() == Ok("1"),
+        "Open a private local Dev room to rehearse a show"
+    );
+    let snapshot = handle.snapshot();
+    let command = crate::nle::show_run::saved_program_command(&handle.root, &snapshot, show)?;
+    // Check immediately before submitting. This is the ordinary Set Controls
+    // start command. The socket cannot provide timing, media or cue data.
+    let current = handle.snapshot();
+    let media = handle.media.lock().unwrap().clone().context("Renderer is starting")?;
+    ensure!(
+        current.revision == snapshot.revision && current.program_revision == snapshot.program_revision
+            && !current.recording && !current.take.busy() && !current.edit_on_output
+            && !current.previewing && !media.clips.enabled()
+            && !media.broadcast.active() && !media.broadcast.encoding()
+            && matches!(current.producer_rtc["phase"].as_str(), None | Some("idle" | "failed" | "ended" | "closed")),
+        "Rehearsal needs an unchanged private room with capture and sharing off"
+    );
+    handle.request(command)
+}
 const MAX_REQUEST: u64 = 256 * 1024;
 fn socket(root: &Path) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
@@ -91,6 +120,7 @@ pub fn serve(reserved:RoomListener,handle:Arc<Handle>)->Result<()>{
                     if let Ok(req) = serde_json::from_slice::<AuthorRequest>(&bytes) {
                         let snap = handle.snapshot();
                         let (body, expected) = match req {
+                            AuthorRequest::PlayLocalShow { show } => return play_local_show(&handle, &show),
                             AuthorRequest::ReviewSetCandidate { candidate } => (candidate, None),
                             AuthorRequest::SaveSetCandidate { revision, candidate } => (candidate, Some(revision)),
                         };
@@ -163,4 +193,18 @@ pub fn request(root: &Path, json: &str) -> Result<()> {
     stream.take(12 * 1024 * 1024).read_to_string(&mut reply)?;
     println!("{reply}");
     Ok(())
+}
+
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn local_show_control_only_accepts_an_id() {
+    let parse = |s: &str| serde_json::from_str::<AuthorRequest>(s);
+    assert!(matches!(
+        parse(r#"{"op":"playLocalShow","show":"aic-mint"}"#),
+        Ok(AuthorRequest::PlayLocalShow { show }) if show == "aic-mint"
+    ));
+    assert!(parse(r#"{"op":"playLocalShow","show":"aic-mint","link":{}}"#).is_err());
+    assert!(parse(r#"{"op":"playLocalShow","show":"aic-mint","path":"/tmp/music"}"#).is_err());
+    assert!(parse(r#"{"op":"playLocalShow"}"#).is_err());
 }

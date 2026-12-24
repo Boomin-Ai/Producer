@@ -305,6 +305,8 @@ fn live_source_bare_scene_draws_apply_before_output_and_preserve_portrait() {
                 None,
                 None,
                 Some(&mut edits),
+                None,
+                None,
             );
             result.push(draws);
         }
@@ -825,22 +827,24 @@ fn live_resonance_inspector_routes_controls_and_keeps_source_access() {
     ui.pointer_up(x + 18., y);
     ui.frame(0.02);
     assert_eq!(expect("light"), value);
-    click(&mut ui, "live-source-0-0");
-    assert!(ui.find("adjust-Exposure").is_some());
-    click(&mut ui, "live-resonance");
     click(&mut ui, "resonance-trigger");
     assert_eq!(expect("trigger"), 1.);
-    click(&mut ui, "live-adjust");
+    click(&mut ui, "live-source-0-0");
     assert!(ui.find("adjust-Exposure").is_some());
+    assert!(ui.find("live-resonance").is_none());
+    assert!(ui.find("resonance-inspector").is_none());
     click(&mut ui, "monitor-timeline");
     assert!(ui.find("resonance-inspector").is_none());
     assert!(ui.find("live-resonance").is_none());
 }
 
 #[test]
-fn live_resonance_world_selects_and_routes_only_the_active_layer() {
+fn live_inspector_keeps_authored_environment_out_of_camera_controls() {
     let root = tempfile::tempdir().unwrap();
     let (mut ui, commands) = fixture(root.path());
+    if std::env::var_os("PRODUCER_LIVE_CAPTURE_DIR").is_some() {
+        rune::render::cpu_boot::attach_text(&mut ui.text.atlas);
+    }
     ui.update(|s, _| {
         let project = &mut s.live.as_mut().unwrap().snapshot.project;
         for dock in project.workspace.docks.values_mut() {
@@ -865,27 +869,36 @@ fn live_resonance_world_selects_and_routes_only_the_active_layer() {
     });
     ui.frame(0.02);
     ui.settle_all();
-    click(&mut ui, "open-resonance");
-    let RoomCommand::Workspace { command } = commands.try_recv().unwrap().command else {
-        panic!("expected Inspector");
-    };
+    assert!(ui.find("open-resonance").is_none());
+    click(&mut ui, "live-source-0-0");
+    assert!(ui.find("live-inspector-popout").is_some());
+    assert!(ui.find("live-resonance").is_none());
+    assert!(ui.find("adjust-Exposure").is_some());
     ui.update(|s, _| {
         let ws = &mut s.live.as_mut().unwrap().snapshot.project.workspace;
-        ws.apply(command.clone()).unwrap();
-        ws.docks.get_mut(&Edge::Right).unwrap().size = 330.;
+        ws.apply(WorkspaceCommand::Activate { panel: PanelId::Inspector }).unwrap();
+        ws.docks.get_mut(&Edge::Right).unwrap().size = 285.;
     });
     ui.frame(0.02);
     ui.settle_all();
-    click(&mut ui, "world-slot-2");
-    assert!(commands.try_recv().is_err());
-    assert!(ui.find("adjust-Light").is_none());
-    click(&mut ui, "world-target-Next");
-    let RoomCommand::Resonance { key, value } = commands.try_recv().unwrap().command else {
-        panic!("expected a layer edit");
-    };
-    assert_eq!(key, "layer.1.target");
-    assert_eq!(value, 1.);
-    click(&mut ui, "world-slot-0");
-    assert!(ui.find("adjust-Light").is_some());
+    assert!(ui.find("live-inspector-popout").is_none());
+    assert!(ui.find("live-resonance").is_none());
+    assert!(ui.find("resonance-inspector").is_none());
+    inspector_capture(&mut ui, "camera-adjust.png");
+    click(&mut ui, "live-device");
+    assert!(ui.state.source_tools.input);
+    assert!(ui.find("adjust-Exposure").is_none());
+    inspector_capture(&mut ui, "camera-input.png");
+    click(&mut ui, "live-adjust");
+    assert!(ui.find("adjust-Exposure").is_some());
+    ui.update(|s, _| clear(s));
+    ui.frame(0.02);
+    ui.settle_all();
+    assert!(ui.find("resonance-inspector").is_none());
+    assert!(ui.find("world-slot-0").is_none());
+    assert!(ui.find("inspect-stage").is_none());
+    let project = &ui.state.live.as_ref().unwrap().snapshot.project;
+    let values = crate::authored_set::motion::resonance_values(project).unwrap();
+    assert_eq!(values["world"]["layers"].as_array().unwrap().len(), 2);
     assert!(commands.try_recv().is_err());
 }

@@ -26,13 +26,49 @@ pub(super) fn player(
     prefix: &str,
     width: f32,
 ) -> Option<El> {
-    let segments = &show.segments;
+    build_player(s, snap, show_id, show, set, prefix, width, None)
+}
+
+pub(super) fn build_player(
+    s: &Studio,
+    snap: &Snapshot,
+    show_id: &str,
+    show: &producer_production_contract::Show,
+    set: &producer_production_contract::Set,
+    prefix: &str,
+    width: f32,
+    pinned: Option<&mut Vec<El>>,
+) -> Option<El> {
     let program = snap
         .program_segment
         .as_ref()
         .or(snap.project.playing_segment.as_ref())
         .filter(|(show, _)| snap.program_kind == "show" && show == show_id);
     let active = program.is_some();
+    // Pin the on-air order even if the operator opens a different edit.
+    let prepared = active
+        && snap.program_run.is_none()
+        && !snap.program_playing
+        && snap.program_position == 0.;
+    let candidate = if active && !prepared {
+        snap.program_run.clone()
+    } else {
+        s.nle
+            .program_candidate(snap, show_id)
+            .filter(|l| program.is_none_or(|(_, part)| &l.run.segments[0].segment == part))
+    };
+    let link = candidate
+        .as_ref()
+        .filter(|l| l.run.show == show_id && l.run.set == show.set);
+    let segments: Vec<_> = if let Some(l) = link {
+        l.run
+            .segments
+            .iter()
+            .map(|b| show.segments.iter().find(|p| p.id == b.segment))
+            .collect::<Option<_>>()?
+    } else {
+        show.segments.iter().collect()
+    };
     let entry = match program {
         Some((_, id)) => Some(id.as_str()),
         None => snap
@@ -40,11 +76,14 @@ pub(super) fn player(
             .show_entry_segment(show_id)
             .map(|segment| segment.id.as_str()),
     };
-    let index = entry
-        .and_then(|id| segments.iter().position(|part| part.id == id))
+    let index = link
+        .map(|l| l.index)
+        .or_else(|| entry.and_then(|id| segments.iter().position(|part| part.id == id)))
         .unwrap_or(0);
     let current = segments.get(index)?;
-    let duration = snap.project.segment_duration(show_id, current);
+    let duration = link
+        .map(|l| l.seconds(index))
+        .or_else(|| snap.project.segment_duration(show_id, current));
     let elapsed = if !active {
         0.
     } else if let Some(limit) = duration {
@@ -55,14 +94,20 @@ pub(super) fn player(
     let playing = active && snap.program_playing;
     let finished =
         active && !playing && index + 1 == segments.len() && duration.is_some_and(|d| elapsed >= d);
-    let run = |i: usize, paused: bool, restart: bool| RoomCommand::RunSegment {
-        show: show_id.to_owned(),
-        segment: segments[i].id.clone(),
-        paused,
-        restart,
-        layout: None,
+    let run = |i: usize, paused: bool, restart: bool| {
+        if let Some(l) = link {
+            l.command(i, paused, restart)
+        } else {
+            RoomCommand::RunSegment {
+                show: show_id.to_owned(),
+                segment: segments[i].id.clone(),
+                paused,
+                restart,
+                layout: None,
+            }
+        }
     };
-    let play = if !active || finished {
+    let play = if !active || finished || (prepared && link.is_some()) {
         run(if finished { 0 } else { index }, false, true)
     } else {
         RoomCommand::ShowPlayback {
@@ -140,7 +185,7 @@ pub(super) fn player(
     } else {
         PanelView::Auto
     };
-    let dense = view == PanelView::Compact || width < 190.;
+    let dense = view == PanelView::Compact || width < 220.;
     let rich = matches!(view, PanelView::Director | PanelView::Expanded);
     // Shortcuts and Set Controls have independent disclosure state.
     let fold_key = format!("rundown/{prefix}/{show_id}");
@@ -150,34 +195,41 @@ pub(super) fn player(
         s.expanded_rundown.as_deref() == Some(show_id)
     };
     let id = show_id.to_owned();
-    let count = if width >= 215. {
-        format!("{:02} / {:02}", index + 1, segments.len())
-    } else {
-        String::new()
-    };
-    let disclosure = set_disclosure(
-        &format!("{prefix}rundown-{show_id}"),
-        "Rundown",
-        &count,
-        expanded,
-        move |s| {
+    let is_pinned = pinned.is_some();
+    let mut pinned = pinned;
+    let compact = width < 220.;
+    let disclosure = row()
+        .key(format!("{prefix}rundown-{show_id}"))
+        .role("button")
+        .focusable(true)
+        .label(if expanded {
+            "Collapse rundown"
+        } else {
+            "Expand rundown"
+        })
+        .h(25.)
+        .gap(3.)
+        .items_center()
+        .px(3.)
+        .radius(frame::CONTROL)
+        .hover_fill(color(theme::GRIP_HOVER))
+        .focus_ring(2., 1., color(theme::SLIDER_VALUE))
+        .child(title(
+            if compact { "List" } else { "Rundown" },
+            11.,
+            600.,
+            TEXT,
+        ))
+        .expanded(expanded)
+        .child(expansion_mark(expanded))
+        .on_press(move |s: &mut Studio| {
             if !primary {
                 s.expanded_rundown = (!expanded).then(|| id.clone());
             } else if !s.controller_folds.remove(&fold_key) {
                 s.controller_folds.insert(fold_key.clone());
             }
-        },
-    );
-    let size = if width < 200. { 22. } else { 26. };
-    let header = row()
-        .items_center()
-        .gap(1.)
-        .min_w(0.)
-        .child(disclosure.min_w(0.).w(0.).grow(1.))
-        .child(previous.size(size, 25.))
-        .child(next.size(size, 25.))
-        .child(restart.size(size, 25.));
-    let mut panel = col().gap(3.).min_w(0.).child(header);
+        });
+    let mut panel = col().gap(1.).min_w(0.);
 
     let status = if !active {
         "Ready"
@@ -201,77 +253,96 @@ pub(super) fn player(
         None => "Open-ended".to_owned(),
     };
     let accent = if playing { MINT } else { MUTED };
-    let images = !dense && width >= 240. && view == PanelView::Director && segments.len() <= 20;
-    let current_image = !dense && width >= 240.;
-    let mut play_button = el()
+    // Give playback a dedicated target. Artwork belongs to Director view and
+    // never doubles as a button, especially in a narrow side dock.
+    let images = !dense && width >= 332. && view == PanelView::Director && segments.len() <= 20;
+    let diameter = if dense { 24. } else { 30. };
+    let play_button = el()
         .key(format!("{prefix}show-{show_id}-play-pause"))
         .role("button")
         .focusable(true)
         .label(format!("{} · {}", toggle.1, current.title))
         .help(toggle.1)
-        .radius(frame::CONTROL)
+        .size(diameter, diameter)
+        .center()
+        .radius(diameter * 0.5)
         .focus_ring(2., 1., color(theme::SLIDER_VALUE))
-        .fill(color(theme::TOOL_SELECTED))
-        .hover_fill(color(theme::SELECTED_HOVER))
-        .press_fill(color(theme::ROW))
-        .on_press(move |s: &mut Studio| s.send(play.clone()));
-    if current_image {
+        .fill(color(if playing { MINT } else { TEXT }))
+        .hover_fill(color(if playing { TEXT } else { MINT }))
+        .press_fill(color(MUTED))
+        .on_press(move |s: &mut Studio| s.send(play.clone()))
+        .child(glyph(toggle.0, if dense { 15. } else { 18. }, BG));
+
+    let mut info = row()
+        .items_center()
+        .gap(5.)
+        .min_w(0.)
+        .child(title(
+            format!("{:02} / {:02}", index + 1, segments.len()),
+            10.,
+            620.,
+            accent,
+        ))
+        .child(title(status, 10., 550., MUTED));
+    if let Some(link) = link.filter(|_| width >= 235.) {
+        let name = s.nle.tabs().into_iter().find(|(id, _, _)| *id == link.tab.as_str())
+            .map(|(_, name, _)| name.to_owned()).unwrap_or_else(|| "Timeline".to_owned());
+        info = info.child(title(name, 10., 550., MINT).shrink());
+    } else if width >= 315. && !images && duration.is_some() {
+        info = info.child(title(&progress_text, 10., 500., MUTED).shrink());
+    }
+    let mut now = row()
+        .min_w(0.)
+        .items_center()
+        .gap(6.)
+        .h(if dense { 39. } else { 49. });
+    if images {
         let layout = snap
             .program_layout
             .as_ref()
             .filter(|_| active)
             .map(|pair| pair.landscape.as_str())
             .unwrap_or(&current.landscape);
-        play_button = play_button.size(56., 32.);
         if let Some(poster) =
             s.set_library
                 .shot_image(s.live.as_ref()?, &show.set, set, None, layout, 56., 32.)
         {
-            play_button = play_button.child(poster);
+            now = now.child(poster);
         }
-        play_button = play_button.child(
-            el().absolute(15., 3.)
-                .size(26., 26.)
-                .center()
-                .radius(13.)
-                .fill(color(BG).alpha(0.86))
-                .child(glyph(toggle.0, 16., TEXT)),
-        );
-    } else {
-        play_button = play_button
-            .size(28., 28.)
-            .center()
-            .child(glyph(toggle.0, 17., TEXT));
-    }
-
-    let mut info = row()
-        .items_center()
-        .gap(4.)
-        .min_w(0.)
-        .child(el().size(5., 5.).radius(2.5).fill(color(accent)))
-        .child(title(status, 10., 600., accent));
-    if width >= 265. {
-        info = info.child(title(&progress_text, 10., 500., MUTED).min_w(0.).shrink());
-    }
-    let mut now = row()
-        .min_w(0.)
-        .items_center()
-        .gap(6.)
-        .px(6.)
-        .h(if dense { 40. } else { 46. });
-    if !dense {
-        now = now.child(title(format!("{:02}", index + 1), 10., 600., MINT));
     }
     let mut time = col()
         .items_center()
         .gap(1.)
-        .px(3.)
         .radius(frame::CONTROL)
         .child(
-            title(&clock, if dense { 12. } else { 14. }, 650., TEXT)
-                .key(format!("{prefix}segment-time")),
+            title(
+                &clock,
+                if dense {
+                    16.
+                } else if clock.len() > 5 {
+                    18.
+                } else {
+                    23.
+                },
+                670.,
+                if playing { MINT } else { TEXT },
+            )
+            .key(format!("{prefix}segment-time")),
         )
-        .child(title(clock_label, 10., 500., MUTED));
+        .child(title(
+            if duration.is_some() {
+                if dense {
+                    "left"
+                } else {
+                    "remaining"
+                }
+            } else {
+                "elapsed"
+            },
+            10.,
+            500.,
+            MUTED,
+        ));
     if current.sequence.is_some() {
         let timing = RoomCommand::SegmentTiming {
             show: show_id.into(),
@@ -296,20 +367,62 @@ pub(super) fn player(
         time = time.help(progress_text.clone());
     }
     now = now
-        .child(play_button)
         .child(
-            col()
-                .w(0.)
-                .grow(1.)
-                .min_w(0.)
-                .gap(2.)
-                .child(
-                    title(&current.title, if dense { 12. } else { 13. }, 650., TEXT)
-                        .help(current.title.clone()),
-                )
-                .child(info),
+            col().w(0.).grow(1.).min_w(0.).gap(2.).child(info).child(
+                title(&current.title, if dense { 13. } else { 17. }, 670., TEXT)
+                    .help(current.title.clone()),
+            ),
         )
         .child(time);
+
+    // Each bar represents one segment. Only the current bar shows elapsed time.
+    // This is an indicator, never a seek target on a live program.
+    let mut strip = row().items_center().gap(3.).h(4.).w_full();
+    let fraction = duration.map(|limit| (elapsed / limit.max(0.001)).clamp(0., 1.) as f32);
+    let grouped = segments.len() > (width / 10.) as usize;
+    for i in if grouped {
+        index..index + 1
+    } else {
+        0..segments.len()
+    } {
+        let mut bar = el()
+            .w(0.)
+            .grow(1.)
+            .h(4.)
+            .clip_rounded(2.)
+            .fill(if i < index {
+                color(MINT).alpha(0.5)
+            } else if i == index {
+                color(MINT).alpha(0.3)
+            } else {
+                color(theme::SLIDER_RAIL_COMPACT)
+            })
+            .help(if i == index {
+                format!("{} · {progress_text}", current.title)
+            } else {
+                segments[i].title.clone()
+            });
+        if i == index {
+            bar = bar.child(
+                el().h_full()
+                    .w_frac(fraction.unwrap_or(1.))
+                    .fill(color(MINT)),
+            );
+        }
+        strip = strip.child(bar);
+    }
+    let size = if compact { 21. } else { 27. };
+    let transport = row()
+        .items_center()
+        .min_w(0.)
+        .gap(if compact { 1. } else { 4. })
+        .h(diameter + 6.)
+        .child(previous.size(size, 24.))
+        .child(play_button)
+        .child(next.size(size, 24.))
+        .child(restart.size(size, 24.))
+        .child(el().w(0.).grow(1.))
+        .child(disclosure);
     let mut current_row = col()
         .key(format!("{prefix}run-{show_id}-{}", current.id))
         .label(format!(
@@ -317,29 +430,24 @@ pub(super) fn player(
             current.title
         ))
         .min_w(0.)
-        .radius(frame::CONTROL)
-        .clip_rounded(frame::CONTROL)
-        .fill(color(theme::TRACK_SELECTED))
-        .child(now);
-    if let Some(limit) = duration {
-        let progress = (elapsed / limit.max(0.001)).clamp(0., 1.) as f32;
-        current_row = current_row.child(
-            el().w_full()
-                .h(3.)
-                .fill(color(theme::SLIDER_RAIL_COMPACT))
-                .help(progress_text)
-                .child(el().h_full().w_frac(progress).fill(color(MINT))),
-        );
-    }
+        .px(if dense { 2. } else { 6. })
+        .gap(3.)
+        .child(strip)
+        .child(now)
+        .child(transport);
     if primary && show.set == "my-first-million" {
         current_row = current_row.child(host_direction_settings(s, snap, show_id, &current.id));
     }
     // Keep one row per segment, including when folded to current + next.
     // The active row has no take handler: pressing Pause cannot also fire a cut.
-    let mut active_row = Some(current_row);
+    // The transport stays at the top even when a later segment is selected.
+    if let Some(top) = pinned.as_deref_mut() {
+        top.push(current_row);
+    } else {
+        panel = panel.child(current_row);
+    }
     for (i, segment) in segments.iter().enumerate() {
         if i == index {
-            panel = panel.child(active_row.take().unwrap());
             continue;
         }
         let up_next = i == index + 1;
@@ -349,7 +457,11 @@ pub(super) fn player(
         let label = format!("Take {} to Program and play", segment.title);
         let take = run(i, false, false);
         let mut item = row()
-            .key(format!("{prefix}run-{show_id}-{}", segment.id))
+            .key(if link.is_some() {
+                format!("{prefix}run-{show_id}-{i}-{}", segment.id)
+            } else {
+                format!("{prefix}run-{show_id}-{}", segment.id)
+            })
             .role("button")
             .label(label.clone())
             .help(label)
@@ -357,8 +469,8 @@ pub(super) fn player(
             .focus_ring(2., 1., color(theme::SLIDER_VALUE))
             .items_center()
             .min_w(0.)
-            .gap(6.)
-            .px(6.)
+            .gap(if dense { 4. } else { 7. })
+            .px(if dense { 3. } else { 5. })
             .h(if images {
                 42.
             } else if dense {
@@ -367,10 +479,18 @@ pub(super) fn player(
                 32.
             })
             .radius(frame::CONTROL)
-            .fill(color(theme::TRACK))
             .hover_fill(color(theme::GRIP_HOVER))
             .on_press(move |s: &mut Studio| s.send(take.clone()))
-            .child(title(format!("{:02}", i + 1), 10., 560., MUTED));
+            .child(el().w(if dense { 26. } else { 32. }).center().child(title(
+                if up_next {
+                    "Next".into()
+                } else {
+                    format!("{:02}", i + 1)
+                },
+                10.,
+                560.,
+                MUTED,
+            )));
         if images {
             if let Some(image) = s.set_library.shot_image(
                 s.live.as_ref()?,
@@ -384,24 +504,17 @@ pub(super) fn player(
                 item = item.child(image);
             }
         }
-        let length = snap
-            .project
-            .segment_duration(show_id, segment)
+        let length = link
+            .map(|l| l.seconds(i))
+            .or_else(|| snap.project.segment_duration(show_id, segment))
             .map(show_clock)
             .unwrap_or_else(|| "Open".into());
-        let mut name = title(&segment.title, 11., 600., TEXT)
-            .min_w(0.)
-            .w(0.)
-            .grow(1.);
-        if up_next && width >= 260. {
-            name = col()
+        item = item.child(
+            title(&segment.title, if up_next { 12. } else { 11. }, 600., TEXT)
                 .min_w(0.)
                 .w(0.)
-                .grow(1.)
-                .child(title("Up next", 10., 500., MUTED))
-                .child(title(&segment.title, 12., 600., TEXT));
-        }
-        item = item.child(name);
+                .grow(1.),
+        );
         if !up_next || width >= 200. {
             item = item.child(title(length, 10., 550., MUTED));
         }
@@ -411,12 +524,19 @@ pub(super) fn player(
                 .px(7.)
                 .center()
                 .radius(frame::CONTROL)
-                .fill(color(theme::TOOL_SELECTED))
+                .fill(color(SURFACE))
                 .child(title("Take", 11., 600., MINT))
         } else {
             glyph("play", 10., MUTED)
         });
-        panel = panel.child(item);
+        if is_pinned && up_next && !expanded {
+            if let Some(top) = pinned.as_deref_mut() {
+                top.push(el().w_full().h(1.).fill(color(theme::SEAM)));
+                top.push(item);
+            }
+        } else {
+            panel = panel.child(item);
+        }
     }
     Some(panel)
 }

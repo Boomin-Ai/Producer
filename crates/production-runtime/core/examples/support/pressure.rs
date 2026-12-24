@@ -107,6 +107,8 @@ pub fn document(id: &str, nested: bool) -> Document {
             controller: Default::default(),
             camera_roles: Default::default(),
             tiktok_review: None,
+            carousel: None,
+            camera_hotkeys: Default::default(),
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),

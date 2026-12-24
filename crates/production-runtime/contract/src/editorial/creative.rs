@@ -39,7 +39,7 @@ fn linear() -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Keyframe {
-    #[schemars(extend("enum" = ["x","y","scale","width","height","rotation","opacity","size","contrast","saturation","gainDb","angle","speed","detail"]))]
+    #[schemars(extend("enum" = ["x","y","scale","width","height","rotation","opacity","size","contrast","saturation","gainDb","angle","speed","detail","blur"]))]
     pub property: String,
     pub at: u64,
     pub value: f64,

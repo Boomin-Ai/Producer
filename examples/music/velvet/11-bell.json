@@ -1,0 +1,81 @@
+{
+ "name": "Overtones",
+ "instrument": "bell",
+ "bpm": 96,
+ "beats": 48,
+ "gain": 0.145,
+ "touch": 1,
+ "detune": 0,
+ "notes": [
+  {
+   "beat": 0.022,
+   "key": 89,
+   "length": 0.68,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 1.052,
+   "key": 85,
+   "length": 0.92,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 8.022,
+   "key": 89,
+   "length": 0.64,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 9.052,
+   "key": 85,
+   "length": 0.74,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 28.022,
+   "key": 89,
+   "length": 0.68,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 29.052,
+   "key": 85,
+   "length": 0.92,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 36.022,
+   "key": 89,
+   "length": 0.64,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 37.052,
+   "key": 85,
+   "length": 0.74,
+   "velocity": 0.61,
+   "slide": 0
+  },
+  {
+   "beat": 44.022,
+   "key": 82,
+   "length": 2.6,
+   "velocity": 0.61,
+   "slide": 0
+  }
+ ],
+ "low_cut": 400,
+ "pan": 0.26,
+ "space": 0.64,
+ "width": 0.5,
+ "delay": 0.28,
+ "cutoff": 3700,
+ "release": 0.45
+}

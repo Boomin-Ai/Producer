@@ -207,6 +207,22 @@ impl Snapshot {
         );
         const PAGE: usize = 32;
         let mut data = self.summary();
+        data["properties"] = editorial::property_registry();
+        if let Some(run) = &edit.show_run {
+            let ids = run.occurrence_ids();
+            let mut start = 0;
+            let blocks: Vec<_> = run.segments.iter().enumerate().map(|(i,b)| {
+                let at = start;
+                start += b.duration;
+                (at,i,b)
+            }).skip(offset).take(PAGE).map(|(at,i,b)| {
+                let cues: Vec<_> = b.cues.keys().take(32).collect();
+                json!({"target":editorial::GraphId::Occurrence(ids[i].clone()),"order":i,
+                    "segment":b.segment,"start":at,"duration":b.duration,
+                    "cueFrames":cues,"cueCount":b.cues.len()})
+            }).collect();
+            data["showRun"] = json!({"set":run.set,"show":run.show,"blocks":blocks});
+        }
         data["assets"]=Value::Array(edit.assets.values().skip(offset).take(PAGE).map(|a|{
             let name=a.name.rsplit(['/', '\\']).next().unwrap_or_default();
             json!({"id":a.id,"name":name,"frames":a.frames,"video":a.video,"audio":a.audio,"width":a.width,"height":a.height,"wordCount":a.words.len()})
@@ -270,7 +286,8 @@ impl Snapshot {
                 .assets
                 .len()
                 .max(edit.clips.len())
-                .max(edit.titles.len()))
+                .max(edit.titles.len())
+                .max(edit.show_run.as_ref().map_or(0, |r| r.segments.len())))
         .then_some(end));
         Ok(data)
     }
@@ -327,6 +344,10 @@ fn describe(op: &Op, edit: &Edit) -> String {
     };
     let seconds = |f: u64| format!("{:.2}s", f as f64 / edit.fps as f64);
     match op {
+        Op::Property { target, change } => {
+            let value = serde_json::to_value(change).unwrap_or_default();
+            format!("Edit {} · {} · {} → {}", target.kind(), target.label(), change.name(), value["value"])
+        }
         Op::Title { value } => {
             let action=if edit.titles.iter().any(|t|t.id==value.id) {"Edit"} else {"Add"};
             if let Some(scene)=value.style.motion.as_ref().and_then(|m|m.composition.as_ref()) {

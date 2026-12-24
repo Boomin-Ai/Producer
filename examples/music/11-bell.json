@@ -1,0 +1,32 @@
+{
+  "name": "Moonrise",
+  "bpm": 104.0,
+  "beats": 64.0,
+  "instrument": "bell",
+  "gain": 0.23,
+  "pan": 0.46,
+  "delay": 0.24,
+  "space": 0.21,
+  "notes": [
+    {"beat": 8.036, "length": 0.3, "key": 88, "velocity": 0.441},
+    {"beat": 8.803, "length": 0.54, "key": 84, "velocity": 0.402},
+    {"beat": 9.56, "length": 0.84, "key": 81, "velocity": 0.413},
+    {"beat": 18.811, "length": 0.2, "key": 88, "velocity": 0.474},
+    {"beat": 19.061, "length": 0.58, "key": 86, "velocity": 0.467},
+    {"beat": 24.036, "length": 0.38, "key": 76, "velocity": 0.56},
+    {"beat": 24.586, "length": 0.38, "key": 79, "velocity": 0.56},
+    {"beat": 25.586, "length": 0.38, "key": 76, "velocity": 0.56},
+    {"beat": 28.036, "length": 0.38, "key": 74, "velocity": 0.56},
+    {"beat": 28.586, "length": 0.38, "key": 79, "velocity": 0.56},
+    {"beat": 29.586, "length": 0.38, "key": 74, "velocity": 0.56},
+    {"beat": 32.036, "length": 0.38, "key": 72, "velocity": 0.56},
+    {"beat": 32.586, "length": 0.38, "key": 79, "velocity": 0.56},
+    {"beat": 33.586, "length": 0.38, "key": 72, "velocity": 0.56},
+    {"beat": 40.028, "length": 0.3, "key": 88, "velocity": 0.408},
+    {"beat": 40.798, "length": 0.54, "key": 84, "velocity": 0.429},
+    {"beat": 41.553, "length": 0.84, "key": 81, "velocity": 0.449},
+    {"beat": 50.814, "length": 0.2, "key": 88, "velocity": 0.438},
+    {"beat": 51.065, "length": 0.58, "key": 86, "velocity": 0.45},
+    {"beat": 60.043, "length": 1.21, "key": 81, "velocity": 0.513}
+  ]
+}

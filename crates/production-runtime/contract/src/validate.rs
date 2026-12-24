@@ -247,6 +247,12 @@ impl Walker<'_> {
                 Some(Paint::Graph { graph }) => path.split('/').nth(1)
                     .and_then(|id| self.d.sets.get(id)).is_some_and(|set| set.graphs.get(graph).is_some_and(|g| !g.is_composite() && g.passes.iter().all(|p| {!p.inputs().iter().any(|i|matches!(i,GraphInput::Layers{..}))}))),
                 Some(Paint::Image { asset, .. }) => self.d.assets.get(asset).is_some_and(|a| a.kind == AssetKind::Image),
+                Some(Paint::FrameSheet { asset, vertical, columns, frames, fps, .. }) => {
+                    let image = |id: &Id| self.d.assets.get(id).is_some_and(|a| a.kind == AssetKind::Image);
+                    image(asset) && vertical.as_ref().is_none_or(image)
+                        && (1..=256).contains(frames) && (1..=*frames).contains(columns)
+                        && (1..=120).contains(fps)
+                }
                 Some(Paint::Solid { ink: i }) => ink(i),
                 Some(Paint::Contours { ink: i, width, period }) => {
                     ink(i) && (0.5..=16.0).contains(width) && (1.0..=600.0).contains(period)
@@ -588,6 +594,12 @@ pub fn validate_with_scratch(
     }
     for (id, set) in &d.sets {
         set.check_camera_roles().map_err(|why| err(id, &why))?;
+        let mut bound = std::collections::BTreeSet::new();
+        for (key, action) in &set.camera_hotkeys {
+            if !CameraHotkey::valid_key(key) || !bound.insert(action) {
+                return Err(err(id, "Use one lowercase letter or arrow key per camera action"));
+            }
+        }
         if let Some(review) = &set.tiktok_review {
             review.check(set).map_err(|why| err(id, &why))?;
         }
@@ -691,6 +703,25 @@ pub fn validate_with_scratch(
             }
             if used.len() + 1 != seen.len() {
                 return Err(err(&path, "pass does not contribute to output"));
+            }
+        }
+        if let Some(carousel) = &set.carousel {
+            if !Carousel::COUNTS.contains(&carousel.count) {
+                return Err(err(id, "carousel requires 3 to 12 posts"));
+            }
+            for (layout, orientation) in carousel.layouts.iter()
+                .zip([Orientation::Landscape, Orientation::Vertical])
+            {
+                if set.layouts.get(layout).map(|l| l.orientation) != Some(orientation) {
+                    return Err(err(id, "carousel requires a landscape and vertical layout pair"));
+                }
+                // Graph validation above already checks the image asset and that
+                // every pass contributes to the terminal output.
+                let graph = set.output_graphs.get(layout).and_then(|g| set.graphs.get(g));
+                if !graph.is_some_and(|g| g.passes.iter().flat_map(GraphPass::inputs)
+                    .any(|input| matches!(input, GraphInput::Image { asset } if asset == &carousel.atlas))) {
+                    return Err(err(id, "both carousel output graphs must use its image atlas"));
+                }
             }
         }
         keys(&set.actions, id)?;

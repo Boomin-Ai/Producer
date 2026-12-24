@@ -1,0 +1,34 @@
+{
+  "op": "authorSet",
+  "id": "full-frame",
+  "looks": [
+    {
+      "id": "main",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "vertical": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        }
+      ]
+    }
+  ]
+}

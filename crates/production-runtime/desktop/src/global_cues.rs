@@ -158,6 +158,31 @@ mod tests {
         visible(false)?;
         let clear = wait_picture(false,start)?;
         eprintln!("Global cue clear on both program outputs: {:.1} ms",clear*1000.);
+        // Seek just before and exactly onto each boundary, then run through
+        // both on the real Program path. Inspect both canvases independently.
+        use engine::RoomCommand;
+        let send = |command| -> Result<()> {
+            let reply = handle.request(command)?;
+            ensure!(reply["ok"] == true, "{reply}");
+            Ok(())
+        };
+        send(RoomCommand::CreateShow {set:"cue-test".into(), layout:pair("one")})?;
+        let show = handle.snapshot().project.entry_show_for_set("cue-test").context("Created show missing")?.0.to_owned();
+        let seek = |ms| send(RoomCommand::SeekShow {show:show.clone(),segment:"main".into(),ms});
+        for (ms,on) in [(0,false),(1000,true),(2000,false)] {
+            seek(ms)?;
+            visible(on)?;
+            send(RoomCommand::SetCue { show:show.clone(), segment:"main".into(),ms,remove:false,from:None })?;
+        }
+        for (ms,expected) in [(999,false),(1000,true),(1999,true),(2000,false),(0,false)] {
+            seek(ms)?;
+            wait_picture(expected,platform::host_time()).with_context(||format!("Seek at {ms} ms"))?;
+        }
+        send(RoomCommand::ShowPlayback {show,segment:"main".into(),playing:true})?;
+        let start = platform::host_time();
+        let on = wait_picture(true,start)?;
+        let off = wait_picture(false,start+on)?;
+        eprintln!("Both Program canvases visible at {:.1} ms, clear at {:.1} ms",on*1000.,(on+off)*1000.);
         Ok(())
     }
 
@@ -180,7 +205,7 @@ mod tests {
                     let mut draws=Vec::new();
                     let visibility=Visibility::from([("show-schedule".into(),shown)]);
                     visuals.draw_transition(&plan,&[],output,size,&std::array::from_fn(|_|None),[false;8],
-                        0.,0.,0.,false,&mut draws,None,None,0.5,[100;3],None,Some(&visibility),None);
+                        0.,0.,0.,false,&mut draws,None,None,0.5,[100;3],None,Some(&visibility),None,None,None);
                     draws.len()
                 };
                 ensure!(count(true)>count(false),"Cue missing in {}, output {output}",segment.id);

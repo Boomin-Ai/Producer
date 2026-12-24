@@ -1,0 +1,15 @@
+let art=textureSampleLevel(input0,linear_sampler,uv,0.);
+let shift=vec2<f32>(1.45*unit,0.);
+let a=textureSampleLevel(input0,linear_sampler,uv+shift,0.).r;
+let b=textureSampleLevel(input0,linear_sampler,uv-shift,0.).b;
+let vignette=dot(uv-.5,uv-.5);
+let grain=fract(52.982*fract(dot(floor(uv*frame.info.xy),vec2<f32>(.06711,.005837))+.001*floor(now*30.)));
+let film=mix(art.rgb,vec3<f32>(a,art.g,b),.8*vignette)*(1.-.74*vignette)+.024*(grain-.5);
+let visibility=select(select(0.,1.,shot==3.),1.,frame.params.x>1.5)*select(0.,1.,frame.params.x>.5);
+let pos=(uv-.5)*aperture;
+let r=length(pos);
+let screenUV=(pos*vec2<f32>(.93,1.65))/frame.params.y+vec2<f32>(.5,frame.params.z);
+let face=textureSampleLevel(input1,linear_sampler,clamp(screenUV,vec2<f32>(0.),vec2<f32>(1.)),0.);
+let matte=1.-smoothstep(.258,.261,r);
+let edgelight=exp(-245.*abs(r-.263));
+return vec4<f32>(mix(film,face.rgb,visibility*matte*face.a)+visibility*edgelight,1.);

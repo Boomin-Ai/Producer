@@ -1,0 +1,111 @@
+{
+ "name": "Wake",
+ "instrument": "brass",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.1508,
+ "notes": [
+  {
+   "beat": 0,
+   "key": 41,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 0,
+   "key": 48,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 41,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 48,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 48,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 55,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 48,
+   "key": 41,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 48,
+   "key": 48,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 52,
+   "key": 49,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 52,
+   "key": 56,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 56,
+   "key": 44,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 56,
+   "key": 51,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 60,
+   "key": 48,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 60,
+   "key": 55,
+   "length": 0.57,
+   "velocity": 0.78,
+   "slide": 0
+  }
+ ],
+ "cutoff": 1500,
+ "space": 0.24,
+ "attack": 0.028,
+ "pan": -0.22
+}

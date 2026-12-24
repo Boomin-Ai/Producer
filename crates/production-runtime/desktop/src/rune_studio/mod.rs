@@ -10,8 +10,11 @@ mod editor;
 mod glyphs;
 mod mixer;
 mod monitor;
+pub(crate) use monitor::publish_copy as publish_show_frame;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod panel_proof;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub(crate) mod studio_capture;
 mod source_tools;
 mod network;
 mod panels;
@@ -248,6 +251,15 @@ impl Live {
             updated: Instant::now(),
         })
     }
+    fn sync_monitor_outputs(&self, private: bool, editing: bool) {
+        let project = &self.snapshot.project;
+        let mask = if editing || project.workspace.monitor_mounted(PanelId::Monitor) {
+            monitor::output_mask(project.canvas.view, private, project.workspace.layout.pin_program, editing)
+        } else {
+            0
+        };
+        self.handle.monitor_outputs.store(mask, Ordering::Release);
+    }
     fn accept_snapshot(&mut self, mut next: Snapshot, switching: bool) {
         if switching {
             // Keep the entire projected layout, including resizes parked on
@@ -317,6 +329,8 @@ struct RoomTransition {
 }
 
 struct Studio {
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    capture_view: Option<(studio_capture::Panel, f32, f32)>,
     nle: crate::nle::Session,
     updates: updates::Updates,
     release_show: release_show::Viewer,
@@ -398,6 +412,7 @@ struct Studio {
     pending_controller_text: std::collections::BTreeMap<String, (String, mpsc::Receiver<serde_json::Value>)>,
     controller_edits: std::collections::BTreeMap<String, TextEdit>,
     motion_pickers: std::collections::BTreeMap<String, String>,
+    viewpoint: panels::viewpoint::State,
     folded_global_controls: std::collections::BTreeSet<String>,
     compact_control: Option<(String, crate::workspace::DockControl)>,
     expanded_layout_controls: std::collections::BTreeSet<String>,
@@ -457,6 +472,8 @@ impl Studio {
             .unwrap_or_default();
         let (job_tx, job_rx) = mpsc::channel();
         Self {
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            capture_view: None,
             room_transition: None,
             nle: Default::default(),
             job_tx,
@@ -538,6 +555,7 @@ impl Studio {
             controller_edits: Default::default(),
             pending_controller_text: Default::default(),
             motion_pickers: Default::default(),
+            viewpoint: Default::default(),
             folded_global_controls: Default::default(),
             expanded_layout_controls: Default::default(),
             compact_control: None,
@@ -702,6 +720,7 @@ impl Studio {
                 self.pending_trim = None;
                 self.controller_edits.clear();
                 self.pending_controller_text.clear();
+                self.viewpoint = Default::default();
                 self.desk_ui=Default::default();
                 self.channels = Default::default();
                 channels::Channels::preferences(self);
@@ -720,8 +739,32 @@ impl Studio {
     }
     fn send(&mut self, c: RoomCommand) {
         if let Some(l) = &mut self.live {
+            let select_program = matches!(
+                &c,
+                RoomCommand::RunSegment { .. }
+                    | RoomCommand::RunBlock { .. }
+                    | RoomCommand::ShowPlayback { .. }
+                    | RoomCommand::SeekShow { .. }
+                    | RoomCommand::Workspace {
+                        command: WorkspaceCommand::Visibility {
+                            panel: PanelId::Timeline,
+                            visible: false,
+                        },
+                    }
+            );
             match l.handle.send(c) {
-                Ok(()) => l.updated = Instant::now() - Duration::from_secs(1),
+                Ok(()) => {
+                    if select_program {
+                        self.nle.select_program();
+                        l.sync_monitor_outputs(false, self.editor.is_some());
+                        if l.snapshot.previewing {
+                            if let Err(e) = l.handle.send(RoomCommand::Monitor { preview: false }) {
+                                self.error = e.to_string();
+                            }
+                        }
+                    }
+                    l.updated = Instant::now() - Duration::from_secs(1);
+                }
                 Err(e) => self.error = e.to_string(),
             }
         }
@@ -752,6 +795,7 @@ impl Studio {
             display.polled();
         }
         if self.tour.is_some() && !onboarding::available(self) { onboarding::close(self); }
+        timeline::follow_score(self);
         self.nle.ui.tick_motion_preview(tx);
         source_tools::check(self, tx);
         if self.page != Page::Studio || self.editor.is_some() || self.room_transition.is_some()
@@ -800,9 +844,11 @@ impl Studio {
         { accounts |= settings::poll_camera(self); }
         accounts |= panels::poll_controller_text(self);
         accounts |= panels::poll_controller_scrubs(self);
+        accounts |= panels::viewpoint::hotkeys::tick(self, tx);
+        accounts |= panels::viewpoint::poll(self);
         accounts |= self.brand_review.poll();
         accounts |= brand_review::sync_grid(self);
-        accounts |= panels::clips::poll(self) | publish::poll(self) | network::poll(self) | self.set_library.poll();
+        accounts |= panels::clips::poll(self) | publish::poll(self) | network::poll(self) | self.set_library.poll() | set_library::finish_install(self);
         let browser_visible = self.live.as_ref().is_some_and(|l| l.handle.monkey.browser_visible());
         accounts |= self.browser_visible != browser_visible;
         self.browser_visible = browser_visible;
@@ -857,6 +903,9 @@ impl Studio {
                 accounts = true;
             }
             self.nle.prioritize_output(l.snapshot.recording || l.snapshot.take.busy() || l.broadcast_view.0.active);
+            if self.nle.edit.show_run.is_some() && l.snapshot.program_kind == "show" {
+                l.handle.sample_program_clock(&mut l.snapshot);
+            }
             accounts |= self.nle.tick(l.handle.clone(), &l.snapshot);
             let project = &l.snapshot.project;
             self.monitor_routes.sync_project(project, &l.handle.monitor_taps);
@@ -868,13 +917,7 @@ impl Studio {
                     }
                 }
             }
-            l.handle.monitor_outputs.store(
-                if self.editor.is_some() || project.workspace.monitor_mounted(PanelId::Monitor) {
-                    monitor::output_mask(project.canvas.view, self.nle.private(),
-                        project.workspace.layout.pin_program, self.editor.is_some())
-                } else { 0 },
-                Ordering::Release,
-            );
+            l.sync_monitor_outputs(self.nle.private(), self.editor.is_some());
             let notice = if self.error.is_empty() { l.snapshot.error.as_deref() } else { Some(self.error.as_str()) };
             accounts |= self.desk_ui.observe(&self.nle, &project.canvas, l.snapshot.recording,
                 channels::health(&l.broadcast_view.0).0, self.activity, notice);
@@ -1094,8 +1137,12 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         }
         desk_view(s, cx)
     });
-    if cx.is_full_screen() { return content; }
-    window_edges(content)
+    let root = if cx.is_full_screen() { content } else { window_edges(content) };
+    root.on_key_up(panels::viewpoint::hotkeys::release)
+        .on_window_focus(|s: &mut Studio, focused, _| {
+            if !focused { panels::viewpoint::hotkeys::finish(s, true); }
+        })
+        .on_any_press(|s: &mut Studio, _, _, _| panels::viewpoint::hotkeys::finish(s, true))
 }
 
 // Keep the perimeter outside the dock layout so panels never reserve space for a grip.
@@ -1153,6 +1200,9 @@ fn desk_content(s: &Studio, width: f32, height: f32) -> El {
     if s.page == Page::Studio && s.live.is_some() {
         if s.live.as_ref().unwrap().snapshot.producer_rtc["role"] == "guest" {
             return root.fill(color(BG)).child(panels::guest_stage(s));
+        }
+        if s.set_library.open && s.live.is_some() {
+            return root.child(set_library::view(s, width, "").absolute(0.,0.).size(width,height));
         }
         if s.editor.is_some() {
             return root.child(editor::view(s, width, height));

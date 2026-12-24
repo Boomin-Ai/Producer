@@ -1,0 +1,421 @@
+{
+ "name": "Slinky",
+ "instrument": "pluck",
+ "gain": 0.297,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 0,
+   "key": 77,
+   "length": 0.4,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 0.766,
+   "key": 74,
+   "length": 0.47,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 1.53,
+   "key": 72,
+   "length": 0.24,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 4.27,
+   "key": 67,
+   "length": 0.22,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 4.55,
+   "key": 69,
+   "length": 0.4,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 5.52,
+   "key": 72,
+   "length": 0.54,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 6.52,
+   "key": 76,
+   "length": 0.36,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 7.29,
+   "key": 72,
+   "length": 0.39,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 8,
+   "key": 77,
+   "length": 0.69,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 8.78,
+   "key": 76,
+   "length": 0.24,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 9.04,
+   "key": 74,
+   "length": 0.26,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 9.53,
+   "key": 72,
+   "length": 0.7,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 10.79,
+   "key": 69,
+   "length": 0.18,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 11.04,
+   "key": 72,
+   "length": 0.46,
+   "velocity": 0.65,
+   "slide": 0
+  },
+  {
+   "beat": 12.26,
+   "key": 74,
+   "length": 0.6,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 13.27,
+   "key": 72,
+   "length": 0.22,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 13.55,
+   "key": 69,
+   "length": 0.67,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 14.76,
+   "key": 67,
+   "length": 0.38,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 15.51,
+   "key": 69,
+   "length": 0.25,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 77,
+   "length": 0.4,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 16.766,
+   "key": 74,
+   "length": 0.47,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 17.53,
+   "key": 72,
+   "length": 0.24,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 17.8,
+   "key": 74,
+   "length": 0.71,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 19,
+   "key": 69,
+   "length": 0.4,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 20.27,
+   "key": 67,
+   "length": 0.22,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 20.55,
+   "key": 69,
+   "length": 0.4,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 21.52,
+   "key": 72,
+   "length": 0.54,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 22.52,
+   "key": 76,
+   "length": 0.36,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 23.29,
+   "key": 72,
+   "length": 0.39,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 77,
+   "length": 0.69,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 24.78,
+   "key": 76,
+   "length": 0.24,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 25.04,
+   "key": 74,
+   "length": 0.26,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 25.53,
+   "key": 72,
+   "length": 0.7,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 26.79,
+   "key": 69,
+   "length": 0.18,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 27.04,
+   "key": 72,
+   "length": 0.46,
+   "velocity": 0.65,
+   "slide": 0
+  },
+  {
+   "beat": 28.26,
+   "key": 74,
+   "length": 0.6,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 29.27,
+   "key": 72,
+   "length": 0.22,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 29.55,
+   "key": 69,
+   "length": 0.67,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 30.76,
+   "key": 67,
+   "length": 0.38,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 31.51,
+   "key": 69,
+   "length": 0.25,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 77,
+   "length": 0.4,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 32.766,
+   "key": 74,
+   "length": 0.47,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 33.53,
+   "key": 72,
+   "length": 0.24,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 36.27,
+   "key": 67,
+   "length": 0.22,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 36.55,
+   "key": 69,
+   "length": 0.4,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 37.52,
+   "key": 72,
+   "length": 0.54,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 38.52,
+   "key": 76,
+   "length": 0.36,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 39.29,
+   "key": 72,
+   "length": 0.39,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 77,
+   "length": 0.69,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 40.78,
+   "key": 76,
+   "length": 0.24,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 41.04,
+   "key": 74,
+   "length": 0.26,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 41.53,
+   "key": 72,
+   "length": 0.7,
+   "velocity": 0.714,
+   "slide": 0
+  },
+  {
+   "beat": 42.79,
+   "key": 69,
+   "length": 0.18,
+   "velocity": 0.682,
+   "slide": 0
+  },
+  {
+   "beat": 43.04,
+   "key": 72,
+   "length": 0.46,
+   "velocity": 0.65,
+   "slide": 0
+  },
+  {
+   "beat": 44.27,
+   "key": 76,
+   "length": 0.2,
+   "velocity": 0.97,
+   "slide": 0
+  },
+  {
+   "beat": 44.55,
+   "key": 77,
+   "length": 0.34,
+   "velocity": 0.778,
+   "slide": 0
+  },
+  {
+   "beat": 45.28,
+   "key": 72,
+   "length": 0.4,
+   "velocity": 0.746,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 74,
+   "length": 1.75,
+   "velocity": 0.714,
+   "slide": 0
+  }
+ ],
+ "pan": 0.08,
+ "cutoff": 4700,
+ "delay": 0.29,
+ "space": 0.27,
+ "detune": 0.1,
+ "harshness": 0.31
+}

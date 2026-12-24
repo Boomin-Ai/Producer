@@ -122,3 +122,22 @@ esac
   assert.equal(flat.linkedTimeline,null)
   assert.equal(readFileSync(join(flat.room,'arguments'),'utf8').trim().split('\n').length,4)
 })
+
+test('timed geometry overlays keep overlap, offsets and the tail of a longer edit',()=>{
+  const a=shape('a',12,45), b=shape('b',18,20)
+  a.style.motion.offset=7
+  const source={name:'Test',fps:30,titles:[b,a],clips:[{start:66,duration:10}]}
+  const {motionBadge}=setDesign(source,'timed',{timed:true})
+  assert.deepEqual(motionBadge.cues.map(c=>[c.id,c.start,c.duration]),[['a',12,45],['b',18,20]])
+  assert.equal(motionBadge.cues[0].style.motion.offset,7)
+  assert.equal(motionBadge.duration,76)
+  assert.deepEqual(source.titles,[b,a])
+})
+
+test('the layer budget is shared only between overlapping timed cues',()=>{
+  const titles=Array.from({length:16},(_,i)=>shape('part-'+i,0,30))
+  titles.push(shape('end',30,20))
+  assert.equal(setDesign({name:'Overlap',titles,fps:30},'timed',{timed:true}).motionBadge.cues.length,17)
+  titles[16].start=29
+  assert.throws(()=>setDesign({name:'Overlap',titles,fps:30},'timed',{timed:true}),/16 simultaneous layers at frame 29/)
+})

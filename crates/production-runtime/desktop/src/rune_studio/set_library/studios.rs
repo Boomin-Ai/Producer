@@ -98,6 +98,7 @@ fn switch(s: &mut Studio, path: &std::path::Path, id: &str) {
     }
     target.open(s);
     if let Some(t) = &mut s.room_transition {
+        s.set_library.open = false;
         t.preview_set = Some(id.to_owned());
     } else if let Some(reason) = s.switch_notice {
         s.set_library.other.notice = reason.into();
@@ -280,6 +281,7 @@ mod tests {
             )
             .unwrap()],
         });
+        s.set_library.setup(std::sync::Arc::new(|| {}));
         let rooms = catalog::destinations(&s);
         assert_eq!(rooms.len(), 3);
         assert_eq!(rooms[0].path, private);
@@ -321,15 +323,48 @@ mod tests {
         let key = format!("other-studio-{index}-attention-is-currency");
         assert!(ui.find(&key).is_some());
         capture(&mut ui, "other-studio-set.png");
-        click(&mut ui, "library-installed");
-        assert!(ui.find(&key).is_none());
-        click(&mut ui, "library-all");
-        assert!(ui.find(&key).is_some());
         ui.update(|s, _| s.settings.account.as_mut().unwrap().rooms.clear());
         ui.frame(0.05);
         assert!(ui.find(&key).is_none());
         ui.update(|s, _| switch(s, &owner, "attention-is-currency"));
         assert!(ui.state.room_transition.is_none());
+        assert!(commands.try_recv().is_err());
+        ui.update(|s, _| {
+            for item in super::super::catalogue::templates() {
+                let images = s.set_library.images.as_ref().unwrap();
+                s.set_library.edition.insert(item.id, images.load(super::super::catalogue::MIX_PREVIEW));
+            }
+            super::super::open(s);
+        });
+        ui.frame(0.05);
+        assert!(ui.find("template-classic").is_some());
+        assert!(ui.find("select-studio").is_none());
+        assert!(ui.find("other-studios").is_none());
+        assert!(!ui.state.set_library.local.contains_key(super::super::catalogue::MIX.id));
+        ui.update(|s, _| s.set_library.filter = TextEdit::new("The Reveal"));
+        ui.frame(0.05);
+        assert!(ui.find("template-gallery").is_some());
+        assert!(ui.find("template-run-gallery").is_some());
+        assert!(ui.find("template-classic").is_none());
+        click(&mut ui, "library-installed");
+        assert!(ui.find("select-studio").is_some());
+        assert!(ui.find("template-classic").is_none());
+        click(&mut ui, "library-downloads");
+        assert!(ui.find("template-classic").is_none());
+        click(&mut ui, "library-published");
+        assert!(ui.state.set_library.publisher.text.is_empty());
+        assert!(ui.state.set_library.loading.is_none());
+        assert!(ui.state.set_library.fetched.is_none());
+        for (tab, first) in [
+            ("library-flat", "template-classic"),
+            ("library-spatial", "template-mercer"),
+            ("library-motion", "template-kinetic"),
+            ("library-shows", "edition-show-screen"),
+        ] {
+            click(&mut ui,tab);
+            assert!(ui.find(first).is_some(), "missing {first}");
+            assert!(ui.find("template-frequency").is_none());
+        }
         assert!(commands.try_recv().is_err());
     }
 }

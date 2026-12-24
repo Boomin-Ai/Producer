@@ -31,12 +31,20 @@ fn rgb(s:&str)->Result<[f32;3]> {
 // The first sixteen scalars keep their existing meaning. Slots 16..20
 // carry geometry and effect metadata, 20..148 hold up to 64 XY pairs.
 // Share spare segments across cubic edges, always retaining every anchor.
-fn pack_path(row:&mut [f32;164],layer:&producer_production_contract::editorial::MotionLayer)->Result<()> {
-    let nodes=&layer.nodes;
+fn pack_path(row:&mut [f32;164],layer:&producer_production_contract::editorial::MotionLayer,phase:f64)->Result<()> {
+    let nodes=layer.posed_nodes(row[8] as f64).context("Invalid path pose")?;
+    if !layer.pose.is_empty(){row[8]=0.;}
+    // Paths do not use a procedural clock. Send local dry-brush
+    // amount in its place, preserving the fixed 164-scalar ABI.
+    let sculpted=layer.kind=="path" && !layer.finish.is_empty();
+    if layer.kind=="path" && !sculpted {row[7]=layer.brush as f32;}
+    // Keep the same GPU stride and shutter samples. The last eight vertex slots
+    // of a dimensional path carry sixteen exact 24-bit colors.
+    let budget=if sculpted {56} else {64};
     ensure!((3..=32).contains(&nodes.len()) && nodes.iter().all(|n|n.valid()), "Invalid path nodes");
     let edges=||nodes.iter().zip(nodes.iter().cycle().skip(1));
     let curves=edges().filter(|(a,b)|a.outgoing.is_some()||b.incoming.is_some()).count();
-    let steps=(1+(64-nodes.len())/curves.max(1)).min(32);
+    let steps=(1+(budget-nodes.len())/curves.max(1)).min(32);
     let mut count=0;
     for (a,b) in edges(){
         let n=if a.outgoing.is_some()||b.incoming.is_some(){steps}else{1};
@@ -55,10 +63,56 @@ fn pack_path(row:&mut [f32;164],layer:&producer_production_contract::editorial::
     }
     row[16]=count as f32;
     row[17]=if layer.invert||layer.stroke_only {1.} else {0.};
+    if sculpted {
+        row[17]=match layer.finish.as_str() {
+            "gloss"=>2., "glass"=>3., "chrome"=>4., _=>anyhow::bail!("Invalid path finish"),
+        };
+        if !layer.pose.is_empty() {row[8]=0.5;}
+        let maps=&layer.environment;
+        ensure!(maps.len()%16==0 && maps.len()<=256,"Invalid path lighting");
+        let last=(maps.len()/16).saturating_sub(1);
+        let position=phase.clamp(0.,1.)*last as f64;
+        let a=position.floor() as usize;
+        let b=(a+1).min(last);
+        let t=position.fract() as f32;
+        for j in 0..16 {
+            let rgb24=if maps.is_empty() {
+                [0x719fd7u32,0xe1f6ff,0x74879d,0x302e49][j/4]
+            } else {
+                let c=rgb(&maps[16*a+j])?;
+                let d=rgb(&maps[16*b+j])?;
+                (0..3).fold(0u32,|acc,i| (acc<<8) | ((c[i]+(d[i]-c[i])*t)*255.).round() as u32)
+            };
+            row[132+j]=rgb24 as f32;
+        }
+    }
     Ok(())
 }
 
 impl Frame {
+    /// Fold another active cue into the same live draw, preserving its local
+    /// time and seed. This keeps the 164-float row and all 64 path vertices.
+    /// The native materializer decodes extended rows before dispatch to Metal.
+    pub(crate) fn overlay(&mut self, other: &Self) -> Result<()> {
+        let start = self.count as usize;
+        let end = start + other.count as usize;
+        ensure!(end <= self.layers.len(), "Too many simultaneous Motion layers");
+        for (dst, src) in self.layers[start..end].iter_mut().zip(&other.layers) {
+            *dst = *src;
+            // Slot 15 normally stores a layer index (0..15). Mark a resolved
+            // seed with bit 16, with its upper half above the shutter flag.
+            let seed = other.seed.wrapping_add((src[15] as u32).wrapping_mul(0x7f4a7c15));
+            dst[15] = (65536 + (seed & 65535)) as f32;
+            dst[18] += ((seed >> 16) << 1) as f32;
+            // Paths and masks have no procedural clock and own slots 20..148.
+            if !matches!(src[0] as u32, 23 | 24) {
+                dst[23] = other.seconds;
+            }
+        }
+        self.count = end as u32;
+        Ok(())
+    }
+
     pub fn sample(title:&Title,fps:u32,local:u64,w:u32,h:u32)->Result<Self>{
         ensure!(fps>0 && local<title.duration && w>0 && h>0,"Frame outside composition");
         let scene=title.style.motion.as_ref().context("Select a Motion composition")?;
@@ -77,8 +131,9 @@ impl Frame {
             let v=|p|l.sample(p,local);
             let transform=|offset:f64|{
                 let sample=|name|l.subframe(name,local,offset);
-                let dx=(sample("x")-0.5)*w as f64*sx;
-                let dy=(sample("y")-0.5)*h as f64*sy;
+                let (span_x,span_y)=if l.lock_spacing {(w.min(h),w.min(h))}else{(w,h)};
+                let dx=(sample("x")-0.5)*span_x as f64*sx;
+                let dy=(sample("y")-0.5)*span_y as f64*sy;
                 let x=t.sample("x",local)+pose.x.value(local)+(dx*cos-dy*sin)/w as f64;
                 let y=t.sample("y",local)+pose.y.value(local)+(dx*sin+dy*cos)/h as f64;
                 [x as f32,y as f32,(sample("size")*sx.abs()) as f32,(sample("angle")+turn) as f32]
@@ -87,12 +142,28 @@ impl Frame {
             let [x,y,size,angle]=center;
             let width=v("width")*(sy.abs()/sx.abs().max(0.00001));
             let index=MOTION_KINDS.iter().position(|p|*p==l.kind).context("Unrecognized drawing primitive")?;
+            // The native pipeline mask has 32 slots. The particle and environment
+            // kernels share slot 31, distinguished by the otherwise unused form.
+            let variant = match l.kind.as_str() {
+                "skyline" => 1., "rain" => 2., "lens" => 3., _ => 0.,
+            };
+            let index = if variant > 0. {31} else {index};
             let [r,g,b]=rgb(&l.color)?;
             let [a,d,e]=rgb(&l.accent)?;
             f.layers[i][..16].copy_from_slice(&[index as f32,x,y,size,angle,
               (v("opacity")*opacity) as f32,width.clamp(0.,1.) as f32,v("speed") as f32,v("detail") as f32,
               r,g,b,a,d,e,i as f32]);
             let row=&mut f.layers[i];
+            if variant > 0. {
+                row[20]=variant;
+                row[22]=v("blur") as f32;
+            } else if matches!(l.kind.as_str(),"solid"|"clouds"|"flock") {
+                // The path payload is free on dimensional layers.
+                row[20]=l.form_index().context("Unknown solid form")? as f32;
+                row[21]=producer_production_contract::editorial::MotionLayer::FINISHES.iter()
+                    .position(|&k|k==l.finish).context("Unknown surface")? as f32;
+                row[22]=v("blur") as f32;
+            }
             row[19]=l.blend_index().context("Invalid layer blend mode")? as f32;
             if l.shutter>0 && !l.keys.is_empty() {
                 // Four midpoint samples centred on the selected frame.
@@ -106,7 +177,7 @@ impl Frame {
                 }
             }
             if matches!(l.kind.as_str(),"path"|"mask") {
-                pack_path(&mut f.layers[i],l)?;
+                pack_path(&mut f.layers[i],l,local as f64/title.duration.saturating_sub(1).max(1) as f64)?;
             }
         }
         Ok(f)

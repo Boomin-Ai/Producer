@@ -79,6 +79,29 @@ from zero and regenerate the native package in a fresh private room.
 PRODUCER_NATIVE_ROOM_HOME="$PWD/RevisedRoom" "$PRODUCER_DEV_BINARY" --export-authored-set opening-night RevisedSet
 ```
 
+## Full-canvas openers
+
+Use the Pressure reference to try a native speaker, filaments and particles
+without attaching any media. The movement is keyed to a four-bar rhythm at
+150 BPM. The reference contains no audio and does not listen to a microphone.
+
+```sh
+node scripts/producer.mjs reference pressure-live > Pressure.json
+node scripts/producer.mjs set --scene Pressure.json PressureStudio
+```
+
+Select **Anthem** to see the full canvas. Switch to **Headline** for a
+half-size graphic next to a host. The remaining looks use a small corner
+mark. All three sizes sample the same loop on both outputs. To reuse its
+editable layers on a timeline, run `node scripts/producer.mjs reference pressure`
+and use the returned `motion` list in an authoring plan.
+
+In an `authorSet` design, `motionBadge.fullLook` and `motionBadge.heroLook`
+each take a look ID without an orientation suffix. They must name distinct
+looks. The artwork is drawn over the layout. Reserve space for it, especially
+if the layers include an opaque fill. Pressure uses a source-free opener so
+that the artwork never covers a camera.
+
 ## Checking motion
 
 **set-check** creates landscape and portrait stills under

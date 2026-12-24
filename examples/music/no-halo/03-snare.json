@@ -1,0 +1,194 @@
+{
+ "name": "Rim",
+ "instrument": "snare",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.3393,
+ "notes": [
+  {
+   "beat": 1.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 3.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 5.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 7.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 9.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 11.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 11.77,
+   "key": 40,
+   "length": 0.16,
+   "velocity": 0.37,
+   "slide": 0
+  },
+  {
+   "beat": 13.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 15.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 17.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 19.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 21.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 23.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 25.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 27.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 27.77,
+   "key": 40,
+   "length": 0.16,
+   "velocity": 0.37,
+   "slide": 0
+  },
+  {
+   "beat": 29.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 42.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 49.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 51.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 53.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 55.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 57.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 59.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 59.77,
+   "key": 40,
+   "length": 0.16,
+   "velocity": 0.37,
+   "slide": 0
+  },
+  {
+   "beat": 61.013,
+   "key": 37,
+   "length": 0.3,
+   "velocity": 0.94,
+   "slide": 0
+  }
+ ],
+ "harshness": 0.44,
+ "space": 0.11,
+ "cutoff": 9250
+}

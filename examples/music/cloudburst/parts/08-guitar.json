@@ -1,0 +1,257 @@
+{
+  "name": "Night wires",
+  "instrument": "guitar",
+  "bpm": 96,
+  "beats": 32,
+  "pan": -0.39,
+  "gain": 0.158,
+  "space": 0.34,
+  "harshness": 0.37,
+  "detune": 0.18,
+  "cutoff": 3620,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 8.0,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 8.018,
+      "key": 48,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 9.5,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 9.518,
+      "key": 48,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 10.74,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 10.758,
+      "key": 48,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 11.5,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 11.518,
+      "key": 48,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 12.0,
+      "key": 36,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 12.018,
+      "key": 43,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 13.5,
+      "key": 36,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 13.518,
+      "key": 43,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 14.74,
+      "key": 36,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 14.758,
+      "key": 43,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 15.5,
+      "key": 36,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 15.518,
+      "key": 43,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 16.0,
+      "key": 34,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 16.018,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 17.5,
+      "key": 34,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 17.518,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 18.74,
+      "key": 34,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 18.758,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 19.5,
+      "key": 34,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 19.518,
+      "key": 41,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 20.0,
+      "key": 33,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 20.018,
+      "key": 40,
+      "length": 0.32,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 20.75,
+      "key": 33,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 20.768,
+      "key": 40,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 21.5,
+      "key": 33,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 21.518,
+      "key": 40,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 22.25,
+      "key": 33,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 22.268,
+      "key": 40,
+      "length": 0.32,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 24.0,
+      "key": 38,
+      "length": 1.92,
+      "velocity": 0.63,
+      "slide": 0
+    },
+    {
+      "beat": 24.018,
+      "key": 45,
+      "length": 1.92,
+      "velocity": 0.63,
+      "slide": 0
+    }
+  ],
+  "attack": 0.007,
+  "low_cut": 102,
+  "width": 0.34,
+  "release": 0.45
+}

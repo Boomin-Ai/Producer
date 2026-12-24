@@ -35,6 +35,12 @@ impl RunClock {
         (self.total + advance, self.segment + advance)
     }
 
+    pub fn seek_paused(&mut self, seconds: f64) {
+        self.anchor = None;
+        self.segment = Duration::from_secs_f64(seconds);
+        self.total = self.segment;
+    }
+
     pub fn leave(&mut self) {
         if !self.show.is_empty() {
             *self = Self::default();

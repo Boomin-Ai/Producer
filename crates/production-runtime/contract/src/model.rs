@@ -115,13 +115,48 @@ pub enum CanvasFit {
 impl CanvasFit {
     fn is_reflow(&self) -> bool { *self == Self::Reflow }
 }
+/// Stage rotation selects a print from the same atlas on both outputs.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Carousel {
+    pub atlas: Id,
+    #[schemars(range(min = 3, max = 12))]
+    pub count: usize,
+    /// Landscape and vertical layout IDs, in that order.
+    pub layouts: [Id; 2],
+}
+
+impl Carousel {
+    pub const COUNTS: std::ops::RangeInclusive<usize> = 3..=12;
+}
+
+/// Unmodified letter and arrow bindings shared by the Set's paired outputs.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum CameraHotkey {
+    FlyForward, FlyBack, TruckLeft, TruckRight, Raise, Lower,
+    LookLeft, LookRight, LookUp, LookDown,
+    OrbitLeft, OrbitRight, OrbitUp, OrbitDown, Reset,
+}
+
+impl CameraHotkey {
+    pub fn valid_key(key: &str) -> bool {
+        matches!(key, "left" | "right" | "up" | "down")
+            || (key.len() == 1 && key.as_bytes()[0].is_ascii_lowercase())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Set {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera_hotkeys: BTreeMap<String, CameraHotkey>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub camera_roles: BTreeMap<Id, crate::camera_roles::CameraRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiktok_review: Option<crate::capability::TikTokReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carousel: Option<Carousel>,
     #[serde(default, skip_serializing_if = "crate::SetController::is_empty")]
     pub controller: crate::SetController,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -380,6 +415,19 @@ pub enum Paint {
     Graph { graph: Id },
     /// Digest-backed PNG artwork in the room asset library.
     Image { asset: Id, fit: Fit },
+    /// A portable, random-access RGBA frame source. The authoring process
+    /// renders CSS, simulation or physical layers into row-major PNG sheets.
+    /// Program never evaluates scripts or reads files while sampling them.
+    FrameSheet {
+        asset: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vertical: Option<Id>,
+        columns: u16,
+        frames: u16,
+        fps: u16,
+        #[serde(default)]
+        looping: bool,
+    },
     Solid {
         ink: Ink,
     },

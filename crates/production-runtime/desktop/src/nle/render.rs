@@ -17,6 +17,7 @@ pub(super) enum Target<'a> {
     Held(bool, &'a Paths),
     Grading(bool, &'a Paths, &'a grade_frame::Frame),
     Audio,
+    FloatMix,
     Movie(bool, &'a Path),
 }
 pub(super) fn size(portrait: bool, full: bool) -> (usize, usize) {
@@ -345,8 +346,8 @@ pub(super) fn command(
             "2"
         },
     ]);
-    let video = !matches!(target, Target::Audio);
-    let audio = matches!(target, Target::Audio | Target::Movie(..));
+    let video = !matches!(target, Target::Audio | Target::FloatMix);
+    let audio = matches!(target, Target::Audio | Target::FloatMix | Target::Movie(..));
     let portrait = matches!(
         target,
         Target::Picture(true)
@@ -632,6 +633,9 @@ pub(super) fn command(
     match target {
         Target::Picture(_) | Target::FullPicture(_) | Target::Held(..) | Target::Grading(..) => {
             cmd.args(["-an", "-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1"]);
+        }
+        Target::FloatMix => {
+            cmd.args(["-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"]);
         }
         Target::Audio => {
             cmd.args(["-vn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"]);

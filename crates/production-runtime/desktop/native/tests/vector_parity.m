@@ -57,6 +57,45 @@ static int checkFrames(void) {
     printf("%d Metal vs CPU vector and mask comparisons, largest channel difference %d\n",tests,worst);
     return 0;
 }
+// Exercise the same packed layer ABI on the live GPU and the software path.
+// Antialiasing at subpixel edges can vary, so measure premultiplied error.
+static int checkProceduralFrames(void) {
+    uint8_t gpu[192*108*4], cpu[sizeof(gpu)], again[sizeof(gpu)];
+    for (int kind=25;kind<=31;kind++)
+    for (int tall=0;tall<2;tall++) {
+        MCFrame f={tall?108:192,tall?192:108,1};
+        float row[164]={kind,.5f,.55f,.38f,12.f,1.f,.38f,1.f,.46f,
+                        1.f,.05f,.34f,.88f,.93f,1.f};
+        if(kind==28)row[6]=.64f;
+        if(kind==29){row[20]=tall?11:1;row[21]=tall?2:0;row[22]=.18f;}
+        if(kind==31)row[8]=.9f;
+        if(kind==26)row[6]=tall?0.f:1.f;
+        MCLayer p={0};
+        if(!materialize(f,42,1.5f,row,&p) || !drawGPU(f,&p,gpu,NULL))return 6;
+        drawCPU(f,&p,cpu);
+        double sum=0;
+        unsigned long visible=0;
+        for(size_t i=0;i<sizeof(gpu);i+=4) {
+            visible+=gpu[i+3];
+            sum+=abs(gpu[i+3]-cpu[i+3]);
+            for(int c=0;c<3;c++)
+                sum+=abs(gpu[i+c]*gpu[i+3]-cpu[i+c]*cpu[i+3])/255.;
+        }
+        if(visible<1000 || sum>sizeof(gpu)*1.5) {
+            fprintf(stderr,"kind %d tall %d mean error %.4f opacity %lu\n",kind,tall,sum/sizeof(gpu),visible);
+            return 7;
+        }
+        // Solids use an absolute yaw, independent of wall time.
+        if(kind==29)row[7]=-.5f;
+        if(!materialize(f,42,3.f,row,&p) || !drawGPU(f,&p,again,NULL) ||
+           !memcmp(again,gpu,sizeof(gpu)))return 8;
+        if(kind==29)row[7]=1.f;
+        if(!materialize(f,42,1.5f,row,&p) || !drawGPU(f,&p,again,NULL) ||
+           memcmp(again,gpu,sizeof(gpu)))return 9;
+    }
+    puts("14 procedural GPU/CPU and seek comparisons passed");
+    return 0;
+}
 int main(void) {
-    @autoreleasepool { return checkFrames(); }
+    @autoreleasepool { int result=checkFrames(); return result ? result : checkProceduralFrames(); }
 }

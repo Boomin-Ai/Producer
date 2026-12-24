@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
+mod set_camera;
+pub use set_camera::{SetCamera, SetCameraAction, SetCameras};
+mod stage_look;
+pub use stage_look::{valid_stage_look, StageLook, STAGE_LOOK_HOME};
+
 pub(crate) const GUEST_SOURCES: [&str; 2] = ["rtc-guest", "rtc-guest-2"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,11 +243,17 @@ pub struct RoomProject {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mfm_framing: MfmFraming,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub show_cues: crate::engine::show_lane::Lanes,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub controller_values: BTreeMap<String, BTreeMap<String, producer_production_contract::Value>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aic_camera_zoom: BTreeMap<String, u16>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub camera_framing: CameraFraming,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set_cameras: SetCameras,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stage_looks: BTreeMap<String, BTreeMap<String, StageLook>>,
     #[serde(default, skip_serializing_if = "crate::live_sources::empty")]
     pub live_sources: Arc<crate::live_sources::Book>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -596,6 +607,8 @@ impl RoomProject {
             controller: Default::default(),
             camera_roles: Default::default(),
             tiktok_review: None,
+            carousel: None,
+            camera_hotkeys: Default::default(),
             participant_inputs: Default::default(),
             canvas_fit: Default::default(),
             graphs: Default::default(),
@@ -728,9 +741,12 @@ impl RoomProject {
         Self {
             mfm_direction: HostDirection::default(),
             mfm_framing: Default::default(),
+            show_cues: Default::default(),
             controller_values: Default::default(),
             aic_camera_zoom: Default::default(),
             camera_framing: Default::default(),
+            set_cameras: Default::default(),
+            stage_looks: Default::default(),
             live_sources: Default::default(),
             aic_last_segment: None,
             last_show_segments: BTreeMap::new(),
@@ -965,6 +981,9 @@ impl RoomProject {
         Ok(())
     }
     fn validate_room(&self) -> Result<()> {
+        self.validate_set_cameras()?;
+        anyhow::ensure!(self.stage_looks.values().flat_map(|m| m.values()).all(|v| valid_stage_look(*v)),
+            "Invalid Set lighting, reveal or card");
         if self.version != 1 || self.room.is_empty() || self.room.len() > 128 {
             bail!("Invalid room project");
         }
@@ -1046,7 +1065,7 @@ impl RoomProject {
         }
         self.select_compiled_sequence(compile::compile(&render)?)
     }
-    fn select_compiled_sequence(&self, mut plan: compile::Plan) -> Result<Arc<compile::Plan>> {
+    pub(crate) fn select_compiled_sequence(&self, mut plan: compile::Plan) -> Result<Arc<compile::Plan>> {
         if self.rendering_show {
             let segment = self.active_segment()?.context("No segment selected for program")?;
             if let Some(id) = &segment.sequence {

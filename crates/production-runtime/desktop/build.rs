@@ -32,6 +32,7 @@ fn main() {
         println!("cargo:rerun-if-changed=native/render_graph.inc");
         println!("cargo:rerun-if-changed=native/rehearsal_timing.inc");
         println!("cargo:rerun-if-changed=native/geometry.inc");
+        println!("cargo:rerun-if-changed=native/scene_graph.inc");
         if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
             let extension = "../../../shared/macos/virtual_camera_extension.m";
             println!("cargo:rerun-if-changed={extension}");

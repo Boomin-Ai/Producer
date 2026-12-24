@@ -467,11 +467,14 @@ impl Session {
         if self.player.hd.warm.as_ref().is_some_and(|(old, view)| doc.ptr_eq(old) && self.view == *view) {
             return false;
         }
-        let restore_only = self.player.direct.ready(&self.edit, &self.paths)
+        // A long timeline may already have a complete prepared pair. Look
+        // it up once, without starting an automatic encode on a cache miss.
+        let direct = self.player.direct.ready(&self.edit, &self.paths)
             || self.player.direct.pending();
-        let eligible = self.edit.duration() > 0
-            && self.edit.duration() <= 30 * u64::from(self.edit.fps)
-            && (restore_only || self.edit.titles.iter().any(|t| t.style.motion.is_some()));
+        let duration = self.edit.duration();
+        let restore_only = direct || duration > 30 * u64::from(self.edit.fps);
+        let eligible = duration > 0
+            && (direct || self.edit.titles.iter().any(|t| t.style.motion.is_some()));
         self.player.hd.warm = Some((doc, self.view));
         if eligible {
             self.queue_hd(true, restore_only);

@@ -90,6 +90,11 @@ pub struct GraphSpec {
     pub params: [f32; 4],
     pub groups: u64,
 }
+#[repr(C)]
+pub(crate) struct GraphParams {
+    pub slot: u32,
+    pub values: [f32; 4],
+}
 /// Immutable GPU text resources, prepared on the control lane. Metal command
 /// encoding retains textures until completion; swapping a scene never mutates
 /// a texture referenced by an in-flight frame.
@@ -97,6 +102,27 @@ pub struct TextCache(NonNull<c_void>);
 unsafe impl Send for TextCache {}
 unsafe impl Sync for TextCache {}
 impl TextCache {
+    pub(crate) fn with_params(&self, updates: &[GraphParams]) -> Result<Self> {
+        // The FFI copies every supplied vec4 and returns a new retained handle.
+        let ptr = unsafe { nr_text_cache_params(self.0.as_ptr(), updates.as_ptr(), updates.len()) };
+        NonNull::new(ptr).map(Self).context("Invalid fragment control update")
+    }
+    /// The control worker uploads a new member once. Both Program outputs
+    /// borrow this immutable texture until Metal takes its own references.
+    pub(crate) fn audience_member(pixels: &image::RgbaImage) -> Result<Self> {
+        anyhow::ensure!(pixels.dimensions() == (768, 768), "Expected a 768 × 768 audience badge");
+        Self::with_graphs(&[TextSpec {
+            rgba: pixels.as_ptr(),
+            value: std::ptr::null(),
+            width: pixels.width(),
+            height: pixels.height(),
+            font_size: 0.,
+            weight: 0,
+            align: 0,
+            single_line: 0,
+        }], &[])
+    }
+
     pub fn dj_title(value: &str) -> Result<Self> {
         let value=CString::new(value)?;
         Self::with_graphs(&[TextSpec {
@@ -161,8 +187,10 @@ unsafe extern "C" {
     fn nr_screen_capture(room: *mut c_void, target: i32);
     fn nr_stop(room: *mut c_void);
     fn nr_text_cache(text: *const TextSpec, count: usize, graphs: *const GraphSpec, graph_count:usize, error:*mut c_char, error_capacity:usize) -> *mut c_void;
+    fn nr_text_cache_params(cache: *mut c_void, updates: *const GraphParams, count: usize) -> *mut c_void;
     fn nr_text_cache_release(cache: *mut c_void);
     fn nr_prepare(room: *mut c_void, w0: u32, h0: u32, w1: u32, h1: u32) -> i32;
+    fn nr_configure_render_thread(room: *mut c_void, private_preview: i32);
     fn CVPixelBufferGetWidth(buffer: *mut c_void) -> usize;
     fn CVPixelBufferGetHeight(buffer: *mut c_void) -> usize;
     fn nr_set_rehearsal_timing(handle: *mut c_void, active: bool);
@@ -189,6 +217,7 @@ unsafe extern "C" {
         shader: *const c_char,
         scene: *const f32,
         resonance:i32,
+        audience_member: *mut c_void,
     ) -> i32;
     fn nr_record_start(
         room: *mut c_void,
@@ -400,10 +429,19 @@ impl PosterFrames {
     }
 }
 
+// Only allocated during a Dev benchmark. Channels 0..3 hold delivered
+// camera/landscape/portrait stamps, 3..5 hold the camera PTS sampled by
+// accepted draws. Match those draws to completed outputs by PTS and revision.
+#[cfg(debug_assertions)]
+type GraphStamps = Arc<OnceLock<[Mutex<Vec<(f64, f64, u64)>>; 5]>>;
+
 pub struct Shared {
     // A single Studio reader observes the completed output pair. The token
     // coalesces automatically if the reader is already processing the last one.
     pub(crate) monitor_reader: OnceLock<std::thread::Thread>,
+    // Allocated only by the explicit Dev camera benchmark. No retained pixels.
+    #[cfg(debug_assertions)]
+    pub(crate) graph_stamps: GraphStamps,
     pub extra_frames: [Mutex<Option<Arc<Frame>>>; 4],
     pub recorder: crate::recording::Recorder,
     pub broadcast:crate::broadcast::Broadcast,
@@ -446,6 +484,8 @@ impl Shared {
                 clips:Default::default(),
                 frames: std::array::from_fn(|_| Mutex::new(None)),
                 monitor_reader: OnceLock::new(),
+                #[cfg(debug_assertions)]
+                graph_stamps: Default::default(),
                 poster_frames: OnceLock::new(),
                 statuses: std::array::from_fn(|_| Mutex::new(String::new())),
                 first_revision_at: Default::default(),
@@ -617,6 +657,14 @@ extern "C" fn frame_callback(
         let previous = slot.replace(frame);
         shared.counts[index].fetch_add(1, Ordering::Relaxed);
         drop(slot);
+        #[cfg(debug_assertions)]
+        if let Some(stamps) = shared.graph_stamps.get() {
+            let channel = match index { 0 => Some(0), 3 | 4 => Some(index-2), _ => None };
+            if let Some(channel) = channel {
+                let delivered = host_time();
+                stamps[channel].lock().unwrap().push((at, delivered, generation));
+            }
+        }
         if index == 4 {
             if let Some(reader) = shared.monitor_reader.get() {
                 reader.unpark();
@@ -909,7 +957,8 @@ unsafe impl Send for RenderHandle {}
 unsafe impl Sync for RenderHandle {}
 pub type GradeSlots = Arc<std::sync::RwLock<[[f32; 4]; 8]>>;
 #[derive(Clone)]
-pub struct RenderTarget(Arc<std::sync::RwLock<Option<RenderHandle>>>, GradeSlots, Option<crate::engine::motion_output::Bus>);
+pub struct RenderTarget(Arc<std::sync::RwLock<Option<RenderHandle>>>, GradeSlots, Option<crate::engine::motion_output::Bus>,
+    #[cfg(debug_assertions)] GraphStamps);
 #[repr(C)]
 struct NativeSceneMix {
     draws: *const Draw,
@@ -996,7 +1045,7 @@ impl RenderTarget {
         outgoing: Option<&OutgoingScene>,
         badge: Option<(&crate::authored_set::motion::Track, f64)>,
     ) -> bool {
-        self.render_world(output,w,h,draws,frames,text,dj_title,input_grades,at,revision,outgoing,badge,None)
+        self.render_world(output,w,h,draws,frames,text,dj_title,input_grades,at,revision,outgoing,badge,None,None)
     }
 
     pub(crate) fn render_world(
@@ -1014,6 +1063,7 @@ impl RenderTarget {
         outgoing: Option<&OutgoingScene>,
         badge: Option<(&crate::authored_set::motion::Track, f64)>,
         world: Option<World<'_>>,
+        audience_member: Option<&TextCache>,
     ) -> bool {
         let target = self.0.read().unwrap();
         let Some(handle) = target.as_ref() else { return false };
@@ -1021,7 +1071,7 @@ impl RenderTarget {
             .each_ref()
             .map(|f| f.as_ref().map_or(std::ptr::null_mut(), |f| f.ptr.as_ptr()));
         let grades = *self.1.read().unwrap();
-        let divisor = if badge.is_some_and(|(track,_)|track.hero) { 2 } else { 6 };
+        let divisor = badge.map_or(6, |(track, _)| track.divisor());
         let badge = badge.and_then(|(track,seconds)| track.sample(seconds,w,h));
         let motion = self.2.as_ref().and_then(|bus| bus.frame(revision, at, w, h));
         // The native call copies the table into command-owned memory before returning.
@@ -1045,7 +1095,7 @@ impl RenderTarget {
             Some(World::Undertow(frame))=>(Some(frame.uniforms(w,h)),MEDUSA_SHADER,0),
             None=>(None,"",0),
         };
-        unsafe {
+        let accepted = unsafe {
             nr_render_scene_world(
                 handle.0.as_ptr(),
                 output as u32,
@@ -1065,8 +1115,18 @@ impl RenderTarget {
                 badge.as_ref().map_or(std::ptr::null(), std::ptr::from_ref), divisor,
                 shader.as_ptr().cast(),
                 scene.as_ref().map_or(std::ptr::null(), |data|data.as_ptr().cast()), resonance,
+                audience_member.map_or(std::ptr::null_mut(), |cache| cache.0.as_ptr()),
             ) != 0
+        };
+        #[cfg(debug_assertions)]
+        if let Some(stamps) = self.3.get() {
+            if accepted && draws.iter().any(|d| d.kind == 1 && d.source == 0 && d.opacity > 0.) {
+                if let Some(camera) = &frames[0] {
+                    stamps[3 + output].lock().unwrap().push((at, camera.at, revision));
+                }
+            }
         }
+        accepted
     }
 }
 
@@ -1116,12 +1176,18 @@ impl NativeRoom {
             bail!("Native Metal renderer could not start");
         };
         Ok(Self {
-            target: RenderTarget(Arc::new(std::sync::RwLock::new(Some(RenderHandle(ptr)))), Default::default(), None),
+            target: RenderTarget(Arc::new(std::sync::RwLock::new(Some(RenderHandle(ptr)))), Default::default(), None,
+                #[cfg(debug_assertions)] shared.graph_stamps.clone()),
             ptr,
             context,
             shared,
             audio,
         })
+    }
+    /// Set the submission class before publishing the GPU target to other workers.
+    pub(crate) fn configure_render_thread(&mut self, private_preview: bool) {
+        // SAFETY: this worker owns the room and has not shared the target yet.
+        unsafe { nr_configure_render_thread(self.ptr.as_ptr(), i32::from(private_preview)) }
     }
     pub fn prepare(&self, sizes: [producer_native_media::boundary::OutputSize; 2]) -> Result<()> {
         let _gate = self.target.0.write().unwrap();

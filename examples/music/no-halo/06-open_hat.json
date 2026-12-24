@@ -1,0 +1,89 @@
+{
+ "name": "Steam",
+ "instrument": "open_hat",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.17342,
+ "notes": [
+  {
+   "beat": 1.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 7.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 9.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 15.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 17.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 23.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 25.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 41.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 49.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 55.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 57.52,
+   "key": 44,
+   "length": 0.35,
+   "velocity": 0.82,
+   "slide": 0
+  }
+ ],
+ "pan": -0.32,
+ "decay": 0.57,
+ "space": 0.32
+}

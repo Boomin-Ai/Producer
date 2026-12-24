@@ -1,14 +1,14 @@
 //! Declarative Motion starters and reusable compositions from all timelines
 //! in the open project. Every insertion takes an independent editable copy.
 use super::*;
-use producer_production_contract::editorial::{Composition, MotionLayer, MotionScene};
+use producer_production_contract::editorial::{put_key, Composition, MotionLayer, MotionScene};
 use producer_production_contract::{
     geometry::{GeometryScene, Mesh},
     GraphPass, Set,
 };
 use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 
-const STARTERS: &[&str] = &["Stardust", "Solar tide"];
+const STARTERS: &[&str] = &["Pressure", "Stardust", "Solar tide"];
 
 // A Set can contain independent scenes for different layouts. Prefer the
 // mounted landscape view, then fall back to the first reusable geometry.
@@ -100,6 +100,33 @@ fn import_set(s: &mut Studio) {
     titles::place_composition(s, t, start);
 }
 
+// Author the hits as ordinary editable keys. Nothing depends on a playing
+// audio file, so scrubbing, private previews and a live Take see the same pose.
+fn pressure(fps: u32) -> Vec<MotionLayer> {
+    use crate::rune_studio::timeline::inspector::creative::composition::new_layer;
+    let mut layers = vec![MotionLayer {
+        color: "#020207".into(),
+        accent: "#0C040F".into(),
+        ..new_layer("fill")
+    }];
+    let duration = u64::from(fps) * 4;
+    for kind in ["speaker", "embers", "filaments"] {
+        let mut layer = new_layer(kind);
+        for hit in [0_u64, 800, 1200, 2000, 2400, 3200] {
+            for (ms, drive) in [(hit, 1.), (hit + 90, 0.55), (hit + 300, 0.05)] {
+                let frame = (ms * u64::from(fps) + 500) / 1000;
+                let at = frame.min(duration.saturating_sub(1));
+                if ms == hit && at > 0 {
+                    put_key(&mut layer.keys, "detail", at - 1, 0.05);
+                }
+                put_key(&mut layer.keys, "detail", at, drive);
+            }
+        }
+        layers.push(layer);
+    }
+    layers
+}
+
 fn starter(name: &str, fps: u32) -> Option<Title> {
     let layer = |kind: &str, color: &str, accent: &str| MotionLayer {
         id: kind.into(),
@@ -109,6 +136,7 @@ fn starter(name: &str, fps: u32) -> Option<Title> {
         ..Default::default()
     };
     let layers = match name {
+        "Pressure" => pressure(fps),
         "Stardust" => vec![
             MotionLayer {
                 speed: 0.08,
@@ -353,7 +381,10 @@ pub(super) fn shelf(s: &Studio, g: Geometry, filter: &str) -> Option<El> {
     let n = &s.nle;
     let include = |key: &str, t: &Title| {
         (!n.ui.favorite_only || n.favorite(key))
-            && (t.text.to_lowercase().contains(filter) || "motion".contains(filter))
+            && (t.text.to_lowercase().contains(filter)
+                || "motion".contains(filter)
+                || t.style.motion.as_ref().and_then(|m| m.composition.as_ref())
+                    .is_some_and(|c| c.layers.iter().any(|layer| layer.kind.contains(filter))))
     };
     let mut section = col().w_full().gap(7.);
     let mut any = false;
@@ -388,7 +419,7 @@ pub(super) fn shelf(s: &Studio, g: Geometry, filter: &str) -> Option<El> {
         }
         any = true;
         // Keep the visible working set below the thumbnail cache capacity,
-        // including the two starters and the hovered sample strip.
+        // including the starters and the hovered sample strip.
         const PAGE: usize = 12;
         let pages = items.len().div_ceil(PAGE);
         let page = n.ui.assets.motion_page.min(pages - 1);
@@ -430,6 +461,30 @@ pub(super) fn shelf(s: &Studio, g: Geometry, filter: &str) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_starter_keeps_its_impulses_aligned_and_editable() {
+        for fps in [24, 25, 30, 60] {
+            let title = starter("Pressure", fps).unwrap();
+            let motion = title.style.motion.as_ref().unwrap();
+            assert!(motion.valid_for(&title));
+            assert!(motion.inputs.is_empty());
+            let mut layers = motion.composition.as_ref().unwrap().layers.clone();
+            assert_eq!(
+                layers.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(),
+                ["fill", "speaker", "embers", "filaments"]
+            );
+            for layer in &layers[1..] {
+                assert_eq!(layer.sample("detail", 0), 1.);
+                assert!(layer.sample("detail", u64::from(fps) / 3) < 0.2);
+                assert_eq!(layer.sample("detail", u64::from(fps) * 2 - 1), 0.05);
+                assert_eq!(layer.sample("detail", u64::from(fps) * 2), 1.);
+            }
+            put_key(&mut layers[1].keys, "detail", 0, 0.4);
+            assert_eq!(layers[1].sample("detail", 0), 0.4);
+            assert_eq!(layers[2].sample("detail", 0), 1.);
+        }
+    }
 
     #[test]
     fn motion_set_copy_prefers_current_layout_and_keeps_room_inputs_private() {

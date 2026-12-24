@@ -1,0 +1,29 @@
+// A pinprick of light becomes a broadcast mast. Its wavefront moves out
+// over the buildings from the same point as the source.
+let city=textureSampleLevel(input0,linear_sampler,uv,0.).rgb;
+let p=(uv-.5)*aperture;
+let x=shot+progress;
+let height=smoothstep(1.,2.95,x);
+let air=smoothstep(1.85,2.2,x);
+let y=mix(-.05,-.21,height)+.045*sin(now*.8);
+let pos=p-vec2<f32>(-.044*sin(now),y);
+let r=length(pos);
+let h=pos.y;
+let peak=surge.x;
+let lineColor=select(vec3<f32>(1.,.54,.12),vec3<f32>(.25,.95,1.),frame.params.x>.5);
+let core=vec3<f32>(1.,.92,.72);
+let spike=step(0.,h)*air;
+let stem=abs(pos.x)-(.003+max(0.,h)*.035);
+let spire=(1.-smoothstep(0.,.002,stem))*spike;
+let line=exp(-abs(stem)*562.)*spike;
+let lit=step(.65,fract(h*75.+now))*step(.009,abs(pos.x))*spire;
+let base=mix(city,vec3<f32>(.006,.008,.015),spire)+lineColor*(line*.43+lit*.39);
+let glow=(.12+.88*smoothstep(.38,1.,x)+.53*peak);
+let glint=exp(-r*14.)+exp(-abs(pos.y)*372.-abs(pos.x)*6.);
+let shotWidth=.004+.016*peak;
+let central=1.-smoothstep(shotWidth,shotWidth+.004,r);
+let wave=fract(r*3.4-surge.y*7.-now*.29);
+let wake=pow(wave,12.)*exp(-r*2.4)*smoothstep(.71,2.95,x);
+let broadcast=exp(-110.*abs(r-surge.z*.78))*(1.-surge.z);
+let rainbows=lineColor*glint*glow+core*central+mix(vec3<f32>(.17,.43,1.),lineColor,energy.z)*(wake*(.59+energy.x)+.67*broadcast*air);
+return vec4<f32>(base+rainbows*(1.-smoothstep(3.94,4.38,x)),1.);

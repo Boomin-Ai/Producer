@@ -1,0 +1,39 @@
+{
+  "name": "Wash",
+  "instrument": "crash",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0.27,
+  "gain": 0.13,
+  "space": 0.48,
+  "harshness": 0.024,
+  "detune": 0.27,
+  "cutoff": 10100,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 8.019,
+      "key": 41,
+      "length": 2.3,
+      "velocity": 0.31,
+      "slide": 0
+    },
+    {
+      "beat": 16.022,
+      "key": 43,
+      "length": 2.46,
+      "velocity": 0.42,
+      "slide": 0
+    },
+    {
+      "beat": 24.007,
+      "key": 41,
+      "length": 2.82,
+      "velocity": 0.72,
+      "slide": 0
+    }
+  ],
+  "low_cut": 500,
+  "width": 0.57,
+  "attack": 0.021
+}

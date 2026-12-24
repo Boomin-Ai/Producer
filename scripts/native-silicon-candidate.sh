@@ -102,6 +102,14 @@ compile)
   ditto protocol/editorial "$app/Contents/Resources/protocol/editorial"
   cp "$release_dir/producer-native-room" "$bin/producer"
   ditto assets/starter-audio "$app/Contents/Resources/starter-audio"
+  # Compile only the bundled catalogue, with no local studio or music inputs.
+  PRODUCER_DEV_BINARY="$bin/producer" "$app/Contents/Resources/ProducerMotion/node" --jitless \
+    scripts/authoring/edition/shelf.mjs "$app"
+  if [[ "$(uname -m)" == arm64 && "${PRODUCER_CHROMIUM_DEV:-0}" != 1 ]]; then
+    test_binary=$(jq -rs 'map(select(.profile.test == true and .target.name == "producer-native-room" and .executable != null)) | last.executable' "$RUNNER_TEMP/shell-test-messages.jsonl")
+    PRODUCER_DEV_EDITION="$app/Contents/Resources/Edition" "$test_binary" --ignored --test-threads=1 \
+      edition_standalone_cards_start_at_the_intended_live_shot edition_all_packages_in_one_private_studio
+  fi
   # Rune's release binary omits headless tooling. Test the signed application through
   # its normal launch and run the scripted Rune checks with a tooling build.
   for exe in producer producer-core producer-rtc gh ffmpeg; do [[ "$(lipo -archs "$bin/$exe")" == arm64 ]]; done

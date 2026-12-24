@@ -18,7 +18,8 @@ test('all reference compositions compile without external media',()=>{
 })
 test('default MCP and CLI agree on timeline and set references',()=>{
   const cli=join(import.meta.dirname,'../producer.mjs')
-  const args=[{}, {name:'undertow',cue:'east'}, {name:'resonance'}, {name:'world'}]
+  const args=[{}, {name:'undertow',cue:'east'}, {name:'resonance'}, {name:'world'},
+    {name:'gimbal'},{name:'gimbal-live'},{name:'pressure'}, {name:'pressure-live'}, {name:'first-light'}]
   const input=args.map((a,id)=>JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name:'producer_reference',arguments:a}})).join('\n')+'\n'
   const replies=execFileSync(process.execPath,[cli,'serve','unused',import.meta.dirname],{input,encoding:'utf8'}).trim().split('\n').map(JSON.parse)
   for(const [i,a] of args.entries()) assert.deepEqual(JSON.parse(replies[i].result.content[0].text),JSON.parse(execFileSync(process.execPath,[cli,'reference',...Object.values(a)])))
@@ -60,4 +61,24 @@ test('world gallery contains portable dual-frame voice designs',()=>{
     }
   }
   assert.throws(()=>validateWorld({...reference('world').resonance.world,clock:'random'}))
+})
+
+test('Pressure exposes the same native loop on the timeline and the live opener',()=>{
+  const {motion,fps,cuts}=reference('pressure')
+  assert.equal(cuts.length,0)
+  const {edit}=applyMotion({edit:{fps,titles:[],clips:[]}},motion)
+  const {motionBadge,looks}=reference('pressure-live')
+  assert.equal(motionBadge.fps,fps)
+  assert.deepEqual(motionBadge.cues,edit.titles)
+  const layers=edit.titles[0].style.motion.composition.layers
+  assert.deepEqual(layers.map(l=>l.kind),['embers','speaker','filaments'])
+  for(const l of layers)assert.ok(l.keys.some(k=>k.property==='detail'&&k.value===1))
+  assert.equal(looks[0].id,motionBadge.fullLook)
+  assert.ok(!looks[0].layers.some(l=>l.content.kind==='source'))
+  for(const look of looks.slice(1)){
+    const size=look.id===motionBadge.heroLook ? .5 : 1/6
+    for(const l of look.layers.filter(l=>l.content.kind==='source')){
+      for(const [x,y] of [l.landscape,l.vertical])assert.ok(x>=size || y>=size)
+    }
+  }
 })

@@ -1,0 +1,297 @@
+{
+ "name": "Knock",
+ "instrument": "kick",
+ "bpm": 96,
+ "beats": 48,
+ "gain": 0.745,
+ "touch": 1,
+ "detune": 0,
+ "notes": [
+  {
+   "beat": 4,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 5.54,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 6.28,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 7.525,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 8,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 8.78,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 9.55,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 10.51,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 12,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 12.515,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 13.791,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 14.53,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 16.798,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 18.018,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 18.54,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 19.79,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 20,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 21.54,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 22.28,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 23.525,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 36,
+   "length": 0.29,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 28.798,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 30.018,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 30.54,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 31.79,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 33.54,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 34.28,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 35.525,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 36.78,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 37.55,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 38.51,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 40.515,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 41.791,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 42.53,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.82,
+   "slide": 0
+  },
+  {
+   "beat": 44,
+   "key": 36,
+   "length": 0.33,
+   "velocity": 1,
+   "slide": 0
+  }
+ ],
+ "decay": 0.255,
+ "low_cut": 15,
+ "punch": 0.34,
+ "compression": 0.19,
+ "harshness": 0.46,
+ "cutoff": 7800
+}

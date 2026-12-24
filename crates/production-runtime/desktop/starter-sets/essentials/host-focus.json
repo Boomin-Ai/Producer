@@ -1,0 +1,57 @@
+{
+  "op": "authorSet",
+  "id": "host-focus",
+  "looks": [
+    {
+      "id": "main",
+      "layers": [
+        {
+          "id": "host",
+          "landscape": [
+            0,
+            0,
+            0.668,
+            1
+          ],
+          "vertical": [
+            0,
+            0,
+            1,
+            0.668
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "guest",
+          "landscape": [
+            0.672,
+            0,
+            0.32799999999999996,
+            1
+          ],
+          "vertical": [
+            0,
+            0.672,
+            1,
+            0.32799999999999996
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "rtc-guest",
+            "fit": "cover"
+          }
+        }
+      ]
+    }
+  ]
+}

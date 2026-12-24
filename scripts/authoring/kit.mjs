@@ -3,7 +3,7 @@ const unit=[0,1], xy={x:unit,y:unit,opacity:unit}
 const props={
   text:{...xy,size:[.01,.3]},
   clip:{...xy,scale:[.1,3],width:[.1,2],height:[.1,2],rotation:[-360,360],contrast:[-1,1],saturation:[-1,1]},
-  shape:{x:[-1,2],y:[-1,2],opacity:unit,width:unit,size:[0,4],angle:[-3600,3600],speed:[-10,10],detail:unit}
+  shape:{x:[-1,2],y:[-1,2],opacity:unit,width:unit,size:[0,4],angle:[-3600,3600],speed:[-10,10],detail:unit,blur:unit}
 }
 function requireValue(ok,field){
   if(!ok) throw Error('Invalid motion '+field)
@@ -142,5 +142,9 @@ function nDefault(name){return name==='ripple'?3:name==='shutter'?2:10}
 export function pathShape(cue) {
   requireValue(cue.invert === undefined, 'use a mask layer to invert')
   return {nodes: structuredClone(cue.nodes), detail: cue.detail ?? 0,
+    ...('pose' in cue ? {pose: structuredClone(cue.pose)} : {}),
+    ...('brush' in cue ? {brush: cue.brush} : {}),
+    ...('finish' in cue ? {finish: cue.finish} : {}),
+    ...('environment' in cue ? {environment: structuredClone(cue.environment)} : {}),
     accent: cue.accent ?? cue.color ?? '#FFFFFF', strokeOnly: cue.strokeOnly ?? false}
 }

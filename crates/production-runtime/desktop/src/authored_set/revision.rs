@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-pub const EDIT_GUIDE: &str = r#"Use change {op:"tiktokReview",value:<adapter declaration or null>} to configure review actions and placement on any set. For any set, add or update one global overlay with {op:"globalCue",value:{id,label,layers:[...]}}. For authored sets use {op:"globalCues",value:[...]} to replace the cue list, preserving other cues from the manifest. For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To add a layer to a blank or existing look use {op:"addLayer",look,value:<authorSet layer>}. For any set, use changes {op:"controller",value:{fields,sections}} to define an operator panel. Use {op:"cameraRoles",value:<cameraRoles>} to edit shared camera inputs and per-layout zoom support. Read the authorSet guide for field and binding shapes. For a reorder use {op:"moveControl",field,section,index} or {op:"moveSection",section,index}. Index is zero-based in the destination after removal. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
+pub const EDIT_GUIDE: &str = r#"Edit a shared scene property with {op:"sceneProperty",object,property,value}, adding look for a single view. Replace one object with {op:"sceneObject",object,value}. Use change {op:"tiktokReview",value:<adapter declaration or null>} to configure review actions and placement on any set. For any set, add or update one global overlay with {op:"globalCue",value:{id,label,layers:[...]}}. For authored sets use {op:"globalCues",value:[...]} to replace the cue list, preserving other cues from the manifest. For a selected authoredDesign, edit its stable IDs using submit_set with candidate {op:"editAuthoredSet",id,changes:[...]}. To add a layer to a blank or existing look use {op:"addLayer",look,value:<authorSet layer>}. For any set, use changes {op:"controller",value:{fields,sections}} to define an operator panel. Use {op:"cameraRoles",value:<cameraRoles>} to edit shared camera inputs and per-layout zoom support. Read the authorSet guide for field and binding shapes. For a reorder use {op:"moveControl",field,section,index} or {op:"moveSection",section,index}. Index is zero-based in the destination after removal. To shift a layer use {op:"translate",look,layer,vertical:[dx,dy]} or landscape, in fractions of the output. Native preserves the size, the other view and attached path endpoints. For exact new bounds use {op:"frame",look,layer,vertical:[x,y,width,height]}. For an unambiguous numeric request whose targets are in the manifest, submit the scoped edit directly. Producer renders every look for operator review. Use private image inspection when judging a visual choice. Coordinates are normalized. To constrain a slot to a pixel ratio use {op:"aspect",look,layer,value:{width:1,height:1}} or value:null to release it. For text/image/source replace content with {op:"content",look,layer,value}; for one local style use {op:"style",look,layer,value}; to change all uses of a named style use {op:"sharedStyle",style:"headline",value:<SurfaceStyle>}. To edit a named attachment use {op:"anchor",look,layer,anchor,vertical:[u,v]} or landscape. For one typed material control use {op:"materialParam",material,param:"motion.periodSeconds",value:5}; for a custom WGSL replacement use {op:"material",material,value}. Inspect authoredLook, authoredStyle or authoredMaterial by id for details. If compiled and authored revisions diverged, offer to continue with the compiled set or recover the saved source in a separate set. For requested recovery use {op:"recoverAuthoredSet",from:"old-id",id:"unused-id"} and review the rebuilt copy."#;
 
 fn authored_set_hash(set: &Set) -> Result<String> {
     if set.tiktok_review.is_none() { return hash(set); }
@@ -61,6 +61,21 @@ impl SavedDesign {
         Ok(&self.source_hash)
     }
 
+    /// Mirror keyboard-only edits when the authored and compiled versions match.
+    pub(crate) fn with_camera_hotkeys(&self, id: &str, before: &Set, after: &Set) -> Result<Option<Self>> {
+        if before.camera_hotkeys == after.camera_hotkeys || self.verify(id, before).is_err() {
+            return Ok(None);
+        }
+        let mut expected = before.clone();
+        expected.camera_hotkeys.clone_from(&after.camera_hotkeys);
+        if &expected != after {
+            return Ok(None);
+        }
+        let mut source = self.source.clone();
+        source["cameraHotkeys"] = json!(after.camera_hotkeys);
+        Ok(Some(Self::new(source, after)?))
+    }
+
     /// Refresh an export copy's authored camera defaults after its original revision has been verified.
     pub(crate) fn with_camera_roles(&self, set: &Set) -> Result<Self> {
         let mut source = self.source.clone();
@@ -82,6 +97,41 @@ impl SavedDesign {
 
     // A studio binding changes the source on every layout node with this stable path.
     // Mirror that native operation in the authored source so a later edit keeps the device.
+    /// View wiring takes precedence over a shared object's defaults. Only
+    /// explicit sourceLayer links follow a stage role, never a matching device ID.
+    pub(crate) fn source_layer(&self, look: &str, pass: &str, index: usize) -> Option<&str> {
+        let scene = self.source.get("scene")?;
+        let view = scene.get("views")?.get(look)?;
+        let inputs = view.get("inputs").and_then(|items| items.get(pass))
+            .or_else(|| scene.get("objects")?.get(pass)?.get("inputs"))?;
+        let input = inputs.get(index)?;
+        if input["kind"] == "sourceLayer" { input["id"].as_str() } else { None }
+    }
+
+    pub(crate) fn sync_layer_inputs(&self, after: &mut Set) -> Result<()> {
+        use producer_production_contract::{Content, GraphInput, GraphPass};
+        if self.source.get("scene").is_none() { return Ok(()) }
+        for (layout, graph) in &after.output_graphs {
+            let Some(look) = layout.strip_suffix("-landscape")
+                .or_else(|| layout.strip_suffix("-vertical")) else { continue };
+            let Some(target) = after.graphs.get_mut(graph) else { continue };
+            for pass in &mut target.passes {
+                let (GraphPass::Fragment { id, inputs, .. } | GraphPass::Geometry { id, inputs, .. }) = pass else { continue };
+                for (index, input) in inputs.iter_mut().enumerate() {
+                    let Some(layer) = self.source_layer(look, id, index) else { continue };
+                    let node = after.layouts.get(layout).and_then(|l|
+                        l.root.children.iter().find(|n| n.id == layer));
+                    let Some(Content::Source { source, .. }) = node.map(|n| &n.content)
+                        else { bail!("Missing source layer {look}/{layer}") };
+                    let GraphInput::Source { id: slot } = input
+                        else { bail!("Invalid source input {look}/{id}") };
+                    slot.clone_from(source);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn rebound(
         &self,
         id: &str,
@@ -199,6 +249,8 @@ impl SavedDesign {
         if let Some(cues) = self.source.get("globalCues") { manifest["globalCues"] = cues.clone(); }
         manifest["controller"] = json!(set.controller);
         manifest["cameraRoles"] = json!(set.camera_roles);
+        if !set.camera_hotkeys.is_empty() { manifest["cameraHotkeys"] = json!(set.camera_hotkeys); }
+        if let Some(carousel) = &set.carousel { manifest["carousel"] = json!(carousel); }
         if self.source.get("styles").is_some() { manifest["styles"] = self.inspect("authoredStyle", ""); }
         manifest
     }
@@ -230,6 +282,8 @@ struct Edit {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
+    SceneProperty { object: String, property: String, value: Value, look: Option<String> },
+    SceneObject { object: String, value: Value },
     AddLayer { look: String, value: Value },
     MoveSection { section: String, index: usize },
     MoveControl { field: String, section: String, index: usize },
@@ -305,6 +359,21 @@ fn layer_mut<'a>(source: &'a mut Value, look_id: &str, layer_id: &str) -> Result
 
 fn apply_change(source: &mut Value, change: Change) -> Result<()> {
     match change {
+        Change::SceneProperty { object, property, value, look } => {
+            let scene = source.get_mut("scene").context("No authored scene")?;
+            let original = scene["objects"][&object]["properties"].get(&property)
+                .with_context(||format!("No scene property {object}.{property}"))?;
+            super::scene::check_change(original, &value)?;
+            if let Some(name)=look {
+                let view=scene["views"].get_mut(&name).context("No such view")?;
+                view["overrides"][format!("{object}.{property}")]=value;
+            } else {
+                scene["objects"][object]["properties"][property]=value;
+            }
+        }
+        Change::SceneObject { object, value } => {
+            *source["scene"]["objects"].get_mut(&object).context("No such scene object")?=value;
+        }
         Change::AddLayer { look, value } => {
             let target = source["looks"].as_array_mut().and_then(|looks| looks.iter_mut().find(|l| l["id"] == look))
                 .context("Unknown destination look")?;
@@ -503,6 +572,22 @@ impl Prepared {
 }
 
 pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared> {
+    let origin = match payload["op"].as_str() {
+        Some("editAuthoredSet") => payload["id"].as_str(),
+        Some("recoverAuthoredSet") => payload["from"].as_str(),
+        _ => None,
+    };
+    let saved = origin.and_then(|id| project.production.sets.get(id));
+    prepare_for_canvas(project, payload, saved)
+}
+
+// Font sizes, outlines and shader measurements are in design pixels. Retain
+// the original layout dimensions when a room runs at a lower playback size.
+pub(super) fn prepare_for_canvas(
+    project: &RoomProject,
+    payload: Value,
+    authored: Option<&Set>,
+) -> Result<Prepared> {
     let (source, expected_source) = match payload["op"].as_str() {
         Some("authorSet") => (payload, None),
         Some("recoverAuthoredSet") => {
@@ -547,7 +632,7 @@ pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared>
                 super::normalize_fonts(project, &mut source, &mut fonts)?;
                 for raw in source["globalCues"].as_array().into_iter().flatten() {
                     let mut cue = serde_json::from_value(raw.clone())?;
-                    super::lower_global_cue(project, &mut set, &mut cue, &Default::default(), &mut Default::default(), &mut guest)?;
+                    super::lower_global_cue(&project.canvas, &mut set, &mut cue, &Default::default(), &mut Default::default(), &mut guest)?;
                 }
                 let mut operations = super::dependencies(project, fonts, guest)?;
                 operations.push(Operation::ReplaceSet { id: edit.id.clone(), value: set });
@@ -579,7 +664,20 @@ pub(crate) fn prepare(project: &RoomProject, payload: Value) -> Result<Prepared>
         .as_str()
         .context("Missing design id")?
         .to_owned();
-    let transaction = lower(project, source.clone(), expected_source.is_some())?;
+    let mut canvas = project.canvas.clone();
+    if let Some(set) = authored {
+        for layout in set.layouts.values() {
+            let size = producer_native_media::boundary::OutputSize {
+                width: layout.width,
+                height: layout.height,
+            }.validate()?;
+            match layout.orientation {
+                producer_production_contract::Orientation::Landscape => canvas.landscape = size,
+                producer_production_contract::Orientation::Vertical => canvas.vertical = size,
+            }
+        }
+    }
+    let transaction = lower(project, &canvas, source.clone(), expected_source.is_some())?;
     let Command::Transaction { operations } = &transaction else {
         unreachable!("lowering returns a set transaction")
     };
@@ -609,6 +707,112 @@ mod tests {
         ]});
         prepare(&room, create).unwrap().install(&mut room).unwrap();
         room
+    }
+
+    #[test]
+    fn edits_and_recovery_keep_the_design_canvas_when_playback_is_resized() {
+        let mut room = room_with_design();
+        let id = "native-edit";
+        let original = room.production.sets[id].layouts.clone();
+        let wide = &original["opening-landscape"];
+        let tall = &original["opening-vertical"];
+        room.canvas.landscape.width = wide.width / 2;
+        room.canvas.landscape.height = wide.height / 2;
+        room.canvas.vertical.width = tall.width / 2;
+        room.canvas.vertical.height = tall.height / 2;
+        let edit = json!({"op":"editAuthoredSet","id":id,"changes":[
+            {"op":"cameraRoles","value":{}}
+        ]});
+        prepare(&room, edit).unwrap().install(&mut room).unwrap();
+        assert_eq!(room.production.sets[id].layouts, original);
+        let recover = json!({"op":"recoverAuthoredSet","from":id,"id":"copy"});
+        prepare(&room, recover).unwrap().install(&mut room).unwrap();
+        assert_eq!(room.production.sets["copy"].layouts, original);
+        assert_eq!(room.canvas.landscape.width, wide.width / 2);
+        assert_eq!(room.canvas.vertical.height, tall.height / 2);
+    }
+
+    #[test]
+    fn camera_hotkeys_survive_native_edit_save_and_design_rebuild() {
+        let room = room_with_design();
+        let id = "native-edit";
+        let mut draft = room.production.sets[id].clone();
+        assert!(draft.camera_hotkeys.is_empty());
+        draft.camera_hotkeys = serde_json::from_value(json!({"left":"lookLeft","w":"flyForward"})).unwrap();
+        let edited = crate::engine::set_edit_project(&room, id, &draft).unwrap();
+        let saved = &edited.authored_designs[id];
+        saved.verify(id, &edited.production.sets[id]).unwrap();
+        let mut fresh = RoomProject::demo();
+        prepare(&fresh, saved.source.clone()).unwrap().install(&mut fresh).unwrap();
+        assert_eq!(fresh.production.sets[id].camera_hotkeys, draft.camera_hotkeys);
+        draft.camera_hotkeys.insert("cmd".into(), producer_production_contract::CameraHotkey::Reset);
+        assert!(crate::engine::set_edit_project(&room, id, &draft).is_err());
+        draft.camera_hotkeys.remove("cmd");
+        draft.camera_hotkeys.insert("z".into(), producer_production_contract::CameraHotkey::FlyForward);
+        assert!(crate::engine::set_edit_project(&room, id, &draft).is_err());
+    }
+
+    #[test]
+    fn scene_source_layers_follow_stage_selection_and_respect_direct_overrides() -> Result<()> {
+        use producer_production_contract::GraphInput;
+        let mut room = RoomProject::demo();
+        let id = "linked-source-test";
+        let layer = |name: &str, source: &str| json!({
+            "id":name, "landscape":[0,0,1,1], "vertical":[0,0,1,1],
+            "content":{"kind":"source","source":source,"fit":"cover"}
+        });
+        let look = |name: &str| json!({"id":name,"layers":[layer("host","camera"),layer("desktop","screen")]});
+        let design = json!({
+            "op":"authorSet","id":id,"looks":[look("demo"),look("fixed")],
+            "cameraRoles":{"presenter":{"label":"Presenter","paths":["stage/host"],"followCamera":true}},
+            "scene":{"version":1,"clock":"timeline",
+                "objects":{"split":{
+                    "render":{"kind":"surface","shader":"return textureSampleLevel(input0,linear_sampler,uv,0.)+textureSampleLevel(input1,linear_sampler,uv,0.);"},
+                    "inputs":[{"kind":"sourceLayer","id":"host"},{"kind":"sourceLayer","id":"desktop"}]
+                }},
+                "views":{
+                    "demo":{"output":"split"},
+                    "fixed":{"output":"split","inputs":{"split":[
+                        {"kind":"source","id":"camera"},{"kind":"sourceLayer","id":"desktop"}
+                    ]}}
+                }
+            }
+        });
+        let mut bad = design.clone();
+        bad["scene"]["objects"]["split"]["inputs"][0]["id"] = json!("missing");
+        assert!(prepare(&room, bad).is_err());
+        prepare(&room, design)?.install(&mut room)?;
+        let before = &room.production.sets[id];
+        let pair = crate::model::SetLayoutPair { landscape:"demo-landscape".into(), vertical:"demo-vertical".into() };
+        let slots = crate::set_slots::for_pair(&room, before, &pair);
+        assert_eq!(slots.len(), 2);
+        assert!(slots.iter().all(|s| s.key.starts_with("node/stage/")));
+        assert_eq!(crate::set_slots::for_layout(&room, before, "fixed-landscape").len(), 3);
+        let mut after = before.clone();
+        for layout in after.layouts.values_mut() {
+            before.camera_roles["presenter"].assign(&mut layout.root, "screen");
+        }
+        let saved = &room.authored_designs[id];
+        saved.sync_layer_inputs(&mut after)?;
+        let host = saved.rebound(id, before, &after, "node/stage/host", "screen")?.unwrap();
+        // The two slots now share a device. Editing just one must keep the
+        // other slot and the explicit per-look override independent.
+        let mut switched = after.clone();
+        crate::set_slots::assign(&mut switched, "node/stage/desktop", "camera");
+        host.sync_layer_inputs(&mut switched)?;
+        for suffix in ["landscape", "vertical"] {
+            for (look, first) in [("demo","screen"), ("fixed","camera")] {
+                let graph = &switched.output_graphs[&format!("{look}-{suffix}")];
+                let inputs = switched.graphs[graph].passes[0].inputs();
+                assert!(matches!(&inputs[0],GraphInput::Source{id} if id == first));
+                assert!(matches!(&inputs[1],GraphInput::Source{id} if id == "camera"));
+            }
+        }
+        let changed = host.rebound(id, &after, &switched, "node/stage/desktop", "camera")?.unwrap();
+        let mut reopened = RoomProject::demo();
+        prepare(&reopened, changed.source)?.install(&mut reopened)?;
+        assert_eq!(reopened.production.sets[id], switched);
+        Ok(())
     }
 
     #[test]

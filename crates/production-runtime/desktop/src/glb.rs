@@ -37,7 +37,7 @@ pub fn prepare(root: &std::path::Path, scene: &GeometryScene) -> Result<Vec<u8>>
             let word=|offset:usize|u32::from_le_bytes(bytes[offset..offset+4].try_into().unwrap()) as usize;
             let (v,n,frames,fps)=(word(0),word(4),word(8),word(12));
             ensure!((3..=65535).contains(&v) && (3..=300000).contains(&n) && n%3==0 &&
-                (2..=600).contains(&frames) && (1..=120).contains(&fps),"Invalid vertex clip header");
+                (1..=600).contains(&frames) && (1..=120).contains(&fps),"Invalid vertex clip header");
             ensure!(16+n*4+v*4+v*frames*16==len,"Invalid vertex clip length");
             ensure!((0..n).all(|i|word(16+4*i)<v),"Invalid vertex clip triangle");
             json["objects"][i]["vertices"]=STANDARD.encode(bytes).into();

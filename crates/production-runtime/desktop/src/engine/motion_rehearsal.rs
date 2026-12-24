@@ -171,9 +171,10 @@ mod live;
 pub(crate) fn benchmark(args: &[String]) -> Result<()> {
     let record = args.get(2).is_some_and(|flag| flag == "--live-record");
     let live = record || args.get(2).is_some_and(|flag| flag == "--live");
+    let inspect_layout = args.len() == 4 && args[2] == "--layout";
     ensure!(
-        args.len() == 2 || (live && matches!(args.len(), 5 | 6)),
-        "Expected a portable set and set ID, optionally --live LAYOUT NEW_DIRECTORY [SECONDS]"
+        args.len() == 2 || inspect_layout || (live && matches!(args.len(), 5 | 6)),
+        "Expected a portable set and set ID, optionally --layout LAYOUT or --live LAYOUT NEW_DIRECTORY [SECONDS]"
     );
     let dir = tempfile::tempdir()?;
     let package = Path::new(&args[0]);
@@ -185,21 +186,42 @@ pub(crate) fn benchmark(args: &[String]) -> Result<()> {
         return live::run(dir.path(), studio, &args[1], &args[3], Path::new(&args[4]), seconds, record);
     }
     let choices=studio.set_layout_choices(&args[1]);
-    let choice=choices.iter().find(|c|c.pair.landscape=="conversation-landscape")
-        .or_else(||choices.first()).context("No layout for this Set")?;
+    let set = studio.production.sets.get(&args[1]).context("Unknown set")?;
+    let choice = if inspect_layout {
+        choices.iter().find(|c| c.pair.landscape == args[3] || c.label.eq_ignore_ascii_case(&args[3]))
+            .context("Requested layout is missing from the portable set")?
+    } else {
+        // Prefer the geometry stage when a set also provides a cheaper fallback.
+        choices.iter().find(|c| {
+            set.output_graphs.get(&c.pair.landscape).and_then(|id| set.graphs.get(id))
+                .is_some_and(|graph| graph.profile == producer_production_contract::GraphProfile::Geometry)
+        }).or_else(|| choices.iter().find(|c| c.pair.landscape == "conversation-landscape"))
+            .or_else(|| choices.first()).context("No layout for this Set")?
+    };
     let project = mounted(&studio, &args[1], &choice.pair.landscape)?;
     let plan = project.compile()?;
     let visuals = VisualCache::new(dir.path()).prepare(&project, &plan)?;
     let badge = visuals.motion_badge.as_ref();
     let scene = visuals.motion_scene.as_ref();
     let stage=visuals.resonance;
-    ensure!(badge.is_some() || scene.is_some() || stage.is_some(),"Set has no Motion artwork");
+    // Native scene passes are submitted by visuals.draws on both outputs.
+    // Require a real graph on each side so a plain composite cannot pass
+    // this check merely because it has an output layout.
+    let paired_graph = [&choice.pair.landscape, &choice.pair.vertical].iter().all(|name| {
+        set.output_graphs.get(*name).and_then(|id| set.graphs.get(id))
+            .is_some_and(|graph| !graph.is_composite())
+    });
+    ensure!(paired_graph || badge.is_some() || scene.is_some() || stage.is_some(),
+        "Set has no paired scene or Motion artwork");
     let renderer = NativeRoom::new()?;
     let sizes = [project.canvas.landscape, project.canvas.vertical];
     renderer.prepare(sizes)?;
     let completions = renderer.shared.poster_frames.get_or_init(Default::default);
     let mut frames = std::array::from_fn(|_| None);
     frames[0] = Some(posters::test_picture(false, 1.)?);
+    if paired_graph && inspect_layout {
+        frames[1] = Some(posters::test_picture(false, 0.5)?);
+    }
     if let Some(slot)=project.rtc_video_slot() {
         frames[slot] = Some(posters::test_picture(true, 1.)?);
     }
@@ -249,7 +271,8 @@ pub(crate) fn benchmark(args: &[String]) -> Result<()> {
                     scene.map(|scene|crate::render_graph::procedural::Sample {
                         scene,live:sec,timeline:sec,voice:(0.5+0.5*(sec*5.).sin()) as f32,
                     }).map(crate::platform::World::Undertow).or_else(||stage.map(|c|
-                        crate::platform::World::Resonance(c.still(sec,(0.5+0.5*(sec*5.).sin()) as f32))))
+                        crate::platform::World::Resonance(c.still(sec,(0.5+0.5*(sec*5.).sin()) as f32)))),
+                    None
                 ),
                 "Paired output refused frame {n}"
             );
@@ -284,7 +307,7 @@ pub(crate) fn benchmark(args: &[String]) -> Result<()> {
     };
     println!(
         "{}",
-        json!({"landscape":summary(0),"portrait":summary(1),"target":30,"inputs":if scene.is_some() || stage.is_some() {"static fixtures with simulated voice"} else {"static host and guest fixtures"},"capture":false})
+        json!({"layout":choice.pair.landscape,"pairedGraph":paired_graph,"landscape":summary(0),"portrait":summary(1),"target":30,"inputs":if paired_graph && inspect_layout {"static host, screen and guest fixtures"} else if scene.is_some() || stage.is_some() {"static fixtures with simulated voice"} else {"static host and guest fixtures"},"capture":false})
     );
     Ok(())
 }

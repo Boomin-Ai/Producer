@@ -1,0 +1,43 @@
+{
+  "name": "Air",
+  "instrument": "noise",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0,
+  "gain": 0.12,
+  "space": 0.44,
+  "harshness": 0.012,
+  "detune": 0.11,
+  "cutoff": 3340,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 5,
+      "key": 50,
+      "length": 2.86,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 13.04,
+      "key": 56,
+      "length": 2.87,
+      "velocity": 0.52,
+      "slide": 0
+    },
+    {
+      "beat": 19.16,
+      "key": 58,
+      "length": 3.7,
+      "velocity": 0.82,
+      "slide": 0
+    }
+  ],
+  "low_cut": 466,
+  "swell": 1,
+  "attack": 0.22,
+  "decay": 0.76,
+  "sustain": 1,
+  "release": 0.29,
+  "width": 0.87
+}

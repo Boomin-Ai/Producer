@@ -1,13 +1,19 @@
 import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
-import {source,words,write,transfer,checkTree,fields,label,int,color,list} from '../producer-story.mjs'
+import {source,words,write,transfer,checkTree,fields,label,int,color,list,motionKinds,layerBounds} from '../producer-story.mjs'
 import {applyEdits,editExamples} from './edits.mjs'
 import {applyMotion,motionExamples} from './motion.mjs'
+import {geometrySchema} from './geometry-kit.mjs'
+import {sceneGraphSchema} from './scene-graph.mjs'
 import {review} from './review.mjs'
 
 export const contract = {
   version:'producer.author/1', units:'integer frames, end exclusive',
-  commands:['verify SOURCE NEW_DIR [RUNS]','pulse SOURCE CLIP_ID PROPERTY LOW HIGH','serve-dev SOURCE NEW_OR_EXISTING_DRAFT_DIR [LIB...]','library [list [SEARCH] | get NAME [OPTIONS.json] | build CUES.json]','frame SOURCE NEW_DIR FRAME','export SOURCE NEW_DIR','set SOURCE NEW_DIR [SET_ID [--with-timeline]]','set --scene undertow|resonance|DESIGN.json NEW_DIR','reference list|NAME [CUE]','set-check FOLDER NEW_DIR [--live LOOK SECONDS]','live inspect ROOM','live preview|apply ROOM STATE.json OPS.json','convert PACKAGE.motion NEW_PLAN [BASE_PLAN]','projects DIR','benchmark SOURCE NEW_ROOM','inspect SOURCE','words SOURCE LANE','review SOURCE','preview SOURCE PLAN [LIB...]','apply SOURCE PLAN OUTPUT [LIB...]','stage SOURCE NEW_ROOM','render SOURCE NEW_FOLDER','review-video FILE [FFMPEG]','serve SOURCE OUTPUT_DIR [LIB...]'],
+  studio:{source:'producer.studio/1',surface:'frameSheet',frames:[1,256],maxDimension:4096,trust:'Only render local reviewed HTML. Runtime loads content-addressed PNG textures.',documentation:'docs/MOTION-STUDIO.md'},
+  commands:['studio init NEW_SOURCE','studio physical SOURCE NEW_HOUSE','studio screens SOURCE NEW_WEB','studio prepare SOURCE HOUSE WEB NEW_BUNDLE','studio compile BUNDLE NEW_ROOM','geometry RECIPE.json [SOURCE]','prepare-motion ROOM','rig FILE.json','verify SOURCE NEW_DIR [RUNS]','pulse SOURCE CLIP_ID PROPERTY LOW HIGH','serve-dev SOURCE NEW_OR_EXISTING_DRAFT_DIR [LIB...]','library [list [SEARCH] | get NAME [OPTIONS.json] | build CUES.json]','frame SOURCE NEW_DIR FRAME','export SOURCE NEW_DIR','set SOURCE NEW_DIR [SET_ID] [--with-timeline] [--timed] [--sources=camera,rtc-guest] [--show]','set --scene undertow|resonance|DESIGN.json NEW_DIR','reference list|NAME [CUE]','set-check FOLDER NEW_DIR [--live LOOK SECONDS]','live inspect ROOM','live preview|apply ROOM STATE.json OPS.json','convert PACKAGE.motion NEW_PLAN [BASE_PLAN]','projects DIR','benchmark SOURCE NEW_ROOM','inspect SOURCE','words SOURCE LANE','review SOURCE','preview SOURCE PLAN [LIB...]','apply SOURCE PLAN OUTPUT [LIB...]','stage SOURCE NEW_ROOM','render SOURCE NEW_FOLDER','review-video FILE [FFMPEG]','serve SOURCE OUTPUT_DIR [LIB...]'],
+  motionKinds,motionProperties:layerBounds,sceneGraph:sceneGraphSchema,
+  geometry:{recipe:geometrySchema,example:{text:'PRODUCER',bpm:120},usage:'Use geometry RECIPE.json SOURCE for an author plan, omit SOURCE for editable motion and contacts. See docs/MOTION-GEOMETRY.md.'},
+  pressure:'Use reference pressure for the speaker or pressure-live for a set. Key detail on hits. See docs/MOTION-KIT.md for speaker, filaments, embers and horizon.',
   world:'Start with reference world. See docs/MOTION-WORLDS.md. Only explicit set-check --live opens FaceTime and microphone and saves two private stills.',
   anchor:'Replace start with atWord:{lane:-2,text:"producer",occurrence:1,offset:0} or atBeat:{name:"drop",offset:0} and plan.beats:{drop:60}',
   output:'New portable project with original tabs plus one active variant. No live output.',

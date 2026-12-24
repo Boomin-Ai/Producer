@@ -144,7 +144,7 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
         list = list.child(title("Sources", 12., 600., TEXT));
     } else {
         let open = !s.controller_folds.contains(&fold);
-        list = list.child(panels::set_disclosure(
+        list = list.child(panels::set_accordion_header(
             "set-sources-toggle", "Sources", &bindings.len().to_string(), open, move |s| {
                 if !s.controller_folds.remove(&fold) {
                     s.controller_folds.insert(fold.clone());
@@ -207,15 +207,8 @@ pub(super) fn rows(s: &Studio, set: &str, pair: &SetLayoutPair, slots: &[Slot]) 
             .child(col().w(0.).min_w(0.).grow(1.).gap(1.)
                 .child(title(label, 11., 600., TEXT))
                 .child(title(display, 10., 500., if ready { MINT } else { MUTED })))
-            .child(panels::glyph(
-                if expanded {
-                    "chevron-up"
-                } else {
-                    "chevron-down"
-                },
-                13.,
-                MUTED,
-            ))
+            .expanded(expanded)
+            .child(panels::expansion_mark(expanded))
             .on_press(move |s: &mut Studio| {
                 s.slot_picker = if expanded {
                     None

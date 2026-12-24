@@ -17,7 +17,8 @@ pub(super) fn tabs(s: &Studio) -> El {
         .gap(4.)
         .scroll_x();
     for (key, name, hidden) in n.tabs() {
-        if hidden {
+        if hidden || n.run_for_tab(key).is_some_and(|run| key != n.timeline_id() && s.live.as_ref()
+            .and_then(|l|crate::nle::show_run::mounted(&l.snapshot.project)) != Some((run.set.as_str(),run.show.as_str()))) {
             continue;
         }
         let id = key.to_owned();
@@ -117,6 +118,21 @@ pub(super) fn actions(s: &Studio) -> El {
             s.desk_ui.monitor_menu = None;
             s.nle.close_tab(false)
         }));
+    if let Some(p) = s.live.as_ref().map(|l| &l.snapshot.project) {
+        if crate::nle::show_run::mounted(p).is_some() {
+            line = line.child(chip("new-show-run", "New show run", false, |s| {
+                s.desk_ui.monitor_menu=None;
+                if let Some(live)=&s.live {s.nle.new_run(&live.snapshot.project,false);}
+            }).help("Start with 30 seconds of the opening. Add segments in the Show lane."));
+        } else if let Some(set)=&p.mounted_set {
+            let layout = p.mounted_layout.clone().unwrap_or_else(||p.default_set_selection(set));
+            let set=set.clone();
+            line=line.child(chip("create-show","Create show",false,move |s|{
+                s.desk_ui.monitor_menu=None;
+                s.send(RoomCommand::CreateShow {set:set.clone(),layout:layout.clone()});
+            }));
+        }
+    }
     for (id, name, closed) in n.tabs() {
         if closed {
             let id = id.to_owned();
@@ -215,6 +231,12 @@ pub(super) fn files(s: &Studio) -> El {
             })
             .disabled(n.edit.duration() == 0 || n.source_preview())
         });
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    {
+        line = line.child(button("studio-capture", "Capture studio…", false, |s| {
+            s.desk_ui.monitor_menu = Some("capture");
+        }).disabled(n.edit.duration() == 0 || n.edit.show_run.is_some()));
+    }
     for (i, path) in n.recent().iter().enumerate() {
         let dest = path.clone();
         line = line.child(

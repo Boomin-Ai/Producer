@@ -17,5 +17,6 @@ pub mod retention;
 pub mod show;
 pub mod storage;
 pub mod timeline;
+pub mod timeline_graph;
 pub mod transport;
 pub mod workspace;

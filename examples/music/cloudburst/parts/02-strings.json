@@ -1,0 +1,75 @@
+{
+  "name": "Bowed undertone",
+  "instrument": "strings",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0.13,
+  "gain": 0.275,
+  "space": 0.47,
+  "harshness": 0.033,
+  "detune": 0.14,
+  "cutoff": 4780,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 0.32,
+      "key": 50,
+      "length": 3.58,
+      "velocity": 0.87,
+      "slide": 0
+    },
+    {
+      "beat": 4,
+      "key": 53,
+      "length": 3.25,
+      "velocity": 0.82,
+      "slide": 0
+    },
+    {
+      "beat": 7.49,
+      "key": 52,
+      "length": 0.43,
+      "velocity": 0.55,
+      "slide": 0
+    },
+    {
+      "beat": 7.99,
+      "key": 53,
+      "length": 3.68,
+      "velocity": 0.81,
+      "slide": 0
+    },
+    {
+      "beat": 11.94,
+      "key": 55,
+      "length": 3.75,
+      "velocity": 0.84,
+      "slide": 0
+    },
+    {
+      "beat": 15.98,
+      "key": 58,
+      "length": 3.93,
+      "velocity": 0.84,
+      "slide": 0
+    },
+    {
+      "beat": 20,
+      "key": 57,
+      "length": 2.84,
+      "velocity": 0.89,
+      "slide": 0
+    },
+    {
+      "beat": 23.98,
+      "key": 62,
+      "length": 3.6,
+      "velocity": 0.87,
+      "slide": 0
+    }
+  ],
+  "attack": 0.093,
+  "swell": 0.93,
+  "release": 0.82,
+  "width": 0.34
+}

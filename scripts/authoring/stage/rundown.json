@@ -1,0 +1,12 @@
+{
+  "id": "attention-night",
+  "title": "Attention Is Currency",
+  "host": "Kleveland Bishop",
+  "segments": [
+    {"id":"opening-bell", "title":"Opening Bell", "seconds":30,"slug":"MARKET OPEN","line":"The price of a view","variant":"mint","angle":"main"},
+    {"id":"q-and-a", "title":"Q&A", "seconds":30,"slug":"FROM THE AUDIENCE","line":"What keeps people watching?","variant":"voice","angle":"reverse"},
+    {"id":"guest", "title":"Guest", "seconds":30,"slug":"IN CONVERSATION","line":"The creator’s seat","variant":"conversation","angle":"main","guest":true,"banner":true},
+    {"id":"brand-review", "title":"Brand Review", "seconds":30,"slug":"RETENTION   /   SAMPLE DATA","line":"Where viewers leave","variant":"chart","angle":"reverse"},
+    {"id":"the-rant", "title":"The Rant", "seconds":30,"slug":"FINAL WORD","line":"Build an audience you own.","variant":"poster","angle":"main"}
+  ]
+}

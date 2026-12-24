@@ -2,18 +2,20 @@
 // each output owns its depth attachment through NRRoom, just like graph scratch.
 #import <simd/simd.h>
 typedef struct { simd_float4 eye,right,up,forward,projection,sun,sunlight,ambient; } NRShot;
-typedef struct { simd_float4 position,size,rotation,color,surface,detail; } NRInstance;
+typedef struct { simd_float4 position,size,rotation,color,surface,detail,reflection; } NRInstance;
 typedef struct { simd_float3 eye,target; float seconds,fov; } NRCameraKey;
 
 @interface NRGeometry : NSObject {
 @public
-    NSData *objects,*keys;
+    NSData *objects,*keys,*plan;
     NSDictionary<NSNumber *, id<MTLBuffer>> *imported;
     id<MTLRenderPipelineState> pipeline;
     id<MTLDepthStencilState> depthState;
     id<MTLBuffer> grid, indices;
     NSUInteger indexCount, flatIndexOffset;
     id<MTLTexture> environment;
+    float farClip;
+    float radii[64];
     NRShot light;
 }
 @end
@@ -25,11 +27,17 @@ static simd_float3 vector3(NSArray *a) {
 }
 static simd_float4 xyz4(simd_float3 v) { return (simd_float4){v.x,v.y,v.z,0}; }
 
+#include "scene_graph.inc"
+
 static NRGeometry *prepareGeometry(id<MTLDevice> device,const NRGraphSpec *spec,NSError **error) {
     NSData *data=[NSData dataWithBytes:spec->geometry length:strlen(spec->geometry)];
     NSDictionary *scene=[NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     if(!scene)return nil;
     NRGeometry *geometry=[NRGeometry new];
+    if(scene[@"graph"] && scene[@"graph"]!=NSNull.null){
+        geometry->plan=prepareSceneGraph(scene);
+        if(!geometry->plan)return nil;
+    }
     // One immutable resource bundle per Metal device for this built-in mesh pipeline.
     static NSMutableDictionary *resources;
     static dispatch_once_t once;
@@ -88,6 +96,12 @@ static NRGeometry *prepareGeometry(id<MTLDevice> device,const NRGraphSpec *spec,
         obj.surface=(simd_float4){[o[@"roughness"] floatValue],[o[@"metallic"] floatValue],[o[@"emission"] floatValue],[o[@"tube"] floatValue]};
         NSArray *engrave=o[@"engraving"]; NSNumber *slot=o[@"input"];
         obj.detail=(simd_float4){[engrave[0] floatValue],[engrave[1] floatValue],(float)[meshes indexOfObject:o[@"mesh"]],[slot isKindOfClass:NSNumber.class]?slot.floatValue:-1};
+        NSDictionary *reflection=o[@"reflection"];
+        if([reflection isKindOfClass:NSDictionary.class]){
+            obj.reflection.x=[reflection[@"input"] floatValue];
+            obj.reflection.y=[reflection[@"strength"] floatValue];
+            obj.reflection.z=[reflection[@"spill"] floatValue];
+        }
         BOOL clip=[o[@"mesh"] isEqual:@"vertexClip"];
         if(clip)obj.position.w=[o[@"phase"] floatValue];
         NSNumber *sharedBuffer=o[@"sharedBuffer"];
@@ -102,11 +116,31 @@ static NRGeometry *prepareGeometry(id<MTLDevice> device,const NRGraphSpec *spec,
             if(!buffer)return nil;
             buffers[@(objects.length/sizeof(obj))]=buffer;
         }
+        // Conservative radius in mesh space across every pose. Rotations
+        // preserve the sphere and animated scaling is applied at draw time.
+        NSUInteger meshSlot=objects.length/sizeof(obj);
+        if(meshSlot>=64)return nil;
+        if(clip){
+            id<MTLBuffer> clipBuffer = buffers[@(meshSlot)];
+            const uint32_t *header=clipBuffer.contents;
+            NSUInteger count=header[0], frames=header[2], elements=header[1];
+            if(!count||count>65535||!frames||frames>600||elements>300000||
+               16+elements*4+count*(4+frames*16)!=clipBuffer.length)return nil;
+            const int16_t *poses=(const int16_t *)(header+4+elements+count);
+            float r2=0;
+            for(NSUInteger v=0;v<count*frames;v++,poses+=8) {
+                simd_float3 p={(float)poses[0],(float)poses[1],(float)poses[2]};
+                r2=fmaxf(r2,simd_dot(p,p));
+            }
+            geometry->radii[meshSlot]=sqrtf(r2)/8192.f+.001f;
+        }
         [objects appendBytes:&obj length:sizeof(obj)];
     }
     geometry->objects=objects; geometry->imported=buffers;
     geometry->light.sun=xyz4(vector3(scene[@"lightDirection"]));
     geometry->light.sunlight=xyz4(vector3(scene[@"lightColor"]));
+    geometry->light.sun.w=[scene[@"haze"] floatValue];
+    geometry->farClip=[scene[@"farClip"] floatValue];
     geometry->light.ambient=xyz4(vector3(scene[@"ambient"]));
     NSDictionary *probe=scene[@"probe"];
     if(probe){
@@ -136,6 +170,34 @@ static NRGeometry *prepareGeometry(id<MTLDevice> device,const NRGraphSpec *spec,
     return geometry;
 }
 
+// The geometry pipeline and WGSL rays must agree on the camera basis, including
+// the fallback axis near a vertical view. Compute it once per graph on the CPU.
+typedef struct { simd_float4 right,up,forward; } NRCameraBasis;
+static inline NRCameraBasis cameraBasis(simd_float3 eye,simd_float3 aim,float fov) {
+    if(fov<=0.f)return (NRCameraBasis){{1,0,0,.363970234f},{0,1,0,0},{0,0,-1,0}};
+    simd_float3 delta=aim-eye;
+    simd_float3 forward=simd_length_squared(delta)>1e-8f?simd_normalize(delta):(simd_float3){0,0,-1};
+    simd_float3 up=fabsf(forward.y)>.999f?(simd_float3){0,0,1}:(simd_float3){0,1,0};
+    simd_float3 right=simd_normalize(simd_cross(forward,up));
+    NRCameraBasis basis={xyz4(right),xyz4(simd_cross(right,forward)),xyz4(forward)};
+    basis.right.w=tanf(fov*(float)(M_PI/360));
+    return basis;
+}
+
+static inline NRCameraBasis graphCameraBasis(const NRDraw *draw) {
+    const float *eye=draw->color,*aim=draw->color_to;
+    return cameraBasis((simd_float3){eye[0],eye[1],eye[2]},(simd_float3){aim[0],aim[1],aim[2]},eye[3]);
+}
+
+static NRShot cameraShot(NRGeometry *geometry,float seconds,float aspect,simd_float3 eye,NRCameraBasis basis) {
+    NRShot shot=geometry->light;
+    shot.eye=xyz4(eye);shot.eye.w=seconds;
+    shot.forward=basis.forward;shot.right=xyz4(basis.right.xyz);shot.up=basis.up;
+    float focal=1/basis.right.w;
+    shot.projection=(simd_float4){focal/aspect,focal,.04f,geometry->farClip>0 ? geometry->farClip : 2000.f};
+    return shot;
+}
+
 static NRShot evaluateShot(NRGeometry *geometry,float seconds,float aspect,BOOL layoutClock) {
     const NRCameraKey *keys=geometry->keys.bytes;
     size_t count=geometry->keys.length/sizeof(*keys);
@@ -154,13 +216,31 @@ static NRShot evaluateShot(NRGeometry *geometry,float seconds,float aspect,BOOL 
     float f=u*u*(3-2*u);
     simd_float3 eye=a.eye+(b.eye-a.eye)*f+h1*(b.eye-prev.eye)+h2*(next.eye-a.eye);
     simd_float3 aim=a.target+(b.target-a.target)*f+h1*(b.target-prev.target)+h2*(next.target-a.target);
-    simd_float3 delta=aim-eye;
-    simd_float3 forward=simd_length_squared(delta)>1e-8f?simd_normalize(delta):(simd_float3){0,0,-1};
-    simd_float3 up=fabsf(forward.y)>.999f?(simd_float3){0,0,1}:(simd_float3){0,1,0};
-    simd_float3 right=simd_normalize(simd_cross(forward,up));
-    NRShot shot=geometry->light;
-    shot.eye=xyz4(eye);shot.eye.w=seconds;shot.forward=xyz4(forward);shot.right=xyz4(right);shot.up=xyz4(simd_cross(right,forward));
-    float focal=1/tanf((a.fov+(b.fov-a.fov)*f)*(float)(M_PI/360));
-    shot.projection=(simd_float4){focal/aspect,focal,.04f,2000.f};
+    return cameraShot(geometry,seconds,aspect,eye,cameraBasis(eye,aim,a.fov+(b.fov-a.fov)*f));
+}
+
+// Only the camera follows a layout clock or an operator override. Scene
+// animation, vertex clips and lighting always advance on the graph's own time.
+static inline NRShot graphShot(NRGeometry *geometry,float aspect,const NRDraw *draw,NRCameraBasis basis) {
+    const float *eye=draw->color;
+    if(eye[3]>0.f) {
+        return cameraShot(geometry,draw->accent[2],aspect,(simd_float3){eye[0],eye[1],eye[2]},basis);
+    }
+    BOOL layout=draw->accent[0]==2.f;
+    NRShot shot=evaluateShot(geometry,layout?draw->accent[3]:draw->accent[2],aspect,layout);
+    shot.eye.w=draw->accent[2];
     return shot;
+}
+
+// Clip whole batches before issuing Metal draws. A different view can
+// retain the same tile even when this camera sees nothing of it.
+static inline BOOL graphMeshVisible(NRShot shot, const NRInstance *obj, float radius) {
+    if(radius<=0.f)return YES;
+    float r=radius*simd_reduce_max(obj->size.xyz);
+    simd_float3 delta=obj->position.xyz-shot.eye.xyz;
+    float z=simd_dot(delta,shot.forward.xyz);
+    if(z+r<shot.projection.z || z-r>shot.projection.w)return NO;
+    float x=shot.projection.x,y=shot.projection.y;
+    return fabsf(simd_dot(delta,shot.right.xyz))*x<=z+r*sqrtf(1.f+x*x) &&
+        fabsf(simd_dot(delta,shot.up.xyz))*y<=z+r*sqrtf(1.f+y*y);
 }

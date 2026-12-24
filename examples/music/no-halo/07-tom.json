@@ -1,0 +1,173 @@
+{
+ "name": "War drums",
+ "instrument": "tom",
+ "bpm": 90,
+ "beats": 64,
+ "gain": 0.54288,
+ "notes": [
+  {
+   "beat": 15.26,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.95,
+   "slide": 0
+  },
+  {
+   "beat": 15.51,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.7,
+   "slide": 0
+  },
+  {
+   "beat": 15.765,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 27.26,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.95,
+   "slide": 0
+  },
+  {
+   "beat": 27.51,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.7,
+   "slide": 0
+  },
+  {
+   "beat": 27.765,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 30.02,
+   "key": 51,
+   "length": 0.3,
+   "velocity": 0.84,
+   "slide": 0
+  },
+  {
+   "beat": 30.515,
+   "key": 48,
+   "length": 0.3,
+   "velocity": 0.74,
+   "slide": 0
+  },
+  {
+   "beat": 30.76,
+   "key": 43,
+   "length": 0.3,
+   "velocity": 0.79,
+   "slide": 0
+  },
+  {
+   "beat": 31.26,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.95,
+   "slide": 0
+  },
+  {
+   "beat": 31.51,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.7,
+   "slide": 0
+  },
+  {
+   "beat": 31.765,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 32,
+   "key": 37,
+   "length": 0.48,
+   "velocity": 0.77,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 37,
+   "length": 0.48,
+   "velocity": 0.77,
+   "slide": 0
+  },
+  {
+   "beat": 46.02,
+   "key": 51,
+   "length": 0.3,
+   "velocity": 0.84,
+   "slide": 0
+  },
+  {
+   "beat": 46.515,
+   "key": 48,
+   "length": 0.3,
+   "velocity": 0.74,
+   "slide": 0
+  },
+  {
+   "beat": 46.76,
+   "key": 43,
+   "length": 0.3,
+   "velocity": 0.79,
+   "slide": 0
+  },
+  {
+   "beat": 47.26,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.95,
+   "slide": 0
+  },
+  {
+   "beat": 47.51,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.7,
+   "slide": 0
+  },
+  {
+   "beat": 47.765,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 59.26,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.95,
+   "slide": 0
+  },
+  {
+   "beat": 59.51,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.7,
+   "slide": 0
+  },
+  {
+   "beat": 59.765,
+   "key": 36,
+   "length": 0.3,
+   "velocity": 0.9,
+   "slide": 0
+  }
+ ],
+ "pan": 0.06,
+ "space": 0.34,
+ "harshness": 0.27
+}

@@ -26,8 +26,12 @@ pub(in crate::rune_studio::timeline) struct MotionState {
     page: Option<Page>,
     shot: Option<(u64, usize)>,
     screen: Option<usize>,
+    binding: usize,
+    object: usize,
+    material_page: usize,
     tint: Option<(bool, TextEdit)>,
     node: usize,
+    editing_pose: bool,
     coord: Option<(usize, TextEdit)>,
 }
 
@@ -67,6 +71,7 @@ pub(super) fn set(layer: &mut MotionLayer, property: &str, at: u64, value: f64) 
             "width" => layer.width = value,
             "opacity" => layer.opacity = value,
             "detail" => layer.detail = value,
+            "blur" => layer.blur = value,
             _ => {}
         }
     }
@@ -109,11 +114,26 @@ fn name(kind: &str) -> &'static str {
         "haze" => "Soft light",
         "path" => "Vector path",
         "mask" => "Path mask",
+        "solid" => "Solid 3D", "clouds" => "Clouds", "flock" => "Flock",
+        "skyline" => "Skyline", "rain" => "Rain", "lens" => "Glass lens",
+        "speaker" => "Speaker",
+        "filaments" => "Filaments",
+        "embers" => "Embers",
+        "horizon" => "Horizon",
         _ => "Layer",
     }
 }
 
-fn new_layer(kind: &str) -> MotionLayer {
+pub(in crate::rune_studio::timeline) fn new_layer(kind: &str) -> MotionLayer {
+    let (color, accent) = match kind {
+        "speaker" | "embers" => ("#FF0D56", "#E0EDFF"),
+        "filaments" => ("#FF0D56", "#6738FF"),
+        "horizon" => ("#FF6832", "#503ADA"),
+        "skyline" => ("#35789A", "#FFBB67"),
+        "rain" => ("#67BDFF", "#B2EAFF"),
+        "lens" => ("#105CDF", "#88F1FF"),
+        _ => ("#99D7FF", "#FFF3D8"),
+    };
     MotionLayer {
         id: kind.into(),
         kind: kind.into(),
@@ -121,9 +141,15 @@ fn new_layer(kind: &str) -> MotionLayer {
             [(0.,-1.),(1.,0.),(0.,1.),(-1.,0.)].into_iter()
                 .map(|(x,y)|MotionNode{x,y,..Default::default()}).collect()
         } else { vec![] },
-        color: "#99D7FF".into(),
-        accent: "#FFF3D8".into(),
+        color: color.into(),
+        accent: accent.into(),
+        y: if matches!(kind, "horizon" | "skyline") { 0.78 } else { 0.5 },
+        angle: if kind == "horizon" { -16. } else { 0. },
         size: match kind {
+            "speaker" | "embers" => 0.405,
+            "filaments" => 0.49,
+            "horizon" => 0.69,
+            "lens" => 0.21,
             "flare" => 0.025,
             "turbine" => 0.43,
             "neon" | "ribbon" | "prism" | "haze" => 0.28,
@@ -133,6 +159,8 @@ fn new_layer(kind: &str) -> MotionLayer {
             _ => 1.,
         },
         width: match kind {
+            "speaker" | "embers" => 0.18,
+            "filaments" => 0.,
             "ring" | "neon" | "path" => 0.04,
             "ribbon" => 0.08,
             "iris" | "prism" => 1.,
@@ -141,12 +169,16 @@ fn new_layer(kind: &str) -> MotionLayer {
             _ => 0.5,
         },
         detail: match kind {
+            "speaker" | "filaments" | "embers" => 0.3,
+            "horizon" => 0.72,
+            "lens" => 0.95,
+            "rain" => 0.26,
             "ribbon" | "haze" => 1.,
             "iris" | "mask" => 0.05,
             "path" => 0.,
             _ => 0.5,
         },
-        speed: if matches!(kind, "trail" | "turbine" | "prism") {
+        speed: if kind=="solid" {0.} else if matches!(kind, "trail" | "turbine" | "prism") {
             0.12
         } else if matches!(kind, "ribbon" | "neon" | "iris" | "haze") {
             0.
@@ -163,6 +195,9 @@ enum Change {
     Add(&'static str),
     Replace(&'static str),
     Blend(&'static str),
+    Surface(&'static str),
+    Form(&'static str),
+    LockSpacing,
     Shutter(u16),
     Duplicate,
     Earlier,
@@ -184,7 +219,12 @@ fn replace_kind(layer: &mut MotionLayer, kind: &str) -> bool {
         }
     } else {
         layer.nodes.clear();
+        layer.pose.clear();
     }
+    if kind!="path" {layer.brush=0.;}
+    layer.form.clear();
+    layer.finish.clear();
+    layer.environment.clear();
     layer.invert=false;
     layer.stroke_only=false;
     if matches!(kind,"iris"|"mask") {layer.blend="normal".into();}
@@ -220,6 +260,19 @@ fn modify(s: &mut Studio, active: &str, change: Change) {
             }
             items.insert(i + 1, layer);
             i + 1
+        }
+        Change::LockSpacing => {
+            items[i].lock_spacing ^= true;
+            i
+        }
+        Change::Surface(value) if matches!(items[i].kind.as_str(),"solid"|"path") => {
+            if items[i].kind=="path" && !value.is_empty() {items[i].stroke_only=false;}
+            items[i].finish=value.into();
+            i
+        }
+        Change::Form(value) if items[i].kind=="solid" => {
+            items[i].form=value.into();
+            i
         }
         Change::Blend(mode) if items[i].blend != mode => {
             items[i].blend = mode.into();
@@ -465,9 +518,13 @@ fn colors(s: &Studio, t: &Title, index: usize) -> El {
                     }
                 }),
         );
-        for hex in [
-            "#0B1931", "#99D7FF", "#75DBB6", "#FFAD71", "#F24C34", "#FFF3D8",
-        ] {
+        let palette = match layer.kind.as_str() {
+            "speaker" | "embers" | "filaments" | "horizon" => [
+                "#FF0D56", "#6738FF", "#E0EDFF", "#FF6832", "#503ADA", "#75DBB6",
+            ],
+            _ => ["#0B1931", "#99D7FF", "#75DBB6", "#FFAD71", "#F24C34", "#FFF3D8"],
+        };
+        for hex in palette {
             let on = current.eq_ignore_ascii_case(hex);
             let value = recolor(t, index, accent, hex.into());
             line = line.child(
@@ -549,6 +606,35 @@ fn colors(s: &Studio, t: &Title, index: usize) -> El {
 
 fn layer_effects(layer: &MotionLayer) -> El {
     let mut body = col().w_full().gap(3.);
+    if layer.kind=="solid" || layer.lock_spacing {
+        let id=layer.id.clone();
+        body=body.child(chip("motion-spacing","Lock spacing",layer.lock_spacing,
+            move|s| modify(s,&id,Change::LockSpacing))
+            .help("Measure offsets on the short edge to keep groups proportional in both views"));
+    }
+    if layer.kind=="solid" {
+        let mut forms=row().w_full().items_center().scroll_x().gap(3.);
+        for value in MotionLayer::FORMS.into_iter().chain(["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"]) {
+            let id=layer.id.clone();
+            forms=forms.child(chip(&format!("motion-solid-{value}"),if value.is_empty() {"Sphere"} else {value},
+                value==layer.form,move|s| modify(s,&id,Change::Form(value))));
+        }
+        let mut surfaces=row().w_full().items_center().gap(3.);
+        for (value,label) in MotionLayer::FINISHES.into_iter().zip(["Gloss","Glass","Chrome"]) {
+            let id=layer.id.clone();
+            surfaces=surfaces.child(chip(&format!("motion-finish-{value}"),label,value==layer.finish,
+                move|s| modify(s,&id,Change::Surface(value))));
+        }
+        body=body.child(forms).child(surfaces);
+    } else if layer.kind=="path" {
+        let mut surfaces=row().w_full().scroll_x().items_center().gap(3.);
+        for (value,label) in MotionLayer::PATH_FINISHES.into_iter().zip(["Flat","Gloss","Glass","Chrome"]) {
+            let id=layer.id.clone();
+            surfaces=surfaces.child(chip(&format!("motion-path-finish-{label}"),label,value==layer.finish,
+                move|s| modify(s,&id,Change::Surface(value))));
+        }
+        body=body.child(surfaces);
+    }
     if !matches!(layer.kind.as_str(), "iris" | "mask") {
         let mut line = row().w_full().items_center().scroll_x().gap(3.)
             .child(title("Blend", 11., 500., GRAY).w(43.));
@@ -614,13 +700,15 @@ fn vector_editor(t: &Title, index: usize, ui: &MotionState) -> El {
         return col();
     }
     let i = ui.node.min(n - 1);
-    let anchor = layer.nodes[i];
+    let posing=ui.editing_pose && !layer.pose.is_empty();
+    let anchor = if posing {layer.pose[i]} else {layer.nodes[i]};
     let mask = layer.kind == "mask";
     let mut next = t.clone();
     let changed = &mut layers_mut(&mut next)[index];
     if mask {
         changed.invert ^= true
     } else {
+        changed.finish.clear();
         changed.stroke_only ^= true
     }
     let mut panel = col().gap(4.).w_full().child(
@@ -658,12 +746,42 @@ fn vector_editor(t: &Title, index: usize, ui: &MotionState) -> El {
                 },
             )),
     );
+    let create_pose=layer.pose.is_empty();let mut paired=t.clone();
+    let target=&mut layers_mut(&mut paired)[index];
+    if layer.pose.is_empty() {
+        target.pose=layer.nodes.clone();
+        target.detail=0.;
+    }
+    panel=panel.child(row().gap(3.).w_full().scroll_x()
+        .child(chip("path-rest","Base",!posing,move |s| {
+            if let Some(u)=s.nle.ui.title.as_mut(){u.motion.editing_pose=false;u.motion.coord=None;}
+        }))
+        .child(chip("path-pose",if layer.pose.is_empty(){"+ Pose"}else{"Pose"},posing,move |s| {
+            if create_pose {
+                s.nle.apply(vec![Op::Title{value:paired.clone()}]);
+            }
+            if let Some(u)=s.nle.ui.title.as_mut(){u.motion.editing_pose=true;u.motion.coord=None;}
+        })));
+    if !mask && layer.finish.is_empty() {
+        let mut ink=row().gap(3.).w_full().scroll_x();
+        for (id,label,amount) in [("flat","Flat",0.),("wash","Wash",0.45),("dry","Dry ink",1.)]{
+            let mut next=t.clone();
+            layers_mut(&mut next)[index].brush=amount;
+            ink=ink.child(chip(id,label,layer.brush==amount,move |s|{
+                s.nle.apply(vec![Op::Title{value:next.clone()}]);
+            }));
+        }
+        panel=panel.child(ink);
+    }
     let mut add = t.clone();
     if n < 32 {
-        split_segment(&mut layers_mut(&mut add)[index].nodes, i)
+        let l=&mut layers_mut(&mut add)[index];
+        split_segment(&mut l.nodes, i);
+        if !l.pose.is_empty(){split_segment(&mut l.pose,i);}
     }
     let mut remove = t.clone();
     layers_mut(&mut remove)[index].nodes.remove(i);
+    if !layer.pose.is_empty(){layers_mut(&mut remove)[index].pose.remove(i);}
     panel = panel.child(
         row()
             .gap(4.)
@@ -721,7 +839,8 @@ fn vector_editor(t: &Title, index: usize, ui: &MotionState) -> El {
     }
     if let Some((k, input)) = &ui.coord {
         let mut next = t.clone();
-        let node = &mut layers_mut(&mut next)[index].nodes[i];
+        let changed=&mut layers_mut(&mut next)[index];
+        let node = if posing {&mut changed.pose[i]}else{&mut changed.nodes[i]};
         let text = input.text.trim();
         let point = text.split_once(',').and_then(|(x, y)| {
             Some([x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?])
@@ -802,6 +921,32 @@ fn vector_editor(t: &Title, index: usize, ui: &MotionState) -> El {
 
 fn parameter(kind: &str, property: &str) -> Option<&'static str> {
     Some(match (kind, property) {
+        ("solid", "speed") => "Yaw (rad)",
+        ("solid", "width") => "Tilt",
+        ("solid", "detail") => "Inflation",
+        ("clouds" | "flock", "speed") => "Drift",
+        ("clouds", "width") => "Fog",
+        ("clouds", "detail") => "Scatter",
+        ("flock", "width") => "Spread",
+        ("flock", "detail") => "Density",
+        ("skyline", "detail") => "Windows",
+        ("skyline", "speed") => "Current",
+        ("skyline", "width") => "Height",
+        ("rain", "speed") => "Fall speed",
+        ("rain", "detail") => "Density",
+        ("rain", "width") => "Streak length",
+        ("lens", "speed") => "Drift",
+        ("lens", "detail") => "Reflections",
+        ("lens", "width") => "Tint",
+        ("solid" | "clouds" | "flock" | "skyline" | "rain" | "lens","blur") => "Defocus",
+        ("speaker" | "embers", "width") => "Tilt",
+        ("speaker" | "embers", "angle") => "Roll",
+        ("filaments", "width") => "Ring to line",
+        ("speaker" | "filaments" | "embers", "detail") => "Kick drive",
+        ("speaker" | "filaments" | "embers" | "horizon", "speed") => "Motion rate",
+        ("horizon", "width") => "Sun height",
+        ("horizon", "detail") => "Heat",
+        ("horizon", "size") => "Planet radius",
         ("fill", "width" | "speed" | "detail") | ("disc" | "box", "speed") => return None,
         (_, "x") => "Position X",
         (_, "y") => "Position Y",
@@ -1084,7 +1229,13 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
             .iter()
             .filter_map(|&property| {
                 // Shape swaps retain curves. Keep dormant keys reachable for retiming and removal.
-                let label = parameter(&item.kind, property).or_else(|| {
+                let surface = item.kind=="path" && !item.finish.is_empty();
+                let label = match property {
+                    "width" if surface => Some("Depth"),
+                    "speed" if surface => Some("Light sweep"),
+                    "detail" if surface && item.pose.is_empty() => Some("Bevel"),
+                    _ => parameter(&item.kind, property),
+                }.or_else(|| {
                     item.keys.iter().any(|k| k.property == property).then_some(match property {
                         "width" => "Width (inactive)",
                         "speed" => "Speed (inactive)",
@@ -1093,6 +1244,7 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                     })
                 })?;
                 let (min, max) = MotionLayer::bounds(property)?;
+                let label=if property=="detail" && item.form=="play" {"Eyes open"}else if property=="detail" && !item.pose.is_empty() {"Pose mix"}else{label};
                 Some((property, label, min, max, defaults.sample(property, 0)))
             })
             .collect::<Vec<_>>();
@@ -1148,6 +1300,24 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
             false,
             titles::remove,
         ))
+}
+
+#[test]
+fn pressure_and_horizon_layers_expose_all_keyable_controls() {
+    for kind in ["speaker", "filaments", "embers", "horizon", "solid", "clouds", "flock", "skyline", "rain", "lens"] {
+        let mut layer = new_layer(kind);
+        assert!(MOTION_KINDS.contains(&kind));
+        assert_ne!(name(kind), "Layer");
+        for &property in MOTION_PROPERTIES {
+            if property=="blur" && !matches!(kind,"solid"|"clouds"|"flock"|"skyline"|"rain"|"lens"){continue;}
+            assert!(parameter(kind, property).is_some(), "{kind} {property}");
+        }
+        let initial = layer.detail;
+        put_key(&mut layer.keys, "detail", 0, initial);
+        set(&mut layer, "detail", 9, 0.91);
+        assert_eq!(layer.sample("detail", 0), initial);
+        assert_eq!(layer.sample("detail", 9), 0.91);
+    }
 }
 
 #[test]

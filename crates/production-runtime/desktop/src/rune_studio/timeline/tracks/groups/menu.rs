@@ -143,6 +143,7 @@ pub(in crate::rune_studio::timeline::tracks) fn gap(el: El, row: Row, view: View
             let doc = &s.nle.edit;
             let overlaps = |a, b| view.x(a) <= right && view.x(b) >= x;
             for (i, titles) in text_rows(doc).into_iter().enumerate() {
+                if instruments::active(s) { break; }
                 let top = i as f32 * TEXT_ROW;
                 if top > bottom || top + TEXT_ROW < y {
                     continue;

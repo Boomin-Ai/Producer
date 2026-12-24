@@ -1,0 +1,34 @@
+{
+  "op": "authorSet",
+  "id": "screen-only",
+  "looks": [
+    {
+      "id": "main",
+      "layers": [
+        {
+          "id": "screen",
+          "landscape": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "vertical": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "screen",
+            "fit": "contain"
+          }
+        }
+      ]
+    }
+  ]
+}

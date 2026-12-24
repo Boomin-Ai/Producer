@@ -99,6 +99,13 @@ impl Transport {
     /// Unwrapped content progression preserves loop occurrence identity. Display
     /// position may wrap; cue ownership must never use the wrapped UI value.
     pub fn progress(&self, now: OutputInstant) -> Result<Time> {
+        let position = self.unbounded_position(now)?;
+        Ok(if self.looping { position } else { position.min(self.duration) })
+    }
+
+    /// Running host time in content units before clamp or looping. Only use
+    /// for scheduling a successor, never to request media past its out point.
+    pub fn unbounded_position(&self, now: OutputInstant) -> Result<Time> {
         let elapsed = now.0 .0.checked_sub(self.anchor.0 .0).ok_or_else(|| {
             Error::new(
                 "OUTPUT_TIME_REVERSED",
@@ -125,12 +132,7 @@ impl Transport {
             })?,
             rate,
         )?;
-        let position = self.position.checked_add(dt)?;
-        Ok(if self.looping {
-            position
-        } else {
-            position.min(self.duration)
-        })
+        self.position.checked_add(dt)
     }
     pub fn seek(&mut self, to: Time, now: OutputInstant) -> Result<()> {
         if to < Time::ZERO || to > self.duration || now < self.anchor {
@@ -468,4 +470,22 @@ fn cue_points(
         )?;
     }
     Ok(())
+}
+
+#[test]
+fn automatic_cut_retains_only_the_elapsed_overrun() {
+    let sample = |ms: u64| OutputInstant(Counter(ms * 1_000_000));
+    let length = Time::new(30, 1).unwrap();
+    let mut t = Transport::new(length, sample(0)).unwrap().with_host_timebase(48_000).unwrap();
+    t.play(sample(0)).unwrap();
+    t.pause("held", sample(1000)).unwrap();
+    t.resume("held", sample(3000)).unwrap();
+    for i in 1..=5 {
+        let at = sample(2000 + i*30_000 + i*4);
+        assert_eq!(t.position(at).unwrap(), length);
+        let carry = t.unbounded_position(at).unwrap().checked_sub(length).unwrap();
+        assert_eq!(carry, Time::new((i*4) as i64, 1000).unwrap());
+        t.seek(carry, at).unwrap();
+        t.play(at).unwrap();
+    }
 }

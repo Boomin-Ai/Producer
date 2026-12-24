@@ -1,16 +1,26 @@
+import {gimbal} from './library/gimbal.mjs'
 import {worldExample} from './world.mjs'
 // Only load reviewed examples shipped with Producer. Never resolve user paths.
 import {readFileSync} from 'node:fs'
 import {resonance} from './library/resonance.mjs'
 import {undertow} from './library/undertow.mjs'
 import {applyMotion} from './motion.mjs'
+import {pressure,pressureLive,firstLight} from './library/pressure.mjs'
 import {setDesign} from './set.mjs'
-const timelines=['hot-wax','pulse','undertow','in-flow','the-machine','stop-scrolling','observatory']
-const sets=new Map([['world',worldExample],['resonance',resonance],['undertow-live',undertow]])
+const timelines=['pressure','first-light','hot-wax','pulse','undertow','in-flow','the-machine','stop-scrolling','observatory','gimbal']
+const sets=new Map([['pressure-live',pressureLive],['world',worldExample],['resonance',resonance],['undertow-live',undertow]])
 for(const name of ['frequency','after-hours','bloom','monolith','liquid-gold']){
   sets.set(name,()=>JSON.parse(readFileSync(new URL('./library/worlds/'+name+'.json',import.meta.url))))
 }
+sets.set('gimbal-live',()=>{
+  const {fps,motion}=gimbal('host')
+  const {edit}=applyMotion({edit:{name:'Gimbal',fps,titles:[],clips:[],assets:{host:{video:true}}}},motion)
+  return setDesign(edit,'gimbal-live',{timed:true,sources:['camera']})
+})
 function load(name){
+  if(name==='gimbal')return gimbal()
+  if(name==='pressure')return pressure()
+  if(name==='first-light')return firstLight()
   if(!timelines.includes(name))throw Error('Unknown timeline reference')
   return JSON.parse(readFileSync(new URL('./library/references/'+name+'.json',import.meta.url)))
 }

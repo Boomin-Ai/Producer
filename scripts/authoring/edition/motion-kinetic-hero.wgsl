@@ -1,0 +1,36 @@
+// A single charged frame multiplies, slices through the gate, then
+// becomes the play symbol. Its outgoing ring follows the transient age.
+let t=now*frame.params.z;
+let p=(uv-.5)*aperture;
+let s=shot+progress;
+let power=smoothstep(.45,2.4,s);
+let path=vec2<f32>(sin(t*1.62)*.131,cos(t*1.31)*.106)*power;
+let kick=surge.x;
+let r=length(p);
+let v=uv+(p+path)*(.014*kick);
+let bg=textureSampleLevel(input0,linear_sampler,v,0.).rgb;
+let c=select(select(vec3<f32>(1.,.2,.018),vec3<f32>(.76,1.,.03),frame.params.x>.5),vec3<f32>(.1,.69,1.),frame.params.x>1.5);
+let ice=vec3<f32>(.22,.73,1.);
+let white=vec3<f32>(1.,.956,.867);
+let act=smoothstep(1.,1.875,s);
+let pop=smoothstep(2.,2.9,s);
+let spin=t*.39*act*(1.-pop)+1.57*pop;
+let q=p+path*(1.-pop);
+let a=vec2<f32>(q.x*cos(spin)-q.y*sin(spin),q.x*sin(spin)+q.y*cos(spin));
+let charge=.032+.114*smoothstep(.06,1.24,s)+.032*kick;
+let card=abs(max(abs(a.x)-charge*1.34,abs(a.y)-charge));
+let film=exp(-360.*card)+exp(-45.*card)*.31;
+let slit=abs(a.y+.028*sin(20.*a.x+t*6.)*energy.y);
+let beam=exp(-156.*slit)*exp(-abs(a.x)*3.)*(.49+.66*kick);
+let echo=abs(fract((card*8.-surge.y*13.))-.5);
+let frameEcho=exp(-145.*echo)*act*(1.-pop)*exp(-card*7.);
+let tri=max(abs(p.y)*.866025+p.x*.5,-p.x)-(.076+.033*kick);
+let edge=exp(-abs(tri)*230.);
+let lit=1.-smoothstep(-.003,.003,tri);
+let blade=.5+.5*sin(36.*p.y+14.*p.x+3.*t);
+let emblem=(edge*white+lit*mix(c,white,.31+.56*blade)+c*exp(-abs(tri)*39.));
+let pulse=exp(-116.*abs(r-.09-.68*surge.z))*(1.-surge.z);
+let rush=exp(-r*4.)*(energy.x+kick)*.49;
+let fade=1.-smoothstep(3.84,4.03,s);
+let fg=mix(white*film+c*beam+ice*frameEcho,emblem,pop);
+return vec4<f32>(bg+(fg+c*(pulse+rush)+white*exp(-48.*abs(s-3.)))*fade,1.);

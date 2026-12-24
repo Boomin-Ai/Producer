@@ -1,0 +1,62 @@
+{
+  "name": "Basses",
+  "instrument": "strings",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0.14,
+  "gain": 0.154,
+  "space": 0.39,
+  "harshness": 0.109,
+  "detune": 0.23,
+  "cutoff": 2240,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 4.05,
+      "key": 34,
+      "length": 3.54,
+      "velocity": 0.52,
+      "slide": 0
+    },
+    {
+      "beat": 8,
+      "key": 29,
+      "length": 3.73,
+      "velocity": 0.59,
+      "slide": 0
+    },
+    {
+      "beat": 12,
+      "key": 36,
+      "length": 3.69,
+      "velocity": 0.57,
+      "slide": 0
+    },
+    {
+      "beat": 16,
+      "key": 34,
+      "length": 3.73,
+      "velocity": 0.72,
+      "slide": 0
+    },
+    {
+      "beat": 20,
+      "key": 33,
+      "length": 2.71,
+      "velocity": 0.83,
+      "slide": 0
+    },
+    {
+      "beat": 24,
+      "key": 38,
+      "length": 3.32,
+      "velocity": 0.7,
+      "slide": 0
+    }
+  ],
+  "attack": 0.08,
+  "low_cut": 45,
+  "width": 0.32,
+  "swell": 0.65,
+  "release": 0.67
+}

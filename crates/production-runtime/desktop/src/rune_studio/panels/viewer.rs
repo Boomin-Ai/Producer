@@ -108,7 +108,10 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
             let width = frame_width(i);
             let frame_height = if actual { heights[i] } else { fit_height };
             let monitor_y = (pane_height - frame_height) / 2.;
-            let surface = if private {
+            let show_frame=private && !source_preview && s.nle.show_picture.showing && s.nle.edit.show_run.is_some();
+            let surface = if show_frame {
+                &s.nle.show_picture.surfaces[i]
+            } else if private {
                 &s.nle.surfaces[i]
             } else {
                 &l.surfaces[i]
@@ -140,7 +143,7 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
                 .absolute(monitor_x, monitor_y)
                 .size(width, frame_height)
                 .fill(Color::BLACK);
-            if private {
+            if private && !show_frame {
                 if let Some(preview) = timeline::precision::picture(s, i, width, frame_height) {
                     picture = picture.child(monitor.child(preview));
                     monitor_x += width + gap;
@@ -332,7 +335,13 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
         // Keep real Monitor timing visible on a portrait side rail. The
         // adjacent quality control already identifies the requested tier.
         if available >= 310. {
-            let reading = s.nle.monitor_readout();
+            // Movie still timings are unrelated to the dedicated show surfaces.
+            let show = s.nle.show_picture.showing;
+            let reading = if show {
+                s.nle.show_picture.readout()
+            } else {
+                s.nle.monitor_readout()
+            };
             let compact = minimal || (!expanded && available < 615.);
             let display = if compact {
                 reading.split(" · ").next().unwrap_or_default()
@@ -341,7 +350,11 @@ pub(super) fn panel(s: &Studio, stage_width: f32, middle_height: f32, layout: Ro
                 title(display.to_owned(), if compact { 10. } else { 11. }, 550., MUTED)
                     .key("monitor-performance")
                     .px(4.)
-                    .help("Monitor draws over the last second or time from input to draw. Open playback quality for details."),
+                    .help(if show {
+                        "Time to publish both show previews after the last segment or cue change."
+                    } else {
+                        "Monitor draws over the last second or time from input to draw. Open playback quality for details."
+                    }),
             );
         }
         transport.child(timeline::quality(s))
@@ -461,6 +474,8 @@ pub(super) fn popup(s: &Studio, which: &str, w: f32, h: f32) -> El {
     }
     let (anchor, content) = match which {
         "project" => ("edit-menu", timeline::files(s)),
+        #[cfg(all(debug_assertions, target_os = "macos"))]
+        "capture" => ("edit-menu", super::super::studio_capture::menu(s)),
         "quality" => ("monitor-quality", timeline::quality_options(s)),
         "tabs" => ("sequence-menu", timeline::sequence_options(s)),
         _ => (

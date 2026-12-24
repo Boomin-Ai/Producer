@@ -1,0 +1,68 @@
+{
+ "name": "Breath",
+ "instrument": "open_hat",
+ "gain": 0.189,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 8.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 15.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 16.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 23.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 24.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 31.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 39.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 40.53,
+   "key": 46,
+   "length": 0.37,
+   "velocity": 0.78,
+   "slide": 0
+  }
+ ],
+ "pan": -0.32,
+ "decay": 0.39,
+ "space": 0.15
+}

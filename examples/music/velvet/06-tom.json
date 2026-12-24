@@ -1,0 +1,45 @@
+{
+ "name": "Toms",
+ "instrument": "tom",
+ "bpm": 96,
+ "beats": 48,
+ "gain": 0.45,
+ "touch": 1,
+ "detune": 0,
+ "notes": [
+  {
+   "beat": 26,
+   "key": 49,
+   "length": 0.17,
+   "velocity": 0.83,
+   "slide": 0
+  },
+  {
+   "beat": 26.333333,
+   "key": 45,
+   "length": 0.17,
+   "velocity": 0.75,
+   "slide": 0
+  },
+  {
+   "beat": 26.666667,
+   "key": 42,
+   "length": 0.22,
+   "velocity": 0.93,
+   "slide": 0
+  },
+  {
+   "beat": 43.67,
+   "key": 42,
+   "length": 0.23,
+   "velocity": 0.93,
+   "slide": 0
+  }
+ ],
+ "pan": -0.19,
+ "decay": 0.42,
+ "low_cut": 54,
+ "punch": 0.26,
+ "cutoff": 5500,
+ "space": 0.2
+}

@@ -1,0 +1,181 @@
+{
+  "name": "Celli",
+  "instrument": "strings",
+  "bpm": 96,
+  "beats": 32,
+  "pan": -0.19,
+  "gain": 0.237,
+  "space": 0.26,
+  "harshness": 0.06,
+  "detune": 0.29,
+  "cutoff": 3850,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 8,
+      "key": 41,
+      "length": 0.59,
+      "velocity": 0.89,
+      "slide": 0
+    },
+    {
+      "beat": 8.73,
+      "key": 48,
+      "length": 0.39,
+      "velocity": 0.46,
+      "slide": 0
+    },
+    {
+      "beat": 9.48,
+      "key": 53,
+      "length": 0.29,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 10,
+      "key": 48,
+      "length": 0.48,
+      "velocity": 0.73,
+      "slide": 0
+    },
+    {
+      "beat": 10.77,
+      "key": 53,
+      "length": 0.33,
+      "velocity": 0.5,
+      "slide": 0
+    },
+    {
+      "beat": 11.49,
+      "key": 48,
+      "length": 0.26,
+      "velocity": 0.53,
+      "slide": 0
+    },
+    {
+      "beat": 12,
+      "key": 36,
+      "length": 0.59,
+      "velocity": 0.89,
+      "slide": 0
+    },
+    {
+      "beat": 12.73,
+      "key": 43,
+      "length": 0.39,
+      "velocity": 0.46,
+      "slide": 0
+    },
+    {
+      "beat": 13.48,
+      "key": 48,
+      "length": 0.29,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 14,
+      "key": 43,
+      "length": 0.48,
+      "velocity": 0.73,
+      "slide": 0
+    },
+    {
+      "beat": 14.77,
+      "key": 48,
+      "length": 0.33,
+      "velocity": 0.5,
+      "slide": 0
+    },
+    {
+      "beat": 15.49,
+      "key": 43,
+      "length": 0.26,
+      "velocity": 0.53,
+      "slide": 0
+    },
+    {
+      "beat": 16,
+      "key": 34,
+      "length": 0.59,
+      "velocity": 0.89,
+      "slide": 0
+    },
+    {
+      "beat": 16.73,
+      "key": 41,
+      "length": 0.39,
+      "velocity": 0.46,
+      "slide": 0
+    },
+    {
+      "beat": 17.48,
+      "key": 46,
+      "length": 0.29,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 18,
+      "key": 41,
+      "length": 0.48,
+      "velocity": 0.73,
+      "slide": 0
+    },
+    {
+      "beat": 18.77,
+      "key": 46,
+      "length": 0.33,
+      "velocity": 0.5,
+      "slide": 0
+    },
+    {
+      "beat": 19.49,
+      "key": 41,
+      "length": 0.26,
+      "velocity": 0.53,
+      "slide": 0
+    },
+    {
+      "beat": 20,
+      "key": 33,
+      "length": 0.59,
+      "velocity": 0.89,
+      "slide": 0
+    },
+    {
+      "beat": 20.73,
+      "key": 40,
+      "length": 0.39,
+      "velocity": 0.46,
+      "slide": 0
+    },
+    {
+      "beat": 21.48,
+      "key": 45,
+      "length": 0.29,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 22,
+      "key": 40,
+      "length": 0.48,
+      "velocity": 0.73,
+      "slide": 0
+    },
+    {
+      "beat": 24,
+      "key": 38,
+      "length": 3.17,
+      "velocity": 0.89,
+      "slide": 0
+    }
+  ],
+  "attack": 0.106,
+  "swell": 0.35,
+  "release": 0.41,
+  "width": 0.31,
+  "low_cut": 47
+}

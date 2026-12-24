@@ -15,6 +15,23 @@ pub(super) fn capture(live: Live) -> Live {
     if std::fs::remove_file(path.join("render.once")).is_err() {
         return live;
     }
+    if live.snapshot.project.room=="aic-scrub-probe"
+        && std::fs::remove_file(path.join("scrub.once")).is_ok() {
+        let result=engine::show_preview::verify_scrub(&live.handle);
+        let _=std::fs::write(path.join("result.txt"),format!("{result:?}"));
+        return live;
+    }
+    if live.snapshot.project.room=="aic-follow-probe"
+        && std::fs::remove_file(path.join("follow.once")).is_ok() {
+        let result=crate::nle::show_run::verify_follow(&live.handle);
+        let _=std::fs::write(path.join("result.txt"),format!("{result:?}"));
+        return live;
+    }
+    if std::fs::remove_file(path.join("show.once")).is_ok() {
+        let result = engine::show_preview::verify_run(&live.handle, &path);
+        let _ = std::fs::write(path.join("result.txt"), format!("{result:?}"));
+        return live;
+    }
     let mut s = Studio::new(live.handle.root.clone());
     s.page = Page::Studio;
     // The headless path bypasses Studio::setup. Load filmstrips on the

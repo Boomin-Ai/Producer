@@ -1,0 +1,244 @@
+{
+ "name": "Pocket",
+ "instrument": "snare",
+ "gain": 0.333,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 1.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 3.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 5.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 6.29,
+   "key": 40,
+   "length": 0.11,
+   "velocity": 0.41,
+   "slide": 0
+  },
+  {
+   "beat": 7.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 9.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 10.29,
+   "key": 40,
+   "length": 0.11,
+   "velocity": 0.41,
+   "slide": 0
+  },
+  {
+   "beat": 11.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 13.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 15.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 17.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 19.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 21.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 22.29,
+   "key": 40,
+   "length": 0.11,
+   "velocity": 0.41,
+   "slide": 0
+  },
+  {
+   "beat": 23.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 25.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 26.29,
+   "key": 40,
+   "length": 0.11,
+   "velocity": 0.41,
+   "slide": 0
+  },
+  {
+   "beat": 27.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 29.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 31.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 35.25,
+   "key": 36,
+   "length": 0.104,
+   "velocity": 0.28,
+   "slide": 0
+  },
+  {
+   "beat": 35.375,
+   "key": 37,
+   "length": 0.104,
+   "velocity": 0.405,
+   "slide": 0
+  },
+  {
+   "beat": 35.5,
+   "key": 38,
+   "length": 0.104,
+   "velocity": 0.53,
+   "slide": 0
+  },
+  {
+   "beat": 35.625,
+   "key": 39,
+   "length": 0.104,
+   "velocity": 0.655,
+   "slide": 0
+  },
+  {
+   "beat": 35.75,
+   "key": 40,
+   "length": 0.104,
+   "velocity": 0.78,
+   "slide": 0
+  },
+  {
+   "beat": 35.875,
+   "key": 41,
+   "length": 0.104,
+   "velocity": 0.905,
+   "slide": 0
+  },
+  {
+   "beat": 37.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 38.29,
+   "key": 40,
+   "length": 0.11,
+   "velocity": 0.41,
+   "slide": 0
+  },
+  {
+   "beat": 39.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 41.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 42.29,
+   "key": 40,
+   "length": 0.11,
+   "velocity": 0.41,
+   "slide": 0
+  },
+  {
+   "beat": 43.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  },
+  {
+   "beat": 45.006,
+   "key": 38,
+   "length": 0.225,
+   "velocity": 0.9,
+   "slide": 0
+  }
+ ],
+ "pan": -0.06,
+ "decay": 0.157,
+ "cutoff": 8700,
+ "space": 0.09
+}

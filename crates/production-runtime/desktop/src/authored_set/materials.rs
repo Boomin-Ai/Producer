@@ -200,6 +200,28 @@ impl Motion {
     }
 }
 
+pub(super) fn validate_display(scene: &GeometryScene, sources: &[String]) -> Result<()> {
+    ensure!(
+        sources.len() <= 2 && sources.iter().all(|id| valid_id(id)),
+        "dimensionalDisplay supports up to two named video sources"
+    );
+    ensure!(
+        scene.valid(sources.len()),
+        "invalid dimensionalDisplay geometry or camera"
+    );
+    for i in 0..sources.len() {
+        ensure!(
+            scene.objects.iter().any(|o| {
+                o.input == Some(i as u8)
+                    || o.reflection.as_ref().is_some_and(|r| usize::from(r.input) == i)
+            }),
+            "dimensionalDisplay source {} is unused",
+            sources[i]
+        );
+    }
+    Ok(())
+}
+
 impl Material {
     pub(super) fn validate_source_roles(&self, project: &crate::model::RoomProject) -> Result<()> {
         if let Self::Native(Primitive::DimensionalDisplay { sources, .. }) = self {
@@ -244,21 +266,7 @@ impl Material {
             clock,
         } = primitive
         {
-            ensure!(
-                (1..=2).contains(&sources.len()) && sources.iter().all(|id| valid_id(id)),
-                "dimensionalDisplay needs one or two named video sources"
-            );
-            ensure!(
-                scene.valid(sources.len()),
-                "invalid dimensionalDisplay geometry or camera"
-            );
-            for i in 0..sources.len() {
-                ensure!(
-                    scene.objects.iter().any(|o| o.input == Some(i as u8)),
-                    "dimensionalDisplay source {} is unused",
-                    sources[i]
-                );
-            }
+            validate_display(scene, sources)?;
             let surface = GraphPass::Geometry {
                 id: "display".into(),
                 inputs: sources
@@ -267,6 +275,15 @@ impl Material {
                     .collect(),
                 scene: scene.clone(),
             };
+            // A geometry-only look has no layer texture to composite. Keep the
+            // depth pass as the output instead of declaring an empty layer group.
+            if look.layers.is_empty() {
+                return Ok(RenderGraph {
+                    profile: GraphProfile::Geometry,
+                    clock: *clock,
+                    passes: vec![surface],
+                });
+            }
             let shader = format!(
                 "let surface = textureSampleLevel(input0, linear_sampler, uv, 0.0);\n{}",
                 compose(true)

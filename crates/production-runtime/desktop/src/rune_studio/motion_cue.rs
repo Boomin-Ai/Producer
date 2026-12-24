@@ -37,7 +37,7 @@ pub(super) fn picker(s: &Studio, set: &str) -> Option<El> {
     if cues.is_empty() { return None }
     let owner = set.to_owned();
     let open = chosen.is_some();
-    let mut body = col().min_w(0.).gap(4.).child(super::panels::set_disclosure(
+    let mut body = col().min_w(0.).gap(4.).child(super::panels::set_accordion_header(
         "set-motion-toggle", "Motion cues", &cues.len().to_string(), open, move |s| {
             if open { s.motion_pickers.remove(&owner); }
             else { s.motion_pickers.insert(owner.clone(), String::new()); }

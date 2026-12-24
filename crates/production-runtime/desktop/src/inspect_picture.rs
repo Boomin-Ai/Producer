@@ -14,7 +14,11 @@ pub struct Query {
     set: String,
     #[serde(default)]
     mode: Mode,
+    resolution: Option<Resolution>,
     layout: Option<String>,
+    show: Option<String>,
+    segment: Option<String>,
+    audience_member: Option<AudienceMember>,
     page: Option<usize>,
     #[serde(default)]
     pass: Option<String>,
@@ -27,6 +31,48 @@ pub struct Query {
     #[serde(default)]
     candidate: Option<Value>,
     detail: Option<Detail>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudienceMember {
+    handle: String,
+    avatar: Option<String>,
+}
+
+impl AudienceMember {
+    fn prepare(
+        &self,
+        root: &Path,
+        project: &RoomProject,
+        pair: &crate::model::SetLayoutPair,
+    ) -> Result<(crate::platform::TextCache, Value)> {
+        use producer_production_contract::GraphInput;
+        let handle = crate::engine::audience::normalize_handle(&self.handle)?;
+        let set = &project.production.sets[&project.scene];
+        let seat = pair
+            .ids()
+            .into_iter()
+            .filter_map(|id| set.graphs.get(set.output_graphs.get(id)?))
+            .flat_map(|graph| &graph.passes)
+            .flat_map(|pass| pass.inputs())
+            .any(|input| matches!(input, GraphInput::Image { asset } if asset == "audience-seat"));
+        ensure!(seat, "This layout has no audience-seat graph input");
+        let avatar = self
+            .avatar
+            .as_deref()
+            .map(|id| {
+                ensure!(
+                    producer_production_contract::validate::valid_id(id),
+                    "Expected an avatar image asset ID"
+                );
+                crate::engine::audience::load_avatar(id, &project.production, root)
+            })
+            .transpose()?;
+        let pixels = crate::audience_badge::badge(&handle, avatar.as_ref(), None)?;
+        let texture = crate::platform::TextCache::audience_member(&pixels)?;
+        Ok((texture, json!({"handle":handle, "avatar":self.avatar})))
+    }
 }
 
 const LOOKS_PER_PAGE: usize = 3;
@@ -43,19 +89,33 @@ enum Mode {
     Overview,
 }
 
+// Offline --inspect-set-picture only. No caller-supplied texture dimensions.
+#[derive(Deserialize)]
+enum Resolution {
+    #[serde(rename = "4k")]
+    Uhd,
+}
+
 impl Query {
     fn validate(&self) -> Result<()> {
         ensure!(
             (0. ..=3600.).contains(&self.time),
             "Preview time must be within 0–3600 seconds"
         );
+        ensure!(
+            self.show.is_some() == self.segment.is_some()
+                && [&self.show, &self.segment]
+                    .iter()
+                    .all(|id| id.as_deref().is_none_or(|s| !s.trim().is_empty())),
+            "Supply both show and segment to inspect a timed frame"
+        );
         match self.mode {
             Mode::Single => {
                 ensure!(
                     self.layout
                         .as_deref()
-                        .is_some_and(|id| !id.trim().is_empty()),
-                    "Single preview requires layout"
+                        .map_or(self.show.is_some(), |id| !id.trim().is_empty()),
+                    "Single preview requires a layout or a Show segment"
                 );
                 ensure!(self.page.is_none(), "page is available in overview mode");
                 if let Some(detail) = &self.detail {
@@ -63,7 +123,12 @@ impl Query {
                 }
             }
             Mode::Overview => {
-                ensure!(self.layout.is_none() && self.detail.is_none() && self.pass.is_none() && !self.profile_gpu,
+                ensure!(self.resolution.is_none(), "4K requires a single layout or Show segment");
+                ensure!(
+                    self.audience_member.is_none(),
+                    "Use a single preview to inspect an audience member"
+                );
+                ensure!(self.show.is_none() && self.layout.is_none() && self.detail.is_none() && self.pass.is_none() && !self.profile_gpu,
                     "Overview previews complete layout pairs. Use single mode for layout, detail, pass or GPU profiling.");
                 ensure!(self.page.unwrap_or(1) > 0, "Overview pages start at one");
             }
@@ -113,7 +178,12 @@ pub fn tool() -> Value {
     json!({"type":"function","name":"preview_set","description":
         "Inspect private Metal renders of both orientations. For a multi-look design, first use mode:overview without layout to compare composition, type hierarchy, and the visibility of hosts and material treatments across the entire set. Each page shows up to three looks in one paired sheet. Then reuse candidateRef with mode:single, layout and optional detail to inspect a problem area sampled at output resolution. Use a saved set, or pass an authorSet/editAuthoredSet candidate before proposing it. The pictures use blue host and amber guest calibration inputs. Supply a pass ID to inspect a terminal graph up to that pass. Use a different time to inspect motion. Reuse candidateRef for another inspection, including after an invalid preview. To revise that candidate, include edits with JSON pointers relative to its command. Once the design satisfies the brief, call submit_set with its candidateRef.",
         "parameters":{"type":"object","additionalProperties":false,"required":["set"],
-        "properties":{"set":{"type":"string"},"mode":{"enum":["single","overview"],"description":"Defaults to single, which requires layout. For overview omit layout, detail, pass and profileGpu."},"page":{"type":"integer","minimum":1,"description":"Overview page; first page is 1. The receipt includes pageCount."},"layout":{"type":"string","description":"Authored look ID, layout ID or layout choice label"},
+        "properties":{"set":{"type":"string"},"mode":{"enum":["single","overview"],"description":"Defaults to single, which requires a layout or Show segment. For overview omit show, segment, layout, detail, pass and profileGpu."},"page":{"type":"integer","minimum":1,"description":"Overview pages start at one. The receipt includes pageCount."},"layout":{"type":"string","description":"Authored look ID, layout ID or layout choice label"},
+        "show":{"type":"string","description":"Saved Show ID. Supply segment to sample the scheduled layout and camera."},
+        "segment":{"type":"string","description":"Source segment ID within the Show. Time is in seconds from this segment's start."},
+        "audienceMember":{"type":"object","additionalProperties":false,"required":["handle"],
+            "description":"Preview a private sample on the audience-seat surface. Only a local image asset ID can supply the avatar.",
+            "properties":{"handle":{"type":"string","maxLength":33},"avatar":{"type":"string","maxLength":64}}},
         "time":{"type":"number","minimum":0,"maximum":3600},"pass":{"type":"string"},
         "detail":{"type":"object","additionalProperties":false,"description":"Inspect type or a material edge from one full-resolution output. Coordinates are normalized x,y,width,height.","required":["view","region"],"properties":{"view":{"enum":["landscape","portrait"]},"region":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number","minimum":0,"maximum":1}}}},
         "profileGpu":{"type":"boolean","description":"Measure the private render command and supported vertex/fragment stage timestamps."},"disconnected":{"type":"boolean"},"edits":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"op":{"enum":["add","replace","remove"]},"path":{"type":"string"},"value":{}},"required":["op","path"]}},"candidateRef":{"type":"string"},"candidate":{"type":"object","description":"Optional complete native authoring command"}}}})
@@ -132,6 +202,8 @@ fn render(
 ) -> Result<Value> {
     let mut query: Query = serde_json::from_value(args)?;
     query.validate()?;
+    let uhd = query.resolution.is_some();
+    ensure!(!uhd || max_dimension == 0, "4K requires offline --inspect-set-picture");
     let mut scratch = project.clone();
     if let Some(value) = query.candidate.take() {
         ensure!(
@@ -143,31 +215,42 @@ fn render(
     if query.mode == Mode::Overview {
         return render_overview(room_root, &scratch, &query, dest);
     }
-    let layout = query
+    let requested = query
         .layout
         .as_deref()
-        .context("Single preview requires layout")?;
-    let choice = scratch
-        .set_layout_choices(&query.set)
-        .into_iter()
-        .find(|c| {
-            c.pair.ids().contains(&layout)
-                || c.pair.landscape.strip_suffix("-landscape") == Some(layout)
-                || c.label.eq_ignore_ascii_case(layout)
+        .map(|layout| {
+            let choices = scratch.set_layout_choices(&query.set);
+            choices
+                .iter()
+                .find(|c| {
+                    c.pair.ids().contains(&layout)
+                        || c.pair.landscape.strip_suffix("-landscape") == Some(layout)
+                        || c.label.eq_ignore_ascii_case(layout)
+                })
+                .map(|c| c.pair.clone())
+                .with_context(|| {
+                    let available = choices
+                        .iter()
+                        .map(|c| c.pair.landscape.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("Unknown preview layout {layout}. Available layouts are {available}")
+                })
         })
-        .with_context(|| {
-            format!(
-                "Unknown preview layout {}. Available: {}",
-                layout,
-                scratch
-                    .set_layout_choices(&query.set)
-                    .iter()
-                    .map(|c| c.pair.landscape.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
-    let pair = choice.pair;
+        .transpose()?;
+    let pair = if let (Some(show), Some(segment)) = (&query.show, &query.segment) {
+        let pair = posters::select_show_frame(&mut scratch, show, segment, query.time)?;
+        ensure!(scratch.scene == query.set, "The Show uses another Set");
+        ensure!(
+            requested.as_ref().is_none_or(|p| p == &pair),
+            "Requested layout differs from the scheduled shot"
+        );
+        pair
+    } else {
+        let pair = requested.context("Missing preview layout")?;
+        scratch.mount_set(Some(query.set.clone()), Some(pair.clone()))?;
+        pair
+    };
     let set = scratch
         .production
         .sets
@@ -195,8 +278,18 @@ fn render(
             graph.passes.truncate(index + 1);
         }
     }
-    scratch.mount_set(Some(query.set.clone()), Some(pair.clone()))?;
-    let live = scratch.live_set()?;
+    let mut live = scratch.live_set()?;
+    if uhd {
+        // Set the actual graph and compositor targets before compiling the private copy.
+        use producer_native_media::boundary::OutputSize;
+        live.canvas.landscape = OutputSize { width: 3840, height: 2160 };
+        live.canvas.vertical = OutputSize { width: 2160, height: 3840 };
+    }
+    let member = query
+        .audience_member
+        .as_ref()
+        .map(|member| member.prepare(room_root, &live, &pair))
+        .transpose()?;
     let (device, profile) = posters::inspect_pair(
         room_root,
         &live,
@@ -209,9 +302,28 @@ fn render(
             max_dimension
         },
         query.profile_gpu,
+        member.as_ref().map(|(texture, _)| texture),
+        uhd,
     )?;
     let mut receipt = json!({"set":query.set,"compiledSha256":digest,"layouts":pair,"pass":query.pass,
         "backend":"Metal","deviceRegistryId":device,"seconds":query.time,"inputs":if query.disconnected {"disconnected"} else {"synthetic host and guest"}});
+    if uhd {
+        receipt["resolution"] = json!("4k");
+        receipt["canvas"] = json!({"landscape":live.canvas.landscape,"portrait":live.canvas.vertical});
+    }
+    if let Some(camera) = posters::camera_at(&live, &pair, query.time) {
+        receipt["setCamera"] = json!(camera);
+    }
+    if let Some(look) = posters::stage_look_at(&live, &pair, query.time) {
+        receipt["stageLook"] = json!(look);
+    }
+    if let Some((_, metadata)) = member {
+        receipt["audienceMember"] = metadata;
+    }
+    if let Some((show, segment)) = live.playing_segment.as_ref() {
+        receipt["show"] = json!(show);
+        receipt["segment"] = json!(segment);
+    }
     if let Some(detail) = query.detail {
         receipt["detail"] = detail.save(dest)?;
     }
@@ -404,9 +516,15 @@ mod tests {
             json!({"mode":"overview","pass":"glow"}),
             json!({"mode":"overview","page":0}),
             json!({"mode":"unknown"}),
+            json!({"mode":"overview","resolution":"4k"}),
+            json!({"layout":"host","resolution":"8k"}),
             json!({"mode":"overview","profileGpu":true}),
+            json!({"mode":"overview","audienceMember":{"handle":"someone"}}),
             json!({"mode":"overview","detail":{"view":"portrait","region":[0,0,1,1]}}),
             json!({"mode":"single","layout":"host","page":2}),
+            json!({"layout":"host","show":"program"}),
+            json!({"segment":"intro"}),
+            json!({"mode":"overview","show":"program","segment":"intro"}),
             json!({}),
         ] {
             let mut args = args;
@@ -418,6 +536,8 @@ mod tests {
         }
         for args in [
             json!({"set":"desk","layout":"host"}),
+            json!({"set":"desk","layout":"host","resolution":"4k"}),
+            json!({"set":"desk","show":"program","segment":"intro","time":1.5}),
             json!({"set":"desk","mode":"overview","page":2,"disconnected":true,"time":2.5}),
         ] {
             serde_json::from_value::<Query>(args)
@@ -425,6 +545,160 @@ mod tests {
                 .validate()
                 .unwrap();
         }
+    }
+
+    #[test]
+    #[ignore = "Allocates two native UHD targets and their private Metal intermediates"]
+    fn offline_4k_renders_at_native_resolution_without_changing_room() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut project = RoomProject::demo();
+        let original = [project.canvas.landscape, project.canvas.vertical];
+        let set = project.production.sets.get_mut("studio").unwrap();
+        // A fifth UHD surface exceeds the normal live budget. Check the shader's
+        // actual target size so enlarging a 1080p raster cannot pass this test.
+        let mut passes = vec![json!({"kind":"fragment","id":"p0","shader":
+            "let full = max(frame.info.x, frame.info.y) == 3840. && min(frame.info.x, frame.info.y) == 2160.; return vec4<f32>(0., select(0., 1., full), 0., 1.);"})];
+        for i in 1..5 {
+            passes.push(json!({"kind":"fragment","id":format!("p{i}"),
+                "inputs":[{"kind":"pass","id":format!("p{}",i-1)}],
+                "shader":"return textureSampleLevel(input0, linear_sampler, uv, 0.);"}));
+        }
+        set.graphs.insert("uhd".into(), serde_json::from_value(json!({
+            "profile":"producer.render/1", "passes":passes
+        }))?);
+        for id in crate::model::SetLayoutPair::default().ids() {
+            set.output_graphs.insert(id.into(), "uhd".into());
+        }
+        let args = json!({"set":"studio","layout":"landscape","resolution":"4k","disconnected":true});
+        let out = root.path().join("pair");
+        assert!(render(root.path(), &project, args.clone(), &out, 352).is_err());
+        let receipt = capture(root.path(), &project, args, &out)?;
+        for (view, w, h) in [("landscape", 3840, 2160), ("portrait", 2160, 3840)] {
+            let pixels = image::open(out.join(format!("{view}.png")))?.into_rgb8();
+            assert_eq!(pixels.dimensions(), (w, h));
+            assert!(pixels.get_pixel(w / 2, h / 2).0[1] > 245);
+            assert_eq!(receipt["canvas"][view], json!({"width":w,"height":h}));
+        }
+        assert_eq!([project.canvas.landscape, project.canvas.vertical], original);
+        Ok(())
+    }
+
+    #[test]
+    fn timed_camera_inspection_renders_the_sampled_pose_on_both_outputs() -> Result<()> {
+        use crate::model::{SetCamera, SetLayoutPair};
+        let root = tempfile::tempdir()?;
+        let mut project = RoomProject::demo();
+        let pair = SetLayoutPair::default();
+        let set = project.production.sets.get_mut("studio").unwrap();
+        set.graphs.insert("lens".into(), serde_json::from_value(json!({
+            "profile":"producer.render/1",
+            "passes":[{"kind":"fragment","id":"position",
+                "shader":"return vec4<f32>(frame.cameraEye.z / 4., frame.cameraRight.w, frame.cameraUp.y, 1.);"}]
+        }))?);
+        for id in pair.ids() {
+            set.output_graphs.insert(id.into(), "lens".into());
+        }
+        let home = SetCamera::WGSL_HOME;
+        let close = SetCamera {
+            eye: [0., 0., 1.],
+            ..home
+        };
+        let cue = |pose| json!({"layout":pair,"camera":pose,"fields":{},"visible":{},"zoom":[1,1],"pan":[0,0]});
+        project.show_cues = serde_json::from_value(json!({"native-show":{"teaching":{
+            "0":cue(home), "2000":cue(close)
+        }}}))?;
+        project.restore_set_camera("studio", &pair, Some(close));
+        let timed = |t| json!({"set":"studio","show":"native-show","segment":"teaching","time":t,"disconnected":true});
+        let mut red = Vec::new();
+        for (request, z) in [
+            (timed(0.), 3.),
+            (timed(1.), 2.),
+            (
+                json!({"set":"studio","layout":"landscape","time":1.,"disconnected":true}),
+                1.,
+            ),
+            (timed(1.), 2.),
+        ] {
+            let out = root.path().join("pair");
+            let receipt = render(root.path(), &project, request, &out, 192)?;
+            assert_eq!(receipt["setCamera"]["eye"][2], json!(z));
+            let read = |name: &str| -> Result<u8> {
+                let picture = image::open(out.join(name))?.to_rgb8();
+                Ok(picture
+                    .get_pixel(picture.width() / 2, picture.height() / 2)
+                    .0[0])
+            };
+            let wide = read("landscape.png")?;
+            assert!(wide.abs_diff(read("portrait.png")?) <= 1);
+            red.push(wide);
+        }
+        assert!(red[0] > red[1] && red[1] > red[2]);
+        assert_eq!(red[1], red[3]);
+        assert_eq!(project.set_camera_override("studio", &pair), Some(close));
+        assert!(project.playing_segment.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn timed_stage_look_fades_both_outputs_and_holds_card_until_the_cue() -> Result<()> {
+        use crate::model::{SetLayoutPair, StageLook, STAGE_LOOK_HOME};
+        let root = tempfile::tempdir()?;
+        let mut project = RoomProject::demo();
+        let pair = SetLayoutPair::default();
+        let set = project.production.sets.get_mut("studio").unwrap();
+        set.graphs.insert("light".into(), serde_json::from_value(json!({
+            "profile":"producer.render/1",
+            "passes":[{"kind":"fragment","id":"light",
+                "shader":"return vec4<f32>(frame.stageLook.x * .5, frame.stageLook.z, frame.stageLook.w * .2, 1.);"}]
+        }))?);
+        for id in pair.ids() {
+            set.output_graphs.insert(id.into(), "light".into());
+        }
+        let next: StageLook = [2., 1., 1., 5.];
+        let cue = |look| json!({"layout":pair,"stageLook":look,"fields":{},"visible":{},"zoom":[1,1],"pan":[0,0]});
+        project.show_cues = serde_json::from_value(json!({"native-show":{"teaching":{
+            "0":cue(STAGE_LOOK_HOME), "2000":cue(next)
+        }}}))?;
+        let out = root.path().join("frame");
+        let mut colors = Vec::new();
+        for (time, expected) in [(0., STAGE_LOOK_HOME), (1., [1.5, 0.5, 0.5, 0.]), (2., next)] {
+            let query = json!({"set":"studio","show":"native-show","segment":"teaching","time":time,"disconnected":true});
+            let receipt = render(root.path(), &project, query, &out, 192)?;
+            assert_eq!(receipt["stageLook"], json!(expected));
+            assert!(receipt.get("setCamera").is_none());
+            let sample = |file: &str| -> Result<[u8; 3]> {
+                Ok(image::open(out.join(file))?.to_rgb8().get_pixel(10, 10).0)
+            };
+            let wide = sample("landscape.png")?;
+            let tall = sample("portrait.png")?;
+            assert!(wide.iter().zip(tall).all(|(&a, b)| a.abs_diff(b) <= 1));
+            colors.push(wide);
+        }
+        for i in 0..2 {
+            assert!(colors[0][i] < colors[1][i] && colors[1][i] < colors[2][i]);
+        }
+        assert_eq!(colors[0][2], colors[1][2]);
+        assert!(colors[2][2] > colors[1][2]);
+
+        // A manual change reuses the shaders but must invalidate overview pixels.
+        let overview = |p: &RoomProject| {
+            render(
+                root.path(),
+                p,
+                json!({"set":"studio","mode":"overview"}),
+                &out,
+                192,
+            )
+        };
+        assert_eq!(
+            overview(&project)?["pairs"][0]["stageLook"],
+            json!(STAGE_LOOK_HOME)
+        );
+        project.restore_stage_look("studio", &pair, Some(next));
+        let changed = overview(&project)?;
+        assert_eq!(changed["pairs"][0]["reused"], false);
+        assert_eq!(changed["pairs"][0]["stageLook"], json!(next));
+        Ok(())
     }
 
     #[test]

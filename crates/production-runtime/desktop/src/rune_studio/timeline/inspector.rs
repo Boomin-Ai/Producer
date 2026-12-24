@@ -8,7 +8,10 @@ pub(super) use audio::detach_audio;
 mod curves;
 pub(super) mod geometry;
 mod live;
+mod music;
+pub(super) use music::MusicUi;
 mod resonance;
+mod show;
 pub(in crate::rune_studio) use live::live_panel;
 use crate::live_sources::Hit;
 use crate::rune_studio::source_tools;
@@ -1041,6 +1044,9 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
         if let Some(source) = super::library::source_inspector(s, width) {
             return panel.child(source);
         }
+        if let Some(segment) = show::panel(s, width) {
+            return panel.child(segment);
+        }
         return panel.child(
             title(
                 if source_tools::available(s) { "Select a source in the monitor or the Sources panel." } else { "Select a timeline clip or asset to edit it." },
@@ -1111,6 +1117,9 @@ pub(in crate::rune_studio) fn inspector(s: &Studio, width: f32, _height: f32) ->
     );
     if s.nle.edit.lane(c.lane).locked {
         panel = panel.child(title("Track locked · Unlock to edit", 11., 550., GRAY));
+    }
+    if let Some(part) = s.nle.music.part(&c.asset) {
+        return music::panel(s, panel, width, c, asset, part);
     }
     panel
         .child(video_tabs(s, c, asset))

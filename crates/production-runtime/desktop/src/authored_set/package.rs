@@ -1,5 +1,7 @@
 //! Portable native authoring folder. Playback protocol and signed production bundles remain independent.
-use super::{prepare, SavedDesign};
+use super::SavedDesign;
+#[cfg(test)]
+use super::prepare;
 #[path = "package_rekey.rs"]
 mod rekey;
 use crate::{engine, model::RoomProject};
@@ -106,6 +108,14 @@ impl Dependencies {
             n.style.as_ref().and_then(|style| style.fill.as_ref())
         {
             self.asset(doc, asset, dir)?;
+        }
+        if let Some(Paint::FrameSheet { asset, vertical, .. }) =
+            n.style.as_ref().and_then(|style| style.fill.as_ref())
+        {
+            self.asset(doc, asset, dir)?;
+            if let Some(id) = vertical {
+                self.asset(doc, id, dir)?;
+            }
         }
         if let Some(AspectRatio::Source { source, .. }) = n
             .placement
@@ -335,6 +345,13 @@ pub(crate) fn export(root: &Path, id: &str, dst: &Path) -> Result<()> {
 pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()> {
     let _exclusive = crate::ipc::reserve(root)?;
     let mut room = load_room(root)?;
+    merge(root, src, new_id, &mut room)?;
+    engine::persist(root, &room)
+}
+
+// Validate and merge into a private candidate. Live installs and the offline
+// CLI share dependency validation, non-clobbering copies, and author checks.
+fn merge(root: &Path, src: &Path, new_id: Option<&str>, room: &mut RoomProject) -> Result<()> {
     let mut p: Package = serde_json::from_slice(&read_bytes(&src.join("set.json"), 8 * 1024 * 1024)?)?;
     ensure!(
         matches!(p.version, 1 | 2),
@@ -403,24 +420,8 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     }
     if let Some(design) = &p.design {
     let saved = design.renamed(id)?;
-    let mut authored_canvas = room.clone();
-    for l in p.set.layouts.values() {
-        let size = producer_native_media::boundary::OutputSize {
-            width: l.width,
-            height: l.height,
-        }
-        .validate()?;
-        match l.orientation {
-            producer_production_contract::Orientation::Landscape => {
-                authored_canvas.canvas.landscape = size
-            }
-            producer_production_contract::Orientation::Vertical => {
-                authored_canvas.canvas.vertical = size
-            }
-        }
-    }
-    let candidate = prepare(&authored_canvas, saved.source.clone())?;
-    candidate.install(&mut room)?;
+    let candidate = super::revision::prepare_for_canvas(room, saved.source.clone(), Some(&p.set))?;
+    candidate.install(room)?;
     ensure!(
         room.production.sets.get(id) == Some(&p.set),
         "Playable set differs from its authored source"
@@ -439,8 +440,74 @@ pub(crate) fn import(root: &Path, src: &Path, new_id: Option<&str>) -> Result<()
     }
     room.validate()?;
     crate::render_graph::inspect(&p.set)?;
-    copy_assets(&input_dir, &root.join("assets"), &p.dependencies.files)?;
-    engine::persist(root, &room)
+    copy_assets(&input_dir, &root.join("assets"), &p.dependencies.files)
+}
+
+/// A bundled set with its matching show and authored viewpoints. Only the
+/// library's local worker can create this candidate. Never deserialize a room
+/// from disk on top of an open studio.
+#[derive(Debug)]
+pub struct Edition {
+    pub(crate) id: String,
+    before: crate::model::ProductionDocument,
+    staged: RoomProject,
+}
+
+impl Edition {
+    pub(crate) fn prepare(root: &Path, source: &Path, mut staged: RoomProject,
+        original: &str, id: String) -> Result<Self> {
+        let before = staged.production.clone();
+        let mut demo = load_room(&source.join("room"))?;
+        let show_id = demo.production.shows.iter()
+            .find(|(_, s)| s.set == original).map(|(id, _)| id.clone());
+        let set = demo.production.sets.get(original).context("Set missing from bundled studio")?;
+        let package = source.join("set");
+        if original != id {
+            // Only use the scoped destination when replacing the original
+            // would overwrite a pre-existing set (for example old Classic).
+            ensure!(before.sets.contains_key(original), "Unexpected set alias");
+        }
+        merge(root, &package, (original != id).then_some(id.as_str()), &mut staged)?;
+        let installed = staged.production.sets.get(&id).context("Set missing from package")?;
+        ensure!(staged.authored_designs.contains_key(&id) && set.layouts.keys().eq(installed.layouts.keys()),
+            "Bundled set does not match its rehearsal");
+        if let Some(cameras) = demo.set_cameras.remove(original) {
+            staged.set_cameras.insert(id.clone(), cameras);
+        }
+        if let Some(lights) = demo.stage_looks.remove(original) {
+            staged.stage_looks.insert(id.clone(), lights);
+        }
+        if let Some(show) = show_id {
+            let dest = staged.imported_show_entries.get(&id).context("Missing bundled show")?;
+            if let Some(cues) = demo.show_cues.remove(&show) {
+                staged.show_cues.insert(dest.clone(), cues);
+            }
+        }
+        staged.validate()?;
+        Ok(Self { id, before, staged })
+    }
+
+    pub(crate) fn install(&self, room: &mut RoomProject) -> Result<()> {
+        let id = &self.id;
+        ensure!(room.production == self.before && !room.production.sets.contains_key(id),
+            "Studio changed while preparing the set. Select it again.");
+        let staged = &self.staged;
+        room.production = staged.production.clone();
+        room.authored_designs.insert(id.clone(), staged.authored_designs[id].clone());
+        if let Some(cameras) = staged.set_cameras.get(id) {
+            room.set_cameras.insert(id.clone(), cameras.clone());
+        }
+        if let Some(lights) = staged.stage_looks.get(id) {
+            room.stage_looks.insert(id.clone(), lights.clone());
+        }
+        if let Some(show) = staged.imported_show_entries.get(id) {
+            room.imported_show_entries.insert(id.clone(), show.clone());
+            if let Some(cues) = staged.show_cues.get(show) {
+                room.show_cues.insert(show.clone(), cues.clone());
+            }
+        }
+        room.validate()
+    }
 }
 
 #[cfg(test)]
@@ -503,6 +570,63 @@ mod tests {
         ensure!(room.entry_show_for_set(&show.set).is_some_and(|(id, segment)|
             id == show_id && segment.id == last.id), "Imported show lost its segment");
         Ok(())
+    }
+
+    #[test]
+    fn edition_preserves_program_and_refuses_duplicate_or_stale_install() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let original = source.path().join("room");
+        fs::create_dir_all(&original)?;
+        let destination = tempfile::tempdir()?;
+        let mut author = RoomProject::demo();
+        let layer = json!({"id":"camera","landscape":[0,0,1,1],"vertical":[0,0,1,1],
+            "content":{"kind":"source","source":"camera","fit":"cover"}});
+        let design = json!({"op":"authorSet","id":"edition-test","looks":[{"id":"opening","layers":[layer]}]});
+        prepare(&author, design)?.install(&mut author)?;
+        engine::persist(&original, &author)?;
+        export(&original, "edition-test", &source.path().join("set"))?;
+        let mut room = RoomProject::demo();
+        engine::persist(destination.path(), &room)?;
+        let before = fs::read(destination.path().join("room.json"))?;
+        let plan = Edition::prepare(destination.path(), source.path(), room.clone(),
+            "edition-test","edition-test".into())?;
+        let mut stale = room.clone();
+        stale.production.title = "Another edit".into();
+        assert!(plan.install(&mut stale).is_err());
+        let active = (room.scene.clone(), room.mounted_set.clone());
+        plan.install(&mut room)?;
+        assert_eq!(room.production.sets["edition-test"], author.production.sets["edition-test"]);
+        assert_eq!((room.scene.clone(),room.mounted_set.clone()), active);
+        assert!(plan.install(&mut room).is_err());
+        // Preparation may stage verified assets, never a room save.
+        assert_eq!(fs::read(destination.path().join("room.json"))?, before);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a packaged edition"]
+    fn edition_all_packages_in_one_private_studio() -> Result<()> {
+        let path = std::path::PathBuf::from(std::env::var_os("PRODUCER_DEV_EDITION")
+            .context("Point PRODUCER_DEV_EDITION at the bundled Edition directory")?);
+        let dest = tempfile::tempdir()?;
+        let mut studio = RoomProject::demo();
+        for item in ["classic","screen","dialogue","mercer","gallery","kitchen","kinetic","orchard","headline"] {
+            let id = if studio.production.sets.contains_key(item) {
+                format!("edition-{item}")
+            } else {item.into()};
+            let plan = Edition::prepare(dest.path(), &path.join(item), studio.clone(), item, id.clone())
+                .with_context(|| format!("Add {item}"))?;
+            plan.install(&mut studio)?;
+            if !matches!(item, "kinetic"|"orchard"|"headline") {
+                let (show,_) = studio.entry_show_for_set(&id).context("Missing show")?;
+                let mut draft = studio.clone();
+                for segment in &studio.production.shows[show].segments {
+                    draft.enter_segment(show, &segment.id)?;
+                    draft.live_set()?.compile()?;
+                }
+            }
+        }
+        studio.validate()
     }
 
     #[test]

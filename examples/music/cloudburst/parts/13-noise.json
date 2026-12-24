@@ -1,0 +1,48 @@
+{
+  "name": "Rain curtain",
+  "instrument": "noise",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0,
+  "gain": 0.028,
+  "space": 0.49,
+  "harshness": 0.02,
+  "detune": 0.16,
+  "cutoff": 2410,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 0,
+      "key": 46,
+      "length": 7.92,
+      "velocity": 0.48,
+      "slide": 0
+    },
+    {
+      "beat": 7.94,
+      "key": 42,
+      "length": 7.9,
+      "velocity": 0.39,
+      "slide": 0
+    },
+    {
+      "beat": 16,
+      "key": 43,
+      "length": 6.75,
+      "velocity": 0.44,
+      "slide": 0
+    },
+    {
+      "beat": 24.01,
+      "key": 49,
+      "length": 6,
+      "velocity": 0.21,
+      "slide": 0
+    }
+  ],
+  "attack": 0.27,
+  "low_cut": 307,
+  "sustain": 1,
+  "release": 0.89,
+  "width": 0.92
+}

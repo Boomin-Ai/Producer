@@ -1,0 +1,76 @@
+{
+  "name": "Far horns",
+  "instrument": "brass",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0.16,
+  "gain": 0.149,
+  "space": 0.48,
+  "harshness": 0.08,
+  "detune": 0.29,
+  "cutoff": 3610,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 8.01,
+      "key": 67,
+      "length": 3.47,
+      "velocity": 0.626,
+      "slide": 0
+    },
+    {
+      "beat": 12.01,
+      "key": 64,
+      "length": 3.47,
+      "velocity": 0.689,
+      "slide": 0
+    },
+    {
+      "beat": 16.01,
+      "key": 62,
+      "length": 3.47,
+      "velocity": 0.752,
+      "slide": 0
+    },
+    {
+      "beat": 16.036,
+      "key": 41,
+      "length": 3.46,
+      "velocity": 0.77,
+      "slide": 0
+    },
+    {
+      "beat": 20.01,
+      "key": 61,
+      "length": 2.77,
+      "velocity": 0.815,
+      "slide": 0
+    },
+    {
+      "beat": 20.036,
+      "key": 40,
+      "length": 2.7,
+      "velocity": 0.83,
+      "slide": 0
+    },
+    {
+      "beat": 24.01,
+      "key": 64,
+      "length": 3.47,
+      "velocity": 0.878,
+      "slide": 0
+    },
+    {
+      "beat": 24.036,
+      "key": 42,
+      "length": 3.46,
+      "velocity": 0.89,
+      "slide": 0
+    }
+  ],
+  "attack": 0.14,
+  "swell": 0.72,
+  "release": 0.68,
+  "width": 0.58,
+  "low_cut": 108
+}

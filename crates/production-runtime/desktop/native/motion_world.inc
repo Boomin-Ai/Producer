@@ -39,8 +39,13 @@ static inline simd_float4 wrSample(WorldTexture t,simd_float2 uv) {
     return simd_mix(simd_mix(wrTexel(t,x,y),wrTexel(t,x1,y),u-x),
                     simd_mix(wrTexel(t,x,y1),wrTexel(t,x1,y1),u-x),v-y);
 }
+static inline SpillProbe wrSpill(WorldTexture t){
+    if(!t.rgba)return (SpillProbe){0};
+    return (SpillProbe){spillEnergy(wrSample(t,(simd_float2){.25f,.25f})),spillEnergy(wrSample(t,(simd_float2){.75f,.25f})),
+                        spillEnergy(wrSample(t,(simd_float2){.25f,.75f})),spillEnergy(wrSample(t,(simd_float2){.75f,.75f}))};
+}
 static inline simd_float3 wrShade(NRShot shot, const NRInstance *obj, simd_float3 n,
-                   simd_float3 view, simd_float2 uv, simd_float2 deriv, const WorldTexture *inputs) {
+                   simd_float3 view, simd_float2 uv, simd_float2 deriv, const WorldTexture *inputs,const SpillProbe *probes) {
     simd_float4 video={0};
     if(obj->detail.w>=0.f) {
         WorldTexture t=inputs[obj->detail.w>=.5f];
@@ -62,6 +67,17 @@ static inline simd_float3 wrShade(NRShot shot, const NRInstance *obj, simd_float
             +engraving*(base+.10f)*.62f;
     if(obj->rotation.w>.5f && obj->detail.z<=1.f)
         rgb=celestialFinish(rgb,base,n,view,obj->surface.x,metal,obj->surface.z,engraving,(uint)obj->detail.z,shot.eye.w);
+    if(obj->reflection.z>0)
+        rgb=sourceSpill(rgb,base,n,metal,obj->reflection.z,probes[obj->reflection.x>=.5f]);
+    if(obj->reflection.y>0){
+        WorldTexture t=inputs[obj->reflection.x>=.5f];
+        if(t.rgba){
+            simd_float3 r=2*simd_dot(view,n)*n-view;
+            simd_float4 reflected=wrSample(t,.5f-.5f*r.xy);
+            float gain=obj->reflection.y*(1.f-obj->surface.x)*wrSmooth(-.1f,.25f,r.z);
+            rgb=simd_mix(rgb,reflected.xyz,gain*reflected.w);
+        }
+    }
     return simd_mix(rgb,video.xyz,video.w);
 }
 static inline WorldVertex wrInterpolate(WorldVertex a,WorldVertex b,float t){
@@ -185,12 +201,20 @@ static void wrRaster(const WorldTriangle *f,int top,int bottom,int width,WorldPi
 
 static BOOL wrSoftware(NRGeometry *g,NRShot shot,uint width,uint height,
                        const WorldTexture *inputs,uint8_t *out) {
-    const NRInstance *obj=g->objects.bytes;
+    NRInstance scratch[64];
+    const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
     unsigned count=(unsigned)(g->objects.length/sizeof(*obj));
     simd_float2 half={width*.5f,height*.5f};
     shot.sun.xyz=simd_normalize(shot.sun.xyz);
     NSMutableArray<NSData *> *meshes=[NSMutableArray arrayWithCapacity:count];
-    for(unsigned i=0;i<count;i++) [meshes addObject:wrMesh(obj+i,i,shot,half)];
+    unsigned spillSlots=0;
+    for(unsigned i=0;i<count;i++) {
+        [meshes addObject:wrMesh(obj+i,i,shot,half)];
+        if(obj[i].reflection.z>0)spillSlots|=obj[i].reflection.x<.5f ? 1u : 2u;
+    }
+    SpillProbe taps[2]={0};
+    for(unsigned slot=0;slot<2;slot++)if(spillSlots&(1u<<slot))taps[slot]=wrSpill(inputs[slot]);
+    const SpillProbe *probes=taps;
     int span=MAX((int)((height+15)/16), 8);
     dispatch_apply((height+span-1)/span, DISPATCH_APPLY_AUTO, ^(size_t strip){
         int top=(int)strip*span,bottom=MIN(top+span,(int)height);
@@ -218,7 +242,7 @@ static BOOL wrSoftware(NRGeometry *g,NRShot shot,uint width,uint height,
                 simd_float2 y1=wrUv(f,wrWeights(f,xy+(simd_float2){0,1}));
                 deriv=simd_abs(x1-uv)+simd_abs(y1-uv);
             }
-            simd_float3 rgb=wrShade(shot,o,n,view,uv,deriv,inputs);
+            simd_float3 rgb=wrShade(shot,o,n,view,uv,deriv,inputs,probes);
             simd_float4 rgba=simd_make_float4(simd_clamp(rgb,0.f,1.f),1.f);
             simd_uchar4 v=__builtin_convertvector(rgba*255.f+.5f,simd_uchar4);
             memcpy(dest,&v,4);
@@ -301,12 +325,12 @@ static BOOL wrVisible(const NRInstance *obj,NRShot shot) {
 // The draw loop consumes the exact same mask. This also keeps a portrait-only
 // interview panel from forcing an NV12 conversion in the landscape view.
 typedef struct { uint64_t visible; unsigned inputs; } WRDrawList;
-static WRDrawList wrDrawList(NRGeometry *g,NRShot shot) {
-    const NRInstance *obj=g->objects.bytes;
+static WRDrawList wrDrawList(NRGeometry *g,NRShot shot,const NRInstance *obj) {
     WRDrawList list={0};
     for(size_t i=0;i<g->objects.length/sizeof(*obj);++i,++obj) {
         if(!wrVisible(obj,shot)) continue;
         list.visible|=UINT64_C(1)<<i;
+        if(obj->reflection.y>0 || obj->reflection.z>0) list.inputs|=obj->reflection.x<.5f ? 1u : 2u;
         if(obj->detail.w>=0) list.inputs|=obj->detail.w<.5f ? 1u : 2u;
     }
     return list;
@@ -316,7 +340,7 @@ static WRDrawList wrDrawList(NRGeometry *g,NRShot shot) {
 // Distinct per-orientation scratch also handles one worker alternating views.
 static id<MTLTexture> wrEncode(NRGeometry *g,NRShot shot,uint w,uint h,
                               id<MTLCommandBuffer> command,id<MTLTexture> a,id<MTLTexture> b,
-                              WRDrawList list,BOOL readback) {
+                              WRDrawList list,const NRInstance *obj,BOOL readback) {
     id<MTLDevice> device=command.device;
     if(!device || !g->pipeline || !a || !b)return nil;
     MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
@@ -358,7 +382,6 @@ static id<MTLTexture> wrEncode(NRGeometry *g,NRShot shot,uint w,uint h,
     [enc setVertexBuffer:g->grid offset:0 atIndex:0];
     [enc setVertexBytes:&shot length:sizeof(shot) atIndex:1];
     [enc setFragmentBytes:&shot length:sizeof(shot) atIndex:1];
-    const NRInstance *obj=g->objects.bytes;
     for(size_t n=0;n<g->objects.length/sizeof(*obj);n++,obj++){
         if(!(list.visible & (UINT64_C(1)<<n)))continue;
         [enc setVertexBytes:obj length:sizeof(*obj) atIndex:2];
@@ -376,11 +399,13 @@ static BOOL wrHardware(NRGeometry *g,NRShot shot,uint w,uint h,
                        const WorldTexture *inputs,uint8_t *out) {
     id<MTLDevice> device=worldQueue.device;
     if(!device || !g->pipeline)return NO;
-    WRDrawList list=wrDrawList(g,shot);
+    NRInstance scratch[64];
+    const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
+    WRDrawList list=wrDrawList(g,shot,obj);
     id<MTLTexture> a=wrUpload(device,(list.inputs&1) ? inputs[0] : (WorldTexture){0},@"Producer.Motion.Input0");
     id<MTLTexture> b=wrUpload(device,(list.inputs&2) ? inputs[1] : (WorldTexture){0},@"Producer.Motion.Input1");
     id<MTLCommandBuffer> command=[worldQueue commandBuffer];
-    id<MTLTexture> color=wrEncode(g,shot,w,h,command,a,b,list,YES);
+    id<MTLTexture> color=wrEncode(g,shot,w,h,command,a,b,list,obj,YES);
     if(!color)return NO;
     producer_gpu_commit(command, ProducerGPUMotion);
     [command waitUntilCompleted];
@@ -490,10 +515,12 @@ id<MTLTexture> producer_world_encode(id<MTLCommandBuffer> cb, id<MTLComputePipel
     NRGeometry *g=wrScene(msl,scene,w,h);
     if(!g || !g->pipeline || g->pipeline.device!=cb.device)return nil;
     NRShot shot=evaluateShot(g,seconds,(float)w/h,YES);
-    WRDrawList list=wrDrawList(g,shot);
+    NRInstance scratch[64];
+    const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
+    WRDrawList list=wrDrawList(g,shot,obj);
     id<MTLTexture> first=wrVideo(cb,convert,(list.inputs&1) ? a : NULL,aw,ah,0);
     id<MTLTexture> second=wrVideo(cb,convert,(list.inputs&2) ? b : NULL,bw,bh,1);
-    return wrEncode(g,shot,w,h,cb,first,second,list,NO);
+    return wrEncode(g,shot,w,h,cb,first,second,list,obj,NO);
 }
 
 int producer_motion_world(const char *msl,const char *scene,uint32_t width,uint32_t height,

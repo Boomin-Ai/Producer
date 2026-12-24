@@ -61,7 +61,7 @@ pub(super) fn publish(surface: &NativeSurface, frame: &Frame, seq: u64) -> bool 
 // keep the current texture plus eight previous bindings per draw. Publishing
 // pool pixels directly can permanently stall both Program outputs. Detach
 // here on the monitor worker, never on the render or encoder thread.
-fn publish_copy(surface: &NativeSurface, frame: &Frame, seq: u64) -> bool {
+pub(crate) fn publish_copy(surface: &NativeSurface, frame: &Frame, seq: u64) -> bool {
     #[cfg(target_os = "macos")]
     if surface.last_error().is_none() {
         if let Some(copy) = mirror(frame) {

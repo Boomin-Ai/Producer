@@ -1,0 +1,159 @@
+{
+ "name": "Hands",
+ "instrument": "clap",
+ "gain": 0.387,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 1.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 3.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 5.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 7.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 9.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 11.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 13.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 15.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 17.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 19.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 21.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 23.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 25.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 27.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 29.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 31.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 37.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 39.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 41.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 43.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  },
+  {
+   "beat": 45.034,
+   "key": 38,
+   "length": 0.32,
+   "velocity": 0.94,
+   "slide": 0
+  }
+ ],
+ "pan": 0.1,
+ "space": 0.22,
+ "cutoff": 11200
+}

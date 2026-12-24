@@ -1,0 +1,19 @@
+{
+  "version":"producer.rig/1", "id":"signal", "frames":60, "fps":30,
+  "bones":[
+    {"id":"base","bind":[-100,120]},
+    {"id":"arm","parent":"base","bind":[0,-100]},
+    {"id":"elbow","parent":"arm","bind":[95,0]},
+    {"id":"hand","parent":"elbow","bind":[105,0]}
+  ],
+  "ik":[{"chain":["arm","elbow","hand"],"bend":1,
+         "keys":[[0,78,45],[19,35,-114],[39,68,-40],[59,78,45]]}],
+  "layers":[
+    {"id":"sleeve","color":"#214951",
+     "nodes":[[-110,-3],[-3,0],[100,9],[100,30],[0,42],[-109,47]],
+     "weights":[{"arm":1},{"elbow":1,"arm":1},{"elbow":1},{"elbow":1},{"arm":1,"elbow":1},{"arm":1}]},
+    {"id":"scarf","color":"#D53A24",
+     "cloth":{"bone":"hand","at":[0,-9],"grid":[10,3],"spacing":[19,9],
+              "gravity":290,"wind":[940,-220],"gust":[1610,1.4],"collisions":[["base",0,-100,18]]}}
+  ]
+}

@@ -88,6 +88,7 @@ fn find_ids(s: &Studio, query: &str) -> Vec<String> {
         .edit
         .assets
         .values()
+        .filter(|a| n.music.part(&a.id).is_none())
         .filter(|a| {
             let category = match u.assets.filter {
                 Filter::All => true,

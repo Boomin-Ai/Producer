@@ -12,6 +12,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <QuartzCore/QuartzCore.h>
 #import <stdatomic.h>
+#import <pthread.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // Route perimeter drags before Rune dispatches input to a dock or modal.
@@ -192,6 +193,7 @@ typedef enum {
     uint64_t _screenRequestGeneration;
     dispatch_queue_t _captureQueue, _screenQueue, _writerQueue;
     id<MTLDevice> _device; id<MTLCommandQueue> _gpuQueue;
+    BOOL _privatePreview;
     id<MTLRenderPipelineState> _pipeline, _cameraBlit; id<MTLComputePipelineState> _convert, _cameraGrade;
     NSObject *_undertowGate;
     BOOL _undertowAttempted, _resonanceAttempted;
@@ -966,6 +968,35 @@ void *nr_text_cache(const NRText *specs,size_t count,const NRGraphSpec *graphs,s
         return (__bridge_retained void*)resources;
     }
 }
+// A live control gesture must never write uniforms into an earlier frame.
+// Share the pipelines, mesh buffers and image textures with that frame and
+// replace only the small affected fragment descriptors on the control lane.
+void *nr_text_cache_params(void *cache,const NRGraphParams *updates,size_t count) {
+    if(!cache || (count && !updates))return NULL;
+    @autoreleasepool {
+        NRVisualResources *src=(__bridge NRVisualResources *)cache;
+        if(!count)return (__bridge_retained void *)src;
+        if(count > src.passes.count)return NULL;
+        NSMutableArray *passes=[src.passes mutableCopy];
+        for(size_t i=0;i<count;i++) {
+            uint32_t slot=updates[i].slot;
+            if(slot>=passes.count)return NULL;
+            NRFragmentPass *prev=src.passes[slot];
+            if(prev->geometry || prev->groups || !prev->pipeline)return NULL;
+            for(int j=0;j<4;j++)if(!isfinite(updates[i].values[j]))return NULL;
+            NRFragmentPass *next=[NRFragmentPass new];
+            next->width=prev->width; next->height=prev->height;
+            next->pipeline=prev->pipeline;
+            memcpy(next->inputs,prev->inputs,sizeof(next->inputs));
+            memcpy(next->params,updates[i].values,sizeof(next->params));
+            passes[slot]=next;
+        }
+        NRVisualResources *copy=[NRVisualResources new];
+        copy.images=src.images;
+        copy.passes=passes;
+        return (__bridge_retained void *)copy;
+    }
+}
 void nr_text_cache_release(void *cache) { if(cache)CFRelease(cache); }
 
 int nr_prepare_world(void *handle,const char *shaderSource,int resonance) {
@@ -974,6 +1005,16 @@ int nr_prepare_world(void *handle,const char *shaderSource,int resonance) {
         NRRoom *r=(__bridge NRRoom*)handle;
         return !atomic_load(&r->_closing) && prepareWorld(r,shaderSource,resonance);
     }
+}
+
+// Called once on the owning Rust worker, before sharing its RenderTarget.
+// A private timeline and the set editor can each submit a second pair of
+// frames. They must not claim the live queue's reservation or audio priority.
+void nr_configure_render_thread(void *handle, int private_preview) {
+    NRRoom *r = (__bridge NRRoom *)handle;
+    r->_privatePreview = private_preview != 0;
+    pthread_set_qos_class_self_np(r->_privatePreview ? QOS_CLASS_USER_INITIATED
+                                                    : QOS_CLASS_USER_INTERACTIVE, 0);
 }
 
 int nr_prepare(void *handle,uint32_t w0,uint32_t h0,uint32_t w1,uint32_t h1) {
@@ -1087,9 +1128,9 @@ int nr_render_graded(void *handle,uint32_t output,uint32_t w,uint32_t h,const NR
     return nr_render_scene(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,NULL,NULL,0);
 }
 int nr_render_scene(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix,const NRMotionFrame *badge,uint32_t badgeDivisor) {
-    return nr_render_scene_world(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,mix,badge,badgeDivisor,NULL,NULL,0);
+    return nr_render_scene_world(handle,output,w,h,draws,count,sources,grades,inputs,textCache,djCache,motion,pts,generation,mix,badge,badgeDivisor,NULL,NULL,0,NULL);
 }
-int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix,const NRMotionFrame *badge,uint32_t badgeDivisor,const char *shaderSource,const float *school,int resonance) {
+int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,const NRDraw *draws,size_t count,void **sources,const float (*grades)[4],const NRInputGrade *const *inputs,void *textCache,void *djCache,const NRMotionFrame *motion,double pts,uint64_t generation,const NRSceneMix *mix,const NRMotionFrame *badge,uint32_t badgeDivisor,const char *shaderSource,const float *school,int resonance,void *audienceCache) {
     if(mix && (!isfinite(mix->weight) || mix->weight<0 || mix->weight>1 ||
                mix->count>1024 || (mix->count && !mix->draws)))return 0;
     NRRoom *r=(__bridge NRRoom*)handle;
@@ -1105,9 +1146,23 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
     // On a dual Motion stage the UI can still hold the previous pair when
     // the next two GPU callbacks land. Bound each orientation separately so
     // a slow portrait completion cannot starve the landscape camera feed.
-    BOOL motionHD = school && !pairedHD && (uint64_t)w*h<=1920u*1080u;
+    // A linked geometry stage is also a dual-output motion workload.
+    // Budget each canvas independently through layout changes.
+    BOOL graphHD = NO;
+    if(!pairedHD && (uint64_t)w*h<=1920u*1080u) {
+        for(size_t i=0;i<count;i++) if(draws[i].kind==4) {graphHD=YES; break;}
+    }
+    BOOL motionHD = (school || graphHD) && !pairedHD && (uint64_t)w*h<=1920u*1080u;
+    // Ordinary image-backed shows have the same paired 30 Hz deadline.
+    // The desk may still retain one picture independently of the latest
+    // capture and the per-view in-flight budget. Grow on demand only.
+    BOOL programHD = !r->_privatePreview && !atomic_load(&r->_p0OldBudget)
+                  && (uint64_t)w*h<=1920u*1080u;
+    // Keep one extra pair for graph work when completions spill past
+    // three ticks. Never allow one orientation to consume both budgets.
     BOOL saturated = pairedHD ? (own>=5 || total>=10)
-                   : motionHD ? (own>=3 || total>=6) : total>=4;
+                   : graphHD ? (own>=4 || total>=8)
+                   : (motionHD || programHD) ? (own>=3 || total>=6) : total>=4;
     if(saturated){timing(r,-1,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
     @autoreleasepool {
         if(r->_width[output]!=w||r->_height[output]!=h){atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
@@ -1127,12 +1182,12 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
             encodedOutputs |= atomic_load(&r->_clipWriter->_programMask);
         int poolLimit = pairedHD && atomic_load(&r->_pairedHDWriter) ? 14
                       : pairedHD || (encodedOutputs & (1u << output)) ? 10
-                      : motionHD ? 5 : 3; // three in flight, latest and monitor
+                      : graphHD ? 6 : (motionHD || programHD) ? 5 : 3;
         if(CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,r->_pool[output],(__bridge CFDictionaryRef)@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(poolLimit)},&result)!=kCVReturnSuccess){timing(r,-2,output,pts);atomic_fetch_sub(&r->_outputInFlight[output],1);atomic_fetch_sub(&r->_inflight,1);return 0;}
         CVBufferSetAttachment(result,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_601_4,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(result,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
-        if (output == 0) producer_gpu_begin_program();
+        if (output == 0 && !r->_privatePreview) producer_gpu_begin_program();
         id<MTLCommandBuffer> command=[r->_gpuQueue commandBuffer];
         CVMetalTextureRef keep[8]={0};id<MTLTexture> textures[8]={nil};
         CVPixelBufferRef held[8]={0};
@@ -1164,6 +1219,7 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
         }
         gradeInputs(r,command,output,pts,generation,sources,grades,inputs,textures);
         NRVisualResources *djResources=(__bridge NRVisualResources*)djCache;
+        NRVisualResources *audience=(__bridge NRVisualResources*)audienceCache;
         NRRehearsalTiming *profile=r->_profileRehearsal ? [[NRRehearsalTiming alloc] initWithDevice:r->_device] : nil;
         id<MTLTexture> graphOutputs[64]={nil};
         // Encode the two graphs consecutively. Intermediate surfaces can be
@@ -1172,14 +1228,14 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
             NRVisualResources *priorDJ = (__bridge NRVisualResources*)mix->dj;
             id<MTLTexture> previousResults[64] = {nil};
             if (!encodeGraphs(r,command,output,outgoing,mix->draws,mix->count,prior,
-                              textures,previousResults,priorDJ.images.firstObject,nil,NULL)) {
+                              textures,previousResults,priorDJ.images.firstObject,nil,NULL,nil)) {
                 // A missing old layer must never block the new Program output.
                 outgoing = nil;
             } else if (mix->count && mix->draws[mix->count-1].kind == 6) {
                 encodeReviewPost(r,command,outgoing,mix->draws[mix->count-1],pts,output);
             }
         }
-        if(!encodeGraphs(r,command,output,r->_rgb[output],draws,count,resourcesForFrame,textures,graphOutputs,djResources.images.firstObject,profile,school ? &world : NULL)){
+        if(!encodeGraphs(r,command,output,r->_rgb[output],draws,count,resourcesForFrame,textures,graphOutputs,djResources.images.firstObject,profile,school ? &world : NULL,audience.images.firstObject)){
             for(int i=0;i<8;i++){if(keep[i])CFRelease(keep[i]);if(held[i])CVPixelBufferRelease(held[i]);}
             CVPixelBufferRelease(result);finishCommand(r,output);return 0;
         }
@@ -1257,7 +1313,8 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
             finishCommand(r,output);
         }}];
         BOOL writer = atomic_load(&r->_recordEnabled) || (encodedOutputs & (1u << output));
-        producer_gpu_commit(command, writer ? ProducerGPUWriter : ProducerGPUProgram);
+        producer_gpu_commit(command, writer ? ProducerGPUWriter :
+                            r->_privatePreview ? ProducerGPUTimeline : ProducerGPUProgram);
         timing(r,2,output,pts);
         }
         return 1;

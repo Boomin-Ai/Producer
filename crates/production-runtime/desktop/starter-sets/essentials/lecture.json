@@ -1,0 +1,57 @@
+{
+  "op": "authorSet",
+  "id": "lecture",
+  "looks": [
+    {
+      "id": "main",
+      "layers": [
+        {
+          "id": "screen",
+          "landscape": [
+            0,
+            0,
+            0.722,
+            1
+          ],
+          "vertical": [
+            0,
+            0,
+            1,
+            0.47
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "screen",
+            "fit": "contain"
+          }
+        },
+        {
+          "id": "host",
+          "landscape": [
+            0.725,
+            0,
+            0.275,
+            1
+          ],
+          "vertical": [
+            0,
+            0.473,
+            1,
+            0.527
+          ],
+          "style": {
+            "radius": 0
+          },
+          "content": {
+            "kind": "source",
+            "source": "camera",
+            "fit": "cover"
+          }
+        }
+      ]
+    }
+  ]
+}

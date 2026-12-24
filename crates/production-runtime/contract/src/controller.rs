@@ -36,6 +36,11 @@ pub struct ControllerField {
 pub enum FieldInput {
     Text { default: String },
     Slider { min: f64, max: f64, default: f64 },
+    /// The zero-based index is the cue and fragment value, independent of copy.
+    Choice { options: Vec<String>, default: u8 },
+    /// Two normalized values on a single pad. Reference the companion slider
+    /// by stable id so each axis remains individually addressable in a graph.
+    Position { vertical: Id, default: f64 },
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +59,8 @@ impl FieldInput {
     pub fn default_value(&self) -> Value {
         match self {
             Self::Text { default } => Value::Text(default.clone()),
-            Self::Slider { default, .. } => Value::Number(*default),
+            Self::Slider { default, .. } | Self::Position { default, .. } => Value::Number(*default),
+            Self::Choice { default, .. } => Value::Number(f64::from(*default)),
         }
     }
     pub fn accepts(&self, value: &Value) -> bool {
@@ -62,6 +68,9 @@ impl FieldInput {
             (Self::Text { .. }, Value::Text(s)) => s.len() <= crate::STRING_BYTES,
             (Self::Slider { min, max, .. }, Value::Number(n)) =>
                 min.is_finite() && max.is_finite() && min < max && (*min..=*max).contains(n),
+            (Self::Position { .. }, Value::Number(n)) => (0.0..=1.0).contains(n),
+            (Self::Choice { options, .. }, Value::Number(n)) =>
+                n.fract() == 0. && (0.0..options.len() as f64).contains(n),
             _ => false,
         }
     }
@@ -84,9 +93,31 @@ impl SetController {
             }
         }
         let mut occupied = BTreeSet::new();
+        let mut verticals = BTreeSet::new();
         for (id, field) in &self.fields {
             if !crate::validate::valid_id(id) || !label_ok(&field.label) || !field.input.accepts(&field.input.default_value()) || field.bindings.len() > 64 {
                 return Err(format!("invalid controller field {id}"));
+            }
+            match &field.input {
+                FieldInput::Choice { options, .. } => {
+                    let mut labels = BTreeSet::new();
+                    if !(2..=12).contains(&options.len()) ||
+                        options.iter().any(|s| !label_ok(s) || !labels.insert(s.trim())) {
+                        return Err(format!("invalid controller options on {id}"));
+                    }
+                }
+                FieldInput::Position { vertical, .. } => {
+                    let companion = self.fields.get(vertical).is_some_and(|axis| {
+                        matches!(&axis.input, FieldInput::Slider { min, max, .. } if *min == 0. && *max == 1.)
+                            && axis.bindings.is_empty()
+                    });
+                    let paired = self.sections.iter().any(|s|
+                        s.controls.contains(id) && s.controls.contains(vertical));
+                    if !companion || !paired || !verticals.insert(vertical) {
+                        return Err(format!("position {id} needs a unique vertical slider from 0 to 1 in its section"));
+                    }
+                }
+                _ => {}
             }
             for b in &field.bindings {
                 if !b.path.split('/').all(crate::validate::valid_id) || b.layouts.iter().any(|name| !set.layouts.contains_key(name)) {
@@ -114,6 +145,45 @@ impl SetController {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn camera_pad_and_choices_keep_numeric_cue_values() {
+        let mut set: Set = serde_json::from_value(json!({
+            "layouts": {},
+            "controller": {
+                "fields": {
+                    "left":{"label":"Place","input":{"kind":"position","vertical":"top","default":0.5}},
+                    "top":{"label":"Y","input":{"kind":"slider","min":0,"max":1,"default":0.9}},
+                    "theme":{"label":"Theme","input":{"kind":"choice","options":["Day","Night"],"default":1}}
+                },
+                "sections":[{"id":"frame","label":"Frame","controls":["left","top","theme"]}]
+            }
+        })).unwrap();
+        set.controller.check(&set).unwrap();
+        let choice = &set.controller.fields["theme"].input;
+        assert_eq!(choice.default_value(), Value::Number(1.));
+        assert!(choice.accepts(&Value::Number(0.)));
+        assert!(!choice.accepts(&Value::Number(0.5)));
+        assert!(!choice.accepts(&Value::Number(2.)));
+        assert!(!set.controller.fields["left"].input.accepts(&Value::Number(-0.1)));
+        let valid = set.controller.clone();
+        set.controller.sections[0].controls.remove(1);
+        assert!(set.controller.check(&set).is_err());
+        set.controller = valid.clone();
+        set.controller.fields.get_mut("top").unwrap().input =
+            FieldInput::Slider { min: 0., max: 10., default: 0. };
+        assert!(set.controller.check(&set).is_err());
+        set.controller = valid;
+        set.controller.fields.get_mut("theme").unwrap().input =
+            FieldInput::Choice { options: vec!["Day".into(), "Day ".into()], default: 0 };
+        assert!(set.controller.check(&set).is_err());
     }
 }
 

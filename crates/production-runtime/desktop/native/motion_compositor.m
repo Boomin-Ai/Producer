@@ -54,7 +54,7 @@ static id<MTLBuffer> skyCache[2], noSky[2];
 static MCLayer skyLayer[2];
 static MCFrame skySize[2];
 static id<MTLLibrary> library;
-static id<MTLRenderPipelineState> live;
+static id<MTLRenderPipelineState> live, liveOptical;
 static atomic_bool hasGPU;
 static atomic_bool liveReady;
 
@@ -165,7 +165,7 @@ static void shapeTiles(MCFrame frame, const MCLayer *layers, uint16_t *tiles) {
                 float mx=.5f*r*(p->bounds.x+p->bounds.z);
                 float my=.5f*r*(p->bounds.y+p->bounds.w);
                 float cx=q.x+mx*q.c-my*q.s, cy=q.y+mx*q.s+my*q.c;
-                float pad=.5f*(fmaxf(1.f,p->detail*r)+(p->kind==23 ? p->width*r : 0.f));
+                float pad=p->alternate>=2 ? .20f*r+1.f : .5f*(fmaxf(1.f,p->detail*r)+(p->kind==23 ? p->width*r : 0.f));
                 float dx=.5f*r*(p->bounds.z-p->bounds.x)+pad;
                 float dy=.5f*r*(p->bounds.w-p->bounds.y)+pad;
                 float hx=fabsf(q.c)*dx+fabsf(q.s)*dy+2.f;
@@ -474,10 +474,16 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         for (unsigned j=0; j<16; j++) if (!isfinite(v[j]) || fabsf(v[j])>1e6f) return NO;
         if (v[0]<0.f || v[0]>=MC_COUNT || v[0]!=floorf(v[0]) || v[15]<0.f ||
             fabsf(v[1])>4.f || fabsf(v[2])>4.f || fabsf(v[7])>10.f) return NO;
+        // Frame::overlay resolves each overlapping cue's seed and time.
+        // Keep path/mask vertices, shutter samples and the public stride intact.
+        const BOOL resolved = v[15] >= 65536.f;
+        if (!(v[18] >= 0.f && v[18] <= (resolved ? 131071.f : 1.f) && floorf(v[18]) == v[18])) return NO;
+        if (resolved && (v[15] > 131071.f || floorf(v[15]) != v[15])) return NO;
         p->kind = (uint)v[0];
         if (p->kind==23 || p->kind==24) {
             if (!(v[16]>=3.f && v[16]<=64.f && v[16]==floorf(v[16])) ||
-                !(v[17]==0.f || v[17]==1.f)) return NO;
+                !(v[17]==0.f || v[17]==1.f || (p->kind==23 && v[16]<=56.f &&
+                   v[17]>=2.f && v[17]<=4.f && floorf(v[17])==v[17]))) return NO;
             p->vertices=(uint)v[16];
             p->alternate=(uint)v[17];
             p->bounds=V4(4.f,4.f,-4.f,-4.f);
@@ -496,11 +502,19 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         p->width = sat(v[6]);
         // Preserve zero exactly so static backgrounds have stable cache keys.
         p->stationary = v[7]==0.f;
-        p->time = v[7]==0.f ? 0.f : seconds * v[7];
+        float local = resolved && !p->vertices ? v[23] : seconds;
+        if (!(fabsf(local) <= 1e7f)) return NO;
+        p->time = v[7]==0.f ? 0.f : local * v[7];
         p->detail = sat(v[8]);
+        if (p->kind>=29) {
+            if (!(v[20]>=0 && v[20]<=35 && v[21]>=0 && v[21]<=2 && v[22]>=0 && v[22]<=1)) return NO;
+            p->bounds=V4(v[20],v[21],v[22],v[7]);
+        }
         p->color = clampRgb(V3(v[9],v[10],v[11]));
         p->accent = clampRgb(V3(v[12],v[13],v[14]));
-        p->seed = seed + (uint32_t)v[15]*0x7f4a7c15u;
+        p->seed = resolved
+            ? (((uint32_t)v[18] >> 1) << 16) | ((uint32_t)v[15] & 65535u)
+            : seed + (uint32_t)v[15]*0x7f4a7c15u;
         p->unit = 1.f / side;
         p->angle = v[4] * .01745329252f;
         if (p->kind==4 || p->kind==12 || p->kind==15 || p->kind==21) p->angle += fmodf(p->time,1.f)*6.283185307f;
@@ -509,9 +523,22 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         // Only Mercury and ribbon use span. Evaluate wave phase once per frame.
         p->span = p->kind==18 ? 1.5f*cosf(fmodf(p->time,1.f)*6.283185307f) :
                   .5f * (fabsf(p->c)*frame.width + fabsf(p->s)*frame.height) / side;
-        if ((v[18]!=0.f && v[18]!=1.f) || v[19]<0.f || v[19]>4.f || v[19]!=floorf(v[19])) return NO;
+        if (p->kind==23) {
+            p->span=p->alternate>=2 ? v[7] : sat(v[7]);
+            if (p->alternate>=2) {
+                // Eight unused XY pairs store a 4x4 reflection map, two RGB24 samples per pair.
+                for (uint i=0;i<8;i++) {
+                    float a=v[132+2*i],b=v[133+2*i];
+                    if (!(a>=0 && a<=16777215.f && b>=0 && b<=16777215.f)) return NO;
+                    p->points[56+i]=V2(a,b);
+                }
+            }
+            p->time=0.f;
+            p->stationary=true;
+        }
+        if (v[19]<0.f || v[19]>4.f || v[19]!=floorf(v[19])) return NO;
         p->blend=(uint)v[19];
-        p->exposure=(uint)v[18];
+        p->exposure=(uint)v[18] & 1u;
         if (p->exposure) {
             for (uint j=0;j<4;++j) {
                 const float *sample=v+148+j*4;
@@ -534,12 +561,23 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
             // using the smallest pose so that every exposure is covered.
             float r=p->size;
             if (p->exposure) for (uint n=0;n<4;n++) r=fminf(r,p->shutter[n].size);
-            float pad=.5f*(fmaxf(p->detail,p->unit/fmaxf(r,p->unit*.25f))
+            float pad=p->alternate>=2 ? .22f : .5f*(fmaxf(p->detail,p->unit/fmaxf(r,p->unit*.25f))
                          +(p->kind==23 ? p->width : 0.f))+.0001f;
             p->stripScale=32.f/fmaxf(.0001f,p->bounds.w-p->bounds.y);
             float y0=p->points[p->vertices-1].y;
             for (uint k=0;k<p->vertices;k++) {
                 float y1=p->points[k].y;
+                // Winding-neutral bridges connect the counters of compound glyphs.
+                // They are topology, not bevels. Exclude both directions from the edge index.
+                if (p->alternate>=2) {
+                    float2 a=p->points[k?k-1:p->vertices-1],b=p->points[k];
+                    bool bridge=false;
+                    for (uint j=0;j<p->vertices && !bridge;j++) {
+                        float2 c=p->points[j?j-1:p->vertices-1],d=p->points[j];
+                        bridge=a.x==d.x && a.y==d.y && b.x==c.x && b.y==c.y;
+                    }
+                    if (bridge) {y0=y1;continue;}
+                }
                 int lo=(int)fmaxf(0.f,(fminf(y0,y1)-p->bounds.y-pad)*p->stripScale);
                 int hi=(int)fminf(31.f,(fmaxf(y0,y1)-p->bounds.y+pad)*p->stripScale);
                 for(int row=lo;row<=hi;row++) p->strips[row][k/32]|=1u<<(k%32);
@@ -644,6 +682,8 @@ int producer_motion_prepare_live(const char *msl) {
                 NSError *error = nil;
                 live = [library.device newRenderPipelineStateWithDescriptor:desc error:&error];
                 if (error) NSLog(@"Motion overlay unavailable: %@", error.localizedDescription);
+                desc.fragmentFunction=[library newFunctionWithName:@"motion_optical_overlay"];
+                if(desc.fragmentFunction) liveOptical=[library.device newRenderPipelineStateWithDescriptor:desc error:nil];
                 atomic_store(&liveReady, live != nil);
             } @catch (NSException *exception) {
                 NSLog(@"Motion overlay unavailable: %@", exception.reason);
@@ -672,7 +712,15 @@ void producer_motion_encode_live(id<MTLCommandBuffer> command, id<MTLTexture> ta
         pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
-        [encoder setRenderPipelineState:live];
+        uint32_t kinds=0;
+        for(uint i=0;i<count;i++) kinds|=1u<<params[i].kind;
+        BOOL tiled=liveOptical && !(kinds & ~MC_OPTICAL);
+        [encoder setRenderPipelineState:tiled ? liveOptical : live];
+        if(tiled) {
+            uint16_t tiles[MC_TILES*MC_TILES]={0};
+            shapeTiles(frame,params,tiles);
+            [encoder setFragmentBytes:tiles length:sizeof(tiles) atIndex:2];
+        }
         if (divisor > 1) [encoder setScissorRect:(MTLScissorRect){0,0,frame.width,frame.height}];
         [encoder setFragmentBytes:&frame length:sizeof(frame) atIndex:0];
         [encoder setFragmentBuffer:uniforms offset:0 atIndex:1];

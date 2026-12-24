@@ -17,9 +17,6 @@ pub(super) struct Ui {
     grade_start: Option<(Hit, u64)>,
     pub(super) curve_channel: usize,
     pub(super) input: bool,
-    pub(super) resonance: bool,
-    pub(super) world_layer: Option<usize>,
-    pub(super) world_drag: Option<(usize, &'static str, f64)>,
     pub(super) resonance_drag: Option<(&'static str, f64)>,
     pub(super) popup: bool,
     pub(super) folds: u8,
@@ -65,12 +62,14 @@ pub(super) fn available(s: &Studio) -> bool {
 pub(super) fn resonance_values(s: &Studio) -> Option<&serde_json::Value> {
     let snap = &s.live.as_ref()?.snapshot;
     if snap.project.mounted_set.as_deref() != Some(snap.project.scene.as_str())
-        || snap.program_kind != "set"
+        || !matches!(snap.program_kind.as_str(), "set" | "show")
         || !available(s)
     {
         return None;
     }
+    // Authored environments render with the set but have no Inspector page.
     crate::authored_set::motion::resonance_values(&snap.project)
+        .filter(|values| !values["world"].is_object())
 }
 fn matches_view(l: &Live, t: &Target) -> bool {
     let snap = &l.snapshot;
@@ -110,9 +109,7 @@ pub(super) fn clear(s: &mut Studio) {
     s.source_tools.selected = None;
     s.source_tools.popup = false;
     s.source_tools.input = false;
-    s.source_tools.resonance = false;
     s.source_tools.resonance_drag = None;
-    s.source_tools.world_drag = None;
     s.source_tools.crop = false;
 }
 pub(super) fn check(s: &mut Studio, tx: &mut Tx) {
@@ -162,7 +159,6 @@ pub(super) fn inspect_source(s: &mut Studio, source: &str) -> bool {
     s.compact_control = None;
     s.quick_controls.collapse();
     s.source_tools.input = false;
-    s.source_tools.resonance = false;
     true
 }
 
@@ -729,7 +725,6 @@ pub(super) fn toolbar(s: &Studio, layers: &[Hit], available: f32) -> El {
                 button("live-inspect", "Inspector", false, |s| {
                     s.source_tools.popup = true;
                     s.source_tools.input = false;
-                    s.source_tools.resonance = false;
                 })
                 .label("Inspect live source")
                 .help("Framing, color and input settings")
@@ -742,7 +737,7 @@ pub(super) fn toolbar(s: &Studio, layers: &[Hit], available: f32) -> El {
         !ws.layout.maximized && !ws.panel_mounted(PanelId::Inspector)
     }) {
         bar = bar.child(
-            command("open-resonance", if resonance_values(s).is_some_and(|v| v["world"].is_object()) { "World" } else { "Resonance" }, false, RoomCommand::Workspace {
+            command("open-resonance", "Resonance", false, RoomCommand::Workspace {
                 command: WorkspaceCommand::Activate { panel: PanelId::Inspector },
             })
             .help("Open set controls in Inspector")

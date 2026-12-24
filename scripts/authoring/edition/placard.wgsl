@@ -1,0 +1,26 @@
+// Dyed paper under glass with tiny metallic registration marks and a live chase.
+let tall=frame.info.y>frame.info.x;
+let t=frame.info.z;
+let r=frame.params.x;
+let hue=select(select(vec3<f32>(@A),vec3<f32>(@B),r>.5),vec3<f32>(@C),r>1.5);
+let print=textureSampleLevel(input0,linear_sampler,uv*vec2<f32>(1024.,select(@H,@V,tall))/select(vec2<f32>(1920.,1080.),vec2<f32>(1080.,1920.),tall),0.);
+let v=uv-.5;
+let texture=fract(52.982*fract(dot(position.xy,vec2<f32>(.06711056,.00583715))))-.5;
+let grain=.028*texture;
+let at=vec2<f32>(.84,.173);
+let ring=length((uv-at)*vec2<f32>(1.,select(@H,@V,tall)/1024.));
+let loops=cos(337.*ring+frame.params.z*t*2.);
+let radius=select(.30,.203,tall);
+let motif=smoothstep(.035,.04,ring)*(1.-smoothstep(radius-.06,radius,ring))*smoothstep(.34,.71,loops);
+let metal=vec3<f32>(1.,.858,.58);
+let stripe=1.-smoothstep(.001,.003,abs(uv.y-.257));
+let edge=1.-smoothstep(.001,.003,abs(uv.y-.737));
+let rows=step(.067,uv.x)*step(uv.x,.933);
+let a=select(.0,.37,uv.x<.07+.86*clamp(t/@D,0.,1.));
+let bloom=exp(-length(v-vec2<f32>(.34,-.47))*2.6);
+let gloss=pow(max(.0,1.-abs(uv.x+uv.y*.24-.64-.75*cos(t*.64))),29.);
+let sheet=hue*(.63+bloom*.77)+grain+.17*motif*metal+.14*gloss*frame.params.w;
+let dividers=metal*rows*(stripe*.45+edge*(.19+a));
+let rgb=sheet+dividers;
+let lettering=print.rgb+(1.-print.a)*rgb;
+return vec4<f32>(mix(rgb,lettering,frame.params.y),1.);

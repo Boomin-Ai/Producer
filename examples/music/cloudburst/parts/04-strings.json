@@ -1,0 +1,104 @@
+{
+  "name": "Violas",
+  "instrument": "strings",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0.29,
+  "gain": 0.166,
+  "space": 0.45,
+  "harshness": 0.037,
+  "detune": 0.39,
+  "cutoff": 4900,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 4.0,
+      "key": 53,
+      "length": 3.76,
+      "velocity": 0.422,
+      "slide": 0
+    },
+    {
+      "beat": 4.028,
+      "key": 57,
+      "length": 3.64,
+      "velocity": 0.422,
+      "slide": 0
+    },
+    {
+      "beat": 8.0,
+      "key": 57,
+      "length": 3.76,
+      "velocity": 0.484,
+      "slide": 0
+    },
+    {
+      "beat": 8.028,
+      "key": 60,
+      "length": 3.64,
+      "velocity": 0.484,
+      "slide": 0
+    },
+    {
+      "beat": 12.0,
+      "key": 55,
+      "length": 3.76,
+      "velocity": 0.546,
+      "slide": 0
+    },
+    {
+      "beat": 12.028,
+      "key": 60,
+      "length": 3.64,
+      "velocity": 0.546,
+      "slide": 0
+    },
+    {
+      "beat": 16.0,
+      "key": 53,
+      "length": 3.76,
+      "velocity": 0.608,
+      "slide": 0
+    },
+    {
+      "beat": 16.028,
+      "key": 57,
+      "length": 3.64,
+      "velocity": 0.608,
+      "slide": 0
+    },
+    {
+      "beat": 20.0,
+      "key": 52,
+      "length": 2.69,
+      "velocity": 0.67,
+      "slide": 0
+    },
+    {
+      "beat": 20.028,
+      "key": 55,
+      "length": 2.69,
+      "velocity": 0.67,
+      "slide": 0
+    },
+    {
+      "beat": 24.0,
+      "key": 54,
+      "length": 3.76,
+      "velocity": 0.732,
+      "slide": 0
+    },
+    {
+      "beat": 24.028,
+      "key": 57,
+      "length": 3.64,
+      "velocity": 0.732,
+      "slide": 0
+    }
+  ],
+  "attack": 0.22,
+  "swell": 0.66,
+  "release": 0.64,
+  "width": 0.3,
+  "low_cut": 145
+}

@@ -43,6 +43,7 @@ An optional document `groups` array links selections across lanes. Each member a
 | Operation | Effect |
 | --- | --- |
 | `rename` | Change the edit name. |
+| `property` | Address a timeline object by typed ID and change one scoped value. See [Graph transactions](#graph-transactions). |
 | `insert`, `move`, `trim` | Place a registered source, reposition a placement or supply its complete new start, source in and duration. Moving onto an occupied lane requires resolving the overlap within this batch. |
 | `split` | Split at an absolute interior timeline frame. Supply a new ID in `right`. Preserve source continuity, crops, grade, mix and exterior fades. Splitting inside a fade or transition requires shortening or removing that effect first. |
 | `roll` | Move the boundary between adjacent `left` and `right` clips to `at` without moving either outer edge. |
@@ -246,3 +247,28 @@ Use local frame offsets relative to that WAV, ordered by start, with positive sp
 While both renders are being prepared, the operator can cancel the take. Changing the edit also cancels preparation. The live control queue claims the pending request atomically so a canceled render cannot subsequently appear on Program. Once accepted, use Return to switch back.
 
 The live engine takes a completed landscape and portrait pair from a requested offset after preparing both decoders. It checks the expected Program revision and permission epoch through the local operation journal, then confirms both native output generations. The landscape audio track supplies the single stereo Program mix. The original studio and its transport remain active underneath. Playback returns to that studio at the end, on an explicit return or when a newer Program cut supersedes it. This is a temporary playback operation and does not replace a set or write a movie lane into the live document.
+
+## Graph transactions
+
+In an opted-in Dev room, run `producer live inspect ROOM`. Its `graph` field reports resolved node targets, supported properties, the current occurrence and source cue, half-open frame ranges, 48 kHz samples, the rational playhead time and any active instrument notes. The terminal playhead reports the last visible frame. `edit` remains the authoritative document. Use the returned `expected` object for both preview and commit. The MCP equivalents are `producer_live_inspect`, `producer_live_preview` and `producer_live_apply`.
+
+The source show owns the set and segment snapshots. Each repeated segment has a separate `occurrence` identity. Legacy runs resolve missing IDs in order, skipping reserved IDs. The first structural or occurrence edit persists them. Moving the occurrence preserves its identity. A copy receives a new one. Resolve IDs from inspection, especially for duplicated segments.
+
+Save the inspection as `state.json` and an operations array as `ops.json`. In this example the third occurrence moves to the second position, runs for 15 seconds at 30 fps and recalls its existing one-second cue after half a second. The music and graphic start on that same frame.
+
+```json
+[
+  {"op":"property","target":{"kind":"occurrence","id":"block-3"},"change":{"property":"order","value":1}},
+  {"op":"property","target":{"kind":"occurrence","id":"block-3"},"change":{"property":"duration","value":450}},
+  {"op":"property","target":{"kind":"occurrence","id":"block-3"},"change":{"property":"cue","value":{"from":30,"to":15}}},
+  {"op":"property","target":{"kind":"clip","id":"beat"},"change":{"property":"start","value":915}},
+  {"op":"property","target":{"kind":"title","id":"graphic"},"change":{"property":"start","value":915}},
+  {"op":"property","target":{"kind":"layer","id":{"title":"graphic","layer":"ring"}},"change":{"property":"key","value":{"property":"blur","at":0,"value":0.3}}}
+]
+```
+
+Run `producer live preview ROOM state.json ops.json` to inspect the proposed graph. When ready, run `producer live apply ROOM state.json ops.json` on the paused private timeline. One batch creates one native Undo entry. A stale revision, occupied cue destination, incompatible property, locked clip, invalid range or invalid motion key rejects the batch. The transaction cannot start Program, recording or streaming.
+
+Use zero-based `order`, absolute timeline frames for `start`, and occurrence-local frames for `cue`. The opening cue at frame zero stays anchored. Shortening a block drops cues at or after its new end. Set `gainDb` or `muted` on clip placements, `text` on titles, and `key` on individual composition layers. Layer keyframes use local frames. The `registry.layerKeyBounds` object gives each supported layer property's range. A score belongs to its asset. Changing a placement moves or mixes the performance while preserving its note data.
+
+In the private viewer the show lane follows the playhead. Clear the clip or title selection to inspect the current occurrence, adjust duration or order, or seek a cue. Media that covers the shot takes over that preview. Program admission still enforces source cue timing and the restrictions on overlaid media. Changing a private tab never silently replaces a running show.

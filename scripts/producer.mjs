@@ -1,13 +1,48 @@
 #!/usr/bin/env node
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import {session,contract} from './authoring/session.mjs'
-import {reviewVideo} from './authoring/review.mjs'
-import {json} from './producer-story.mjs'
 import {readdirSync} from 'node:fs'
 const [action,path,arg,...rest]=process.argv.slice(2)
 async function main(){
+  if(action==='studio' && path==='edition'){
+    if(!arg || rest.length!==1)throw Error('Use studio edition SET_ID NEW_DIRECTORY')
+    return (await import('./authoring/edition/build.mjs')).edition(arg,rest[0])
+  }
+  if(action==='studio' && path==='summit'){
+    if(!arg || rest.length) throw Error('Use studio summit NEW_DIRECTORY')
+    return (await import('./authoring/native-stage/valley.mjs')).valley(arg)
+  }
+  if(action==='studio' && ['native-mint','aic-five'].includes(path)){
+    if(!arg || rest.length>1) throw Error('Use studio native-mint|aic-five NEW_DIRECTORY [RECIPE.json]')
+    const {nativeMint}=await import('./authoring/native-stage/build.mjs')
+    return nativeMint(arg,rest[0],path==='aic-five')
+  }
+  const {session,contract}=await import('./authoring/session.mjs')
+  const {reviewVideo}=await import('./authoring/review.mjs')
+  const {json}=await import('./producer-story.mjs')
   switch(action){
+    case 'studio': return (await import('./authoring/studio.mjs')).studio(path,arg,rest)
+    case 'geometry': {
+      if(!path||rest.length) throw Error('Use geometry RECIPE.json [SOURCE]')
+      const {compileGeometry,geometryPlan}=await import('./authoring/geometry-kit.mjs')
+      const recipe=json(path).value
+      return arg?geometryPlan(recipe,session(arg)('inspect')):compileGeometry(recipe)
+    }
+    case 'prepare-motion': {
+      if(!path||arg!==undefined) throw Error('Use prepare-motion ROOM')
+      const cli=fileURLToPath(new URL('./authoring/prepare_motion.py',import.meta.url))
+      return JSON.parse(execFileSync('python3',[cli,path],{encoding:'utf8'}))
+    }
+    case 'rig': {
+      if(!path||arg!==undefined) throw Error('Use rig FILE.json')
+      const input=JSON.stringify(json(path).value)
+      if(input.length>2000000) throw Error('Rig file is too large')
+      const cli=fileURLToPath(new URL('./authoring/rig_bake.py',import.meta.url))
+      const motion=JSON.parse(execFileSync('python3',[cli],{input,encoding:'utf8',timeout:120000,maxBuffer:32<<20}))
+      const {applyMotion}=await import('./authoring/motion.mjs')
+      applyMotion({edit:{clips:[],titles:[]}},motion)
+      return {motion}
+    }
     case 'reference': return (await import('./authoring/references.mjs')).reference(path,arg)
     case 'pulse': return (await import('./authoring/pulse.mjs')).pulse(path,arg,...rest)
     case 'serve-dev': return (await import('./authoring/mcp.mjs')).serve(path,arg,rest,{dev:true})

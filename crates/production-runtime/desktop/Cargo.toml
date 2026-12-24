@@ -1,6 +1,6 @@
 [package]
 name = "producer-native-room"
-version = "0.6.7"
+version = "0.6.8"
 edition = "2021"
 license = "AGPL-3.0-only"
 publish = false
@@ -100,3 +100,15 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa1
 accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754" }
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "5d70a78dcaa141ee9e33f100caa79d86e7553754" }
+
+[dependencies.producer-music]
+path = "src/music"
+
+[profile.dev.package.producer-music]
+opt-level = 3
+
+# Native layout preparation decodes full-size set layers on first use.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3

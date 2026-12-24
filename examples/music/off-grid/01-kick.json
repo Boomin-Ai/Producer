@@ -1,0 +1,320 @@
+{
+ "name": "Rubber",
+ "instrument": "kick",
+ "gain": 0.864,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 0,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 0.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 2.54,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 4,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 5.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 6.76,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 8,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 8.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 9.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 10.5,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 11.28,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 12,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 13.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 14.28,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 14.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 15.54,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 16,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 16.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 18,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 18.54,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 20,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 21.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 22.76,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 24,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 24.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 25.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 26.5,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 27.28,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 28,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 29.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 30.28,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 30.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 31.54,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 36,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 37.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 38.76,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 40,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 40.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 41.53,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 42.5,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 43.28,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 44,
+   "key": 36,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  },
+  {
+   "beat": 44.78,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.8,
+   "slide": 0
+  },
+  {
+   "beat": 46,
+   "key": 38,
+   "length": 0.26,
+   "velocity": 0.98,
+   "slide": 0
+  }
+ ],
+ "decay": 0.235,
+ "harshness": 0.28,
+ "cutoff": 10900
+}

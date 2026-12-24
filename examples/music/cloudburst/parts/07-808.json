@@ -1,0 +1,60 @@
+{
+  "name": "Water pressure",
+  "instrument": "808",
+  "bpm": 96,
+  "beats": 32,
+  "pan": 0,
+  "gain": 0.605,
+  "space": 0,
+  "harshness": 0.165,
+  "detune": 0,
+  "cutoff": 1180,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 7.98,
+      "key": 29,
+      "length": 3.32,
+      "velocity": 0.55,
+      "slide": 0
+    },
+    {
+      "beat": 11.99,
+      "key": 24,
+      "length": 3.45,
+      "velocity": 0.71,
+      "slide": 0
+    },
+    {
+      "beat": 15.98,
+      "key": 34,
+      "length": 2.78,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 18.98,
+      "key": 29,
+      "length": 0.71,
+      "velocity": 0.56,
+      "slide": 0
+    },
+    {
+      "beat": 19.98,
+      "key": 33,
+      "length": 2.65,
+      "velocity": 0.78,
+      "slide": 0
+    },
+    {
+      "beat": 23.99,
+      "key": 26,
+      "length": 3.83,
+      "velocity": 0.91,
+      "slide": 0
+    }
+  ],
+  "attack": 0.061,
+  "sustain": 0.76,
+  "release": 0.32
+}

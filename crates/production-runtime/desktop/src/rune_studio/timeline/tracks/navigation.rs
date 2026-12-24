@@ -10,6 +10,10 @@ pub(super) struct Vertical {
     pub overlays: f32,
 }
 
+fn scroll_to(s:&mut Studio,y:f32){
+    if roll::current(s).is_some(){s.nle.ui.score.y=Some(y);}else{s.nle.ui.track_y=y;}
+}
+
 impl Vertical {
     pub fn new(y: f32, height: f32, titles: usize, lanes: usize, scrollable: bool, view: crate::workspace::PanelView) -> (Self, f32) {
         let viewport = (height - RULER - if scrollable { 12. } else { 0. }).max(1.);
@@ -60,7 +64,7 @@ impl Vertical {
                     .label("Scroll tracks")
                     .range_value(self.offset.into(), 0., self.limit.into())
                     .on_set_value(move |s: &mut Studio, value, _| {
-                        s.nle.ui.track_y = (value as f32).clamp(0., self.limit)
+                        scroll_to(s,(value as f32).clamp(0., self.limit))
                     })
                     .cursor(Cursor::Grab)
                     .child(
@@ -78,9 +82,9 @@ impl Vertical {
                             };
                         }
                         if !d.cancelled() {
-                            s.nle.ui.track_y = ((d.y - d.data) / (self.viewport - thumb).max(1.))
+                            scroll_to(s,((d.y - d.data) / (self.viewport - thumb).max(1.))
                                 .clamp(0., 1.)
-                                * self.limit;
+                                * self.limit);
                         }
                     }),
             );
@@ -99,26 +103,8 @@ pub(super) fn trim_pan(
     d: &rune::Drag,
     tx: &mut Tx,
 ) -> f64 {
-    let origin = f64::from(d.data);
-    if d.cancelled() {
-        ui.first = origin;
-        return 0.;
-    }
-    if !matches!(d.phase, Phase::Down | Phase::Up) && d.dx.abs() >= 3. {
-        let edge = if left { c.start } else { c.end() };
-        let x = ((edge as f64 - origin) / view.span) as f32 * view.width + d.dx;
-        let band = (view.width * 0.2).min(22.);
-        let drift = x - x.clamp(band, view.width - band);
-        // Use the latest accumulated value even on a coalesced burst of
-        // pointer events before the next UI layout pass.
-        let next = (ui.first + view.delta(drift.clamp(-14., 14.)))
-            .clamp(0., pan_limit(view.end, view.span));
-        if next != ui.first {
-            ui.first = next;
-            tx.drag_repeat_after(Duration::from_millis(30));
-        }
-    }
-    ui.first - origin
+    let edge = if left { c.start } else { c.end() };
+    drag::travel(ui,view,d,tx,edge as f64,false) - view.delta(d.dx)
 }
 
 pub(super) fn skim_line(s: &Studio, view: View, canvas: El) -> El {
@@ -171,8 +157,7 @@ pub(super) fn attach(canvas: El, view: View) -> El {
             // Lane headers are fixed in time. Ignore sideways drift, Shift
             // remapping and zoom here, but keep vertical momentum intact.
             if event.x < HEADER {
-                let y = &mut s.nle.ui.track_y;
-                *y = (y.min(view.vertical.limit) - event.dy).clamp(0., view.vertical.limit);
+                scroll_to(s,(view.vertical.offset - event.dy).clamp(0.,view.vertical.limit));
                 return true;
             }
             if event.mods.cmd {
@@ -193,7 +178,7 @@ pub(super) fn attach(canvas: El, view: View) -> El {
                 ui.first.min(max_first)
             };
             ui.first = (first - view.delta(dx)).clamp(0., max_first);
-            ui.track_y = (ui.track_y.min(view.vertical.limit) - dy).clamp(0., view.vertical.limit);
+            if dy!=0. {scroll_to(s,(view.vertical.offset - dy).clamp(0.,view.vertical.limit));}
             true
         })
 }

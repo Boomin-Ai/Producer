@@ -1,10 +1,10 @@
+import {validateGeometry} from './scene-graph.mjs'
 import {validItemId} from './ids.mjs'
-import {composition,fields,list} from '../producer-story.mjs'
+import {composition,fields,list,motionKinds} from '../producer-story.mjs'
 import {compileKeys,recipe,pathShape} from './kit.mjs'
 // Compile choreography to native titles and source-time clip keys. No web cache.
 const enters = {rise:'rise', slide:'left', pop:'pop', fade:'fade', none:null,
   left:'left', right:'right', up:'up', down:'down', zoomIn:'zoomIn', zoomOut:'zoomOut'}
-const shapes = ['disc','ring','box','capsule','polygon','radial','bounce','fill','sky','particle','flare','trail','burst','waves','ridge','grain','turbine','mercury','ribbon','neon','iris','prism','haze','path']
 export const motionExamples = [
   {id:'hook',text:'STOP',effect:'rise',start:0,duration:30,portrait:{x:.5,y:.4,size:.1}},
   {id:'ping',shape:'ring',effect:'pop',shutter:180,start:12,duration:16,size:.2,exit:'fade'},
@@ -58,7 +58,7 @@ function title(c,profile) {
   const release=enters[exit] ? frames(c.release ?? Math.min(4,duration-attack),1,Math.min(3600,duration-attack),'release') : 0
   if (shape!==undefined) {
     check(effect!=='zoomIn' && effect!=='zoomOut','use pop to scale a shape')
-    check(shapes.includes(shape),'shape')
+    check(shape!=='mask' && motionKinds.includes(shape),'shape')
     check(c.portrait===undefined,'shape uses shared normalized coordinates')
     const layer={id:'art',kind:shape,...p,color,accent:color,width:range(c.width??.08,0,1,'width'),keys:[]}
     // The renderer also offsets the whole composition by the title position.
@@ -67,6 +67,16 @@ function title(c,profile) {
     p.size=style.portrait.size=.1
     if(c.shutter!==undefined) layer.shutter=c.shutter
     layer.width=c.width??(shape==='disc'?1:.08)
+    if (['speaker','filaments','embers','horizon'].includes(shape)) {
+      for (const prop of ['accent','detail','angle','speed']) if (c[prop]!==undefined) layer[prop]=c[prop]
+    }
+    if (['solid','clouds','flock','skyline','rain','lens'].includes(shape)) {
+      layer.width=c.width??.5
+      layer.speed=c.speed??(shape==='solid'?0:1)
+      for (const prop of ['accent','detail','angle','blur','form','finish','lockSpacing']) {
+        if (c[prop]!==undefined) layer[prop]=c[prop]
+      }
+    }
     if(shape==='path') Object.assign(layer,pathShape({...c,color}))
     if(shape==='ring'||shape==='disc') layer.detail=shape==='ring'?1:0
     if (attack && duration>1) {
@@ -99,6 +109,13 @@ function layered(c,profile) {
     return {color:t.color,accent:l.color??t.color,...l}
   })
   t.style.motion={design:'composition',composition:composition({seed:c.composition.seed??0,layers,duration:c.duration})}
+  if(c.world!==undefined){
+    const inputs=c.inputs??[]
+    check(Array.isArray(inputs)&&inputs.length<=2,'world inputs')
+    validateGeometry(c.world,inputs.length)
+    t.style.motion.world=structuredClone(c.world)
+    t.style.motion.inputs=[...inputs]
+  }
   if(c.keyframes!==undefined) t.style.keys=compileKeys(c.keyframes,'text',c.duration)
   return t
 }
@@ -111,6 +128,12 @@ export function applyMotion(project,cues,profile={}) {
     check(source.blend===undefined,'blend belongs on a composition layer')
     check(source.shutter===undefined || (source.shape && !source.recipe && !source.clip),
       'shutter belongs on a shape or composition layer')
+    check(source.inputs===undefined||source.world!==undefined,'inputs require geometry')
+    check(source.world===undefined||source.composition!==undefined,'geometry requires a composition')
+    if(source.world!==undefined&&source.inputs!==undefined){
+      check(Array.isArray(source.inputs)&&source.inputs.every(id=>typeof id==='string'
+        &&Object.hasOwn(edit.assets??{},id)&&edit.assets[id].video),'missing geometry video input')
+    }
     if(source.composition!==undefined){
       check(!ids.has(source.id),'duplicate id '+source.id)
       edit.titles.push(layered(source,profile))

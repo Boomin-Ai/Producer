@@ -9,8 +9,13 @@ use anyhow::{anyhow, ensure, Context, Result};
 use naga::{back::msl, valid, ShaderStage, Statement};
 use std::ffi::CString;
 
+// Append fields after dj so existing render/1 offsets stay unchanged. cameraEye.w
+// is the vertical field of view in degrees, or zero to use the authored camera.
+// cameraRight.w holds tan(vertical FOV / 2) for forming a view ray.
+// cameraTarget.w is zero unless Program has a timed backing, then start frame + 1.
+// stageLook packs key light, color, reveal and card selection in that order.
 pub const PRELUDE: &str = r#"
-struct Frame { info: vec4<f32>, params: vec4<f32>, controls: vec4<f32>, screenPan: vec2<f32>, headline: f32, dj: vec4<f32> }
+struct Frame { info: vec4<f32>, params: vec4<f32>, controls: vec4<f32>, screenPan: vec2<f32>, headline: f32, dj: vec4<f32>, cameraEye: vec4<f32>, cameraTarget: vec4<f32>, cameraRight: vec4<f32>, cameraUp: vec4<f32>, stageLook: vec4<f32> }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var input0: texture_2d<f32>;
 @group(0) @binding(2) var input1: texture_2d<f32>;
@@ -51,18 +56,30 @@ pub fn inspect(set: &producer_production_contract::Set) -> Result<serde_json::Va
     Ok(serde_json::to_value(result)?)
 }
 
-fn check_block(block: &naga::Block) -> Result<()> {
+const OPTICS_HEADER: &str = "// producer:optics/1\n";
+const OPTICS_LIBRARY: &str = include_str!("render_graph/optics.wgsl");
+const OPTICS_NAMES: [&str; 4] = ["opticFlute", "opticGuide", "opticReflection", "opticSocket"];
+
+// Count static call sites across the whole entry point, including both sides
+// of branches. Only the fixed, loop-free library can supply call targets.
+fn check_block(block: &naga::Block, called: &mut [bool]) -> Result<()> {
     for statement in block {
         match statement {
-            Statement::Block(b) => check_block(b)?,
+            Statement::Block(b) => check_block(b, called)?,
             Statement::If { accept, reject, .. } => {
-                check_block(accept)?;
-                check_block(reject)?;
+                check_block(accept, called)?;
+                check_block(reject, called)?;
             }
             Statement::Switch { cases, .. } => {
                 for case in cases {
-                    check_block(&case.body)?;
+                    check_block(&case.body, called)?;
                 }
+            }
+            Statement::Call { function, .. } => {
+                let slot = called.get_mut(function.index())
+                    .ok_or_else(|| anyhow!("unexpected render/1 function call"))?;
+                ensure!(!*slot, "optics/1 allows one call per helper");
+                *slot = true;
             }
             Statement::Emit(_) | Statement::Return { .. } | Statement::Store { .. } => {}
             _ => anyhow::bail!("render/1 supports bounded fragment arithmetic and branches only"),
@@ -103,12 +120,15 @@ fn translate(body: &str, input_count: usize) -> Result<Program> {
         body.len() <= 8192 && input_count <= 2,
         "fragment exceeds render/1 limits"
     );
-    let source = format!("{PRELUDE}{body}\n}}");
+    let optics = body.starts_with(OPTICS_HEADER);
+    let library = if optics { OPTICS_LIBRARY } else { "" };
+    let expected = if optics { OPTICS_NAMES.len() } else { 0 };
+    let source = format!("{library}{PRELUDE}{body}\n}}");
     let module = naga::front::wgsl::parse_str(&source)
         .map_err(|e| anyhow!("{}", e.emit_to_string(&source)))?;
     ensure!(
         module.entry_points.len() == 1
-            && module.functions.is_empty()
+            && module.functions.len() == expected
             && module.global_variables.len() == 4
             && module.overrides.is_empty(),
         "unexpected shader declarations"
@@ -127,7 +147,15 @@ fn translate(body: &str, input_count: usize) -> Result<Program> {
             "array resources require another graph profile"
         );
     }
-    check_block(&ep.function.body)?;
+    for (_, helper) in module.functions.iter() {
+        ensure!(
+            OPTICS_NAMES.contains(&helper.name.as_deref().unwrap_or_default()),
+            "unexpected optics/1 helper"
+        );
+        check_block(&helper.body, &mut [])?;
+    }
+    let mut called = [false; OPTICS_NAMES.len()];
+    check_block(&ep.function.body, &mut called[..expected])?;
     let info = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
         .validate(&module)
         .map_err(|e| anyhow!("{}", e.emit_to_string(&source)))?;
@@ -177,6 +205,20 @@ fn translate(body: &str, input_count: usize) -> Result<Program> {
 mod tests {
     use super::*;
     #[test]
+    fn optics_is_opt_in_and_keeps_authored_work_bounded() {
+        let call = "let a = opticFlute(2., 0., .7, .01); return vec4<f32>(a.lane);";
+        let optics = |body: &str| compile(&format!("{OPTICS_HEADER}{body}"), 0);
+        assert!(compile(call, 0).is_err());
+        optics(call).unwrap();
+        let repeated = format!("if (uv.x < .5) {{ {call} }} else {{ {call} }}");
+        let err = optics(&repeated).err().expect("duplicate call accepted");
+        assert!(err.to_string().contains("one call per helper"));
+        assert!(optics("loop {} return frame.params;").is_err());
+        assert!(optics("return textureSample(input0,linear_sampler,uv);").is_err());
+        assert!(optics("return frame.params; } fn extra() { return;").is_err());
+    }
+
+    #[test]
     fn atmosphere_edit_reuses_the_pressure_pass_and_replaces_the_color_program() {
         use producer_production_contract::{GraphPass, RenderGraph};
         let g: RenderGraph =
@@ -191,6 +233,17 @@ mod tests {
         assert_ne!(original.source, edited.source);
         assert!(compile("return unknown_name;", 1).is_err());
         assert!(std::sync::Arc::ptr_eq(&original, &compile(ink, 1).unwrap()));
+    }
+
+    #[test]
+    fn camera_uniforms_follow_the_existing_render_frame() {
+        let body = "return frame.cameraEye - frame.cameraTarget + frame.cameraRight + frame.cameraUp + frame.stageLook;";
+        compile(body, 0).unwrap();
+        let module = naga::front::wgsl::parse_str(&format!("{PRELUDE}{body}\n}}")).unwrap();
+        let (_, frame) = module.types.iter().find(|(_, ty)| ty.name.as_deref() == Some("Frame")).unwrap();
+        let naga::TypeInner::Struct { members, span } = &frame.inner else { panic!("expected frame struct") };
+        assert_eq!(*span, 40 * 4);
+        assert_eq!(members.iter().map(|m| m.offset).collect::<Vec<_>>(), [0, 16, 32, 48, 56, 64, 80, 96, 112, 128, 144]);
     }
 
     #[test]

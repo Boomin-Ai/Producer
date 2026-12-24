@@ -90,7 +90,7 @@ fn owns_focus(s: &Studio, tx: &Tx) -> bool {
     workspace.editing() && matches!(tx.focused(), None | Some("edit-desk"))
 }
 
-pub(super) fn menu_open(s: &Studio) -> bool {
+pub(in crate::rune_studio) fn menu_open(s: &Studio) -> bool {
     let n = &s.nle;
     n.reviewed().is_none()
         && (n.ui.view_menu
@@ -130,6 +130,7 @@ pub(in crate::rune_studio) fn key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx)
         Key::Text(t) if !m.cmd => t.as_str(),
         _ => "",
     };
+    if tracks::roll::key(s,event,text) { return true; }
     // On US Mac layouts Option-comma and Option-period produce ≤ and ≥.
     if m.alt {
         if m.shift
@@ -284,6 +285,7 @@ fn fit(s: &mut Studio) {
 }
 
 fn select_at_playhead(s: &mut Studio) {
+    let focus = instruments::active(s).then(|| instruments::lane(s));
     tracks::groups::clear(s);
     let n = &mut s.nle;
     n.ui.title = None;
@@ -293,7 +295,7 @@ fn select_at_playhead(s: &mut Studio) {
         .clips
         .iter()
         .filter(|c| {
-            (c.start..c.end()).contains(&n.position)
+            focus.is_none_or(|lane| Some(c.lane)==lane) && (c.start..c.end()).contains(&n.position)
                 && !n.edit.lane(c.lane).locked
                 && !n.edit.lane(c.lane).hidden
         })

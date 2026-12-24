@@ -1,0 +1,58 @@
+{
+ "name": "Lift",
+ "instrument": "open_hat",
+ "bpm": 96,
+ "beats": 48,
+ "gain": 0.179,
+ "touch": 1,
+ "detune": 0,
+ "notes": [
+  {
+   "beat": 5.53,
+   "key": 46,
+   "length": 0.44,
+   "velocity": 0.83,
+   "slide": 0
+  },
+  {
+   "beat": 13.53,
+   "key": 46,
+   "length": 0.44,
+   "velocity": 0.83,
+   "slide": 0
+  },
+  {
+   "beat": 21.53,
+   "key": 46,
+   "length": 0.44,
+   "velocity": 0.83,
+   "slide": 0
+  },
+  {
+   "beat": 33.53,
+   "key": 46,
+   "length": 0.44,
+   "velocity": 0.83,
+   "slide": 0
+  },
+  {
+   "beat": 41.53,
+   "key": 46,
+   "length": 0.44,
+   "velocity": 0.83,
+   "slide": 0
+  },
+  {
+   "beat": 44,
+   "key": 46,
+   "length": 0.75,
+   "velocity": 0.82,
+   "slide": 0
+  }
+ ],
+ "pan": -0.35,
+ "decay": 0.56,
+ "low_cut": 500,
+ "cutoff": 11000,
+ "space": 0.21
+}

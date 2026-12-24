@@ -13,6 +13,8 @@ struct View {
     y: f32,
     tracks: [i32; 2],
     expanded: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instruments: Option<bool>,
     audio: bool,
     free: bool,
     no_strip: bool,
@@ -37,6 +39,8 @@ pub(super) const VERSION: &str = "producer.project/2";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Meta {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    instruments: instruments::Scores,
     id: String,
     name: String,
     active: String,
@@ -61,6 +65,10 @@ impl Meta {
                 && self.favorites.len() <= 4096,
             "Invalid project"
         );
+        for (id, part) in &self.instruments {
+            ensure!(edit.assets.get(id).is_some_and(|a| a.audio && !a.video), "Missing instrument audio");
+            part.validate()?;
+        }
         let mut ids = std::collections::BTreeSet::new();
         for t in &self.tabs {
             ensure!(
@@ -226,6 +234,7 @@ impl Session {
             y: u.track_y,
             tracks: [u.video_tracks, u.audio_tracks],
             expanded: u.expanded_lanes,
+            instruments: u.instruments.then_some(true),
             audio: u.expand_audio,
             free: u.free,
             no_strip: u.no_strip,
@@ -239,6 +248,7 @@ impl Session {
             .filter(|id| self.edit.clips.iter().any(|c| &c.id == id));
         self.ui.reset_for_tab();
         let u = &mut self.ui;
+        u.instruments = v.instruments.unwrap_or(false);
         u.zoom = v.zoom.clamp(0., 1e6);
         u.first = v.first.clamp(0., self.edit.duration() as f64);
         u.track_y = v.y.clamp(0., 1e5);
@@ -263,6 +273,7 @@ impl Session {
     pub(super) fn metadata(&self) -> Meta {
         let p = &self.project;
         Meta {
+            instruments: self.music.catalog(&self.edit),
             id: p.id.clone(),
             name: self.project_name().into(),
             active: p.active.clone(),
@@ -286,6 +297,7 @@ impl Session {
     }
     pub(super) fn set_project(&mut self, meta: Option<Meta>) {
         self.capture.stop_auto_add();
+        self.music = Default::default();
         self.project = Project::default();
         self.history.clear();
         self.future.clear();
@@ -300,6 +312,7 @@ impl Session {
             self.project.name = m.name;
             self.project.active = m.active;
             self.project.order.clear();
+            self.music.scores = m.instruments;
             self.project.favorites = m.favorites;
             for t in m.tabs {
                 if t.closed {
@@ -353,7 +366,9 @@ impl Session {
             return Some(self.edit.clone());
         }
         let tab = &self.project.inactive.get(&link.tab)?.edit;
-        Some(Arc::new(Edit { fps: tab.fps, titles: tab.titles.clone(), ..Edit::default() }))
+        // A linked stage can end with a media-only gap. Keep the same edit
+        // duration after switching tabs as while its timeline is active.
+        Some(Arc::new(tab.clone()))
     }
 
     pub(super) fn next_open_edit(&self) -> Option<&Edit> {
@@ -362,6 +377,14 @@ impl Session {
         p.order[index + 1..].iter().chain(&p.order[..index])
             .filter(|k| !p.hidden.contains(k))
             .find_map(|k| p.inactive.get(k).map(|t| &t.edit))
+    }
+
+    pub(crate) fn run_for_tab(&self, key: &str) -> Option<&producer_production_contract::editorial::ShowRun> {
+        if key == self.timeline_id() {
+            self.edit.show_run.as_ref()
+        } else {
+            self.project.inactive.get(key)?.edit.show_run.as_ref()
+        }
     }
 
     pub fn tabs(&self) -> Vec<(&str, &str, bool)> {
@@ -475,6 +498,11 @@ impl Session {
             }
         } else {
             self.project.hidden.push(key);
+        }
+        // A show may have been the only populated tab. Its empty replacement
+        // has no frame for the main monitor to display.
+        if self.edit.duration() == 0 {
+            self.select_program();
         }
         self.persist();
     }

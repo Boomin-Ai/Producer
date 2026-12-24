@@ -72,6 +72,10 @@ fn for_layouts<'a>(room: &RoomProject, set: &Set, ids: impl IntoIterator<Item = 
             );
         }
     }
+    let design = room.production.sets.iter()
+        .find(|(_, candidate)| std::ptr::eq(*candidate, set))
+        .and_then(|(id, _)| room.authored_designs.get(id));
+    let mut views = BTreeMap::new();
     for id in ids {
         if let Some(layout) = set.layouts.get(id) {
             visit(
@@ -82,7 +86,12 @@ fn for_layouts<'a>(room: &RoomProject, set: &Set, ids: impl IntoIterator<Item = 
                 &mut graphs,
                 &mut entries,
             );
-            graphs.extend(set.output_graphs.get(id).cloned());
+            if let Some(graph) = set.output_graphs.get(id) {
+                graphs.insert(graph.clone());
+                if let Some(look) = id.strip_suffix("-landscape").or_else(|| id.strip_suffix("-vertical")) {
+                    views.insert(graph.as_str(), look);
+                }
+            }
         }
     }
     for graph in graphs {
@@ -93,6 +102,12 @@ fn for_layouts<'a>(room: &RoomProject, set: &Set, ids: impl IntoIterator<Item = 
                 };
                 for (index, input) in pass.inputs().iter().enumerate() {
                     if let GraphInput::Source { id: source } = input {
+                        // A linked sampler and its stage node are a single slot.
+                        if let Some(layer) = design.and_then(|d| d.source_layer(*views.get(graph.as_str())?, id, index)) {
+                            if entries.iter().any(|e| e.key == format!("node/stage/{layer}") && &e.source == source) {
+                                continue;
+                            }
+                        }
                         entries.push(Slot {
                             key: format!("graph/{graph}/{id}/{index}"),
                             name: if id == "exchange-live-screen" {

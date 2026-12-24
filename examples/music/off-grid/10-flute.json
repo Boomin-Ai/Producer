@@ -1,0 +1,119 @@
+{
+ "name": "Reply",
+ "instrument": "flute",
+ "gain": 0.153,
+ "beats": 48,
+ "bpm": 120,
+ "notes": [
+  {
+   "beat": 13.564,
+   "key": 69,
+   "length": 0.6432,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 14.774,
+   "key": 67,
+   "length": 0.3648,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 15.524,
+   "key": 69,
+   "length": 0.24,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 21.534,
+   "key": 72,
+   "length": 0.5184,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 22.534,
+   "key": 76,
+   "length": 0.3456,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 23.304,
+   "key": 72,
+   "length": 0.3744,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 29.564,
+   "key": 69,
+   "length": 0.6432,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 30.774,
+   "key": 67,
+   "length": 0.3648,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 31.524,
+   "key": 69,
+   "length": 0.24,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 41.544,
+   "key": 72,
+   "length": 0.672,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 42.804,
+   "key": 69,
+   "length": 0.1728,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 43.054,
+   "key": 72,
+   "length": 0.4416,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 44.564,
+   "key": 77,
+   "length": 0.3264,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 45.294,
+   "key": 72,
+   "length": 0.384,
+   "velocity": 0.67,
+   "slide": 0
+  },
+  {
+   "beat": 46.014,
+   "key": 74,
+   "length": 1.68,
+   "velocity": 0.67,
+   "slide": 0
+  }
+ ],
+ "pan": -0.25,
+ "attack": 0.028,
+ "space": 0.46,
+ "delay": 0.27,
+ "cutoff": 6100
+}

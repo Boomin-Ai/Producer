@@ -1,0 +1,30 @@
+{
+  "name": "Breath",
+  "bpm": 104.0,
+  "beats": 64.0,
+  "instrument": "open_hat",
+  "gain": 0.31,
+  "pan": -0.35,
+  "delay": 0,
+  "space": 0.08,
+  "notes": [
+    {"beat": 7.55, "length": 0.315, "key": 46, "velocity": 0.782},
+    {"beat": 8.55, "length": 0.259, "key": 46, "velocity": 0.697},
+    {"beat": 11.55, "length": 0.262, "key": 46, "velocity": 0.817},
+    {"beat": 13.54, "length": 0.282, "key": 46, "velocity": 0.703},
+    {"beat": 16.53, "length": 0.302, "key": 46, "velocity": 0.813},
+    {"beat": 21.52, "length": 0.264, "key": 46, "velocity": 0.653},
+    {"beat": 26.56, "length": 0.262, "key": 46, "velocity": 0.685},
+    {"beat": 28.556, "length": 0.363, "key": 46, "velocity": 0.768},
+    {"beat": 35.51, "length": 0.252, "key": 46, "velocity": 0.705},
+    {"beat": 40.55, "length": 0.34, "key": 46, "velocity": 0.653},
+    {"beat": 43.55, "length": 0.297, "key": 46, "velocity": 0.682},
+    {"beat": 45.53, "length": 0.291, "key": 46, "velocity": 0.685},
+    {"beat": 47.53, "length": 0.301, "key": 46, "velocity": 0.717},
+    {"beat": 48.526, "length": 0.291, "key": 46, "velocity": 0.737},
+    {"beat": 53.52, "length": 0.368, "key": 46, "velocity": 0.671},
+    {"beat": 56.527, "length": 0.253, "key": 46, "velocity": 0.724},
+    {"beat": 58.548, "length": 0.296, "key": 46, "velocity": 0.69},
+    {"beat": 60.012, "length": 0.52, "key": 46, "velocity": 0.61}
+  ]
+}

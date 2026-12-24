@@ -1,0 +1,125 @@
+{
+  "name": "First violins",
+  "instrument": "strings",
+  "bpm": 96,
+  "beats": 32,
+  "pan": -0.29,
+  "gain": 0.205,
+  "space": 0.38,
+  "harshness": 0.04,
+  "detune": 0.47,
+  "cutoff": 7800,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 4.15,
+      "key": 65,
+      "length": 2.47,
+      "velocity": 0.47,
+      "slide": 0
+    },
+    {
+      "beat": 6.67,
+      "key": 64,
+      "length": 1.22,
+      "velocity": 0.51,
+      "slide": 0
+    },
+    {
+      "beat": 7.96,
+      "key": 69,
+      "length": 1.56,
+      "velocity": 0.59,
+      "slide": 0
+    },
+    {
+      "beat": 9.46,
+      "key": 72,
+      "length": 2.41,
+      "velocity": 0.65,
+      "slide": 0
+    },
+    {
+      "beat": 11.91,
+      "key": 74,
+      "length": 1.87,
+      "velocity": 0.71,
+      "slide": 0
+    },
+    {
+      "beat": 13.86,
+      "key": 72,
+      "length": 1.09,
+      "velocity": 0.62,
+      "slide": 0
+    },
+    {
+      "beat": 15,
+      "key": 67,
+      "length": 0.95,
+      "velocity": 0.59,
+      "slide": 0
+    },
+    {
+      "beat": 15.99,
+      "key": 69,
+      "length": 1.47,
+      "velocity": 0.7,
+      "slide": 0
+    },
+    {
+      "beat": 17.48,
+      "key": 72,
+      "length": 1.43,
+      "velocity": 0.74,
+      "slide": 0
+    },
+    {
+      "beat": 18.87,
+      "key": 77,
+      "length": 1.09,
+      "velocity": 0.7,
+      "slide": 0
+    },
+    {
+      "beat": 19.97,
+      "key": 76,
+      "length": 1.52,
+      "velocity": 0.8,
+      "slide": 0
+    },
+    {
+      "beat": 21.47,
+      "key": 79,
+      "length": 1.15,
+      "velocity": 0.74,
+      "slide": 0
+    },
+    {
+      "beat": 23.97,
+      "key": 78,
+      "length": 1.57,
+      "velocity": 0.84,
+      "slide": 0
+    },
+    {
+      "beat": 25.5,
+      "key": 76,
+      "length": 1.1,
+      "velocity": 0.77,
+      "slide": 0
+    },
+    {
+      "beat": 26.48,
+      "key": 74,
+      "length": 2.03,
+      "velocity": 0.71,
+      "slide": 0
+    }
+  ],
+  "attack": 0.197,
+  "swell": 0.45,
+  "release": 0.72,
+  "width": 0.56,
+  "low_cut": 160
+}

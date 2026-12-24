@@ -1,6 +1,5 @@
 //! The set controls share the live source Inspector and its fold/view settings.
 use super::*;
-mod world;
 use serde_json::Value;
 
 fn change(key: &'static str, value: f64) -> RoomCommand {
@@ -88,8 +87,7 @@ pub(super) fn controls(s: &Studio, values: &Value, width: f32) -> El {
             .px(6.)
             .h(25.)
     };
-    let layers = values["world"]["layers"].as_array().filter(|l| !l.is_empty());
-    let name = if layers.is_some() { "World" } else { "Resonance" };
+    let name = "Resonance";
     let mut header =
         row().w_full().gap(5.).items_center().child(title(name, 15., 650., TEXT).w(0.).grow(1.));
     if width >= 238. {
@@ -97,23 +95,14 @@ pub(super) fn controls(s: &Studio, values: &Value, width: f32) -> El {
     }
     header = header.child(
         chip("resonance-reset", "Reset", false, |s| s.send(change("reset", 1.)))
-            .help(if layers.is_some() {
-                "Reset stage settings and keep all layers"
-            } else {
-                "Restore all Resonance defaults"
-            })
+            .help("Restore all Resonance defaults")
             .label("Reset stage"),
     );
 
     let stack = || col().min_w(0.).gap(4.).w(0.).grow(1.);
     let body = || col().w_full().gap(2.);
     let surface = live::section(s, stack(), 3, "Surface & light", || {
-        let finish = if layers.is_some() {
-            body()
-        } else {
-            body().child(presets(w, values, "palette", ["Brass", "Pearl", "Ruby", "Violet"]))
-        };
-        finish
+        body().child(presets(w, values, "palette", ["Brass", "Pearl", "Ruby", "Violet"]))
             .child(slider("roughness", "Roughness", 0.05, 1., 0.28))
             .child(slider("reflection", "Reflection", 0., 1.5, 1.))
             .child(slider("light", "Light", 0.2, 2., 1.))
@@ -121,14 +110,8 @@ pub(super) fn controls(s: &Studio, values: &Value, width: f32) -> El {
     });
     let movement = |list| {
         live::section(s, list, 4, "Camera & motion", || {
-            let camera = if let Some(path) = values["world"]["path"].as_array() {
-                let duration = path.last().and_then(|key| key["time"].as_f64()).unwrap_or_default();
-                body().child(title(format!("Path · {} keys · {duration:.1}s", path.len()), 11., 550., MINT))
-            } else {
-                body().child(presets(w, values, "camera", ["Drift", "Push", "Orbit", "Still"]))
-                    .child(slider("depth", "Depth", 0., 1., 0.65))
-            };
-            camera
+            body().child(presets(w, values, "camera", ["Drift", "Push", "Orbit", "Still"]))
+                .child(slider("depth", "Depth", 0., 1., 0.65))
                 .child(slider("motion", "Motion", 0., 2., 1.))
                 .child(slider("speed", "Speed", 0.1, 2., 1.))
         })
@@ -177,13 +160,6 @@ pub(super) fn controls(s: &Studio, values: &Value, width: f32) -> El {
         .child(header);
     if width < 238. {
         list = list.child(pulse().w_full());
-    }
-    if let Some(layers) = layers {
-        let selected = s.source_tools.world_layer.filter(|i| *i < layers.len());
-        list = list.child(world::selector(layers, selected, width));
-        if let Some(i) = selected {
-            return list.child(world::editor(s, &layers[i], i, width)).scroll(Default::default());
-        }
     }
     list.child(content).scroll(Default::default())
 }

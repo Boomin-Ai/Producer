@@ -27,11 +27,12 @@ pub(super) mod precision;
 mod stories;
 mod titles;
 mod tracks;
+mod instruments;
 
 #[cfg(all(test, target_os = "macos", debug_assertions))]
 pub(super) use tracks::groups::select_all as select_all_for_rehearsal;
 pub(super) use inspector::{overlay, resize_grips, live_panel};
-pub(super) use keyboard::{key, preview_key};
+pub(super) use keyboard::{key, menu_open, preview_key};
 pub(super) fn inspector(s: &Studio, width: f32, height: f32) -> El {
     if let Some(hit) = source_tools::selected(s) {
         return live_panel(s, &hit, width, false);
@@ -58,6 +59,14 @@ const GRAY: u32 = MUTED;
 // View state stays out of the document and out of assistant transactions.
 #[derive(Default)]
 pub(crate) struct Ui {
+    music: inspector::MusicUi,
+    pub(crate) instruments: bool,
+    music_lane: Option<i32>,
+    music_expanded: bool,
+    score: tracks::roll::State,
+    run_drag: Option<tracks::RunDrag>,
+    tempo: i32,
+    pub(crate) run_menu: Option<(usize, Option<u64>)>,
     pub(crate) groups: tracks::groups::State,
     pub(super) precision: precision::State,
     key_lane: Option<String>,
@@ -223,7 +232,14 @@ fn jump(s: &mut Studio, forward: bool) {
         .clips
         .iter()
         .flat_map(|c| [c.start, c.end()])
-        .chain(doc.titles.iter().flat_map(|t| [t.start, t.end()]));
+        .chain(doc.titles.iter().flat_map(|t| [t.start, t.end()]))
+        .chain(doc.show_run.iter().flat_map(|r| {
+            r.segments.iter().scan(0u64, |offset, b| {
+                let start = *offset;
+                *offset += b.duration;
+                Some(start)
+            })
+        }));
     n.seek(if forward {
         cuts.filter(|&p| p > n.position)
             .min()
@@ -253,6 +269,7 @@ pub(super) fn transport(s: &Studio, width: f32) -> El {
 pub(super) fn transport_for(s: &Studio, width: f32, prefix: &str) -> El {
     let n = &s.nle;
     let play = if n.playing { "pause" } else { "play" };
+    let blocked = n.show_playing && !n.playing;
     let time = title(timecode(n.position, n.edit.fps), 13., 650., WHITE)
         .w(88.)
         .help(format!(
@@ -283,8 +300,10 @@ pub(super) fn transport_for(s: &Studio, width: f32, prefix: &str) -> El {
     transport = transport.child(
         el().key(format!("{prefix}edit-play"))
             .role("button")
-            .label(if n.playing { "Pause" } else { "Play" })
-            .help("Space  Play or pause   ·   J  Reverse   K  Stop   L  Forward")
+            .label(if blocked { crate::nle::SHOW_PLAYING_HINT } else if n.playing { "Pause" } else { "Play" })
+            .help(if blocked { crate::nle::SHOW_PLAYING_HINT } else { "Space  Play or pause   ·   J  Reverse   K  Stop   L  Forward" })
+            .disabled(blocked)
+            .opacity(if blocked { 0.4 } else { 1. })
             .size(26., 26.)
             .radius(13.)
             .fill(color(WHITE))
@@ -338,6 +357,8 @@ pub(super) fn strip(s: &Studio) -> El {
             s.nle.monitor(true)
         }))
 }
+
+pub(super) fn follow_score(s:&mut Studio) { tracks::follow_score(s); }
 
 pub(super) fn shortcuts(s: &mut Studio) {
     s.desk_ui.monitor_menu=None;
@@ -417,6 +438,7 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
         .px(if width < 730. { 3. } else { 6. })
         .gap(if width < 730. { 1. } else { 4. })
         .scroll_x()
+        .child(instruments::switcher(false)).child(divider())
         .child(
             tool("edit-split", "splice", "Split at playhead", false, split).size(25.,23.)
                 .help(keyboard::keys_label("Split at playhead  ⌘B / ⌘K / S")),
@@ -436,8 +458,8 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
                 .size(25., 23.)
                 .help(keyboard::keys_label("Redo edit  ⇧⌘Z")),
         );
-    bar = bar.child(divider())
-        .child(tracks::groups::toolbar(s))
+    bar = bar.child(divider()).child(tracks::groups::toolbar(s));
+    if n.edit.show_run.is_none() || n.voice.active() { bar = bar
         .child(row().key("voice-record").role("button").focusable(true)
             .label(n.voice.label()).items_center().gap(5.).px(7.).h(24.)
             .radius(super::panel_frame::CONTROL)
@@ -453,11 +475,12 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
             .disabled(n.voice.active()||std::env::var_os("PRODUCER_VOICE_ADAPTER").is_none()).help("Send only new voice takes to the configured voice adapter"))
         .child(chip("edit-words", "Words", n.ui.stories.open, |s| s.nle.ui.stories.open ^= true)
             .help("Choose words to seek, caption or remove speech"))
-        .child(el().grow(1.))
+        ; }
+    bar = bar.child(el().grow(1.))
         .child(tool("edit-skim", "skim", "Skim under pointer  H", precision::skim(s), precision::toggle_skim).size(25.,23.))
         .child(tool("edit-skim-audio", "headphones", "Listen while skimming  ⇧H", precision::audio(s), precision::toggle_audio).size(25.,23.))
         .child(divider())
-        .child(tracks::drop_controls(s))
+        .child(if n.edit.show_run.is_some(){el().size(0.,0.)}else{tracks::drop_controls(s)})
         .child(
             chip("edit-snap", "Snap", !n.ui.free, |s| s.nle.ui.free ^= true)
                 .help("Snap to cuts and playhead  N"),
@@ -515,7 +538,9 @@ pub(super) fn panel(s: &Studio, width: f32, height: f32) -> El {
     }
     let editable = n.reviewed().is_none() && !n.source_preview();
     let recording_words = live && !n.capture.collapsed && height >= 216. && n.capture.parts.iter().any(|p| !p.words().is_empty());
-    let word_row = editable && (n.ui.stories.open || recording_words);
+    let focused = !live && instruments::active(s);
+    if focused { bar = instruments::bar(s); }
+    let word_row = editable && !focused && (n.ui.stories.open || recording_words);
     let word_h = if word_row { 29. } else { 0. };
     let lane_h = if !live { 0. } else if n.capture.collapsed { 28. } else if height < 160. { 38. } else { 68. };
     let show_tabs = height - word_h >= 142. + lane_h * 0.5 && n.reviewed().is_none();

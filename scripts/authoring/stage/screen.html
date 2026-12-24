@@ -1,0 +1,62 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{--ink:#f9f4e9;--acid:#ddfb58;--line:#ece1ca69;--alt:#c3afff;color:var(--ink);background:radial-gradient(95% 85% at 20% 85%,#2a1933,transparent),linear-gradient(152deg,#282337,#0c0a10 61%,#171521);font:600 3vw 'Helvetica Neue',Arial}
+body:before{content:'';position:absolute;inset:0;box-shadow:inset 0 0 3vw #08051280;pointer-events:none;z-index:2}
+main{position:relative;width:100%;height:100%}
+.top,.bottom{position:absolute;display:flex;align-items:center;justify-content:space-between;width:87%;left:6.5%;letter-spacing:.19vw;font:bold 2.37vw Menlo,monospace}
+.top{top:6%;height:9%;border-bottom:1px solid var(--line);padding-bottom:4%}
+.bottom{bottom:5%;height:8%;border-top:1px solid var(--line);padding-top:3%}
+.count{color:var(--acid);font:bold 2.9vw Menlo,monospace}
+.title{position:absolute;top:18.6%;left:6%;font-size:10.2vw;line-height:1.05;font-weight:700;letter-spacing:-.49vw}
+#traces{width:90%;height:42%;position:absolute;top:33%;left:5%}
+#symbol{position:absolute;line-height:1;font-weight:900;letter-spacing:-.75vw;font-size:8vw;right:.3vw;bottom:0}
+.sig{display:flex;align-items:center;gap:1.5vw}
+.sig::before{content:'';display:block;background:var(--acid);height:1.6vw;width:1.6vw;border-radius:2vw}
+body.voice{background:radial-gradient(110% 92% at 75% 20%,#583987,transparent),#150d21}
+body.chart{background:radial-gradient(115% 87% at 80% 59%,#1e3332,transparent),#0a1319}
+body.conversation{background:linear-gradient(140deg,#1c162c,#38264a 48%,#161226)}
+body.poster{background:linear-gradient(140deg,#f5ff9b,#d4fc46 65%,#b4e532);--ink:#171121;--acid:#30144f;--line:#15111d70}
+body.poster .title{font-style:italic;letter-spacing:-.62vw}
+@media(min-aspect-ratio:13/10){.title{font-size:7.7vw}.top,.bottom{font-size:1.95vw}.top{padding-bottom:2.8%}.bottom{padding-top:2%}.count{font-size:2.1vw}}
+</style></head>
+<body><main id="layout" data-composition-id="desk" data-start="0" data-duration="30">
+<div class="top"><span class="clip" data-start="0" data-duration="30" data-hf-id="hf-strap">STRAP</span><span class="count" id="index"></span></div>
+<div class="title clip" data-start="0" data-duration="30" data-hf-id="hf-title">SEGMENT</div>
+<svg viewBox="0 0 600 275" id="traces" preserveAspectRatio="none"></svg>
+<div class="bottom"><span class="sig">THE BUSINESS OF ATTENTION</span><span id="symbol">A<span style="color:var(--acid)">/</span>C</span></div>
+</main>
+<script>
+window.drawFrame=({props})=>{
+ const {variant,number,total}=props
+ document.body.className=variant
+ document.getElementById("index").textContent=String(number).padStart(2,'0')+" / "+String(total).padStart(2,'0')
+ const g=document.getElementById('traces')
+ let ink='#e6dcc9'
+ let art=''
+ if(variant==='mint'){
+   for(let j=0;j<33;j++){
+     let wave=''
+     for(let x=0;x<=600;x+=3){
+       const u=x/600,v=j/32
+       const y=137+103*Math.sin(u*5*Math.PI+v*1.7)*(v+.1)+24*Math.cos(u*9+v*3)
+       wave+=(x?'L':'M')+x+' '+y.toFixed(1)
+     }
+     art+='<path fill="none" stroke="'+(j%5?'#e6ba6c':'#fff4df')+'" stroke-opacity=".57" stroke-width="1.1" d="'+wave+'"/>'
+   }
+ }else if(variant==='voice'||variant==='conversation'){
+   for(let i=0;i<17;i++){
+     const r=55+i*5
+     art+='<ellipse fill="none" stroke="#e5d6ff" stroke-width="1.3" opacity=".48" cx="'+(300-110+i*7)+'" cy="133" rx="'+r+'" ry="'+(r*.87)+'"/>'
+     art+='<ellipse fill="none" stroke="#d5ff48" stroke-width="1.3" opacity=".58" cx="'+(410-i*7)+'" cy="133" rx="'+r+'" ry="'+(r*.87)+'"/>'
+   }
+ }else if(variant==='chart'){
+   for(let i=0;i<7;i++)art+='<path stroke="#efebe0" stroke-opacity=".19" d="M10 '+(65+i*32)+'h580"/>'
+   art+='<text x="8" y="47" fill="#dcf958" font-size="52" font-family="Helvetica Neue" font-weight="bold">64%</text><text x="155" y="44" font-size="23" fill="#cdc9c1" font-family="Menlo">AT 30 SECONDS</text>'
+ }else if(variant==='poster'){
+   art+='<text x="300" text-anchor="middle" y="124" fill="#171121" style="font:italic 900 149px Helvetica Neue;letter-spacing:-9px">REACH</text><text x="300" text-anchor="middle" y="234" fill="#341455" style="font:italic 700 106px Georgia;letter-spacing:-7px">is rented.</text>'
+ }
+ g.innerHTML=art
+}
+</script></body></html>

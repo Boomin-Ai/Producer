@@ -1,0 +1,143 @@
+{
+ "name": "Hands",
+ "instrument": "clap",
+ "bpm": 96,
+ "beats": 48,
+ "gain": 0.294,
+ "touch": 1,
+ "detune": 0,
+ "notes": [
+  {
+   "beat": 5.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 7.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 9.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 11.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 13.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 15.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 17.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 19.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 21.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 23.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 25.05,
+   "key": 39,
+   "length": 0.3,
+   "velocity": 0.76,
+   "slide": 0
+  },
+  {
+   "beat": 29.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 31.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 33.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 35.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 37.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 39.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  },
+  {
+   "beat": 41.049,
+   "key": 39,
+   "length": 0.29,
+   "velocity": 0.89,
+   "slide": 0
+  }
+ ],
+ "pan": 0.13,
+ "low_cut": 410,
+ "width": 0.53,
+ "space": 0.24,
+ "cutoff": 8500,
+ "decay": 0.265
+}

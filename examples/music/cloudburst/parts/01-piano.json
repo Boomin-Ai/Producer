@@ -1,0 +1,384 @@
+{
+  "name": "Rain on glass",
+  "instrument": "piano",
+  "bpm": 96,
+  "beats": 32,
+  "pan": -0.095,
+  "gain": 0.39,
+  "space": 0.601,
+  "harshness": 0.069,
+  "detune": 0.38,
+  "cutoff": 10100,
+  "touch": 1,
+  "notes": [
+    {
+      "beat": 0.003,
+      "key": 38,
+      "length": 3.4,
+      "velocity": 0.58,
+      "slide": 0
+    },
+    {
+      "beat": 0.061,
+      "key": 57,
+      "length": 2.66,
+      "velocity": 0.55,
+      "slide": 0
+    },
+    {
+      "beat": 0.113,
+      "key": 64,
+      "length": 1.97,
+      "velocity": 0.62,
+      "slide": 0
+    },
+    {
+      "beat": 0.174,
+      "key": 65,
+      "length": 2.2,
+      "velocity": 0.7,
+      "slide": 0
+    },
+    {
+      "beat": 1.67,
+      "key": 69,
+      "length": 1.08,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 2.48,
+      "key": 67,
+      "length": 0.88,
+      "velocity": 0.46,
+      "slide": 0
+    },
+    {
+      "beat": 3.04,
+      "key": 64,
+      "length": 2.1,
+      "velocity": 0.52,
+      "slide": 0
+    },
+    {
+      "beat": 4,
+      "key": 34,
+      "length": 2.9,
+      "velocity": 0.51,
+      "slide": 0
+    },
+    {
+      "beat": 4.063,
+      "key": 53,
+      "length": 2.2,
+      "velocity": 0.6,
+      "slide": 0
+    },
+    {
+      "beat": 4.097,
+      "key": 62,
+      "length": 1.65,
+      "velocity": 0.61,
+      "slide": 0
+    },
+    {
+      "beat": 4.162,
+      "key": 69,
+      "length": 2.27,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 5.56,
+      "key": 72,
+      "length": 1.25,
+      "velocity": 0.58,
+      "slide": 0
+    },
+    {
+      "beat": 6.32,
+      "key": 69,
+      "length": 0.81,
+      "velocity": 0.43,
+      "slide": 0
+    },
+    {
+      "beat": 6.86,
+      "key": 65,
+      "length": 1.1,
+      "velocity": 0.48,
+      "slide": 0
+    },
+    {
+      "beat": 7.54,
+      "key": 64,
+      "length": 0.65,
+      "velocity": 0.47,
+      "slide": 0
+    },
+    {
+      "beat": 8,
+      "key": 41,
+      "length": 2.46,
+      "velocity": 0.7,
+      "slide": 0
+    },
+    {
+      "beat": 8.055,
+      "key": 60,
+      "length": 2.27,
+      "velocity": 0.66,
+      "slide": 0
+    },
+    {
+      "beat": 8.093,
+      "key": 67,
+      "length": 1.5,
+      "velocity": 0.61,
+      "slide": 0
+    },
+    {
+      "beat": 8.13,
+      "key": 69,
+      "length": 2.27,
+      "velocity": 0.74,
+      "slide": 0
+    },
+    {
+      "beat": 9.53,
+      "key": 72,
+      "length": 1.2,
+      "velocity": 0.62,
+      "slide": 0
+    },
+    {
+      "beat": 10.29,
+      "key": 76,
+      "length": 0.65,
+      "velocity": 0.6,
+      "slide": 0
+    },
+    {
+      "beat": 11.06,
+      "key": 77,
+      "length": 0.94,
+      "velocity": 0.72,
+      "slide": 0
+    },
+    {
+      "beat": 12,
+      "key": 36,
+      "length": 2.6,
+      "velocity": 0.69,
+      "slide": 0
+    },
+    {
+      "beat": 12.05,
+      "key": 55,
+      "length": 2.5,
+      "velocity": 0.64,
+      "slide": 0
+    },
+    {
+      "beat": 12.089,
+      "key": 62,
+      "length": 1.42,
+      "velocity": 0.61,
+      "slide": 0
+    },
+    {
+      "beat": 12.113,
+      "key": 67,
+      "length": 2.2,
+      "velocity": 0.65,
+      "slide": 0
+    },
+    {
+      "beat": 13.51,
+      "key": 64,
+      "length": 0.77,
+      "velocity": 0.54,
+      "slide": 0
+    },
+    {
+      "beat": 14.19,
+      "key": 60,
+      "length": 0.8,
+      "velocity": 0.45,
+      "slide": 0
+    },
+    {
+      "beat": 16,
+      "key": 46,
+      "length": 1.68,
+      "velocity": 0.66,
+      "slide": 0
+    },
+    {
+      "beat": 16.07,
+      "key": 62,
+      "length": 2.1,
+      "velocity": 0.61,
+      "slide": 0
+    },
+    {
+      "beat": 16.12,
+      "key": 65,
+      "length": 1.8,
+      "velocity": 0.65,
+      "slide": 0
+    },
+    {
+      "beat": 16.15,
+      "key": 69,
+      "length": 1.6,
+      "velocity": 0.74,
+      "slide": 0
+    },
+    {
+      "beat": 17.48,
+      "key": 72,
+      "length": 1.35,
+      "velocity": 0.59,
+      "slide": 0
+    },
+    {
+      "beat": 18.25,
+      "key": 74,
+      "length": 1.44,
+      "velocity": 0.56,
+      "slide": 0
+    },
+    {
+      "beat": 20,
+      "key": 45,
+      "length": 2,
+      "velocity": 0.65,
+      "slide": 0
+    },
+    {
+      "beat": 20.026,
+      "key": 57,
+      "length": 1.91,
+      "velocity": 0.57,
+      "slide": 0
+    },
+    {
+      "beat": 20.05,
+      "key": 64,
+      "length": 1.86,
+      "velocity": 0.67,
+      "slide": 0
+    },
+    {
+      "beat": 20.09,
+      "key": 67,
+      "length": 0.98,
+      "velocity": 0.64,
+      "slide": 0
+    },
+    {
+      "beat": 21.53,
+      "key": 61,
+      "length": 1.27,
+      "velocity": 0.78,
+      "slide": 0
+    },
+    {
+      "beat": 22.062,
+      "key": 69,
+      "length": 0.81,
+      "velocity": 0.66,
+      "slide": 0
+    },
+    {
+      "beat": 24.004,
+      "key": 38,
+      "length": 2.62,
+      "velocity": 0.94,
+      "slide": 0
+    },
+    {
+      "beat": 24.026,
+      "key": 57,
+      "length": 2.34,
+      "velocity": 0.81,
+      "slide": 0
+    },
+    {
+      "beat": 24.058,
+      "key": 66,
+      "length": 2,
+      "velocity": 0.84,
+      "slide": 0
+    },
+    {
+      "beat": 24.086,
+      "key": 69,
+      "length": 1.93,
+      "velocity": 0.76,
+      "slide": 0
+    },
+    {
+      "beat": 24.12,
+      "key": 76,
+      "length": 2.1,
+      "velocity": 0.83,
+      "slide": 0
+    },
+    {
+      "beat": 25.52,
+      "key": 78,
+      "length": 0.94,
+      "velocity": 0.68,
+      "slide": 0
+    },
+    {
+      "beat": 26.55,
+      "key": 76,
+      "length": 1.21,
+      "velocity": 0.61,
+      "slide": 0
+    },
+    {
+      "beat": 27.17,
+      "key": 74,
+      "length": 1.4,
+      "velocity": 0.59,
+      "slide": 0
+    },
+    {
+      "beat": 28.43,
+      "key": 57,
+      "length": 1.12,
+      "velocity": 0.39,
+      "slide": 0
+    },
+    {
+      "beat": 28.521,
+      "key": 64,
+      "length": 1.28,
+      "velocity": 0.31,
+      "slide": 0
+    },
+    {
+      "beat": 28.64,
+      "key": 66,
+      "length": 1.4,
+      "velocity": 0.35,
+      "slide": 0
+    },
+    {
+      "beat": 29.45,
+      "key": 62,
+      "length": 1.6,
+      "velocity": 0.31,
+      "slide": 0
+    }
+  ],
+  "width": 0.69,
+  "low_cut": 55,
+  "decay": 1.96,
+  "release": 1.69,
+  "sustain": 0.43
+}

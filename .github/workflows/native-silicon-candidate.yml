@@ -19,6 +19,7 @@ on:
       - release/native-studio-065
       - release/native-studio-066
       - release/native-studio-067
+      - release/native-studio-068
 permissions:
   contents: read
   actions: read
@@ -107,11 +108,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --depth=1 origin 6c081aa048db1dd172aa7e7e1df025392d9d2d2c
-          previous=Producer_0.6.6_aarch64.app.tar.gz
-          gh release download native-silicon-0.6.6 --pattern "$previous" --dir "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP" && echo "31106da0bea915ef371f16fb1db09a616a55517a84544775e84d2c05dc9d7c43  $previous" | shasum -a 256 -c -)
-          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.6.6
+          git fetch --depth=1 origin df9571185a8045d75dcec50f14b51b3547a68edc
+          previous=Producer_0.6.7_aarch64.app.tar.gz
+          gh release download native-silicon-0.6.7 --pattern "$previous" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && echo "d85c267b90a9609a4db61de37a5b6510809b8d066957e8f4e7462378f696ec43  $previous" | shasum -a 256 -c -)
+          python3 scripts/test-rune-mac-upgrade.py "$RUNNER_TEMP/$previous" "$RUNNER_TEMP/native-delivery" "$RUNNER_TEMP/upgrade-test" --previous-version 0.6.7
           bash scripts/producer-motion.sh check "$RUNNER_TEMP/upgrade-test/Producer.app"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'

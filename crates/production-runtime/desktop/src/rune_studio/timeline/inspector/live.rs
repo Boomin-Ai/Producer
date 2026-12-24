@@ -1,5 +1,5 @@
 //! The same grading surface serves the dock and the lightweight live popover.
-//! Source adjustments target the selected Program source. Resonance edits the mounted set.
+//! Live controls belong only to the selected Program source.
 use super::*;
 use crate::rune_studio::panel_frame as frame;
 use crate::live_sources::Transform;
@@ -57,9 +57,7 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
             .iter()
             .any(|lane| lane.source == source)
     });
-    let values = source_tools::resonance_values(s);
-    let set = values.is_some() && s.source_tools.resonance;
-    let input = !set && has_input && s.source_tools.input;
+    let input = has_input && s.source_tools.input;
     let icon = match source { "movie" | "take" => "image", "screen" => "screen", _ => "camera" };
     let mut name = row()
         .w_full()
@@ -92,29 +90,16 @@ pub(in crate::rune_studio) fn live_panel(s: &Studio, h: &Hit, width: f32, popup:
         .padding(frame::INSET)
         .gap(frame::GAP)
         .child(name);
-    if has_input || values.is_some() {
-        let mut pages = tabs().child(tab("live-adjust", "Adjust", !input && !set, |s| {
-            s.source_tools.resonance = false;
-            s.source_tools.input = false;
-        }));
-        if has_input {
-            let key = source.to_owned();
-            pages = pages.child(tab("live-device", "Input", input, move |s| {
-                panels::load_camera_info(s, &key);
-                s.source_tools.resonance = false;
-                s.source_tools.input = true;
-            }));
-        }
-        if values.is_some() {
-            let label = if width < 215. { "Set" } else if values.is_some_and(|v| v["world"].is_object()) { "World" } else { "Resonance" };
-            pages = pages.child(tab("live-resonance", label, set, |s| {
-                s.source_tools.resonance = true;
-            }).help("Adjust the live set"));
-        }
-        panel = panel.child(pages);
-    }
-    if let Some(values) = values.filter(|_| set) {
-        return panel.child(resonance::controls(s, values, width));
+    if has_input {
+        let key = source.to_owned();
+        panel = panel.child(
+            tabs()
+                .child(tab("live-adjust", "Adjust", !input, |s| s.source_tools.input = false))
+                .child(tab("live-device", "Input", input, move |s| {
+                    panels::load_camera_info(s, &key);
+                    s.source_tools.input = true;
+                })),
+        );
     }
     let wide = !popup && width >= 580.;
     let width = if wide { (width - frame::INSET) * 0.5 } else { width };

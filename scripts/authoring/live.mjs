@@ -43,9 +43,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     const [cmd,room,state,ops] = process.argv.slice(2);
     const json = async path => JSON.parse(await readFile(path,"utf8"));
-    if (!room || !(cmd==="inspect" && !state || cmd==="apply" && ops))
-      throw Error("Usage: live.mjs inspect ROOM | apply ROOM state.json ops.json");
-    const request = cmd==="inspect" ? null : {expected:(await json(state)).expected,operations:await json(ops)};
+    if (!room || !(cmd==="inspect" && !state || (cmd==="apply" || cmd==="preview") && state && ops))
+      throw Error("Usage: live.mjs inspect ROOM | preview|apply ROOM state.json ops.json");
+    const request = cmd==="inspect" ? null : {expected:(await json(state)).expected,operations:await json(ops),preview:cmd==="preview"};
     console.log(JSON.stringify(await transact(room,request)));
   } catch (e) { console.error(e.message); process.exitCode=1; }
 }
