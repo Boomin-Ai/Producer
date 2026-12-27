@@ -54,7 +54,7 @@ static id<MTLBuffer> skyCache[2], noSky[2];
 static MCLayer skyLayer[2];
 static MCFrame skySize[2];
 static id<MTLLibrary> library;
-static id<MTLRenderPipelineState> live, liveOptical;
+static id<MTLRenderPipelineState> live, liveOptical, liveCompute;
 static atomic_bool hasGPU;
 static atomic_bool liveReady;
 
@@ -259,6 +259,8 @@ static void shapeTiles(MCFrame frame, const MCLayer *layers, uint16_t *tiles) {
     }
 }
 
+#include "motion_compute.inc"
+
 // Timeline draws encode into the mixer's command buffer. Offline rendering
 // owns a separate submission and reads back only after GPU completion.
 static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *world,
@@ -268,6 +270,10 @@ static BOOL encodeMotion(MCFrame frame, const MCLayer *layers, const MCWorld *wo
     NSUInteger length=(NSUInteger)frame.width*frame.height*4;
     if(!queue || !noSky[view] || command.device!=queue.device ||
        results.device!=queue.device || results.length<length)return NO;
+    if (mcHasEffect(frame,layers)) {
+        if (world) return NO;
+        return mcEncodeEffect(frame,layers,command,results,nil);
+    }
     // Full vector stacks exceed Metal's inline setBytes limit. The command
     // retains the immutable copy for all passes, including terrain columns.
     id<MTLBuffer> uniforms=[queue.device newBufferWithBytes:layers length:sizeof(MCLayer)*frame.count
@@ -509,6 +515,19 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
         if (p->kind>=29) {
             if (!(v[20]>=0 && v[20]<=35 && v[21]>=0 && v[21]<=2 && v[22]>=0 && v[22]<=1)) return NO;
             p->bounds=V4(v[20],v[21],v[22],v[7]);
+            if (p->kind==31 && v[20]>=4.f) {
+                if (v[20]>11.f || floorf(v[20])!=v[20]) return NO;
+                if ((v[20]==4.f || v[20]==11.f) && v[25]==1.f) {
+                    if (!isfinite(v[24]) || fabsf(v[24])>1e8f) return NO;
+                    p->points[0]=V2(v[24],1.f);
+                }
+                if ((v[20]==4.f || v[20]==11.f)) {
+                    if (!(v[26]>=0 && v[26]<=1 && v[27]>=0 && v[27]<=15 && v[28]>=0 && v[28]<=16)) return NO;
+                    p->points[1]=V2(v[26],v[27]);
+                    p->points[2]=V2(v[28],0);
+                }
+                p->time=local; // travel speed is independent of the camera and water clock
+            }
         }
         p->color = clampRgb(V3(v[9],v[10],v[11]));
         p->accent = clampRgb(V3(v[12],v[13],v[14]));
@@ -589,6 +608,7 @@ static BOOL materialize(MCFrame frame, uint32_t seed, float seconds,
 }
 
 static const MCLayer *visibleMotion(MCFrame *frame, const MCLayer *params) {
+    if (mcHasEffect(*frame,params)) return params;
     // Materialize all authored layer IDs before culling covered layers.
     for(uint i=frame->count-1;i>0;--i) {
         if(!params[i].blend && !params[i].exposure && params[i].kind<=1 && params[i].opacity==1.f && params[i].size>0.f) {
@@ -627,7 +647,10 @@ int producer_motion_render(const char *msl, uint32_t width, uint32_t height,
             if (!materialize(frame, seed, seconds, layers, params)) return 0;
             prepareProgram(msl);
             const MCLayer *visible=visibleMotion(&frame,params);
-            if (!drawGPU(frame, visible, out, NULL)) drawCPU(frame, visible, out);
+            if (!drawGPU(frame, visible, out, NULL)) {
+                if (mcHasEffect(frame,visible)) return 0;
+                drawCPU(frame, visible, out);
+            }
             return 1;
         } @catch (NSException *exception) {
             NSLog(@"Motion renderer: %@", exception.reason);
@@ -684,6 +707,11 @@ int producer_motion_prepare_live(const char *msl) {
                 if (error) NSLog(@"Motion overlay unavailable: %@", error.localizedDescription);
                 desc.fragmentFunction=[library newFunctionWithName:@"motion_optical_overlay"];
                 if(desc.fragmentFunction) liveOptical=[library.device newRenderPipelineStateWithDescriptor:desc error:nil];
+                desc.fragmentFunction=[library newFunctionWithName:@"motion_compute_overlay"];
+                if(desc.fragmentFunction) liveCompute=[library.device newRenderPipelineStateWithDescriptor:desc error:nil];
+                // This runs on the preparation worker. Never build the atlas
+                // or compile a compute pipeline on the Program callback.
+                if (live && producerWheelMSL[0]) (void)mcPrepareContact();
                 atomic_store(&liveReady, live != nil);
             } @catch (NSException *exception) {
                 NSLog(@"Motion overlay unavailable: %@", exception.reason);
@@ -704,6 +732,10 @@ void producer_motion_encode_live(id<MTLCommandBuffer> command, id<MTLTexture> ta
         if (divisor != 1 && divisor != 2 && divisor != 6) return;
         MCFrame frame = {(uint)target.width / divisor, (uint)target.height / divisor, count};
         if (!materialize(frame, seed, seconds, layers, params)) return;
+        if (mcHasEffect(frame,params)) {
+            mcEncodeEffect(frame,params,command,nil,target);
+            return;
+        }
         id<MTLBuffer> uniforms=[command.device newBufferWithBytes:params length:sizeof(MCLayer)*count
                                                           options:MTLResourceStorageModeShared];
         if (!uniforms) return;

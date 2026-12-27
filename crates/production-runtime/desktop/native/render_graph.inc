@@ -6,6 +6,7 @@
 @public
     id<MTLRenderPipelineState> pipeline;
     NRGeometry *geometry;
+    NRStreamHistory streamHistory[2];
     uint32_t width,height;
     uint64_t groups;
     int32_t inputs[2];
@@ -227,6 +228,8 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                          const NRDraw *draws,size_t count,NRVisualResources *resources,
                          id<MTLTexture> __strong *live, id<MTLTexture> __strong *results,id<MTLTexture> djTitle, NRRehearsalTiming *profile, const NRWorld *school,id<MTLTexture> audienceMember) {
     @synchronized(r->_commitGate[output]) {
+        if(output==0)r->_quality.paired=atomic_load(&r->_quality.desired);
+        unsigned tier=r->_privatePreview?0:r->_quality.paired;
         BOOL explicitOutput=NO, movedVideo=NO;
         uint32_t cueGroup=0;
         for(size_t i=0;i<count;i++){
@@ -239,10 +242,14 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
             for(uint32_t slot=draw->reserved;slot<=draw->source;slot++){
                 NRFragmentPass *p=resources.passes[slot];
                 BOOL final=draw->kind==5 && slot==draw->source;
+                // Only intermediate geometry. Source video, text, grading,
+                // and the final output retain the requested pixel dimensions.
+                unsigned scale=(!final && p->geometry && p->width>=256 && p->height>=256)?tier:0;
+                unsigned rw=qualityExtent(p->width,scale),rh=qualityExtent(p->height,scale);
                 id<MTLTexture> target=final?destination:r->_graphSurfaces[output][slot];
-                if(!target || target.width!=p->width || target.height!=p->height){
+                if(!target || target.width!=rw || target.height!=rh){
                     if(final)return NO;
-                    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:p->width height:p->height mipmapped:NO];
+                    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:rw height:rh mipmapped:NO];
                     d.storageMode=MTLStorageModePrivate;d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
                     target=[r->_device newTextureWithDescriptor:d];
                     if(!target)return NO;
@@ -257,8 +264,8 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                 pass.colorAttachments[0].texture=target;
                 if(p->geometry) {
                     id<MTLTexture> depth=r->_graphDepth[output];
-                    if(!depth || depth.width!=p->width || depth.height!=p->height){
-                        MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:p->width height:p->height mipmapped:NO];
+                    if(!depth || depth.width!=rw || depth.height!=rh){
+                        MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:rw height:rh mipmapped:NO];
                         d.storageMode=MTLStorageModePrivate;d.usage=MTLTextureUsageRenderTarget;
                         // This attachment is cleared and discarded in one pass.
                         // Tile-local depth avoids a full-frame private allocation.
@@ -279,6 +286,15 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                     pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
                 } else pass.colorAttachments[0].loadAction=MTLLoadActionDontCare;
                 pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+                NRShot shot;
+                NRInstance scratch[NR_GEOMETRY_OBJECTS];
+                const NRInstance *obj=NULL;
+                if(p->geometry){
+                    shot=graphShot(p->geometry,(float)p->width/p->height,draw,basis);
+                    obj=sampleSceneGraph(p->geometry,&shot,scratch);
+                    if(!encodeActorShadows(p->geometry,&shot,obj,command,&r->_graphActorShadow[output]))return NO;
+                    if(!encodeMirror(p->geometry,&shot,obj,command,&r->_graphMirror[output],&r->_graphMirrorDepth[output],rw,rh))return NO;
+                }
                 if(profile) [profile attach:pass kind:p->geometry ? @"geometry" : @"fragment" slot:(int)slot];
                 id<MTLRenderCommandEncoder> enc=[command renderCommandEncoderWithDescriptor:pass];
                 if(!enc)return NO;
@@ -299,31 +315,87 @@ static BOOL encodeGraphs(NRRoom *r,id<MTLCommandBuffer> command,uint32_t output,
                 }
                 if(p->geometry) {
                     NRGeometry *g=p->geometry;
-                    NRShot shot=graphShot(g,(float)p->width/p->height,draw,basis);
-                    NRInstance scratch[64];
-                    const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
                     [enc setDepthStencilState:g->depthState];
                     [enc setVertexBuffer:g->grid offset:0 atIndex:0];
                     [enc setVertexBytes:&shot length:sizeof(shot) atIndex:1];
                     [enc setFragmentBytes:&shot length:sizeof(shot) atIndex:1];
                     [enc setFragmentTexture:(g->environment ?: r->_graphEmpty) atIndex:2];
-                    for(NSUInteger n=0;n<g->objects.length/sizeof(*obj);n++,obj++){
-                        if(!graphMeshVisible(shot,obj,g->radii[n]))continue;
-                        [enc setVertexBytes:obj length:sizeof(*obj) atIndex:2];
-                        [enc setFragmentBytes:obj length:sizeof(*obj) atIndex:2];
-                        id<MTLBuffer> imported=g->imported[@(n)];
-                        [enc setVertexBuffer:(imported ?: g->grid) offset:0 atIndex:0];
-                        if(imported){
-                            // Indexed poses let adjacent terrain triangles reuse transformed vertices.
-                            if(obj->detail.z==5){
-                                [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                                    indexCount:((const uint32_t *)imported.contents)[1]
-                                    indexType:MTLIndexTypeUInt32 indexBuffer:imported indexBufferOffset:16];
-                            } else [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:imported.length/64];
+                    if(g->shadow){
+                        [enc setFragmentTexture:g->shadow atIndex:3];
+                        [enc setFragmentTexture:(r->_graphActorShadow[output] ?: g->shadow) atIndex:5];
+                        [enc setFragmentTexture:(shot.mirror.y>0 ? r->_graphMirror[output] : r->_graphEmpty) atIndex:6];
+                        [enc setFragmentTexture:(g->lamps ?: r->_graphEmpty) atIndex:4];
+                    }
+                    NSUInteger count=g->objects.length/sizeof(*obj);
+                    const NRInstance *all=obj;
+                    NRFrustum frustum=meshFrustum(shot);
+                    NRFrustum upcoming;
+                    static uint64_t streamSerial;
+                    uint64_t streamPass=__atomic_add_fetch(&streamSerial,1,__ATOMIC_RELAXED);
+                    @synchronized(p){
+                        upcoming=meshLookahead(&p->streamHistory[output],shot,frustum);
+                    }
+                    // Keep draw order stable. Only batch adjacent matching topology.
+                    for(NSUInteger n=0;n<count;){
+                        const NRInstance *first=all+n;
+                        if(g->streams[n]){
+                            if(!drawMeshStream(g->streams[n],enc,first,&frustum,&upcoming,streamPass)){
+                                [enc endEncoding];return NO;
+                            }
+                            n++;
                             continue;
                         }
-                        BOOL flat=obj->detail.z>=2;
-                        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:flat?6:g->indexCount indexType:MTLIndexTypeUInt16 indexBuffer:g->indices indexBufferOffset:flat?g->flatIndexOffset:0];
+                        NSData *pages=g->pages[n];
+                        id<MTLBuffer> imported=g->imported[@(n)],lod=nil;
+                        NRInstance batch[32];unsigned used=0;
+                        do{
+                            obj=all+n;
+                            if(!graphMeshVisible(shot,obj,g->radii[n])){n++;continue;}
+                            float size=simd_reduce_max(obj->size.xyz),radius=g->radii[n]*size;
+                            BOOL hidden=NO;
+                            if(radius>0)for(unsigned j=0;j<count;j++){
+                                if(hiddenByPanel(shot,obj->position.xyz,radius,all+j)){hidden=YES;break;}
+                            }
+                            if(hidden){n++;continue;}
+                            id<MTLBuffer> choice=nil;
+                            if(g->coarse[n] && !r->_privatePreview && r->_quality.mode!=NRCinema){
+                                float distance=simd_dot(obj->position.xyz-shot.eye.xyz,shot.forward.xyz)-radius;
+                                float threshold=(r->_quality.mode==NRStudio?.65f:1.2f)+tier*.55f;
+                                if(distance>0 && g->detailDiameter[n]*size*shot.projection.y*rh*.5f < distance*threshold)
+                                    choice=g->coarse[n];
+                            }
+                            if(used && choice!=lod)break;
+                            lod=choice;batch[used++]=*obj;n++;
+                        }while(n<count && !g->streams[n] && used<32 && all[n].detail.z==first->detail.z && g->imported[@(n)]==imported);
+                        if(!used)continue;
+                        [enc setVertexBytes:batch length:sizeof(*obj)*used atIndex:2];
+                        [enc setFragmentBytes:batch length:sizeof(*obj)*used atIndex:2];
+                        [enc setVertexBuffer:(imported ?: g->grid) offset:0 atIndex:0];
+                        if(imported){
+                            if(pages && used==1 && !lod && simd_all(batch[0].rotation.xyz==0)){
+                                const NRIndexPage *ranges=pages.bytes;
+                                unsigned total=pages.length/sizeof(*ranges),begin=0,length=0;
+                                for(unsigned i=0;i<=total;i++){
+                                    if(i<total){
+                                        if(meshPageVisible(&frustum,batch,ranges+i)){
+                                            if(!length)begin=ranges[i].start;
+                                            length+=ranges[i].count;
+                                            continue;
+                                        }
+                                    }
+                                    if(length)[enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:length
+                                        indexType:MTLIndexTypeUInt32 indexBuffer:imported indexBufferOffset:16+begin*4 instanceCount:1];
+                                    length=0;
+                                }
+                            }else if(first->detail.z==5){
+                                [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                                    indexCount:lod?lod.length/4:((const uint32_t *)imported.contents)[1]
+                                    indexType:MTLIndexTypeUInt32 indexBuffer:(lod?:imported) indexBufferOffset:lod?0:16 instanceCount:used];
+                            }else [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:imported.length/64 instanceCount:used];
+                            continue;
+                        }
+                        BOOL flat=first->detail.z>=2;
+                        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:flat?6:g->indexCount indexType:MTLIndexTypeUInt16 indexBuffer:g->indices indexBufferOffset:flat?g->flatIndexOffset:0 instanceCount:used];
                     }
                 } else {
                     float uniforms[40]={(float)p->width,(float)p->height,draw->accent[2],draw->accent[3]};

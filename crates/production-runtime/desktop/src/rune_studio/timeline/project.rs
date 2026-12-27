@@ -18,7 +18,7 @@ pub(super) fn tabs(s: &Studio) -> El {
         .scroll_x();
     for (key, name, hidden) in n.tabs() {
         if hidden || n.run_for_tab(key).is_some_and(|run| key != n.timeline_id() && s.live.as_ref()
-            .and_then(|l|crate::nle::show_run::mounted(&l.snapshot.project)) != Some((run.set.as_str(),run.show.as_str()))) {
+            .is_none_or(|l| !crate::nle::show_run::staged(&l.snapshot.project, run))) {
             continue;
         }
         let id = key.to_owned();

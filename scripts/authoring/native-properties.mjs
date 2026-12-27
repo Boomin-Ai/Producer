@@ -125,7 +125,15 @@ export default {
     "flock",
     "skyline",
     "rain",
-    "lens"
+    "lens",
+    "lightWheel",
+    "shore",
+    "spray",
+    "atmosphere",
+    "dolly",
+    "flight",
+    "clock",
+    "evolution"
   ],
   "layerBounds": {
     "angle": [
@@ -172,5 +180,64 @@ export default {
     "ambientRed",
     "ambientGreen",
     "ambientBlue"
-  ]
+  ],
+  "wheelProperties": {
+    "atmosphere": [
+      "detail",
+      "opacity",
+      "size",
+      "width",
+      "blur"
+    ],
+    "clock": [
+      "speed"
+    ],
+    "dolly": [
+      "size",
+      "width",
+      "y",
+      "angle",
+      "detail"
+    ],
+    "evolution": [
+      "detail",
+      "speed",
+      "size",
+      "opacity",
+      "blur",
+      "x",
+      "y"
+    ],
+    "flight": [
+      "x",
+      "y",
+      "speed",
+      "angle",
+      "detail",
+      "width",
+      "opacity"
+    ],
+    "lightWheel": [
+      "size",
+      "width",
+      "speed",
+      "opacity",
+      "detail",
+      "blur",
+      "x",
+      "y"
+    ],
+    "shore": [
+      "speed",
+      "size",
+      "width",
+      "detail",
+      "opacity",
+      "blur"
+    ],
+    "spray": [
+      "opacity",
+      "size"
+    ]
+  }
 }

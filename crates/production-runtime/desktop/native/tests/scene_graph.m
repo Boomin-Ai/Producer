@@ -2,11 +2,136 @@
 // Include the renderer to force each backend independently without a fallback.
 #include "../motion_world.m"
 #include <assert.h>
+#include "rigid_body.inc"
+#include "../graph_quality.inc"
+
+static void checkQuality(void){
+    NRQuality q={.mode=NRLive};
+    for(int i=0;i<3;i++)qualitySample(&q,32);
+    assert(q.desired==0);
+    qualitySample(&q,19); // isolated pressure must not change scale
+    for(int i=0;i<12;i++)qualitySample(&q,32);
+    assert(q.desired==3);
+    for(int i=0;i<119;i++)qualitySample(&q,12);
+    assert(q.desired==3);
+    qualitySample(&q,12);
+    assert(q.desired==2);
+    q.mode=NRStudio;q.desired=0;
+    for(int i=0;i<24;i++)qualitySample(&q,32);
+    assert(q.desired==1);
+    q.mode=NRCinema;q.desired=0;
+    for(int i=0;i<24;i++)qualitySample(&q,32);
+    assert(q.desired==0);
+    assert(qualityExtent(1920,0)==1920 && qualityExtent(1920,1)==1680);
+    assert(qualityExtent(1080,2)==810 && qualityExtent(1920,3)==1200);
+    assert(qualityExtent(128,3)==128);
+}
+
+static void checkStream(void){
+    // Two independently mapped pages with nonsequential and repeated vertices.
+    id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+    const unsigned n=12288,v=6000;
+    id<MTLBuffer> clip=[device newBufferWithLength:16+n*4+20*v options:MTLResourceStorageModeShared];
+    uint32_t *h=clip.contents,*indices=h+4,*colors=indices+n;
+    int16_t *pose=(int16_t *)(colors+v);
+    h[0]=v;h[1]=n;h[2]=1;h[3]=30;
+    for(unsigned i=0;i<v;i++){
+        colors[i]=0xff001200+i;
+        for(int k=0;k<8;k++)pose[8*i+k]=(int16_t)(i+k);
+    }
+    for(unsigned i=0;i<n;i++)indices[i]=(v-1-(i*7)%3000)-(i<6144?3000:0);
+    NRMeshStream *s=packMeshStream(clip);
+    assert(s && s->slabs.count==2);
+    unsigned read=0;
+    for(NRMeshSlab *part in s->slabs){
+        part->resident=mapMeshSlab(device,s,part);
+        assert(part->resident);
+        s->live+=part->bytes;
+        const uint32_t *p=part->resident.contents,*rgb=p+4+p[1];
+        assert(p[0]==3000 && p[1]==6144 && p[2]==1 && p[3]==30);
+        for(unsigned i=0;i<p[1];i++,read++){
+            unsigned index=p[4+i],src=indices[read];
+            assert(index<p[0] && rgb[index]==colors[src]);
+            assert(memcmp(rgb+p[0]+index*4,pose+src*8,16)==0);
+        }
+    }
+    assert(read==n);
+    NRFrustum behind={.d={-1,-1,-1,-1,-1,-1}};
+    NRInstance instance={.size={1,1,1,0}};
+    for(int k=0;k<32;k++)assert(drawMeshStream(s,nil,&instance,&behind,&behind,1));
+    assert(s->age==1 && s->live==s->bytes && !s->evictions);
+    for(int i=2;i<=13;i++)assert(drawMeshStream(s,nil,&instance,&behind,&behind,i));
+    assert(!s->live && s->evictions==2);
+    NRMeshSlab *last=s->slabs.lastObject;
+    id<MTLBuffer> reloaded=mapMeshSlab(device,s,last);
+    assert(reloaded && ((const uint32_t *)reloaded.contents)[0]==3000);
+    h[2]=2;
+    assert(!packMeshStream(clip));
+    puts("Page remap, repeated instances, eviction, reload and animated bypass passed");
+}
+
+static void checkVisibility(void){
+    NRShot shot={.forward={0,0,-1,0},.projection={1,1,.04,100}};
+    NRInstance p={.position={0,0,-2,0},.size={1,1,1,0},.detail={0,0,2,-1}};
+    simd_float3 center={0,0,-4};
+    assert(hiddenByPanel(shot,center,.5,&p));
+    assert(!hiddenByPanel(shot,(simd_float3){1.75,0,-4},.5,&p));
+    assert(!hiddenByPanel(shot,(simd_float3){0,0,-2.2},.5,&p));
+    p.rotation.x=.1;
+    assert(!hiddenByPanel(shot,center,.5,&p));
+    p.rotation.x=0;p.detail.w=0;
+    assert(!hiddenByPanel(shot,center,.5,&p));
+
+    // A large island and a tiny island. Each has 250 copies of its triangle.
+    id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+    id<MTLBuffer> clip=[device newBufferWithLength:16+1500*4+6*20 options:MTLResourceStorageModeShared];
+    uint32_t *header=clip.contents;
+    memset(header,0,clip.length);
+    header[0]=6;header[1]=1500;header[2]=1;
+    for(int i=0;i<1500;i++)header[4+i]=i%6;
+    int16_t *v=(int16_t *)(header+4+1500+6);
+    v[8]=8192;v[17]=8192;v[32]=64;v[41]=64;
+    float diameter=0;
+    id<MTLBuffer> reduced=meshCoarse(device,clip,&diameter);
+    assert(reduced.length==750*4 && diameter>0 && diameter<.034);
+    for(int i=0;i<750;i++)assert(((uint32_t*)reduced.contents)[i]==i%3);
+    header[2]=2;
+    assert(!meshCoarse(device,clip,&diameter));
+}
+
+// Exercise a high slot independently from the lower 64 bits. This catches
+// both a truncated visibility mask and stale scratch storage during scrubs.
+static void checkObjectCapacity(void){
+    NRGeometry *g=[NRGeometry new];
+    NSMutableArray *objects=[NSMutableArray new];
+    NRInstance base[NR_GEOMETRY_OBJECTS]={0},scratch[NR_GEOMETRY_OBJECTS];
+    for(unsigned i=0;i<NR_GEOMETRY_OBJECTS;i++){
+        [objects addObject:@{@"id": [NSString stringWithFormat:@"obj-%u",i]}];
+        base[i].position.z=-20;
+        base[i].size=(simd_float4){1,1,1,0};
+        base[i].detail.w=-1;
+    }
+    const unsigned last=NR_GEOMETRY_OBJECTS-1;
+    base[last].detail.w=1;
+    g->objects=[NSData dataWithBytes:base length:sizeof(base)];
+    NSDictionary *scene=@{@"objects":objects,@"graph":@{
+        @"version":@1,@"duration":@1,@"nodes":@[@{@"id":@"tick",@"op":@"time"}],
+        @"bindings":@[@{@"target":objects[last][@"id"],@"signal":@"tick",@"property":@"z",@"from":@2,@"to":@6}]}};
+    g->plan=prepareSceneGraph(scene);
+    assert(g->plan);
+    NRShot shot={.eye={0,0,0,.5f},.forward={0,0,1,0},.right={1,0,0,0},.up={0,1,0,0},.projection={1,1,.01f,100}};
+    const NRInstance *visible=sampleSceneGraph(g,&shot,scratch);
+    assert(visible[last].position.z==4 && visible[0].position.z==-20);
+    WRDrawList list=wrDrawList(g,shot,visible);
+    assert(list.inputs==2 && list.visible==((WRVisible)1<<last));
+    [objects addObject:@{@"id":@"overflow"}];
+    assert(!prepareSceneGraph(scene));
+}
 
 static void checkScene(const char *msl,const char *scene,unsigned w,unsigned h,unsigned slot) {
     NRGeometry *g=wrScene(msl,scene,w,h);
     assert(g && g->pipeline && g->plan);
-    NRInstance a[64],b[64],c[64];
+    NRInstance a[NR_GEOMETRY_OBJECTS],b[NR_GEOMETRY_OBJECTS],c[NR_GEOMETRY_OBJECTS];
     NRShot start=evaluateShot(g,0,(float)w/h,YES);
     NRShot mid=evaluateShot(g,1,(float)w/h,YES);
     NRShot loop=evaluateShot(g,6,(float)w/h,YES);
@@ -95,7 +220,14 @@ static void checkScene(const char *msl,const char *scene,unsigned w,unsigned h,u
 
 int main(int argc,char **argv) {
     @autoreleasepool {
+        checkDynamics();
+        if(argc>=2 && !strcmp(argv[1],"--physics")){
+            if(argc==3)checkBreakShot(@(argv[2]));
+            return 0;
+        }
         assert(argc==2);
+        checkQuality();checkVisibility();
+        checkStream();checkObjectCapacity();
         NSString *shader=[NSString stringWithContentsOfFile:@"geometry.metal" encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *design=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@(argv[1])] options:NSJSONReadingMutableContainers error:nil];
         NSDictionary *scene=design[@"materials"][@"display"][@"scene"];

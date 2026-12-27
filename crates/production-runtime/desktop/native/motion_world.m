@@ -6,6 +6,8 @@
 #import <math.h>
 #include "room.h"
 #define NRGeometry NRWorldGeometry
+#define NRMeshSlab NRWorldMeshSlab
+#define NRMeshStream NRWorldMeshStream
 #include "geometry.inc"
 #define NR_WORLD_SOFTWARE 1
 #include "geometry.metal"

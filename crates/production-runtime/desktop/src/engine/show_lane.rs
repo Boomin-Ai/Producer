@@ -278,6 +278,22 @@ pub(super) fn capture(s: &Snapshot, h: &Handle) -> Result<Cue> {
 }
 
 impl Cue {
+    /// Camera motion and continuous lighting are sampled by CameraTrack on
+    /// both render paths. Dropping an override must still rebuild the layout
+    /// so the fallback comes from the set instead of a previous shot.
+    pub(super) fn same_prepared_shot(&self, before: &Self) -> bool {
+        self.layout == before.layout
+            && self.camera.is_some() == before.camera.is_some()
+            && self.stage_look.is_some() == before.stage_look.is_some()
+            && self.fields == before.fields
+            && self.visible == before.visible
+            && self.framing == before.framing
+            && self.hosts == before.hosts
+            && self.stage == before.stage
+            && self.zoom == before.zoom
+            && self.pan == before.pan
+    }
+
     pub(super) fn authorized(&self, set: &producer_production_contract::Set) -> bool {
         self.layout.exists_in(set)
             && self
@@ -410,6 +426,32 @@ pub(super) fn advance(
     if *last == Some(t) {
         return Ok(());
     }
+    // The paired renderer already has the entire sampled shot track. A
+    // camera key alone must not allocate a new scene, recompile its plan or
+    // increment the transport revision. Keep the controller's pose in sync.
+    let previous = last.and_then(|at| match &s.program_run {
+        Some(run) => run.schedule().get(&at).map(AsRef::as_ref),
+        None => lane(&s.project, show, part)?.get(&at),
+    });
+    if cue.camera.is_some()
+        && s.program_layout.as_ref() == Some(&cue.layout)
+        && cue.fields.is_empty()
+        && cue.framing.is_empty()
+        && cue.stage.is_none()
+        && s.project.scene != "my-first-million"
+        && s.project.camera_framing.get(&s.project.scene).is_none_or(BTreeMap::is_empty)
+        && previous.is_some_and(|old| cue.same_prepared_shot(old))
+        && s.project.production.sets.get(&s.project.scene).is_some_and(|set| cue.authorized(set))
+    {
+        let scene = s.project.scene.clone();
+        let (layout, camera, look) = (cue.layout.clone(), cue.camera, cue.stage_look);
+        cue.controls(&s.project, &mut s.global_cues, h);
+        s.project.restore_set_camera(&scene, &layout, camera);
+        s.project.restore_stage_look(&scene, &layout, look);
+        s.program_position = position;
+        *last = Some(t);
+        return Ok(());
+    }
     let mut next = s.project.clone();
     cue.apply(&mut next)?;
     let live = next.live_set()?;
@@ -468,6 +510,26 @@ pub(super) fn sync_clock(s: &mut Snapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_clock_driven_keys_can_reuse_a_prepared_shot() -> Result<()> {
+        let mut cue: Cue = serde_json::from_value(serde_json::json!({
+            "layout":SetLayoutPair::default(),"fields":{},"visible":{},
+            "zoom":[1,1],"pan":[0,0],"camera":model::SetCamera::WGSL_HOME
+        }))?;
+        let before = cue.clone();
+        cue.camera.as_mut().unwrap().eye[0] += 1.;
+        assert!(cue.same_prepared_shot(&before));
+        cue.visible.insert("logo".into(), true);
+        assert!(!cue.same_prepared_shot(&before));
+        cue.visible.clear();
+        cue.pan = [0.2, 0.];
+        assert!(!cue.same_prepared_shot(&before));
+        cue.pan = [0., 0.];
+        cue.camera = None;
+        assert!(!cue.same_prepared_shot(&before));
+        Ok(())
+    }
+
     #[test]
     fn show_lane_frame_boundaries_hold_and_rewind() -> Result<()> {
         let mut track = OverlayTrack::default();

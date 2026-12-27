@@ -9,6 +9,21 @@ fn main() {
         println!("cargo:rerun-if-changed=native/motion_schedule.h");
         println!("cargo:rerun-if-changed=native/motion_compositor.metal");
         println!("cargo:rerun-if-changed=native/motion_compositor.m");
+        println!("cargo:rerun-if-changed=native/motion_compute.inc");
+        println!("cargo:rerun-if-changed=native/light_wheel.metal");
+        // Only trusted engine code is compiled. Documents supply typed parameters.
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let mut shader = std::fs::read("native/light_wheel.metal").unwrap();
+        for source in ["evolution_machine", "evolution_horizon", "evolution_stage"] {
+            let file = format!("native/{source}.metal");
+            println!("cargo:rerun-if-changed={file}");
+            shader.push(b'\n');
+            shader.extend(std::fs::read(file).unwrap());
+        }
+        shader.push(0);
+        let data = format!("static const char producerWheelMSL[] = {{ {} }};\n",
+            shader.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
+        std::fs::write(out.join("producer_effect_code.h"), data).unwrap();
         println!("cargo:rerun-if-changed=native/motion_world.inc");
         println!("cargo:rerun-if-changed=native/motion_world.m");
         println!("cargo:rerun-if-changed=native/motion_reader.m");
@@ -18,7 +33,7 @@ fn main() {
         println!("cargo:rerun-if-changed=native/interactive_mix.inc");
         println!("cargo:rerun-if-changed=native/fast_overlay.inc");
         println!("cargo:rerun-if-changed=native/geometry.metal");
-        cc::Build::new().file("native/gpu_scheduler.m").file("native/motion_compositor.m").file("native/motion_world.m").file("native/motion_reader.m")
+        cc::Build::new().include(&out).define("PRODUCER_COMPUTE_EFFECTS", None).file("native/gpu_scheduler.m").file("native/motion_compositor.m").file("native/motion_world.m").file("native/motion_reader.m")
             .flag("-fobjc-arc").flag("-fblocks").flag("-mmacosx-version-min=13.0")
             .opt_level(3).compile("producer_motion_compositor");
         println!("cargo:rerun-if-changed=native/monkey.m");
@@ -32,6 +47,13 @@ fn main() {
         println!("cargo:rerun-if-changed=native/render_graph.inc");
         println!("cargo:rerun-if-changed=native/rehearsal_timing.inc");
         println!("cargo:rerun-if-changed=native/geometry.inc");
+        println!("cargo:rerun-if-changed=native/mesh_stream.inc");
+        println!("cargo:rerun-if-changed=native/rigid_body.inc");
+        println!("cargo:rerun-if-changed=native/stream_archive.inc");
+        println!("cargo:rerun-if-changed=native/actor_shadows.inc");
+        println!("cargo:rerun-if-changed=native/mirror.inc");
+        println!("cargo:rerun-if-changed=native/graph_quality.inc");
+        println!("cargo:rerun-if-changed=native/mesh_visibility.inc");
         println!("cargo:rerun-if-changed=native/scene_graph.inc");
         if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
             let extension = "../../../shared/macos/virtual_camera_extension.m";

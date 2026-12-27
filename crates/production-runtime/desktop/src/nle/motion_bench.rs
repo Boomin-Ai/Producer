@@ -10,7 +10,7 @@ unsafe extern "C" {
 pub(crate) fn run(root:&Path, warm:bool)->Result<()> {
     let mut log=std::fs::OpenOptions::new().create_new(true).write(true).open(root.join("timings.txt"))?;
     let interactive=std::env::var("PRODUCER_DEV_MOTION_BENCH").as_deref()==Ok("interactive");
-    let names:&[&str]=if interactive {&["cut0","cut1","cut2","cut3","cut4","cut5"]} else {&["binary","print","all"]};
+    let names:&[&str]=if std::env::var("PRODUCER_DEV_MOTION_BENCH").as_deref()==Ok("timeline") {&["."]} else if interactive {&["cut0","cut1","cut2","cut3","cut4","cut5"]} else {&["binary","print","all"]};
     let pool=Arc::new(playback::direct::Pool::default());
     for name in names {
         let result=measure(&root.join(name),warm,&mut log,interactive,pool.clone());

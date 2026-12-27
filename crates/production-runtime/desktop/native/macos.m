@@ -1,6 +1,7 @@
 // Narrow macOS device/GPU/encoder adapter. Rust owns layout, state, time and commands.
 #import "room.h"
 #import "gpu_scheduler.h"
+#include "graph_quality.inc"
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
@@ -181,7 +182,7 @@ typedef enum {
 @public
     void *_context; NRFrameCallback _frame; NRAudioCallback _audio; NRStatusCallback _status;
     AVCaptureSession *_camera, *_mic; NRFeed *_cameraFeed, *_micFeed;
-    id<MTLTexture> _graphSurfaces[2][64], _graphDepth[2], _graphEmpty;
+    id<MTLTexture> _graphSurfaces[2][64], _graphDepth[2], _graphActorShadow[2], _graphMirror[2], _graphMirrorDepth[2], _graphEmpty;
     id<MTLSamplerState> _graphSampler;
     BOOL _profileRehearsal; NSDictionary *_profileResult[2]; uint64_t _profileGeneration[2];
     NSString *_cameraID, *_micID; uint64_t _cameraGeneration;
@@ -194,6 +195,8 @@ typedef enum {
     dispatch_queue_t _captureQueue, _screenQueue, _writerQueue;
     id<MTLDevice> _device; id<MTLCommandQueue> _gpuQueue;
     BOOL _privatePreview;
+    NRQuality _quality;
+    id _programActivity;
     id<MTLRenderPipelineState> _pipeline, _cameraBlit; id<MTLComputePipelineState> _convert, _cameraGrade;
     NSObject *_undertowGate;
     BOOL _undertowAttempted, _resonanceAttempted;
@@ -400,7 +403,12 @@ uint64_t nr_device_registry_id(void *room) {
 
 void *nr_create(void *ctx,NRFrameCallback frame,NRAudioCallback audio,NRStatusCallback status) {
     @autoreleasepool {
-        NRRoom *r=[NRRoom new];r->_context=ctx;r->_frame=frame;r->_audio=audio;r->_status=status;
+        NRRoom *r=[NRRoom new];
+        NSString *mode=NSProcessInfo.processInfo.environment[@"PRODUCER_GRAPH_MODE"];
+        r->_quality.mode=[mode isEqual:@"cinema"]?NRCinema:[mode isEqual:@"studio"]?NRStudio:NRLive;
+        atomic_init(&r->_quality.desired,0);
+        atomic_init(&r->_quality.paired,0);
+        r->_context=ctx;r->_frame=frame;r->_audio=audio;r->_status=status;
         atomic_init(&r->_closing,false);atomic_init(&r->_screenRequested,false);atomic_init(&r->_p0OldBudget,false);atomic_init(&r->_p0HoldSurface,false);atomic_init(&r->_inflight,0);atomic_init(&r->_retainedAfterCompletion,0);for(int i=0;i<2;i++)atomic_init(&r->_outputInFlight[i],0);atomic_init(&r->_pairedHDWriter,false);atomic_init(&r->_writerPending,0);atomic_init(&r->_audioWriterPending,0);atomic_init(&r->_recordEnabled,false);atomic_init(&r->_segmentInFlight,0);atomic_init(&r->_recordSession,0);atomic_init(&r->_originalMask,0);atomic_init(&r->_programMask,0);
         NSString *home=NSProcessInfo.processInfo.environment[@"PRODUCER_NATIVE_ROOM_HOME"];
         if(home && [[NSFileManager defaultManager] fileExistsAtPath:[home stringByAppendingPathComponent:@"p0-trace"]]){
@@ -950,13 +958,14 @@ void *nr_text_cache(const NRText *specs,size_t count,const NRGraphSpec *graphs,s
             id<MTLTexture> texture=[device newTextureWithDescriptor:d];if(!texture)return NULL;
             [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:pixels.bytes bytesPerRow:w*4];[textures addObject:texture];
         }
+        NSMutableDictionary *uploads=[NSMutableDictionary new];
         NSMutableArray *passes=[NSMutableArray arrayWithCapacity:graphCount];
         for(size_t i=0;i<graphCount;i++){
             const NRGraphSpec *g=&graphs[i];
             NRFragmentPass *p=[NRFragmentPass new];NSError *failure=nil;
             p->groups=g->groups;
             if(g->geometry) {
-                p->geometry=prepareGeometry(device,g,&failure);
+                p->geometry=prepareGeometryWithClips(device,g,&failure,uploads);
                 if(p->geometry)p->pipeline=p->geometry->pipeline;
             } else if(!p->groups)p->pipeline=fragmentPipeline(device,[NSString stringWithUTF8String:g->source],[NSString stringWithUTF8String:g->entry],&failure);
             if(!p->pipeline && !p->groups){snprintf(error,capacity,"pass %zu: %s",i,failure.localizedDescription.UTF8String?:"missing shader entry");return NULL;}
@@ -1013,6 +1022,10 @@ int nr_prepare_world(void *handle,const char *shaderSource,int resonance) {
 void nr_configure_render_thread(void *handle, int private_preview) {
     NRRoom *r = (__bridge NRRoom *)handle;
     r->_privatePreview = private_preview != 0;
+    if(!private_preview && !r->_programActivity)
+        r->_programActivity=[NSProcessInfo.processInfo beginActivityWithOptions:
+            NSActivityUserInitiatedAllowingIdleSystemSleep|NSActivityLatencyCritical
+            reason:@"Maintaining paired live video and audio deadlines"];
     pthread_set_qos_class_self_np(r->_privatePreview ? QOS_CLASS_USER_INITIATED
                                                     : QOS_CLASS_USER_INTERACTIVE, 0);
 }
@@ -1149,8 +1162,8 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
     // A linked geometry stage is also a dual-output motion workload.
     // Budget each canvas independently through layout changes.
     BOOL graphHD = NO;
-    if(!pairedHD && (uint64_t)w*h<=1920u*1080u) {
-        for(size_t i=0;i<count;i++) if(draws[i].kind==4) {graphHD=YES; break;}
+    if((uint64_t)w*h<=1920u*1080u) {
+        for(size_t i=0;i<count;i++) if(draws[i].kind==4 || draws[i].kind==5) {graphHD=YES; break;}
     }
     BOOL motionHD = (school || graphHD) && !pairedHD && (uint64_t)w*h<=1920u*1080u;
     // Ordinary image-backed shows have the same paired 30 Hz deadline.
@@ -1313,6 +1326,13 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
             finishCommand(r,output);
         }}];
         BOOL writer = atomic_load(&r->_recordEnabled) || (encodedOutputs & (1u << output));
+        if(graphHD && output==1 && !r->_privatePreview){
+            double queued=CACurrentMediaTime();
+            [command addCompletedHandler:^(id<MTLCommandBuffer> cb){
+                if(cb.status==MTLCommandBufferStatusCompleted)
+                    qualitySample(&r->_quality,1000*(cb.GPUEndTime-queued));
+            }];
+        }
         producer_gpu_commit(command, writer ? ProducerGPUWriter :
                             r->_privatePreview ? ProducerGPUTimeline : ProducerGPUProgram);
         timing(r,2,output,pts);
@@ -1324,6 +1344,10 @@ int nr_render_scene_world(void *handle,uint32_t output,uint32_t w,uint32_t h,con
 
 void nr_stop(void *handle) {
     NRRoom *r=(__bridge_transfer NRRoom*)handle;
+    if(r->_programActivity){
+        [NSProcessInfo.processInfo endActivity:r->_programActivity];
+        r->_programActivity=nil;
+    }
     // Fence the current screen sample before Rust releases the frame callback context.
     @synchronized(r) { atomic_store(&r->_closing,true); }
     atomic_store(&r->_screenRequested,false);

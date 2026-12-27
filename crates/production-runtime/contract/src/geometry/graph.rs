@@ -167,7 +167,7 @@ impl SceneGraph {
                 && ids.contains(&b.signal)
                 && b.target
                     .as_ref()
-                    .is_none_or(|id| objects.iter().any(|o| &o.id == id))
+                    .is_none_or(|id| objects.iter().any(|o| &o.id == id && !matches!(&o.mesh,super::Mesh::StreamClip{..})))
                 && (lo..=hi).contains(&b.from)
                 && (lo..=hi).contains(&b.to)
                 && writers.insert((&b.target, b.property))

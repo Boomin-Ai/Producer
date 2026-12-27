@@ -18,7 +18,15 @@ done
 mkdir -p "$dest/authoring/native-stage"
 cp site/favicon.png "$dest/authoring/native-stage/demo-avatar.png"
 cp scripts/authoring/native-stage/{build.mjs,graph.mjs,five.mjs,verify.mjs,die.m,plates.m,posters.m,*.wgsl} "$dest/authoring/native-stage/"
-cp scripts/authoring/native-stage/{landscape,valley,course,lights,backing,sprint,headlines,walkthrough,music-run}.mjs "$dest/authoring/native-stage/"
+cp scripts/authoring/native-stage/{landscape,vegetation,valley,course,lights,backing,sprint,headlines,walkthrough,music-run}.mjs "$dest/authoring/native-stage/"
+# Author, validate, and open local world packages with the bundled host.
+# The optional standalone measurement player remains a Dev tool.
+cp scripts/authoring/native-stage/{construction,world,world-motion,world-district,world-physics,world-library,world-gallery,world-open,world-desktop}.mjs "$dest/authoring/native-stage/"
+cp scripts/authoring/native-stage/{WORLDS,CONSTRUCTION,SURFACES,PHYSICS,STREAMING}.md "$dest/authoring/native-stage/"
+cp scripts/authoring/native-stage/{arena,arena-art,arena-art-kit,arena-art-players,arena-art-roof}.mjs "$dest/authoring/native-stage/"
+cp scripts/authoring/native-stage/{ride-rider.mjs,ride-course.mjs,ride-course.inc} "$dest/authoring/native-stage/"
+mkdir -p "$dest/authoring/native-stage/worlds"
+cp scripts/authoring/native-stage/worlds/*.world.json.gz "$dest/authoring/native-stage/worlds/"
 mkdir -p "$dest/authoring/edition"
 cp scripts/authoring/edition/{build,flat,interior,loft,cook,museum,motion,props,response}.mjs \
    scripts/authoring/edition/*.wgsl "$dest/authoring/edition/"
@@ -39,3 +47,5 @@ exec "$here/../node" --jitless "$here/producer.mjs" "$@"
 WRAPPER
 chmod +x "$dest/producer"
 "$dest/producer" contract >/dev/null
+"$dest/producer" world contract >/dev/null
+"$dest/producer" world example new-york-elevated >/dev/null

@@ -180,7 +180,7 @@ impl Dependencies {
                     for object in &scene.objects {
                         let name = match &object.mesh {
                             Mesh::Glb { digest } => format!("{digest}.glb"),
-                            Mesh::VertexClip { digest, .. } => format!("{digest}.vclip"),
+                            Mesh::StreamClip { digest, .. } | Mesh::VertexClip { digest, .. } => format!("{digest}.vclip"),
                             _ => continue,
                         };
                         deps.files.insert(name);

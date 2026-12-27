@@ -1,7 +1,14 @@
 // Behind the depth pass. Cloud fields follow the lens, including when the
 // operator leaves the prescribed course and tilts up from the valley floor.
 let layer=textureSampleLevel(input0,linear_sampler,uv,0.);
-if(layer.a>.999){return layer;}
+if(layer.a>.999){
+  let v=uv*(1.-uv);
+  let falloff=.82+.18*smoothstep(.0,.048,v.x*v.y);
+  let rgb=layer.rgb;
+  let film=rgb*rgb*(3.-2.*rgb);
+  let grade=mix(rgb,film,.51);
+  return vec4<f32>(falloff*grade,1.);
+}
 let off=(uv-.5)*vec2<f32>(frame.info.x/frame.info.y,-1.);
 let right=frame.cameraRight;
 let up=frame.cameraUp.xyz;

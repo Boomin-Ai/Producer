@@ -58,7 +58,13 @@ pub(super) fn layers_mut(t: &mut Title) -> &mut Vec<MotionLayer> {
         .layers
 }
 
-pub(super) fn set(layer: &mut MotionLayer, property: &str, at: u64, value: f64) {
+pub(in crate::rune_studio::timeline) fn set(layer: &mut MotionLayer, property: &str, at: u64, value: f64) {
+    // The default camera has zero mix so opening a scene cannot change its
+    // dolly. An explicit offset edit should immediately affect the preview.
+    if layer.kind == "flight" && property != "opacity" && layer.opacity == 0.
+        && !layer.keys.iter().any(|k| k.property == "opacity") {
+        layer.opacity = 1.;
+    }
     if layer.keys.iter().any(|k| k.property == property) {
         put_key(&mut layer.keys, property, at, value);
     } else {
@@ -116,6 +122,14 @@ fn name(kind: &str) -> &'static str {
         "mask" => "Path mask",
         "solid" => "Solid 3D", "clouds" => "Clouds", "flock" => "Flock",
         "skyline" => "Skyline", "rain" => "Rain", "lens" => "Glass lens",
+        "lightWheel" => "Wheel",
+        "evolution" => "Machine",
+        "flight" => "Flight",
+        "clock" => "Time",
+        "shore" => "Shore",
+        "spray" => "Spray",
+        "atmosphere" => "Lighting",
+        "dolly" => "Camera",
         "speaker" => "Speaker",
         "filaments" => "Filaments",
         "embers" => "Embers",
@@ -125,6 +139,34 @@ fn name(kind: &str) -> &'static str {
 }
 
 pub(in crate::rune_studio::timeline) fn new_layer(kind: &str) -> MotionLayer {
+    if MotionLayer::wheel_properties(kind).is_some() {
+        let mut layer = MotionLayer {
+            id: kind.into(),
+            kind: kind.into(),
+            ..Default::default()
+        };
+        match kind {
+            "lightWheel" => {
+                layer.color = "#FF6110".into();
+                layer.size = 0.5;
+                layer.width = 0.047;
+                layer.speed = 2.9;
+                layer.blur = 0.5;
+            }
+            "evolution" => {
+                layer.detail = 0.;
+                layer.color = "#56DBFF".into();
+            }
+            "flight" => {
+                layer.opacity = 0.;
+                layer.speed = 0.;
+            }
+            "shore" => layer.speed = 5.8,
+            "atmosphere" => layer.blur = 0.5,
+            _ => {}
+        }
+        return layer;
+    }
     let (color, accent) = match kind {
         "speaker" | "embers" => ("#FF0D56", "#E0EDFF"),
         "filaments" => ("#FF0D56", "#6738FF"),
@@ -207,7 +249,10 @@ enum Change {
 
 // Keep ids, poses and authored curves stable across a shape swap.
 fn replace_kind(layer: &mut MotionLayer, kind: &str) -> bool {
-    if !MOTION_KINDS.contains(&kind) || layer.kind == kind {
+    if !MOTION_KINDS.contains(&kind) || layer.kind == kind
+        || MotionLayer::wheel_properties(kind).is_some()
+        || MotionLayer::wheel_properties(&layer.kind).is_some()
+    {
         return false;
     }
     if matches!(kind,"path"|"mask") {
@@ -243,21 +288,30 @@ fn modify(s: &mut Studio, active: &str, change: Change) {
     {
         return;
     }
+    let mesh = t.style.motion.as_ref().unwrap().world.is_some();
     let items = layers_mut(&mut t);
     let Some(i) = items.iter().position(|p| p.id == active) else {
         return;
     };
+    let control = MotionLayer::wheel_properties(&items[i].kind).is_some();
     let next = match change {
+        Change::Duplicate if control => return,
+        Change::Delete if scene_root(&items[i].kind) && has_wheel_parts(items) => return,
+        Change::Add(kind) if !can_add(items, kind, mesh) => return,
+        Change::Add(root @ ("lightWheel" | "evolution")) => {
+            for (index, kind) in MotionLayer::WHEEL_KINDS.into_iter().enumerate() {
+                let mut layer = new_layer(if index == 0 { root } else { kind });
+                unique_id(&mut layer, items);
+                items.insert(index, layer);
+            }
+            0
+        }
         Change::Add(_) | Change::Duplicate if items.len() < 16 => {
             let mut layer = match change {
                 Change::Add(kind) => new_layer(kind),
                 _ => items[i].clone(),
             };
-            let mut n = 1;
-            while items.iter().any(|a| a.id == layer.id) {
-                n += 1;
-                layer.id = format!("{}-{n}", layer.kind);
-            }
+            unique_id(&mut layer, items);
             items.insert(i + 1, layer);
             i + 1
         }
@@ -310,12 +364,69 @@ fn modify(s: &mut Studio, active: &str, change: Change) {
     }
 }
 
+pub(in crate::rune_studio::timeline) fn unique_id(layer: &mut MotionLayer, items: &[MotionLayer]) {
+    let mut n = 1;
+    while items.iter().any(|a| a.id == layer.id) {
+        n += 1;
+        layer.id = format!("{}-{n}", layer.kind);
+    }
+}
+
+fn scene_root(kind: &str) -> bool {
+    matches!(kind, "lightWheel" | "evolution")
+}
+
+fn has_wheel_parts(items: &[MotionLayer]) -> bool {
+    items.iter().any(|l| !scene_root(&l.kind) && MotionLayer::wheel_properties(&l.kind).is_some())
+}
+
+fn can_add(items: &[MotionLayer], kind: &str, mesh: bool) -> bool {
+    if items.len() >= 16 {
+        return false;
+    }
+    if MotionLayer::wheel_properties(kind).is_none() {
+        return true;
+    }
+    !mesh && !items.iter().any(|l| l.kind == kind) && if scene_root(kind) {
+        !items.iter().any(|l| scene_root(&l.kind)) && items.len() + MotionLayer::WHEEL_KINDS.len() <= 16
+    } else {
+        items.iter().any(|l| scene_root(&l.kind))
+    }
+}
+
 fn rgb(hex: &str) -> u32 {
     u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(WHITE)
 }
 
-fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
+// Each physical scene owns one rig. Keep the camera and timing controls together.
+fn wheel_picker(items: &[MotionLayer], selected: usize) -> El {
     let layer = &items[selected];
+    let mut body = col().w_full().gap(3.);
+    let root = if items.iter().any(|l| l.kind=="evolution") { "evolution" } else { "lightWheel" };
+    for group in [&[root, "shore", "spray", "atmosphere"][..], &["dolly", "flight", "clock"][..]] {
+        let mut line = tabs();
+        for &kind in group {
+            let key = format!("wheel-{kind}");
+            let label = name(kind);
+            line = line.child(if let Some(part) = items.iter().find(|l| l.kind == kind) {
+                let id = part.id.clone();
+                tab(&key, label, kind == layer.kind, move |s| select(s, id.clone()))
+                    .w(0.).min_w(0.)
+            } else {
+                let id = layer.id.clone();
+                tab(&key, &format!("+ {label}"), false, move |s| {
+                    modify(s, &id, Change::Add(kind))
+                }).w(0.).min_w(0.).help(format!("Restore {label} defaults"))
+            });
+        }
+        body = body.child(line);
+    }
+    body
+}
+
+fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState, mesh: bool) -> El {
+    let layer = &items[selected];
+    let control = MotionLayer::wheel_properties(&layer.kind).is_some();
     let adding = ui.adding;
     let mut tabs = row()
         .w(0.)
@@ -380,14 +491,18 @@ fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
     );
     let replacing = ui.replacing;
     if adding || replacing {
-        for group in MOTION_KINDS.chunks(2) {
+        let choices = MOTION_KINDS.iter().copied().filter(|&kind| {
+            if replacing { MotionLayer::wheel_properties(kind).is_none() }
+            else { can_add(items, kind, mesh) }
+        }).collect::<Vec<_>>();
+        for group in choices.chunks(2) {
             let mut line = row().w_full().gap(3.);
             for &kind in group {
                 let id = layer.id.clone();
                 line = line.child(
                     button(
                         format!("composition-add-{kind}"),
-                        name(kind),
+                        if kind=="lightWheel" {"Light Wheel"} else {name(kind)},
                         replacing && kind == layer.kind,
                         move |s| {
                             modify(
@@ -423,6 +538,7 @@ fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
                 }
             },
         )
+        .disabled(control)
         .help("Change layer type and keep its colors and keyframes"),
     );
     for (key, label, help, change, disabled) in [
@@ -445,14 +561,14 @@ fn picker(items: &[MotionLayer], selected: usize, ui: &MotionState) -> El {
             "Duplicate",
             "Duplicate layer",
             Change::Duplicate,
-            items.len() == 16,
+            items.len() == 16 || control,
         ),
         (
             "remove",
             "Remove",
             "Remove layer",
             Change::Delete,
-            items.len() == 1,
+            items.len() == 1 || (scene_root(&layer.kind) && has_wheel_parts(items)),
         ),
     ] {
         let id = layer.id.clone();
@@ -483,10 +599,12 @@ fn colors(s: &Studio, t: &Title, index: usize) -> El {
     let layer = &layers(t)[index];
     let ui = &s.nle.ui.title.as_ref().unwrap().motion;
     let mut body = col().w_full().gap(3.);
+    let wheel = scene_root(&layer.kind);
     for (label, accent, current) in [
-        ("Color", false, &layer.color),
+        (if wheel { "Light" } else { "Color" }, false, &layer.color),
         ("Accent", true, &layer.accent),
     ] {
+        if wheel && accent { continue; }
         let mut line = row()
             .items_center()
             .w_full()
@@ -519,6 +637,7 @@ fn colors(s: &Studio, t: &Title, index: usize) -> El {
                 }),
         );
         let palette = match layer.kind.as_str() {
+            "lightWheel" | "evolution" => ["#FF6110", "#FFBD48", "#FFF3D8", "#42E2B8", "#27B5FF", "#9475FF"],
             "speaker" | "embers" | "filaments" | "horizon" => [
                 "#FF0D56", "#6738FF", "#E0EDFF", "#FF6832", "#503ADA", "#75DBB6",
             ],
@@ -921,6 +1040,48 @@ fn vector_editor(t: &Title, index: usize, ui: &MotionState) -> El {
 
 fn parameter(kind: &str, property: &str) -> Option<&'static str> {
     Some(match (kind, property) {
+        ("flight","x") => "Right",
+        ("flight","y") => "Up",
+        ("flight","speed") => "Forward",
+        ("flight","angle") => "Yaw",
+        ("flight","detail") => "Pitch",
+        ("flight","width") => "Zoom",
+        ("flight","opacity") => "Flight mix",
+        ("clock","speed") => "World rate",
+        ("evolution","detail") => "Stage",
+        ("evolution","speed") => "Travel (m/s)",
+        ("evolution","size") => "Scale",
+        ("evolution","opacity") => "Glow",
+        ("evolution","blur") => "Altitude",
+        ("evolution","x") => "Framing X",
+        ("evolution","y") => "Framing Y",
+        ("lightWheel","size") => "Radius",
+        ("lightWheel","width") => "Tube radius",
+        ("lightWheel","speed") => "Travel (m/s)",
+        ("lightWheel","detail") => "Path bend",
+        ("lightWheel","blur") => "Bank",
+        ("lightWheel","opacity") => "Intensity",
+        ("lightWheel","x") => "Framing X",
+        ("lightWheel","y") => "Framing Y",
+        ("shore","speed") => "Crossing (s)",
+        ("shore","size") => "Sand relief",
+        ("shore","width") => "Waves",
+        ("shore","detail") => "Wake",
+        ("shore","opacity") => "Reflection",
+        ("shore","blur") => "Water level",
+        ("spray","size") => "Height",
+        ("spray","opacity") => "Density",
+        ("atmosphere","size") => "Sky light",
+        ("atmosphere","width") => "Mist",
+        ("atmosphere","detail") => "Exposure",
+        ("atmosphere","opacity") => "Glow",
+        ("atmosphere","blur") => "Grain",
+        ("dolly","angle") => "Yaw",
+        ("dolly","y") => "Height",
+        ("dolly","size") => "Distance",
+        ("dolly","width") => "Zoom",
+        ("dolly","detail") => "Camera travel",
+        _ if MotionLayer::wheel_properties(kind).is_some() => return None,
         ("solid", "speed") => "Yaw (rad)",
         ("solid", "width") => "Tilt",
         ("solid", "detail") => "Inflation",
@@ -1006,6 +1167,47 @@ fn parameter(kind: &str, property: &str) -> Option<&'static str> {
         ("waves" | "ridge", "detail") => "Texture",
         ("grain", "detail") => "Contrast",
         _ => return None,
+    })
+}
+
+pub(super) fn wheel_unit(kind: &str, property: &str) -> Option<(f64, &'static str)> {
+    Some(match (kind, property) {
+        ("flight", "x" | "y") | ("evolution", "blur") => (10., " m"),
+        ("flight", "speed") => (1., " m"),
+        ("flight", "detail") => (180., "°"),
+        ("flight", "width") => (2., "×"),
+        ("clock", "speed") => (1., "×"),
+        ("evolution", "speed") => (1., ""),
+        ("evolution" | "shore", "blur") => (10., " m"),
+        ("lightWheel", "size" | "width") => (100., " cm"),
+        ("lightWheel" | "shore", "speed") => (1., ""),
+        ("lightWheel", "detail" | "blur") | ("shore", "width" | "detail")
+        | ("atmosphere", "width" | "detail" | "blur") | ("dolly", "width" | "detail")
+            => (200., "%"),
+        _ => return None,
+    })
+}
+
+fn parameter_bounds(kind: &str, property: &str) -> Option<(f64, f64)> {
+    Some(match (kind, property) {
+        ("flight", "detail") => (0.5 - 89./180., 0.5 + 89./180.),
+        ("flight", "width") => (0.2, 1.),
+        ("clock", "speed") => (0., 4.),
+        ("evolution", "size") => (0.3, 2.),
+        ("evolution", "speed") => (0., 10.),
+        ("evolution", "x" | "y") => (0., 1.),
+        ("lightWheel", "size") => (0.15, 1.3),
+        ("lightWheel", "width") => (0.005, 0.15),
+        ("lightWheel", "speed") => (0., 10.),
+        ("lightWheel", "x" | "y") | ("dolly", "y") => (0., 1.),
+        ("shore", "speed") => (-4., 10.),
+        ("shore" | "spray", "size") => (0., 2.),
+        ("atmosphere", "size") => (0., 3.),
+        ("dolly", "size") => (0.5, 3.),
+        ("dolly", "width") => (0.2, 1.),
+        ("dolly", "angle") => (-3600., 3600.),
+        ("dolly", "detail") => (0., 0.8),
+        _ => return MotionLayer::bounds(property),
     })
 }
 
@@ -1137,7 +1339,9 @@ fn layout(s: &Studio, t: &Title, width: f32, timing: Timing) -> El {
                 input.text.trim().is_empty() || input.text.len() > 512 || input.text == t.text,
             ),
         ))
-        .child(variation)
+        .child(if layers(t).iter().all(|item| MotionLayer::wheel_properties(&item.kind).is_some()) {
+            col()
+        } else { variation })
         .child(choices)
         .child(place)
         .child(animated_controls(
@@ -1161,6 +1365,7 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
     let Some(index) = items
         .iter()
         .position(|l| Some(&l.id) == ui.layer.as_ref())
+        .or_else(|| items.iter().position(|l| scene_root(&l.kind)))
         .or_else(|| items.len().checked_sub(1))
     else {
         return panel;
@@ -1225,9 +1430,14 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
         body = body.child(camera::panel(s, t, world.unwrap(), width));
     } else {
         let defaults = new_layer(&item.kind);
-        let properties = MOTION_PROPERTIES
+        let controls = MotionLayer::wheel_properties(&item.kind);
+        let wheel_only = controls.is_some() && items.iter().all(|part| {
+            MotionLayer::wheel_properties(&part.kind).is_some()
+        });
+        let properties = controls.unwrap_or(MOTION_PROPERTIES)
             .iter()
             .filter_map(|&property| {
+                if item.kind=="shore" && property=="blur" && !items.iter().any(|l|l.kind=="evolution") {return None}
                 // Shape swaps retain curves. Keep dormant keys reachable for retiming and removal.
                 let surface = item.kind=="path" && !item.finish.is_empty();
                 let label = match property {
@@ -1243,13 +1453,16 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                         _ => property,
                     })
                 })?;
-                let (min, max) = MotionLayer::bounds(property)?;
+                let (min, max) = parameter_bounds(&item.kind, property)?;
                 let label=if property=="detail" && item.form=="play" {"Eyes open"}else if property=="detail" && !item.pose.is_empty() {"Pose mix"}else{label};
                 Some((property, label, min, max, defaults.sample(property, 0)))
             })
             .collect::<Vec<_>>();
-        body = body
-            .child(picker(items, index, ui))
+        if wheel_only {
+            body = body.child(wheel_picker(items, index));
+        } else {
+            body = body
+            .child(picker(items, index, ui, world.is_some()))
             .child(el().h(1.).w_full().fill(color(LINE)))
             .child(
                 row()
@@ -1263,8 +1476,53 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                         500.,
                         GRAY,
                     )),
-            )
-            .child(if matches!(item.kind.as_str(),"iris"|"mask") {
+            );
+        }
+        if controls.is_some() {
+            body = body.child(flight::controls(s, t));
+            let hint = match item.kind.as_str() {
+                "flight" => "Offsets follow the dolly. Key a pose, move the playhead, then fly again.",
+                "clock" => "World time controls the scene. Camera keys use timeline time.",
+                "evolution" => "Key stages to transform the machine over time.",
+                "lightWheel" => "Set the wheel’s path and the light it casts on the ground.",
+                "shore" => "Crossing sets the waterline at the original travel speed of 2.9 m/s.",
+                "spray" => "The trail changes from dust to droplets at the waterline.",
+                "atmosphere" => "Choose a sky, then adjust light and mist.",
+                _ => "Frame both views together. Use Layout for separate portrait framing.",
+            };
+            body = body.child(title(hint, 11., 450., GRAY).wrap());
+            if scene_root(&item.kind) {
+                body = body.child(colors(s, t, index));
+            }
+            if item.kind == "flight" {
+                body = body.child(flight::reset_button());
+            }
+            if item.kind == "atmosphere" {
+                let mut line = row().w_full().gap(3.).scroll_x();
+                for (label, hex) in [("Day", "#65B8FF"), ("Clear", "#B1D9FF"), ("Sunset", "#FFBE84"),
+                    ("Dusk", "#6B83C5"), ("Storm", "#838D99")] {
+                    let value = recolor(t, index, false, hex.into());
+                    line = line.child(chip(&format!("sky-{label}"), label, item.color.eq_ignore_ascii_case(hex),
+                        commit(Target::Graphic(value))));
+                }
+                body = body.child(line);
+            }
+            if item.kind == "evolution" {
+                let at = n.position.clamp(t.start,t.end()-1) - t.start;
+                for (row_index, group) in [["Core", "Walker", "Rover"], ["Glider", "Boat", "Sentinel"]].into_iter().enumerate() {
+                    let mut line = row().w_full().gap(3.);
+                    for (i, label) in group.into_iter().enumerate() {
+                        let stage = (3*row_index + i) as f64 / 5.;
+                        let mut next = t.clone();
+                        set(&mut layers_mut(&mut next)[index], "detail", at, stage);
+                        line = line.child(chip(&format!("stage-{label}"), label,
+                            (item.sample("detail",at) - stage).abs() < 1e-6, commit(Target::Graphic(next))).grow(1.));
+                    }
+                    body = body.child(line);
+                }
+            }
+        } else {
+            body = body.child(if matches!(item.kind.as_str(),"iris"|"mask") {
                 title("Masks the layers below in this composition.", 11., 450., GRAY).wrap()
             } else {
                 colors(s, t, index)
@@ -1272,8 +1530,9 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
             .child(layer_effects(item))
             .child(if matches!(item.kind.as_str(),"path"|"mask") {
                 vector_editor(t,index,ui)
-            } else { col() })
-            .child(animated_controls(
+            } else { col() });
+        }
+        body = body.child(animated_controls(
                 s,
                 width,
                 Target::Layer(t.clone(), index),
@@ -1281,6 +1540,12 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
                 &properties,
             ))
             .child(title("Drag a label or type a value. Use ◇ to key it.", 11., 450., GRAY).wrap());
+        if wheel_only && !scene_root(&item.kind) {
+            let id = item.id.clone();
+            body = body.child(chip("wheel-remove", &format!("Remove {}", name(&item.kind)), false,
+                move |s| modify(s, &id, Change::Delete))
+                .help("Remove this layer and its keys. Select its tab to restore defaults."));
+        }
     }
     panel
         .child(
@@ -1300,6 +1565,38 @@ pub(in crate::rune_studio::timeline::inspector) fn inspector(
             false,
             titles::remove,
         ))
+}
+
+#[test]
+fn wheel_inspector_exposes_only_rendered_controls_and_keeps_keys_independent() {
+    let mut items = Vec::new();
+    assert!(can_add(&[], "evolution", false));
+    for kind in MotionLayer::WHEEL_KINDS.into_iter().chain(["flight", "clock"]) {
+        let mut layer = new_layer(kind);
+        assert!(can_add(&items,kind,false));
+        assert!(!can_add(&items,kind,true));
+        let fields = MotionLayer::wheel_properties(kind).unwrap();
+        for &property in MOTION_PROPERTIES {
+            assert_eq!(parameter(kind,property).is_some(), fields.contains(&property));
+        }
+        for &property in fields {
+            let (min,max) = parameter_bounds(kind,property).unwrap();
+            let original = layer.sample(property,0);
+            assert!((min..=max).contains(&original));
+            put_key(&mut layer.keys,property,0,original);
+            set(&mut layer,property,12,min);
+            assert_eq!(layer.sample(property,0),original);
+            assert_eq!(layer.sample(property,12),min);
+        }
+        items.push(layer);
+        assert!(!can_add(&items,kind,false));
+    }
+    assert!(!can_add(&items, "evolution", false));
+    items[0] = new_layer("evolution");
+    assert!(!can_add(&items, "lightWheel", false));
+    assert!(has_wheel_parts(&items));
+    assert!(!replace_kind(&mut items[0],"ring"));
+    assert!(!can_add(&[],"spray",false));
 }
 
 #[test]

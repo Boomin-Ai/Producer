@@ -19,7 +19,7 @@ static NSData *prepareSceneGraph(NSDictionary *scene) {
     NSDictionary *graph=scene[@"graph"];
     NSArray *nodes=graph[@"nodes"], *drivers=graph[@"bindings"], *objects=scene[@"objects"];
     if([graph[@"version"] intValue]!=1 || !nodes.count || nodes.count>128 ||
-       !drivers.count || drivers.count>512 || !objects.count || objects.count>64)return nil;
+       !drivers.count || drivers.count>512 || !objects.count || objects.count>NR_GEOMETRY_OBJECTS)return nil;
     NSUInteger keys=0;
     for(NSDictionary *n in nodes){
         NSUInteger count=[n[@"keys"] count];
@@ -102,8 +102,15 @@ static float sgCurve(const simd_float2 *keys, unsigned count, unsigned curve, fl
     return keys[lo].y+(keys[hi].y-keys[lo].y)*f;
 }
 
-static const NRInstance *sampleSceneGraph(NRGeometry *g,NRShot *shot,NRInstance scratch[64]) {
-    if(!g->plan)return g->objects.bytes;
+#include "rigid_body.inc"
+
+static const NRInstance *sampleSceneGraph(NRGeometry *g,NRShot *shot,NRInstance scratch[NR_GEOMETRY_OBJECTS]) {
+    if(!g->plan){
+        if(!g->dynamics)return g->objects.bytes;
+        memcpy(scratch,g->objects.bytes,g->objects.length);
+        sampleDynamics(g->dynamics,shot->eye.w,scratch);
+        return scratch;
+    }
     const SGPlan *plan=g->plan.bytes;
     float t=fmaxf(0,shot->eye.w);
     t=plan->looping ? fmodf(t,plan->duration) : fminf(t,plan->duration);
@@ -133,5 +140,6 @@ static const NRInstance *sampleSceneGraph(NRGeometry *g,NRShot *shot,NRInstance 
         else if(k<19)shot->sunlight[k-16]=v;
         else shot->ambient[k-19]=v;
     }
+    if(g->dynamics)sampleDynamics(g->dynamics,shot->eye.w,scratch);
     return scratch;
 }

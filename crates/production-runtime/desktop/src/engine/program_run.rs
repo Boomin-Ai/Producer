@@ -22,6 +22,48 @@ pub struct ProgramRun {
     pub(crate) schedules: Option<Arc<Vec<Schedule>>>,
 }
 
+// The render thread evaluates every pose on its own clock. Waking the
+// control worker every 4 ms just to republish the entire studio while a
+// camera spline plays can starve the UI. Look through *all* imminent poses
+// before slowing the control worker, so a cut behind one still wakes early.
+fn control_due(schedule: &Schedule, tick: u64) -> bool {
+    let current = schedule.range(..=tick).next_back().map(|(_, cue)| cue);
+    schedule
+        .range(tick.saturating_add(1)..tick.saturating_add(SAMPLE_RATE / 10))
+        .any(|(_, cue)| {
+            cue.camera.is_none()
+                || !cue.fields.is_empty()
+                || current.is_none_or(|old| !cue.same_prepared_shot(old))
+        })
+}
+
+/// A linked show still follows Transport. Sample its two pictures at the
+/// scheduled 30 Hz deadlines, rather than the instant a worker happened to
+/// wake. Retain the sub-frame phase of the first deadline at audio precision.
+/// Skipped deadlines advance the pose too, and seeks start a new epoch.
+#[derive(Default)]
+pub(super) struct PictureGrid(Option<(Counter, Instant, Time)>);
+
+impl PictureGrid {
+    pub(super) fn sample(
+        &mut self, epoch: Counter, position: Time, deadline: Instant, woke: Instant,
+    ) -> Result<Time> {
+        let (first, base) = match self.0 {
+            Some((rev, first, base)) if rev == epoch => (first, base),
+            _ => {
+                let late = woke.saturating_duration_since(deadline).as_secs_f64();
+                let ticks = ((position.as_f64() - late).max(0.) * SAMPLE_RATE as f64).floor();
+                let base = Time::new(ticks as i64, SAMPLE_RATE as u32)?;
+                self.0 = Some((epoch, deadline, base));
+                (deadline, base)
+            }
+        };
+        let delta = deadline.saturating_duration_since(first).as_nanos();
+        let frames = (delta * 30 + 500_000_000) / 1_000_000_000;
+        Ok(base.checked_add(Time::new(i64::try_from(frames)?, 30)?)?)
+    }
+}
+
 impl ProgramRun {
     pub fn seconds(&self, index: usize) -> f64 {
         self.run.segments[index].duration as f64 / f64::from(self.fps)
@@ -136,6 +178,10 @@ impl ProgramRun {
             .map(|(&t, c)| (t, c.as_ref()))
     }
 
+    pub(super) fn next_control_soon(&self, seconds: f64) -> bool {
+        control_due(self.schedule(), cue_tick(seconds))
+    }
+
     pub(super) fn next_cue_soon(&self, seconds: f64) -> bool {
         let tick = cue_tick(seconds);
         self.schedule()
@@ -231,5 +277,43 @@ fn warm_up_respects_run_order_without_changing_the_live_room() -> Result<()> {
     assert_eq!(room.active_segment()?.unwrap().id, "additional-shot");
     link.index = 1;
     assert!(link.warm_next(&room, Path::new(".")).is_none());
+    Ok(())
+}
+
+
+#[cfg(test)]
+#[test]
+fn a_camera_spline_defers_desk_polling_but_never_hides_a_cut() {
+    let mut cue: show_lane::Cue = serde_json::from_value(serde_json::json!({
+        "layout":SetLayoutPair::default(),"fields":{},"visible":{},
+        "zoom":[1,1],"pan":[0,0],"camera":model::SetCamera::WGSL_HOME
+    })).unwrap();
+    let mut schedule = Schedule::new();
+    schedule.insert(0, Arc::new(cue.clone()));
+    cue.camera.as_mut().unwrap().eye[0] = 3.;
+    schedule.insert(SAMPLE_RATE / 30, Arc::new(cue.clone()));
+    assert!(!control_due(&schedule, 0));
+    cue.visible.insert("board".into(), true);
+    schedule.insert(SAMPLE_RATE / 15, Arc::new(cue));
+    assert!(control_due(&schedule, 0));
+    assert!(!control_due(&schedule, SAMPLE_RATE / 15));
+}
+
+
+#[cfg(test)]
+#[test]
+fn paired_deadlines_keep_show_motion_exact_across_jitter_and_seek() -> Result<()> {
+    let mut grid = PictureGrid::default();
+    let start = Instant::now();
+    let late = Duration::from_micros(240);
+    let sample = |grid: &mut PictureGrid, frame: u64, actual: f64| {
+        let due = start + Duration::from_nanos(frame * 33_333_333);
+        grid.sample(Counter(1), model::time(actual).unwrap(), due, due + late)
+    };
+    assert_eq!(sample(&mut grid, 0, 0.00002)?, Time::ZERO);
+    assert_eq!(sample(&mut grid, 1, 0.036)?, Time::new(1, 30)?);
+    assert_eq!(sample(&mut grid, 599, 19.97)?, Time::new(599, 30)?);
+    assert_eq!(sample(&mut grid, 600, 19.999895)?, Time::new(20, 1)?);
+    assert_eq!(grid.sample(Counter(2), Time::new(3,1)?, start, start)?, Time::new(3,1)?);
     Ok(())
 }

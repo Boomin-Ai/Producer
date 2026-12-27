@@ -350,6 +350,14 @@ pub(super) fn spawn(
     let job = std::thread::Builder::new()
         .name("studio-monitor".into())
         .spawn(move || {
+            // This worker mirrors the latest completed frame for the UI.
+            // Use the same interactive QoS as the Program clock on macOS.
+            #[cfg(target_os = "macos")]
+            {
+                unsafe extern "C" { fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32; }
+                // SAFETY: modifies only the calling thread, no retained state.
+                unsafe { pthread_set_qos_class_self_np(0x21, 0); }
+            }
             let mut previous: [Weak<Frame>; 2] = Default::default();
             let mut last_guest = Weak::new();
             let mut routes = monitor_taps::Routes::default();
@@ -385,6 +393,7 @@ pub(super) fn spawn(
                 } else {
                     &handle.media
                 };
+                let mut busy = false;
                 if mask != 0 {
                     for (i, surface) in surfaces.iter().enumerate() {
                         if mask & (1 << i) == 0 {
@@ -395,6 +404,10 @@ pub(super) fn spawn(
                         } else {
                             output(bus, i)
                         };
+                        if matches!(next, Sample::Busy) {
+                            busy = true;
+                            continue;
+                        }
                         if let Sample::Ready(Some(frame)) = next {
                             let current = Arc::downgrade(&frame);
                             if previous[i].ptr_eq(&current) {
@@ -404,6 +417,14 @@ pub(super) fn spawn(
                             let send = if guest { publish } else { publish_copy };
                             if send(surface, &frame, seq) {
                                 previous[i] = current;
+                                #[cfg(debug_assertions)]
+                                if !guest && !review && !preview {
+                                    if let Ok(slot) = bus.try_lock() {
+                                        if let Some(trace) = slot.as_ref().and_then(|m| m.frame_trace.as_ref()) {
+                                            trace.mark(true, i, frame.at, frame.generation, frame.width, frame.height);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -467,7 +488,13 @@ pub(super) fn spawn(
                     // Follow actual GPU completions instead of racing another
                     // independent 30 Hz clock. Retain a timeout for lost frames,
                     // startup, source-only updates and shutdown.
-                    std::thread::park_timeout(DisplayClock::MAX_GAP);
+                    // A failed try_lock consumes the completion wake.
+                    // Retry that slot before the next 33 ms frame replaces it.
+                    std::thread::park_timeout(if busy {
+                        Duration::from_millis(2)
+                    } else {
+                        DisplayClock::MAX_GAP
+                    });
                     deadline = Instant::now();
                 } else {
                     deadline = next_tick(deadline, now);

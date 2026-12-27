@@ -4,13 +4,17 @@ import {fileURLToPath} from 'node:url'
 import {readdirSync} from 'node:fs'
 const [action,path,arg,...rest]=process.argv.slice(2)
 async function main(){
+  if(action==='world')return (await import('./authoring/native-stage/world.mjs')).worldCLI(path,arg,...rest)
   if(action==='studio' && path==='edition'){
     if(!arg || rest.length!==1)throw Error('Use studio edition SET_ID NEW_DIRECTORY')
     return (await import('./authoring/edition/build.mjs')).edition(arg,rest[0])
   }
   if(action==='studio' && path==='summit'){
-    if(!arg || rest.length) throw Error('Use studio summit NEW_DIRECTORY')
-    return (await import('./authoring/native-stage/valley.mjs')).valley(arg)
+    if(!arg || arg.startsWith('--') || new Set(rest).size!==rest.length ||
+       rest.some(flag=>!['--detailed','--flight-1080'].includes(flag)))
+      throw Error('Use studio summit NEW_DIRECTORY [--detailed] [--flight-1080]')
+    const fastFlight=rest.includes('--flight-1080')
+    return (await import('./authoring/native-stage/valley.mjs')).valley(arg,{detailed:rest.includes('--detailed'),fastFlight,width:fastFlight?1920:undefined})
   }
   if(action==='studio' && ['native-mint','aic-five'].includes(path)){
     if(!arg || rest.length>1) throw Error('Use studio native-mint|aic-five NEW_DIRECTORY [RECIPE.json]')

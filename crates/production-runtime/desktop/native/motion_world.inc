@@ -201,7 +201,7 @@ static void wrRaster(const WorldTriangle *f,int top,int bottom,int width,WorldPi
 
 static BOOL wrSoftware(NRGeometry *g,NRShot shot,uint width,uint height,
                        const WorldTexture *inputs,uint8_t *out) {
-    NRInstance scratch[64];
+    NRInstance scratch[NR_GEOMETRY_OBJECTS];
     const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
     unsigned count=(unsigned)(g->objects.length/sizeof(*obj));
     simd_float2 half={width*.5f,height*.5f};
@@ -324,12 +324,14 @@ static BOOL wrVisible(const NRInstance *obj,NRShot shot) {
 // Count only materials visible to this camera when scheduling source uploads.
 // The draw loop consumes the exact same mask. This also keeps a portrait-only
 // interview panel from forcing an NV12 conversion in the landscape view.
-typedef struct { uint64_t visible; unsigned inputs; } WRDrawList;
+typedef unsigned __int128 WRVisible;
+_Static_assert(NR_GEOMETRY_OBJECTS <= 8*sizeof(WRVisible), "World visibility mask too small");
+typedef struct { WRVisible visible; unsigned inputs; } WRDrawList;
 static WRDrawList wrDrawList(NRGeometry *g,NRShot shot,const NRInstance *obj) {
     WRDrawList list={0};
     for(size_t i=0;i<g->objects.length/sizeof(*obj);++i,++obj) {
         if(!wrVisible(obj,shot)) continue;
-        list.visible|=UINT64_C(1)<<i;
+        list.visible|=((WRVisible)1)<<i;
         if(obj->reflection.y>0 || obj->reflection.z>0) list.inputs|=obj->reflection.x<.5f ? 1u : 2u;
         if(obj->detail.w>=0) list.inputs|=obj->detail.w<.5f ? 1u : 2u;
     }
@@ -383,7 +385,7 @@ static id<MTLTexture> wrEncode(NRGeometry *g,NRShot shot,uint w,uint h,
     [enc setVertexBytes:&shot length:sizeof(shot) atIndex:1];
     [enc setFragmentBytes:&shot length:sizeof(shot) atIndex:1];
     for(size_t n=0;n<g->objects.length/sizeof(*obj);n++,obj++){
-        if(!(list.visible & (UINT64_C(1)<<n)))continue;
+        if(!(list.visible & (((WRVisible)1)<<n)))continue;
         [enc setVertexBytes:obj length:sizeof(*obj) atIndex:2];
         [enc setFragmentBytes:obj length:sizeof(*obj) atIndex:2];
         BOOL flat=obj->detail.z>=2;
@@ -399,7 +401,7 @@ static BOOL wrHardware(NRGeometry *g,NRShot shot,uint w,uint h,
                        const WorldTexture *inputs,uint8_t *out) {
     id<MTLDevice> device=worldQueue.device;
     if(!device || !g->pipeline)return NO;
-    NRInstance scratch[64];
+    NRInstance scratch[NR_GEOMETRY_OBJECTS];
     const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
     WRDrawList list=wrDrawList(g,shot,obj);
     id<MTLTexture> a=wrUpload(device,(list.inputs&1) ? inputs[0] : (WorldTexture){0},@"Producer.Motion.Input0");
@@ -471,7 +473,7 @@ static NRGeometry *wrScene(const char *msl,const char *scene,uint width,uint hei
             scratch[geometrySlot]=g;
         }
     }
-    if(!g||g->keys.length<2*sizeof(NRCameraKey)||!g->objects.length||g->objects.length>64*sizeof(NRInstance))return nil;
+    if(!g||g->keys.length<2*sizeof(NRCameraKey)||!g->objects.length||g->objects.length>NR_GEOMETRY_OBJECTS*sizeof(NRInstance))return nil;
     const NRInstance *objects=g->objects.bytes;
     for(size_t i=0;i<g->objects.length/sizeof(*objects);i++){
         if(objects[i].detail.z>3.f || simd_reduce_min(objects[i].size.xyz)<=0.f)return nil;
@@ -515,7 +517,7 @@ id<MTLTexture> producer_world_encode(id<MTLCommandBuffer> cb, id<MTLComputePipel
     NRGeometry *g=wrScene(msl,scene,w,h);
     if(!g || !g->pipeline || g->pipeline.device!=cb.device)return nil;
     NRShot shot=evaluateShot(g,seconds,(float)w/h,YES);
-    NRInstance scratch[64];
+    NRInstance scratch[NR_GEOMETRY_OBJECTS];
     const NRInstance *obj=sampleSceneGraph(g,&shot,scratch);
     WRDrawList list=wrDrawList(g,shot,obj);
     id<MTLTexture> first=wrVideo(cb,convert,(list.inputs&1) ? a : NULL,aw,ah,0);

@@ -16,6 +16,25 @@ struct Request {
 }
 type Output = Arc<Mutex<Option<Arc<Shared>>>>;
 type Key = (u64, String, String, usize, Option<u64>, Arc<Edit>);
+
+fn same_shot(
+    project: &RoomProject,
+    show: &str,
+    segment: &str,
+    a: Option<u64>,
+    b: Option<u64>,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    let Some(lane) = show_lane::lane(project, show, segment) else {
+        return false;
+    };
+    a.and_then(|ms| lane.get(&ms))
+        .zip(b.and_then(|ms| lane.get(&ms)))
+        .is_some_and(|(left, right)| right.same_prepared_shot(left))
+}
+
 struct Worker {
     output: Output,
     tx: mpsc::Sender<Request>,
@@ -136,10 +155,17 @@ fn render_jobs(
             if background && !reusable {
                 return Ok(());
             }
-            if !reusable {
+            // A first compile may have been superseded before it started
+            // the worker. A cached Layout needs an existing renderer.
+            if !reusable || worker.is_none() {
                 ready.clear();
             }
-            let prepared = if let Some(index) = ready.iter().position(|entry| entry.0 == key) {
+            let cached = ready.iter().position(|entry| {
+                let (saved_show, saved_segment, saved_cue) = &entry.0;
+                saved_show == &show && saved_segment == &segment
+                    && same_shot(&original, &show, &segment, *saved_cue, cue)
+            });
+            let prepared = if let Some(index) = cached {
                 if background {
                     return Ok(());
                 }
@@ -469,8 +495,10 @@ impl Player {
         // Distinguish tabs at the same revision, index and cue by actual segment.
         // A moved destination changes the camera interpolation even before
         // the playhead crosses that cue. Reuse the shot for media-only edits.
+        // A prepared shot owns the whole camera track. Compare the two
+        // snapshots even for a large seek, without stepping through cues.
         if worker.last.as_ref().is_none_or(|k| k.0 != s.revision || k.1 != show
-            || k.2 != segment || k.3 != i || k.4 != cue
+            || k.2 != segment || k.3 != i || !same_shot(&s.project, show, segment, k.4, cue)
             || (!Arc::ptr_eq(&k.5, e) && (k.5.fps != e.fps ||
                 k.5.show_run.as_ref().and_then(|r| r.segments.get(i)).map(|b| &b.cues)
                 != run.map(|r| &r.segments[i].cues)))) {
@@ -480,7 +508,7 @@ impl Player {
             if worker
                 .last
                 .as_ref()
-                .is_none_or(|old| old.0 != key.0 || old.1 != key.1)
+                .is_none_or(|old| old.0 != key.0)
             {
                 worker.source = Some(Arc::new(s.project.clone()));
             }

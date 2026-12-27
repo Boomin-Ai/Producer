@@ -133,9 +133,9 @@ function animate() {
 
 // Reinforced concrete channel with a level running surface, banked shoulders,
 // high-visibility kerbs and tubular guard rails. Colour values are sRGB bytes.
-const concrete=[183,187,185], chalk=[245,244,226], steel=[116,131,138]
+const concrete=[137,134,126], chalk=[245,244,226], steel=[116,131,138]
 const iron=[55,66,74], carbon=[32,45,55], silver=[207,215,213]
-const amber=[255,139,22], orange=[237,81,13], red=[227,37,24]
+const amber=[220,155,60], orange=[166,62,26], red=[227,37,24]
 const shade=(c,f)=>c.map(x=>Math.min(255,x*f))
 
 // A section runs from the inner lip of the running surface around the
@@ -153,6 +153,36 @@ const guard=[
   [29.45,13.7,iron],[29.2,13.24,carbon],[28.4,13.24,steel],[28.15,13.7]
 ]
 
+const arches=[151,446,727,914]
+// Project the arch ring onto the curved deck along the scene sun direction.
+function exposure(x,s){
+  let light=1
+  for(const gate of arches){
+    const d=(gate-s)/.45
+    if(d<0||d>76)continue
+    const r=Math.hypot(x-.8*d,deck(s)+.66*d-deck(gate)-7)
+    light*=1-.52*Math.max(0,Math.min(1,(4.4-Math.abs(r-30))/2.2))
+  }
+  return light
+}
+
+function paving(m,from,to,detailed) {
+  const cols=detailed?29:18,rows=detailed?478:250
+  for(let i=0;i<=rows;i++){
+    const s=lerp(from,to,i/rows),slope=section(s,launch.k).slope
+    for(let j=0;j<=cols;j++){
+      const x=lerp(-11.8,11.8,j/cols)
+      const grit=Math.sin((i+1)*42.09+j*151.91)*4812.74
+      const wear=.92+.16*(grit-Math.floor(grit))+.055*Math.sin(s*.23+x*2)
+      const rut=Math.exp(-((Math.abs(x)-5.3)**2)/1.6)
+      const occlusion=.97-.28*(x/12)**6-.12*rut-.21*Math.max(0,-x/12)
+      const color=shade(concrete,exposure(x,s)*wear*occlusion)
+      const k=m.point(point(s,x),color,[0,1,slope])
+      if(i*j)m.indices.push(k-cols-2,k-cols-1,k,k-cols-2,k,k-1)
+    }
+  }
+}
+
 function channel(m) {
   const stations=Array.from({length:97},(_,i)=>valley*i/96)
   for(let i=1;i<=16;i++)stations.push(lerp(valley,lip,i/16))
@@ -160,13 +190,13 @@ function channel(m) {
     const a=stations[i],b=stations[i+1]
     const cast=.975+.025*Math.cos(i*1.81)
     const strip=(x,h,u,v,c)=>m.quad(point(a,x,h),point(a,u,v),point(b,u,v),point(b,x,h),c)
-    strip(-11.8,0,11.8,0,shade(concrete,cast))
+
     strip(23.2,-4.2,-23.2,-4.2,carbon)
     for(const side of [-1,1]) {
       for(const profile of [shoulder,guard]) {
         for(let j=1;j<profile.length;j++) {
           const [x,h,paint]=profile[j-1],[u,v]=profile[j]
-          const c=paint===concrete?shade(paint,cast):paint===amber&&i%4===1?chalk:paint
+          const c=shade(paint,cast*(side<0?.64:.85)*(.79+.16*Math.sin(j*1.6)+.05*Math.sin(17*i+j)))
           if(side>0)strip(x,h,u,v,c)
           else strip(-u,v,-x,h,c)
         }
@@ -214,8 +244,8 @@ function channel(m) {
 
   // Broad downhill chevrons repeat in pairs, tightening towards the lip.
   for(const s of [54,224,407,589,770,900,979,1011,1042]) {
-    for(const offset of [0,7]) {
-      const f=s+offset,ink=s>950?amber:chalk
+    for(const offset of [0]) {
+      const f=s+offset,ink=s>950?amber:steel
       for(const x of [-8,8]) {
         const points=[point(f,x,.12),point(f+3,x,.12),point(f+7.3,0,.12),point(f+4.3,0,.12)]
         m.quad(...(x>0?points:points.reverse()),ink)
@@ -259,14 +289,14 @@ function structure(m) {
       m.box([0,level,z],[35,3.3,5.3],iron)
   }
 
-  for(const s of [151,446,727,914]) {
+  for(const s of arches) {
     const base=deck(s)+7
     const l=(i,r,d)=>{
       const a=i*Math.PI/28
       return [r*Math.cos(a),base+r*Math.sin(a),720-s+d]
     }
     for(let i=0;i<28;i++) {
-      const j=i+1,paint=i%7===3?chalk:orange
+      const j=i+1,paint=i%7===3?steel:iron
       m.quad(l(i,28,1.86),l(i,32,1.86),l(j,32,1.86),l(j,28,1.86),paint)
       m.quad(l(i,32,-1.86),l(i,28,-1.86),l(j,28,-1.86),l(j,32,-1.86),steel)
       m.quad(l(i,28,-1.86),l(i,28,1.86),l(j,28,1.86),l(j,28,-1.86),carbon)
@@ -319,15 +349,28 @@ function contact(m) {
   }
 }
 
-export function course(add) {
+export function course(add,{detailed=false}={}) {
+  for(let i=0;i<2;i++)paving(add('paving-'+i,[0,170,187.5],140),lip*i/2,lip*(i+1)/2,detailed)
   channel(add('course-bed',[0,170,187.5],140))
   structure(add('course-frame',[0,170,187.5],140))
   target(add('course-target',[0,60,bull],13))
   contact(add('course-contact',[0,0,0],5))
-  const ball={
-    id:'course-ball',mesh:'sphere',position:ballAt(0),
-    color:[.93,.118,.018],scale:[radius,radius,radius],rotation:[0,0,0],
-    roughness:.18,metallic:.4,engraving:[6,3],emission:.068
+  // Indexed metal shell with two recessed circumferential seams.
+  const shell=add('course-ball',[0,0,0],radius)
+  const n=detailed?112:64
+  for(let j=0;j<=n;j++){
+    const lat=Math.PI*j/n
+    const seam=detailed?(j===43||j===69):(j===25||j===39)
+    for(let i=0;i<n;i++){
+      const a=2*Math.PI*i/n
+      const dir=[Math.cos(lat),Math.sin(lat)*Math.cos(a),Math.sin(lat)*Math.sin(a)]
+      const color=seam?[48,35,24]:[229,105,45]
+      const k=shell.point(dir.map(v=>v*radius*(seam?.996:1)),color,dir)
+      if(j){
+        const next=i===n-1?k+1-n:k+1
+        shell.indices.push(k-n,k,next,next,next-n,k-n)
+      }
+    }
   }
-  return {track:animate(),balls:[ball]}
+  return {track:animate(),balls:[]}
 }

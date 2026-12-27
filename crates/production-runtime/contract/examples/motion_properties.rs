@@ -27,7 +27,11 @@ fn generate() -> String {
             global.push(name);
         }
     }
+    let wheel: Map<String, Value> = MOTION_KINDS.iter().filter(|k| MotionLayer::wheel_properties(k).is_some()).map(|&kind| {
+        (kind.to_owned(), json!(MotionLayer::wheel_properties(kind).unwrap()))
+    }).collect();
     let data = json!({
+        "wheelProperties": wheel,
         "kinds": MOTION_KINDS, "layerBounds": layer, "graphBounds": graph,
         "sceneProperties": global,
     });

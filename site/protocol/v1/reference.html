@@ -1907,6 +1907,95 @@
   &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
+<details><summary>Body</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;angularVelocity&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;dimensions&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;drag&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;friction&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;gravity&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;id&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;mass&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;objects&quot;: {
+      &quot;items&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;position&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;restitution&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;shape&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;velocity&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;id&quot;,
+    &quot;objects&quot;,
+    &quot;shape&quot;,
+    &quot;dimensions&quot;,
+    &quot;position&quot;,
+    &quot;velocity&quot;,
+    &quot;angularVelocity&quot;,
+    &quot;mass&quot;,
+    &quot;restitution&quot;,
+    &quot;friction&quot;,
+    &quot;gravity&quot;,
+    &quot;drag&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
 <details><summary>Bus</summary><pre><code>{
   &quot;enum&quot;: [
     &quot;program&quot;,
@@ -2315,6 +2404,41 @@
     &quot;hold&quot;
   ],
   &quot;type&quot;: &quot;string&quot;
+}</code></pre></details>
+
+<details><summary>Dynamics</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;bodies&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Body&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;duration&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    },
+    &quot;impulses&quot;: {
+      &quot;items&quot;: {
+        &quot;$ref&quot;: &quot;#/$defs/Impulse&quot;
+      },
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;version&quot;: {
+      &quot;format&quot;: &quot;uint8&quot;,
+      &quot;maximum&quot;: 255,
+      &quot;minimum&quot;: 0,
+      &quot;type&quot;: &quot;integer&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;version&quot;,
+    &quot;duration&quot;,
+    &quot;bodies&quot;,
+    &quot;impulses&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
 }</code></pre></details>
 
 <details><summary>EnvelopeKey</summary><pre><code>{
@@ -2806,6 +2930,16 @@
     &quot;cinematic&quot;: {
       &quot;type&quot;: &quot;boolean&quot;
     },
+    &quot;dynamics&quot;: {
+      &quot;anyOf&quot;: [
+        {
+          &quot;$ref&quot;: &quot;#/$defs/Dynamics&quot;
+        },
+        {
+          &quot;type&quot;: &quot;null&quot;
+        }
+      ]
+    },
     &quot;environment&quot;: {
       &quot;description&quot;: &quot;Optional digest of a 2:1 equirectangular environment image in the room assets.&quot;,
       &quot;type&quot;: [
@@ -3092,6 +3226,44 @@
   &quot;type&quot;: &quot;string&quot;
 }</code></pre></details>
 
+<details><summary>Impulse</summary><pre><code>{
+  &quot;additionalProperties&quot;: false,
+  &quot;properties&quot;: {
+    &quot;impulse&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;point&quot;: {
+      &quot;items&quot;: {
+        &quot;format&quot;: &quot;float&quot;,
+        &quot;type&quot;: &quot;number&quot;
+      },
+      &quot;maxItems&quot;: 3,
+      &quot;minItems&quot;: 3,
+      &quot;type&quot;: &quot;array&quot;
+    },
+    &quot;target&quot;: {
+      &quot;type&quot;: &quot;string&quot;
+    },
+    &quot;time&quot;: {
+      &quot;format&quot;: &quot;float&quot;,
+      &quot;type&quot;: &quot;number&quot;
+    }
+  },
+  &quot;required&quot;: [
+    &quot;time&quot;,
+    &quot;target&quot;,
+    &quot;impulse&quot;,
+    &quot;point&quot;
+  ],
+  &quot;type&quot;: &quot;object&quot;
+}</code></pre></details>
+
 <details><summary>Ink</summary><pre><code>{
   &quot;additionalProperties&quot;: false,
   &quot;properties&quot;: {
@@ -3237,6 +3409,30 @@
       },
       &quot;required&quot;: [
         &quot;glb&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    },
+    {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;streamClip&quot;: {
+          &quot;properties&quot;: {
+            &quot;digest&quot;: {
+              &quot;type&quot;: &quot;string&quot;
+            },
+            &quot;directory&quot;: {
+              &quot;type&quot;: &quot;string&quot;
+            }
+          },
+          &quot;required&quot;: [
+            &quot;digest&quot;,
+            &quot;directory&quot;
+          ],
+          &quot;type&quot;: &quot;object&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;streamClip&quot;
       ],
       &quot;type&quot;: &quot;object&quot;
     },

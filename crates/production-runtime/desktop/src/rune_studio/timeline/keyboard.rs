@@ -6,6 +6,7 @@ use rune::{Key, KeyEvent};
 // Do not let a stray Space repeat the last button (e.g. pressing Delete).
 // For everything else Rune first routes to sliders, fields and focused controls.
 pub(in crate::rune_studio) fn preview_key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if flight::press(s, event, tx) { return true; }
     if event.key == Key::Escape && s.source_tools.dragging() {
         super::super::source_tools::cancel(s);
         tx.cancel_pointer();

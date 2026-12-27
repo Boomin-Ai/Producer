@@ -111,7 +111,7 @@ properties, each with its own range. Each property has one writer.
 Object rotations are degrees. Omit target for light and ambient color
 channels. The CLI contract lists exact limits under `sceneGraph`.
 
-Limits are 64 objects, 128 signals, 128 keys per curve and 512 bindings.
+Limits are 128 objects, 128 signals, 128 keys per curve and 512 bindings.
 The native renderer resolves IDs when preparing a scene, samples signals into
 frame-local storage, then uses the same transformed objects for culling and
 drawing. Seeking has no simulation history or mutable state shared by views.

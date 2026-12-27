@@ -12,6 +12,7 @@ import tempfile
 import threading
 
 PREVIOUS_RELEASES = {
+    "0.6.8": ("b54b389d222108ea421baef934bf2eca1304db29", "shared/updater/producer.pub"),
     "0.6.7": ("df9571185a8045d75dcec50f14b51b3547a68edc", "shared/updater/producer.pub"),
     "0.6.6": ("6c081aa048db1dd172aa7e7e1df025392d9d2d2c", "shared/updater/producer.pub"),
     "0.6.5": ("e4e793fd20663ffb4bc9a67f24d7abec35d34e6b", "shared/updater/producer.pub"),

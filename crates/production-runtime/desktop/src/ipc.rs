@@ -18,7 +18,11 @@ use std::{
 pub enum AssistantRequest {AssistantStatus,AssistantReview{generation:u64},AssistantStop{generation:u64},AssistantSend{prompt:String}}
 #[derive(serde::Deserialize)]
 #[serde(tag="op", rename_all="camelCase",deny_unknown_fields)]
-enum OutputRequest { OutputFrameTiming }
+enum OutputRequest {
+    OutputFrameTiming,
+    #[cfg(debug_assertions)]
+    OutputFrameTrace { since: f64 },
+}
 // The dev director client uses the same authored candidate and revision fence as the native assistant.
 #[derive(serde::Deserialize)]
 #[serde(tag="op", rename_all="camelCase", deny_unknown_fields)]
@@ -143,8 +147,14 @@ pub fn serve(reserved:RoomListener,handle:Arc<Handle>)->Result<()>{
                         drop(queue);
                         return Ok(rx.recv_timeout(Duration::from_secs(4))?);
                     }
-                    if serde_json::from_slice::<OutputRequest>(&bytes).is_ok() {
+                    if let Ok(_op) = serde_json::from_slice::<OutputRequest>(&bytes) {
                         let media=handle.media.lock().unwrap().clone().context("Renderer is starting")?;
+                        #[cfg(debug_assertions)]
+                        if let OutputRequest::OutputFrameTrace { since } = _op {
+                            return Ok(media.frame_trace.as_ref()
+                                .context("Open a local Dev studio with PRODUCER_DEV_FRAME_TRACE=1")?
+                                .snapshot(since));
+                        }
                         let outputs: Vec<_> = (0..2).map(|i| {
                             let frame = media.frames[i+3].lock().unwrap();
                             frame.as_ref().map(|f| serde_json::json!({

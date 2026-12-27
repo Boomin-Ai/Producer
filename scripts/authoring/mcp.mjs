@@ -12,6 +12,13 @@ const plan={type:'object',description:'producer.author/1 plan. Call producer_con
 const slug={type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'}
 const liveArgs=object({expected:{type:'object'},operations:{type:'array',minItems:1,maxItems:512,items:{type:'object'}}},['expected','operations'])
 const devTools=[
+  ['world_example','List built-in worlds, inspect an example by id or write its editable recipe to a fresh slug.json',object({id:slug,slug})],
+  ['world_contract','Native world recipe, units, budgets and example',object()],
+  ['world_check','Check a native world and return its draw budget',object({recipe:{type:'object'}},['recipe'])],
+  ['world_trigger','Record one declared trigger on the timeline in a new editable studio',object({recipe:{type:'object'},id:slug,time:{type:'number',minimum:0},slug},['recipe','id','time','slug'])],
+  ['world_pick','Ray pick a moving actor by authored bounds',object({recipe:{type:'object'},ray:{type:'object'}},['recipe','ray'])],
+  ['world_build','Create a versioned 1080p Studio and editable timeline in a new folder',object({recipe:{type:'object'},slug},['recipe','slug'])],
+  ['world_gallery','Combine local world packages into one new studio with independent editable tabs',object({slug,worlds:{type:'array',items:slug,minItems:2,maxItems:12,uniqueItems:true}},['slug','worlds'])],
   ['geometry','Compile text outlines or an SVG path to an editable Producer plan with beat contacts on the active source. Use producer_preview before applying.',object({recipe:geometrySchema},['recipe'])],
   ['world','Compile a standalone world draft without opening devices. Start from producer_reference with name world.',object({slug,design:{type:'object'}},['slug','design'])],
   ['library','Search editable compositions',object({query:{type:'string'}})],
@@ -33,7 +40,7 @@ function toolList(dev,room){return [
   ['apply','Save a new editable variant in the selected draft folder',object({plan,slug},['plan','slug'])]
   ,...(dev?devTools:[]),...(room?liveTools:[])
 ].map(([action,description,inputSchema])=>({name:'producer_'+action,description,inputSchema,
-  annotations:{readOnlyHint:!['world','apply','live_apply'].includes(action),destructiveHint:false,openWorldHint:false}}))
+  annotations:{readOnlyHint:!['world','world_build','world_gallery','world_trigger','world_example','apply','live_apply'].includes(action),destructiveHint:false,openWorldHint:false}}))
 }
 async function frames(input,at){
   if(!Number.isSafeInteger(at)||at<0)throw Error('Expected frame')
@@ -72,8 +79,42 @@ export async function serve(input,output,libraries,{dev=false}={}){
         if(Object.keys(a).some(k=>!Object.hasOwn(tool.inputSchema.properties,k))) throw Error('Unknown argument')
         const index=a.library??0
         if(!Number.isInteger(index)||!paths[index]) throw Error('Unknown library')
-        if(['apply','world'].includes(action) && (typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug))) throw Error('Invalid draft name')
+        if(['apply','world','world_build','world_gallery','world_trigger'].includes(action) && (typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug))) throw Error('Invalid draft name')
         const reply=value=>send({result:{content:[{type:'text',text:JSON.stringify(value)}]}})
+        if(action.startsWith('world_')){
+          const {worldContract,buildWorld,compileWorld}=await import('./native-stage/world.mjs')
+          if(action==='world_example'){
+            if(a.slug!==undefined&&(typeof a.slug!=='string'||!new RegExp(slug.pattern).test(a.slug)))throw Error('Invalid draft name')
+            const {example}=await import('./native-stage/world-library.mjs')
+            reply(await example(a.id,a.slug===undefined?undefined:join(folder,a.slug+'.json')))
+          }
+          if(action==='world_contract')reply(worldContract())
+          if(action==='world_check')reply((await compileWorld(a.recipe)).report)
+          if(action==='world_build')reply(await buildWorld(a.recipe,join(folder,a.slug)))
+          if(action==='world_gallery'){
+            if(!Array.isArray(a.worlds)||a.worlds.length<2||a.worlds.length>12||new Set(a.worlds).size!==a.worlds.length)
+              throw Error('Choose 2–12 distinct world drafts')
+            const inputs=a.worlds.map(name=>{
+              if(typeof name!=='string'||!new RegExp(slug.pattern).test(name))throw Error('Invalid draft name')
+              const path=join(folder,name)
+              for(const dir of [path,join(path,'Studio'),join(path,'Studio','assets')])
+                if(!lstatSync(dir).isDirectory())throw Error('Choose local world directories')
+              if(!lstatSync(join(path,'Studio','manifest.json')).isFile())throw Error('Expected a local manifest')
+              return path
+            })
+            const {gallery}=await import('./native-stage/world-gallery.mjs')
+            reply(await gallery(join(folder,a.slug),inputs))
+          }
+          if(action==='world_trigger'){
+            const {trigger}=await import('./native-stage/world-motion.mjs')
+            reply(await buildWorld(trigger(a.recipe,a.id,a.time),join(folder,a.slug)))
+          }
+          if(action==='world_pick'){
+            const {pickActor}=await import('./native-stage/world-motion.mjs')
+            reply({hit:pickActor(a.recipe,a.ray)})
+          }
+          continue
+        }
         if(action==='geometry'){
           reply(geometryPlan(a.recipe,session(input)('inspect')));continue
         }

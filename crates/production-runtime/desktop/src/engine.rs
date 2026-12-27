@@ -2524,7 +2524,7 @@ fn control(
                 let remaining = r.seconds(r.index) - stats.position;
                 // Avoid a 50 ms control sleep across the transition, without
                 // changing the display or audio clock or advancing early.
-                if remaining < 0.10 || r.next_cue_soon(stats.position) {
+                if remaining < 0.10 || r.next_control_soon(stats.position) {
                     control_poll = Duration::from_millis(4);
                 }
                 // Give the control thread a frame to prepare the next shot. The
@@ -3827,6 +3827,7 @@ fn render_loop(
 ) -> Result<()> {
     let mut cue_visibility = crate::global_cues::BySet::new();
     let mut cue_track = show_lane::OverlayTrack::default();
+    let mut program_grid: Option<program_run::PictureGrid> = None;
     let mut editorial_clock:Option<Arc<set_camera::PreviewClock>>=None;
     let mut set_camera = set_camera::CameraFrame::default();
     let mut stage_frame = set_camera::StageFrame::default();
@@ -4091,6 +4092,8 @@ fn render_loop(
                             music_run = run_track.is_some();
                             music_contiguous = predecessor.is_some();
                         }
+                        program_grid = (run_track.is_some() && !preview && next.rendering_show)
+                            .then(program_run::PictureGrid::default);
                         cue_track = run_track.unwrap_or_else(|| show_lane::OverlayTrack::new(&next));
                         state.playing = playing;
                         // A running show can keep its camera open across a cut, but
@@ -4348,12 +4351,20 @@ fn render_loop(
         }
         // Decide before sampling the clocks. If audio work spans the next
         // deadline, take a fresh sample on the next pass without sleeping.
-        let render_due = Instant::now() >= next_render;
+        let woke = Instant::now();
+        let render_due = woke >= next_render;
         let host = platform::host_time();
         let sample_time = now(origin);
         let position = if let Some(clock)=&editorial_clock {
             Time::new(clock.ticks.load(Ordering::Acquire) as i64,48000)?.min(transport.duration)
         } else { transport.position(sample_time)? };
+        // Keep audio, capture, recording PTS and the transport on host time.
+        // Only linked, finite show pictures use scheduled presentation times.
+        let position = if let Some(grid) = program_grid.as_mut().filter(|_| {
+            render_due && state.playing && !transport.is_paused() && !transport.looping
+        }) {
+            grid.sample(transport.epoch, position, next_render, woke)?.min(transport.duration)
+        } else { position };
         if !preview { handle.motion.retire(revision, host); }
         // Any subsequent Program cut supersedes the temporary paired edit.
         if edit_output.as_mut().is_some_and(|p| !p.tick(revision, host - origin, audio_cursor)) {
@@ -5010,6 +5021,17 @@ fn render_loop(
                 let remainder =
                     finished.duration_since(next_render).as_nanos() % render_interval.as_nanos();
                 next_render = finished + render_interval - Duration::from_nanos(remainder as u64);
+            }
+            #[cfg(debug_assertions)]
+            if let Some(trace) = native.shared.frame_trace.as_ref().filter(|_| !preview && program_clock.is_none()) {
+                trace.tick(platform::frame_trace::Tick {
+                    pts: host, revision, position: state.position,
+                    motion: state.set_motion_position, camera: sampled.or(camera),
+                    skipped: state.skipped_render_deadlines, refused: state.refused_frames,
+                    cpu_ms: finished.duration_since(start).as_secs_f64() * 1000.,
+                    playing: project.rendering_show && state.playing && position < transport.duration,
+                    show: project.playing_segment.as_ref().map(|pair| pair.0.clone()),
+                });
             }
         }
         if last_snapshot.elapsed() >= Duration::from_millis(100) {

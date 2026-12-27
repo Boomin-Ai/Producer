@@ -1,0 +1,16 @@
+{
+  "name": "Light Wheel",
+  "fps": 30,
+  "cues": [{
+    "id": "light-wheel", "design": "composition", "text": "Light Wheel",
+    "start": 0, "duration": 570, "size": 0.1,
+    "portrait": {"x": 0.5, "y": 0.5, "size": 0.1},
+    "layers": [
+      {"id":"wheel","kind":"lightWheel","color":"#FF6110","size":0.5,"width":0.047,"speed":2.9,"detail":0.5,"blur":0.5,"opacity":1,"x":0.5,"y":0.5},
+      {"id":"shore","kind":"shore","speed":5.8,"size":1,"width":0.5,"detail":0.5,"opacity":1},
+      {"id":"spray","kind":"spray","opacity":1,"size":1},
+      {"id":"lighting","kind":"atmosphere","size":1,"width":0.5,"detail":0.5,"opacity":1,"blur":0.5},
+      {"id":"camera","kind":"dolly","size":1,"width":0.5,"detail":0.5,"y":0.5,"angle":0}
+    ]
+  }]
+}

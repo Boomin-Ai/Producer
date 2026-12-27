@@ -19,6 +19,7 @@ use rune::{Cursor, Phase};
 mod animate;
 pub(crate) mod capture;
 mod inspector;
+pub(super) mod flight;
 pub(super) use library::{asset_overlay, cancel_asset_drag};
 mod keyboard;
 mod library;
@@ -59,6 +60,7 @@ const GRAY: u32 = MUTED;
 // View state stays out of the document and out of assistant transactions.
 #[derive(Default)]
 pub(crate) struct Ui {
+    flight: Option<flight::Pilot>,
     music: inspector::MusicUi,
     pub(crate) instruments: bool,
     music_lane: Option<i32>,

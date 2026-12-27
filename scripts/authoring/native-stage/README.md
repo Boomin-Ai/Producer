@@ -1,5 +1,8 @@
 # Native stage authoring
 
+Start with [World authoring](WORLDS.md) to make a 3D set using the native Dev renderer, CLI and MCP.
+
+
 **Attention Is Currency · Forum** is a 20-second show with five linked
 landscape and portrait layouts. **Summit** is a 20-second descent through
 a 3D valley. Both use the same native scene compiler and show transport.
@@ -172,6 +175,51 @@ for the lip, 15.75 for the airborne view and 18.17 for the landing.
 cues. The native `terrain` object draws the geometry and the `sky` surface
 combines that pass with the cloud texture. The timeline clock keeps the
 moving ball and camera on the same frame when you seek.
+
+Add `--detailed` after the destination to increase terrain resolution, tree
+detail, grass coverage and road subdivisions, and enable the extra
+sharpening pass. Both modes retain the same camera path and 600-frame
+timing. They generate separate editable studios. The detailed version
+requires more GPU headroom. When measuring paired playback, record the
+editor window size as well as both output sizes. In Dev you can set
+`PRODUCER_DEV_WINDOW_SIZE=760x460` without changing either 720p output.
+
+Use `node scripts/producer.mjs studio summit NEW_DIRECTORY --detailed --flight-1080`
+for the 20-second stress test. This samples a continuous camera spline into 301 cues and creates simultaneous
+1920×1080 and 1080×1920 outputs. The camera races downhill, banks around
+the landing platform, reverses uphill and sweeps back over the lake.
+The standard descent keeps its original 14 cues.
+
+The sphere samples an equirectangular probe baked at mid-course. The
+lake uses a separate precomputed ridge horizon and basin depth field.
+Tree and arch shadows are baked into the mesh colors. Regenerate the
+studio after adjusting the terrain or sun to keep those effects aligned.
+
+## Paired flight benchmark on Apple Silicon
+
+From the repository root run `scripts/check-summit-flight.sh 600` for
+30 laps. For a quick check use 20 seconds. This builds a small Objective-C
+driver using the desktop Metal adapter. It generates the standard Summit
+assets, translates the two fixed WGSL fixtures for Metal, and submits a
+shared orbit camera and scene time for each pair of NV12 outputs. The
+script skips late slots instead of replaying a backlog. It exits nonzero
+for any missing pair. Check the callback gap statistics separately for
+visible jitter even when all pairs arrive.
+
+This isolates native graph execution. The Rust transport, shader compiler,
+desktop compositor, camera feed, audio and encoder require separate app
+tests. To save a silent proof, set `PRODUCER_FLIGHT_PREVIEW` to a **new**
+absolute directory and run up to 20 seconds. Measure performance with
+that variable unset.
+
+`PRODUCER_GRAPH_MODE` selects a policy at launch. The default `live` can
+reduce intermediate geometry to 7/8, 6/8 or 5/8 per axis. `studio` stops
+at 7/8 and uses a tighter threshold for distant detail. `cinema` retains
+full geometry dimensions and original indices. All three deliver the
+requested output dimensions. The counters report latched tiers in order
+from full resolution to 5/8. Private previews keep full detail. The
+Summit recipe enables cinematic surface shading independently of the
+quality policy. Regenerate older studios to opt in to the new material.
 
 ## Inspect a frame offline
 

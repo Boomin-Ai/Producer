@@ -23,6 +23,18 @@ pub(crate) fn mounted(p: &RoomProject) -> Option<(&str, &str)> {
     Some((set, id))
 }
 
+// A studio can stage a different world in each scene. Keep every staged
+// timeline accessible privately without taking that scene onto Program.
+pub(crate) fn staged(p: &RoomProject, run: &ShowRun) -> bool {
+    let (set, show) = (run.set.as_str(), run.show.as_str());
+    mounted(p) == Some((set, show))
+        || (p.production.shows.get(show).is_some_and(|s| s.set == set)
+            && p.room_scenes.values().any(|scene| {
+                scene.mounted_set.as_deref() == Some(set)
+                    && scene.mounted_show.as_deref() == Some(show)
+            }))
+}
+
 pub(crate) fn block(
     p: &RoomProject,
     show: &str,
@@ -159,6 +171,11 @@ impl Session {
             && l.tab==self.timeline_id() && p.mounted_set.as_ref()==Some(&l.set)) {
             return false;
         }
+        if opening && p.playing_segment.is_none()
+            && self.edit.show_run.as_ref().is_some_and(|run| staged(p, run))
+        {
+            return false;
+        }
         if self
             .edit
             .show_run
@@ -203,6 +220,29 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn secondary_show_is_available_privately_without_taking_it_live() -> Result<()> {
+        let mut p = RoomProject::demo();
+        p.enter_segment("native-show", "teaching")?;
+        let mut n = Session::default();
+        assert!(n.follow_show(&p, true));
+        let a = n.timeline_id().to_owned();
+        let second = p.production.shows["native-show"].clone();
+        p.production.shows.insert("evening".into(), second);
+        let mut scene = p.room_scenes[&p.active_scene].clone();
+        scene.mounted_show = Some("evening".into());
+        p.room_scenes.insert("second".into(), scene);
+        p.select_scene("second")?;
+        assert!(n.follow_show(&p, true));
+        assert_ne!(n.timeline_id(), a);
+        assert!(staged(&p, n.run_for_tab(&a).unwrap()));
+        n.switch_tab(&a);
+        assert!(!n.follow_show(&p, true));
+        assert_eq!(n.timeline_id(), a);
+        assert_eq!(mounted(&p), Some(("studio", "evening")));
+        Ok(())
+    }
+
     #[test]
     fn native_run_boundaries_undo_and_tab_switch() -> Result<()> {
         let mut p = RoomProject::demo();

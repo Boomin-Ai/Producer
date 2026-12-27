@@ -216,7 +216,8 @@ impl MotionScene {
                 && self.offset.unsigned_abs() < 100_000_000 && data.valid(t.duration)
                 && match &self.world {
                     None => self.inputs.is_empty(),
-                    Some(w) => self.inputs.len()<=2 && w.valid(self.inputs.len()) && w.environment.is_none()
+                    Some(w) => !data.layers.iter().any(|layer| matches!(layer.kind.as_str(),"lightWheel"|"evolution"))
+                       && self.inputs.len()<=2 && w.valid(self.inputs.len()) && w.environment.is_none()
                        && w.objects.iter().all(|o| matches!(o.mesh,crate::geometry::Mesh::Sphere | crate::geometry::Mesh::Torus | crate::geometry::Mesh::Panel | crate::geometry::Mesh::Disc)),
                 },
             ("web", None) => t.kind == "title" && self.inputs.is_empty() && self.world.is_none()
@@ -494,8 +495,8 @@ impl Title {
             }
             if let Some(c) = &mut scene.composition {
                 let delta = start as i128 - old_start as i128;
+                c.trim(old_start, start, duration, scene.offset);
                 scene.offset = (scene.offset as i128 + delta).clamp(-99_999_999,99_999_999) as i64;
-                c.trim(old_start, start, duration);
             }
             for onset in &mut scene.beats {
                 *onset = old_start.saturating_add(*onset).saturating_sub(start).min(duration.saturating_sub(1));

@@ -203,3 +203,44 @@ test('direct and layered paths keep native finishes and complete light probes',(
       assert.throws(()=>draw(invalid))
   }
 })
+
+test('Light Wheel keeps physical controls on the native clock and rejects invalid combinations', async () => {
+  const {readFile} = await import('node:fs/promises')
+  const {cues:[plan]} = JSON.parse(await readFile(new URL('../../examples/motion/light-wheel.json', import.meta.url)))
+  const {layers} = plan
+  const cue = {id:plan.id, text:plan.text, start:0, duration:570, composition:{layers}}
+  layers[4].keys = [{property:'angle',at:64,value:45,easing:'ease'}]
+  const {edit} = applyMotion(fixture(), [cue])
+  const result = edit.titles[0].style.motion.composition.layers
+  assert.deepEqual(result.map(l=>l.kind), ['lightWheel','shore','spray','atmosphere','dolly'])
+  assert.equal(result[4].keys[0].at,64)
+  for (const invalid of [[{...layers[0],speed:-1}], [{...layers[0],travelOrigin:1e10}],
+      [{...layers[0],keys:[{property:'speed',at:1,value:-1}]}],
+      [layers[0],{...layers[1],travelOrigin:2}], layers.slice(1), [...layers,{...layers[1],id:'extra'}],
+      [{...layers[0],shutter:180}], [layers[0],{...layers[2],keys:layers[4].keys}]]) {
+    assert.throws(()=>applyMotion(fixture(), [{...cue,composition:{layers:invalid}}]))
+  }
+})
+
+test('evolution, editable flight and an independent world clock use bounded controls', () => {
+  const compile = layers => applyMotion(fixture(), [{
+    id:'flight', start:0, duration:70, composition:{layers}
+  }]).edit.titles[0].style.motion.composition.layers
+  const machine = {id:'actor',kind:'evolution',speed:2,detail:.2,blur:.3}
+  const flight = {id:'rig',kind:'flight',speed:-2,keys:[
+    {property:'angle',at:30,value:45},{property:'angle',at:60,value:80}
+  ]}
+  const clock = {id:'world',kind:'clock',speed:1,keys:[
+    {property:'speed',at:0,value:1,easing:'hold'},
+    {property:'speed',at:20,value:0,easing:'hold'}
+  ]}
+  for(const actor of [machine,{...machine,kind:'lightWheel'}]) {
+    const result = compile([actor,clock,flight])
+    assert.equal(result[1].keys[1].value,0)
+    assert.equal(result[2].speed,-2)
+  }
+  for(const layers of [[flight],[clock],[machine,{id:'extra',kind:'lightWheel'}],
+    [machine,{...clock,speed:-1}],[machine,{...clock,keys:[{property:'speed',at:5,value:5}]}],
+    [machine,{...flight,keys:[{property:'blur',at:3,value:.2}]}],
+    [machine,flight,{...flight,id:'other'}]]) assert.throws(()=>compile(layers))
+})

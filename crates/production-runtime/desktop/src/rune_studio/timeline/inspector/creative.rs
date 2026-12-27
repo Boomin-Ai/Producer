@@ -271,12 +271,22 @@ fn animated_controls(
             _ => false,
         };
         let field = if !matches!(target, Target::Clip(..)) {
-            let unit = if rotate || name == "speed" { 1. } else { 100. };
+            let (wheel_unit, center) = if let Target::Layer(t, i) = &target {
+                let kind = &composition::layers(t)[*i].kind;
+                let center = if kind == "flight" && matches!(name, "x" | "y" | "detail") { 0.5 } else { 0. };
+                (composition::wheel_unit(kind, name), center)
+            } else { (None, 0.) };
+            let current = current - center;
+            let (unit, display) = match wheel_unit {
+                Some((factor,suffix)) => (factor,format!("{:.2}{suffix}",current*factor)),
+                None if rotate => (1.,format!("{current:.1}°")),
+                None if name=="speed" => (1.,format!("{current:+.3}")),
+                None => (100.,format!("{:.2}%",100.*current)),
+            };
             let step = if rotate { 0.1 } else { 0.0001 };
-            let display = if rotate { format!("{current:.1}°") }
-                else if name == "speed" { format!("{current:+.3}") }
-                else { format!("{:.2}%", 100. * current) };
-            geometry::number(s,label,label,label,current,min,max,step,default,unit,display,write.clone())
+            let apply = write.clone();
+            geometry::number(s,label,label,label,current,min-center,max-center,step,default-center,unit,display,
+                move |v| apply(v+center))
         } else if geometry {
             let caption = match name {
                 "x" if paired => "X", "y" if paired => "Y",

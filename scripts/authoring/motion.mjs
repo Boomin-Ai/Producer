@@ -110,6 +110,7 @@ function layered(c,profile) {
   })
   t.style.motion={design:'composition',composition:composition({seed:c.composition.seed??0,layers,duration:c.duration})}
   if(c.world!==undefined){
+    check(!layers.some(l=>['lightWheel','evolution'].includes(l.kind)),'choose one of Light Wheel or a mesh world')
     const inputs=c.inputs??[]
     check(Array.isArray(inputs)&&inputs.length<=2,'world inputs')
     validateGeometry(c.world,inputs.length)

@@ -291,6 +291,94 @@
       ],
       "type": "object"
     },
+    "Body": {
+      "additionalProperties": false,
+      "properties": {
+        "angularVelocity": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "dimensions": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "drag": {
+          "format": "float",
+          "type": "number"
+        },
+        "friction": {
+          "format": "float",
+          "type": "number"
+        },
+        "gravity": {
+          "format": "float",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mass": {
+          "format": "float",
+          "type": "number"
+        },
+        "objects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "position": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "restitution": {
+          "format": "float",
+          "type": "number"
+        },
+        "shape": {
+          "type": "string"
+        },
+        "velocity": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "objects",
+        "shape",
+        "dimensions",
+        "position",
+        "velocity",
+        "angularVelocity",
+        "mass",
+        "restitution",
+        "friction",
+        "gravity",
+        "drag"
+      ],
+      "type": "object"
+    },
     "Bus": {
       "enum": [
         "program",
@@ -685,6 +773,40 @@
         "hold"
       ],
       "type": "string"
+    },
+    "Dynamics": {
+      "additionalProperties": false,
+      "properties": {
+        "bodies": {
+          "items": {
+            "$ref": "#/$defs/Body"
+          },
+          "type": "array"
+        },
+        "duration": {
+          "format": "float",
+          "type": "number"
+        },
+        "impulses": {
+          "items": {
+            "$ref": "#/$defs/Impulse"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "duration",
+        "bodies",
+        "impulses"
+      ],
+      "type": "object"
     },
     "EnvelopeKey": {
       "additionalProperties": false,
@@ -1168,6 +1290,16 @@
         "cinematic": {
           "type": "boolean"
         },
+        "dynamics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dynamics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "environment": {
           "description": "Optional digest of a 2:1 equirectangular environment image in the room assets.",
           "type": [
@@ -1449,6 +1581,43 @@
       ],
       "type": "string"
     },
+    "Impulse": {
+      "additionalProperties": false,
+      "properties": {
+        "impulse": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "point": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "target": {
+          "type": "string"
+        },
+        "time": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "time",
+        "target",
+        "impulse",
+        "point"
+      ],
+      "type": "object"
+    },
     "Ink": {
       "additionalProperties": false,
       "properties": {
@@ -1588,6 +1757,30 @@
           },
           "required": [
             "glb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "streamClip": {
+              "properties": {
+                "digest": {
+                  "type": "string"
+                },
+                "directory": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "digest",
+                "directory"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "streamClip"
           ],
           "type": "object"
         },

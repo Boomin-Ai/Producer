@@ -1262,6 +1262,7 @@ pub(in crate::rune_studio) fn overlay(
     height: f32,
 ) -> El {
     let n = &s.nle;
+    if flight::active(s) { return flight::overlay(monitor, portrait, width, height); }
     if !n.ui.crop_handles || titles::selected(s).is_some() {
         return creative::canvas(s, monitor, width, height);
     }

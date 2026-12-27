@@ -126,9 +126,22 @@ impl Frame {
         let turn=pose.angle.value(local);
         let (sin,cos)=turn.to_radians().sin_cos();
         let opacity=(t.sample("opacity",local)*(1.+pose.opacity.value(local))).clamp(0.,1.);
-        let mut f=Self{seed:c.seed,seconds:((local as i128+scene.offset as i128) as f64/fps as f64).max(0.) as f32,count:c.layers.len() as u32,layers:[[0.;164];16]};
+        // The contact pass integrates at the frame midpoint. Keep the source
+        // offset in frame space so a trim and a seek reconstruct the same spray.
+        let midpoint = if c.layers.iter().any(|l| matches!(l.kind.as_str(),"lightWheel"|"evolution")) {0.5} else {0.};
+        // Timeline keys can still move the camera when scene time is stationary.
+        // Integrate in frame units so forward playback and direct seeks agree.
+        let clock = c.layers.iter().find(|l| l.kind=="clock");
+        let elapsed = local as f64 + midpoint;
+        let world = clock.map_or(scene.offset as f64 + elapsed,
+            |rate| rate.wheel_travel(scene.offset,elapsed)).max(0.);
+        let seconds = (world / fps as f64) as f32;
+        // Camera, transformation and material keys always live at their
+        // editable timeline positions, even on a still world.
+        let mut f=Self{seed:c.seed,seconds,count:c.layers.len() as u32,layers:[[0.;164];16]};
         for (i,l) in c.layers.iter().enumerate(){
-            let v=|p|l.sample(p,local);
+            let actor = matches!(l.kind.as_str(),"lightWheel"|"evolution");
+            let v=|p| l.sample(p,local);
             let transform=|offset:f64|{
                 let sample=|name|l.subframe(name,local,offset);
                 let (span_x,span_y)=if l.lock_spacing {(w.min(h),w.min(h))}else{(w,h)};
@@ -138,22 +151,43 @@ impl Frame {
                 let y=t.sample("y",local)+pose.y.value(local)+(dx*sin+dy*cos)/h as f64;
                 [x as f32,y as f32,(sample("size")*sx.abs()) as f32,(sample("angle")+turn) as f32]
             };
-            let center=transform(0.);
-            let [x,y,size,angle]=center;
-            let width=v("width")*(sy.abs()/sx.abs().max(0.00001));
             let index=MOTION_KINDS.iter().position(|p|*p==l.kind).context("Unrecognized drawing primitive")?;
             // The native pipeline mask has 32 slots. The particle and environment
             // kernels share slot 31, distinguished by the otherwise unused form.
             let variant = match l.kind.as_str() {
-                "skyline" => 1., "rain" => 2., "lens" => 3., _ => 0.,
+                "skyline" => 1., "rain" => 2., "lens" => 3.,
+                "lightWheel" => 4., "shore" => 5., "spray" => 6., "atmosphere" => 7., "dolly" => 8., "flight" => 9., "clock" => 10., "evolution" => 11.,
+                _ => 0.,
             };
+            // Shore, spray, lighting and camera store physical controls, not
+            // screen poses. A portrait reframe must not change the material.
+            let auxiliary = variant >= 5. && !actor;
+            let center=if auxiliary {
+                ["x","y","size","angle"].map(|p|v(p) as f32)
+            } else {transform(0.)};
+            let [x,y,size,angle]=center;
+            let width=if auxiliary {v("width")} else {v("width")*(sy.abs()/sx.abs().max(0.00001))};
+            let alpha=if variant>=4. {v("opacity")} else {v("opacity")*opacity};
             let index = if variant > 0. {31} else {index};
             let [r,g,b]=rgb(&l.color)?;
             let [a,d,e]=rgb(&l.accent)?;
             f.layers[i][..16].copy_from_slice(&[index as f32,x,y,size,angle,
-              (v("opacity")*opacity) as f32,width.clamp(0.,1.) as f32,v("speed") as f32,v("detail") as f32,
+              alpha as f32,width.clamp(0.,1.) as f32,v("speed") as f32,v("detail") as f32,
               r,g,b,a,d,e,i as f32]);
             let row=&mut f.layers[i];
+            if actor {
+                row[3]=(v("size")*sx.abs()) as f32;
+                // Scene opacity is distinct from emissive intensity. Keep the
+                // source composition span so stacked scenes never share knobs.
+                row[26]=1.-opacity as f32;
+                row[27]=i as f32;
+                row[28]=c.layers.len() as f32;
+            }
+            if actor && (clock.is_some() || l.travel_origin!=0. || l.keys.iter().any(|k|k.property=="speed")) {
+                let distance=l.clocked_travel(clock,scene.offset,elapsed);
+                row[24]=if seconds>0. { (distance/fps as f64).max(0.) as f32 } else {0.};
+                row[25]=1.;
+            }
             if variant > 0. {
                 row[20]=variant;
                 row[22]=v("blur") as f32;
@@ -194,6 +228,106 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flight_animates_on_a_frozen_world_and_cuts_seek_in_both_formats() -> Result<()> {
+        use producer_production_contract::editorial::{put_key, Composition, MotionLayer, MotionScene};
+        let mut layers = ["evolution", "clock", "flight"].map(|kind| MotionLayer {
+            id: kind.into(), kind: kind.into(), ..Default::default()
+        });
+        for (at, rate) in [(0,1.), (30,0.), (90,1.)] {
+            put_key(&mut layers[1].keys,"speed",at,rate);
+            layers[1].keys.last_mut().unwrap().easing = "hold".into();
+        }
+        put_key(&mut layers[0].keys,"speed",0,1.);
+        put_key(&mut layers[0].keys,"speed",120,3.);
+        put_key(&mut layers[0].keys,"detail",0,0.);
+        put_key(&mut layers[0].keys,"detail",120,1.);
+        put_key(&mut layers[2].keys,"angle",0,0.);
+        put_key(&mut layers[2].keys,"angle",120,180.);
+        let mut title = Title {
+            kind:"title".into(), text:"Flight".into(), duration:180,
+            x:0.5, y:0.5, size:0.1, ..Default::default()
+        };
+        title.style.motion = Some(MotionScene {
+            design:"composition".into(),
+            composition:Some(Composition {seed:7,layers:layers.to_vec()}),
+            ..Default::default()
+        });
+        let mut cut = title.clone();
+        cut.trim_to(45,135);
+        for (w,h) in [(1920,1080),(1080,1920)] {
+            let still = Frame::sample(&title,30,60,w,h)?;
+            assert_eq!(still.seconds,1.);
+            assert_eq!(still.layers[0][24],1.25);
+            assert_eq!(still.layers[0][8],0.5);
+            assert_eq!(still.layers[2][4],90.);
+            let earlier = Frame::sample(&title,30,30,w,h)?;
+            assert_eq!(still.seconds,earlier.seconds);
+            assert_eq!(still.layers[0][24],earlier.layers[0][24]);
+            assert_ne!(still.layers[2][4],earlier.layers[2][4]);
+            for at in [60,119,45,89,91,90] {
+                let expected = Frame::sample(&title,30,at,w,h)?;
+                let actual = Frame::sample(&cut,30,at-45,w,h)?;
+                assert_eq!(expected.seconds, actual.seconds);
+                assert_eq!(expected.layers, actual.layers);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wheel_keyframes_project_one_clock_and_keep_shared_materials() -> Result<()> {
+        use producer_production_contract::editorial::{
+            put_key, Composition, MotionLayer, MotionScene, TitlePlacement,
+        };
+        let mut layers = MotionLayer::WHEEL_KINDS.map(|kind| MotionLayer {
+            id: kind.into(), kind: kind.into(), ..Default::default()
+        });
+        layers[0].size = 0.5;
+        layers[0].speed = 2.9;
+        layers[0].color = "#FF6110".into();
+        layers[1].speed = 5.8;
+        put_key(&mut layers[0].keys,"speed",0,1.);
+        put_key(&mut layers[0].keys,"speed",60,3.);
+        put_key(&mut layers[1].keys,"detail",0,0.);
+        put_key(&mut layers[1].keys,"detail",60,1.);
+        put_key(&mut layers[4].keys,"angle",0,-45.);
+        put_key(&mut layers[4].keys,"angle",60,45.);
+        let mut title = Title {
+            kind:"title".into(), text:"Light Wheel".into(), duration:570,
+            x:0.5, y:0.5, size:0.1, ..Default::default()
+        };
+        title.style.motion = Some(MotionScene {
+            design:"composition".into(),
+            composition: Some(Composition {seed:7,layers:layers.to_vec()}),
+            ..Default::default()
+        });
+        title.style.portrait = Some(TitlePlacement {x:0.4,y:0.6,size:0.08});
+        let wide = Frame::sample(&title,30,15,1920,1080)?;
+        let tall = Frame::sample(&title,30,15,1080,1920)?;
+        assert_eq!(wide.seconds, 15.5_f32/30.);
+        assert_eq!(wide.seconds,tall.seconds);
+        assert_eq!(wide.count,5);
+        for i in 0..5 {
+            assert_eq!(wide.layers[i][0],31.);
+            assert_eq!(wide.layers[i][20],(i+4) as f32);
+        }
+        assert_eq!(&wide.layers[0][1..4], &[0.5,0.5,0.5]);
+        assert_eq!(&tall.layers[0][1..4], &[0.4,0.6,0.4]);
+        assert_eq!(wide.layers[0][25],1.);
+        assert_eq!(wide.layers[0][24],tall.layers[0][24]);
+        assert!((wide.layers[0][24]-(15.5+15.5*15.5/60.)/30.).abs()<1e-6);
+        assert_eq!(&wide.layers[1..5], &tall.layers[1..5]);
+        assert_eq!(wide.layers[1][7],5.8);
+        assert_eq!(wide.layers[1][8],0.25);
+        assert_eq!(wide.layers[4][4],-22.5);
+        title.trim_to(10,560);
+        let trimmed = Frame::sample(&title,30,5,1920,1080)?;
+        assert_eq!(wide.seconds,trimmed.seconds);
+        assert_eq!(wide.layers,trimmed.layers);
+        Ok(())
+    }
+
     #[test]
     #[ignore = "Requires access to a Metal device"]
     fn motion_metal_pipeline_availability() -> Result<()> {

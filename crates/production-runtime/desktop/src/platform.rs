@@ -79,6 +79,12 @@ pub struct TextSpec {
     pub align: u32,
     pub single_line: u32,
 }
+/// Borrowed only during the synchronous nr_text_cache call.
+#[repr(C)]
+pub struct ClipBytes {
+    pub bytes: *const u8,
+    pub length: usize,
+}
 #[repr(C)]
 pub struct GraphSpec {
     pub geometry: *const c_char,
@@ -89,6 +95,8 @@ pub struct GraphSpec {
     pub inputs: [i32; 2],
     pub params: [f32; 4],
     pub groups: u64,
+    pub clips: *const ClipBytes,
+    pub clip_count: usize,
 }
 #[repr(C)]
 pub(crate) struct GraphParams {
@@ -435,7 +443,12 @@ impl PosterFrames {
 #[cfg(debug_assertions)]
 type GraphStamps = Arc<OnceLock<[Mutex<Vec<(f64, f64, u64)>>; 5]>>;
 
+#[cfg(debug_assertions)]
+pub(crate) mod frame_trace;
+
 pub struct Shared {
+    #[cfg(debug_assertions)]
+    pub(crate) frame_trace: Option<frame_trace::Trace>,
     // A single Studio reader observes the completed output pair. The token
     // coalesces automatically if the reader is already processing the last one.
     pub(crate) monitor_reader: OnceLock<std::thread::Thread>,
@@ -486,6 +499,8 @@ impl Shared {
                 monitor_reader: OnceLock::new(),
                 #[cfg(debug_assertions)]
                 graph_stamps: Default::default(),
+                #[cfg(debug_assertions)]
+                frame_trace: frame_trace::Trace::enabled(),
                 poster_frames: OnceLock::new(),
                 statuses: std::array::from_fn(|_| Mutex::new(String::new())),
                 first_revision_at: Default::default(),
@@ -650,6 +665,8 @@ extern "C" fn frame_callback(
             }
         }
     }
+    #[cfg(debug_assertions)]
+    let size = (frame.width, frame.height);
     if let Ok(mut slot) = shared.frames[index].try_lock() {
         if index >= 3 && slot.as_ref().map(|f| f.generation) != Some(generation) {
             shared.first_revision_at[index - 3].store(host_time().to_bits(), Ordering::Relaxed);
@@ -657,6 +674,10 @@ extern "C" fn frame_callback(
         let previous = slot.replace(frame);
         shared.counts[index].fetch_add(1, Ordering::Relaxed);
         drop(slot);
+        #[cfg(debug_assertions)]
+        if let Some(trace) = shared.frame_trace.as_ref().filter(|_| index >= 3) {
+            trace.mark(false, index - 3, at, generation, size.0, size.1);
+        }
         #[cfg(debug_assertions)]
         if let Some(stamps) = shared.graph_stamps.get() {
             let channel = match index { 0 => Some(0), 3 | 4 => Some(index-2), _ => None };

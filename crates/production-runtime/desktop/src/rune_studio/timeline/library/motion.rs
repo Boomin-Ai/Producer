@@ -8,7 +8,7 @@ use producer_production_contract::{
 };
 use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 
-const STARTERS: &[&str] = &["Pressure", "Stardust", "Solar tide"];
+const STARTERS: &[&str] = &["Pressure", "Stardust", "Solar tide", "Light Wheel", "Evolution"];
 
 // A Set can contain independent scenes for different layouts. Prefer the
 // mounted landscape view, then fall back to the first reusable geometry.
@@ -136,6 +136,11 @@ fn starter(name: &str, fps: u32) -> Option<Title> {
         ..Default::default()
     };
     let layers = match name {
+        "Light Wheel" | "Evolution" => MotionLayer::WHEEL_KINDS.into_iter()
+            .map(|kind| if name == "Evolution" && kind == "lightWheel" { "evolution" } else { kind })
+            .chain(["flight","clock"])
+            .map(crate::rune_studio::timeline::inspector::creative::composition::new_layer)
+            .collect(),
         "Pressure" => pressure(fps),
         "Stardust" => vec![
             MotionLayer {
@@ -184,7 +189,7 @@ fn starter(name: &str, fps: u32) -> Option<Title> {
     let mut t = Title {
         kind: "title".into(),
         text: name.into(),
-        duration: u64::from(fps) * 4,
+        duration: u64::from(fps) * if matches!(name, "Light Wheel" | "Evolution") {19} else {4},
         x: 0.5,
         y: 0.5,
         size: 0.1,
@@ -463,6 +468,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wheel_starter_is_editable_without_input_footage() {
+        for fps in [24, 30, 60] {
+            let title = starter("Light Wheel", fps).unwrap();
+            let motion = title.style.motion.as_ref().unwrap();
+            assert_eq!(title.duration, 19 * u64::from(fps));
+            assert!(motion.valid_for(&title));
+            assert!(motion.inputs.is_empty() && motion.world.is_none());
+            let layers = &motion.composition.as_ref().unwrap().layers;
+            assert_eq!(layers.iter().map(|l|l.kind.as_str()).collect::<Vec<_>>(), MotionLayer::WHEEL_KINDS.into_iter().chain(["flight","clock"]).collect::<Vec<_>>());
+            assert_eq!(layers[0].color, "#FF6110");
+            assert_eq!(layers[0].speed, 2.9);
+            assert_eq!(layers[1].speed, 5.8);
+        }
+    }
+
+    #[test]
     fn pressure_starter_keeps_its_impulses_aligned_and_editable() {
         for fps in [24, 25, 30, 60] {
             let title = starter("Pressure", fps).unwrap();
@@ -517,6 +538,9 @@ mod tests {
             assert_eq!(t.duration, 121);
             let motion = t.style.motion.as_ref().unwrap();
             assert!(motion.valid_for(&t));
+            let mut mixed = motion.clone();
+            mixed.composition = starter("Light Wheel", 24).unwrap().style.motion.unwrap().composition;
+            assert!(!mixed.valid_for(&t));
             assert_eq!(motion.inputs.first().map(String::as_str), asset);
             let world = motion.world.as_ref().unwrap();
             assert!(world.environment.is_none());

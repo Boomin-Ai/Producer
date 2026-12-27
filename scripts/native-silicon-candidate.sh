@@ -82,6 +82,7 @@ test)
   trap 'rm -f "$bin/studio-tests"' EXIT
   PRODUCER_MOTION_HOST="$app/Contents/Resources/ProducerMotion" \
     "$bin/studio-tests" --ignored packaged_motion_renders_both_orientations --nocapture
+  bash scripts/test-native-media.sh "$bin"
   "$bin/studio-tests" --test-threads=2 --nocapture &
   test_pid=$!
   for ((n=0; n<300; n++)); do

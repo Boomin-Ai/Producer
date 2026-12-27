@@ -1501,3 +1501,21 @@ fragment float4 motion_overlay(MotionVertex vertexIn [[stage_in]],
     return rgba;
 }
 #endif
+
+#ifdef __METAL_VERSION__
+fragment float4 motion_compute_overlay(MotionVertex v [[stage_in]],
+                                       texture2d<float,access::read> image [[texture(0)]]) {
+    float4 p=image.read(uint2(v.position.xy));
+    return float4(p.rgb*p.a,p.a);
+}
+// Ordinary Motion artwork can still be layered above a compute scene.
+kernel void motion_compute_composite(constant MCFrame &frame [[buffer(0)]],
+                                     constant MCLayer *layers [[buffer(1)]],
+                                     texture2d<float,access::read_write> image [[texture(0)]],
+                                     constant float &opacity [[buffer(2)]],
+                                     uint2 gid [[thread_position_in_grid]]) {
+    float4 p=image.read(gid)*opacity;
+    for (uint i=0;i<frame.count;i++) p=mcLayer(p,float2(gid)+.5f,layers+i);
+    image.write(float4(p.xyz/max(p.w,.00001f),p.w),gid);
+}
+#endif

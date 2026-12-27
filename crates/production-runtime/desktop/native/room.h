@@ -1,5 +1,8 @@
 #include <stdint.h>
 #include <stddef.h>
+// Per geometry pass. Graph outputs and group selectors keep their independent 64-slot ABI.
+#define NR_GEOMETRY_OBJECTS 128
+#define NR_GEOMETRY_CLIP_BYTES (64u * 1024u * 1024u)
 int nr_opaque_controls_preferred(void);
 typedef void (*NRFrameCallback)(void*, uint32_t, void*, double, uint64_t);
 typedef void (*NRAudioCallback)(void*, const float*, uint32_t, double);
@@ -21,7 +24,8 @@ void nr_camera_device(void*,const char*);
 void nr_capture(void*, int, int, int);
 void nr_capture_stop(void*, int);
 typedef struct { const uint8_t *rgba; const char *value; uint32_t width,height; float font_size; uint32_t weight,align,single_line; } NRText;
-typedef struct { const char *geometry,*source,*entry; uint32_t width,height; int32_t inputs[2]; float params[4]; uint64_t groups; } NRGraphSpec;
+typedef struct { const uint8_t *bytes; size_t length; } NRClipBytes;
+typedef struct { const char *geometry,*source,*entry; uint32_t width,height; int32_t inputs[2]; float params[4]; uint64_t groups; const NRClipBytes *clips; size_t clipCount; } NRGraphSpec;
 void *nr_text_cache(const NRText*,size_t,const NRGraphSpec*,size_t,char*,size_t);
 typedef struct { uint32_t slot; float values[4]; } NRGraphParams;
 void *nr_text_cache_params(void*,const NRGraphParams*,size_t);

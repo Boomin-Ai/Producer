@@ -1,4 +1,5 @@
 //! Authorable resources for the depth-tested geometry profile.
+pub mod dynamics;
 pub mod graph;
 use crate::{validate::valid_id, Id};
 use schemars::JsonSchema;
@@ -17,6 +18,8 @@ pub struct GeometryScene {
     /// Shared object and lighting drivers. Static scenes need no graph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<graph::SceneGraph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<dynamics::Dynamics>,
     pub objects: Vec<MeshInstance>,
     pub camera: Vec<ShotKey>,
     pub portrait_camera: Option<Vec<ShotKey>>,
@@ -72,7 +75,7 @@ fn tube_radius() -> f32 { 0.04 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub enum Mesh { Sphere, Torus, Panel, Disc, Glb { digest: String }, VertexClip { digest: String, #[serde(default)] phase: f32 } }
+pub enum Mesh { Sphere, Torus, Panel, Disc, Glb { digest: String }, StreamClip { digest: String, directory: String }, VertexClip { digest: String, #[serde(default)] phase: f32 } }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -100,12 +103,14 @@ impl GeometryScene {
         self.far_clip.is_none_or(|v| (1.0..=8000.).contains(&v))
         && self.haze.is_none_or(|v| (0.0..=1.).contains(&v))
         && self.environment.as_ref().is_none_or(|v|v.len()==64 && v.bytes().all(|b|b.is_ascii_hexdigit()))
-        && (1..=64).contains(&self.objects.len()) && path(&self.camera)
+        && (1..=128).contains(&self.objects.len()) && path(&self.camera)
+        && self.dynamics.as_ref().is_none_or(|d| d.valid(&self.objects))
         && self.graph.as_ref().is_none_or(|graph| graph.valid(&self.objects))
         && self.portrait_camera.as_ref().is_none_or(|keys|path(keys))
         && bounded(&self.ambient,0.,1.) && bounded(&self.light_color,0.,4.)
         && bounded(&self.light_direction,-1.,1.) && self.light_direction.iter().any(|v|v.abs()>0.001)
-        && self.objects.iter().all(|o| (!matches!(&o.mesh, Mesh::Glb { digest } | Mesh::VertexClip { digest, .. } if digest.len()!=64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()))) && !matches!(&o.mesh,Mesh::VertexClip{phase,..} if !(0.0..=600.0).contains(phase)) && valid_id(&o.id) && ids.insert(&o.id)
+        && self.objects.iter().all(|o| (!matches!(&o.mesh, Mesh::Glb { digest } | Mesh::StreamClip { digest, .. } | Mesh::VertexClip { digest, .. } if digest.len()!=64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()))) && !matches!(&o.mesh,Mesh::VertexClip{phase,..} if !(0.0..=600.0).contains(phase)) && !matches!(&o.mesh, Mesh::StreamClip { directory, .. } if directory.len()!=64 || !directory.bytes().all(|c|c.is_ascii_hexdigit()) || o.rotation != [0.;3])
+            && valid_id(&o.id) && ids.insert(&o.id)
             && bounded(&o.position,-1000.,1000.) && bounded(&o.scale,0.001,1000.)
             && bounded(&o.rotation,-3600.,3600.) && bounded(&o.color,0.,1.)
             && (0.0..=1.).contains(&o.metallic) && (0.02..=1.).contains(&o.roughness)

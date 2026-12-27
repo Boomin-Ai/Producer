@@ -145,7 +145,7 @@ pub(super) fn explain_invalid(title: &Title) -> Result<()> {
     );
     if let Some(world) = &scene.world {
         ensure!(scene.inputs.len() <= 2 && world.valid(scene.inputs.len()),
-            "Check Motion world lighting, mesh IDs, screen inputs, scales, materials and camera path. Use 1–64 objects and 2–32 keys starting at zero seconds with fov 12–110.");
+            "Check Motion world lighting, mesh IDs, screen inputs, scales, materials and camera path. Use 1–128 objects and 2–32 keys starting at zero seconds with fov 12–110.");
         ensure!(world.environment.is_none() && world.objects.iter().all(|mesh| matches!(mesh.mesh,
             producer_production_contract::geometry::Mesh::Sphere | producer_production_contract::geometry::Mesh::Torus |
             producer_production_contract::geometry::Mesh::Panel | producer_production_contract::geometry::Mesh::Disc)),

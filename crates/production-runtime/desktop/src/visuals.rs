@@ -20,6 +20,7 @@ use std::{ffi::CString, sync::Arc};
 
 pub const MAX_DRAWS: usize = 1024;
 mod controller;
+mod liveness;
 // Budget for intermediate color, layer and depth surfaces per output. An
 // eight-pass 1080p graph also needs space for its layer textures.
 const MAX_GRAPH_SURFACE_PIXELS: u64 = 32 * 1024 * 1024;
@@ -366,6 +367,7 @@ impl Visuals {
         let mut cue_inputs = std::collections::BTreeMap::<String, u16>::new();
         let mut programs = std::collections::HashMap::new();
         let mut graph_specs = Vec::<crate::platform::GraphSpec>::new();
+        let mut clips = crate::glb::ClipArena::default();
         let mut bindings = Vec::new();
         let mut pass_labels = Vec::new();
         let mut terminal = [None; 2];
@@ -644,23 +646,25 @@ impl Visuals {
                     "invalid graph surface size at {}",
                     graph
                 );
-                graph_pixels +=
-                    u64::from(width) * u64::from(height) * definition.passes.len() as u64;
+                let live = liveness::required(&definition.passes);
+                let pass_count = live.iter().filter(|&&needed| needed).count();
+                graph_pixels += u64::from(width) * u64::from(height) * pass_count as u64;
                 anyhow::ensure!(
-                    graph_pixels <= graph_pixel_limit && first + definition.passes.len() <= 64,
+                    graph_pixels <= graph_pixel_limit && first + pass_count <= 64,
                     "graph target budget exceeded at {}",
                     graph
                 );
                 let mut layers = std::collections::BTreeMap::<u64, i32>::new();
                 let mut produced = std::collections::HashMap::new();
-                for pass in &definition.passes {
+                for (pass, needed) in definition.passes.iter().zip(live) {
+                    if !needed { continue; }
                     let inputs=pass.inputs();
                     let (id, geometry, source, entry, mut params) = match pass {
                         GraphPass::Composite { .. } => bail!("composite must be a terminal layout graph"),
                         GraphPass::Geometry { id,scene,.. } => {
                             graph_pixels += u64::from(width) * u64::from(height);
                             anyhow::ensure!(graph_pixels <= graph_pixel_limit,"geometry depth target exceeds graph budget");
-                            strings.push(CString::new(crate::glb::prepare(root, scene)?)?);
+                            strings.push(CString::new(crate::glb::prepare(root, scene, &mut clips)?)?);
                             (id,strings.last().unwrap().as_ptr(),c_geometry_shader(),std::ptr::null(),[0.;4])
                         }
                         GraphPass::Fragment {id,shader,params,fields:bindings,..} => {
@@ -678,6 +682,9 @@ impl Visuals {
                     };
                     let mut reads = [-1; 2];
                     for (index, input) in inputs.iter().enumerate() {
+                        if matches!(input, GraphInput::Pass { .. }) && !liveness::reads(pass, index) {
+                            continue;
+                        }
                         reads[index] = match input {
                             GraphInput::Layers { nodes } => {
                                 anyhow::ensure!(
@@ -712,7 +719,7 @@ impl Visuals {
                                         height,
                                         inputs: [-1; 2],
                                         params: [0.; 4],
-                                        groups: mask,
+                                        groups: mask, clips: std::ptr::null(), clip_count: 0,
                                     });
                                     layers.insert(mask, index);
                                     136 + index
@@ -757,7 +764,7 @@ impl Visuals {
                         height,
                         inputs: reads,
                         params,
-                        groups: 0,
+                        groups: 0, clips: std::ptr::null(), clip_count: 0,
                     });
                 }
                 let mut marker = Draw::solid([0., 0., 1., 1.], [0.; 4]);
@@ -798,7 +805,13 @@ impl Visuals {
             let slots = [find("host")?,find("cohost")?].map(|entry| entry.content.filter(|d| d.kind == 1).map(|d| d.source as usize));
             Some(PodcastPair { rects, slots })
         });
+        let clip_views = clips.views();
+        for spec in &mut graph_specs {
+            spec.clips = clip_views.as_ptr();
+            spec.clip_count = clip_views.len();
+        }
         let text = TextCache::with_graphs(&specs, &graph_specs)?;
+        drop(clips);
         Ok(Self {
             schedule: Vec::new(),
             host_shots: [None, None],

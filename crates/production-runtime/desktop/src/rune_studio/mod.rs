@@ -270,7 +270,17 @@ impl Live {
     }
     fn refresh(&mut self, switching: bool) -> bool {
         if self.updated.elapsed() < Duration::from_millis(150) {
-            return false;
+            // Keep expensive project snapshots throttled, but never hold a take
+            // or a transport edge behind the housekeeping timer. No wait on
+            // the control thread and no clone for an ordinary motion tick.
+            let transport_changed = self.handle.snapshot.try_lock().is_ok_and(|now| {
+                (now.program_kind == "show" || self.snapshot.program_kind == "show")
+                    && (now.program_revision != self.snapshot.program_revision
+                        || now.program_playing != self.snapshot.program_playing)
+            });
+            if !transport_changed {
+                return false;
+            }
         }
         if let Ok(media) = self.handle.media.try_lock() {
             if let Some(media) = media.as_ref() {
@@ -845,6 +855,7 @@ impl Studio {
         accounts |= panels::poll_controller_text(self);
         accounts |= panels::poll_controller_scrubs(self);
         accounts |= panels::viewpoint::hotkeys::tick(self, tx);
+        accounts |= timeline::flight::tick(self, tx);
         accounts |= panels::viewpoint::poll(self);
         accounts |= self.brand_review.poll();
         accounts |= brand_review::sync_grid(self);
@@ -917,7 +928,13 @@ impl Studio {
                     }
                 }
             }
-            l.sync_monitor_outputs(self.nle.private(), self.editor.is_some());
+            // A paused tab for the mounted set can be taken to Program at
+            // any frame. Keep its independent output surfaces warm while the
+            // private picture stays selected. Only follow_program changes
+            // the visible monitor. Unrelated timelines retain the idle path.
+            let standby = !self.nle.playing && self.nle.edit.show_run.as_ref()
+                .is_some_and(|run| project.mounted_set.as_ref() == Some(&run.set));
+            l.sync_monitor_outputs(self.nle.private() && !standby, self.editor.is_some());
             let notice = if self.error.is_empty() { l.snapshot.error.as_deref() } else { Some(self.error.as_str()) };
             accounts |= self.desk_ui.observe(&self.nle, &project.canvas, l.snapshot.recording,
                 channels::health(&l.broadcast_view.0).0, self.activity, notice);
@@ -1144,11 +1161,19 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         desk_view(s, cx)
     });
     let root = if cx.is_full_screen() { content } else { window_edges(content) };
-    root.on_key_up(panels::viewpoint::hotkeys::release)
-        .on_window_focus(|s: &mut Studio, focused, _| {
-            if !focused { panels::viewpoint::hotkeys::finish(s, true); }
+    root.on_key_up(|s: &mut Studio, event, tx| {
+            timeline::flight::release(s, event) || panels::viewpoint::hotkeys::release(s, event, tx)
         })
-        .on_any_press(|s: &mut Studio, _, _, _| panels::viewpoint::hotkeys::finish(s, true))
+        .on_window_focus(|s: &mut Studio, focused, _| {
+            if !focused {
+                panels::viewpoint::hotkeys::finish(s, true);
+                timeline::flight::leave(s, true);
+            }
+        })
+        .on_any_press(|s: &mut Studio, _, _, _| {
+            panels::viewpoint::hotkeys::finish(s, true);
+            timeline::flight::finish(s);
+        })
 }
 
 // Keep the perimeter outside the dock layout so panels never reserve space for a grip.

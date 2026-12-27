@@ -74,13 +74,27 @@ function keys(items, duration, bounds, where) {
   }
 }
 export function composition(cue) {
+  const controls = new Set()
   const ids = new Set()
   for (const layer of list(cue.layers, 1, 16, 'layers')) {
-    fields(layer, ['id', 'kind', 'shutter', 'blend', 'color', 'accent', 'keys', 'nodes', 'pose', 'brush', 'invert', 'strokeOnly', 'form', 'finish', 'environment', 'lockSpacing', ...Object.keys(layerBounds)], 'layer')
+    fields(layer, ['id', 'kind', 'travelOrigin', 'shutter', 'blend', 'color', 'accent', 'keys', 'nodes', 'pose', 'brush', 'invert', 'strokeOnly', 'form', 'finish', 'environment', 'lockSpacing', ...Object.keys(layerBounds)], 'layer')
     requireThat(typeof layer.id === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(layer.id)
       && !ids.has(layer.id), 'Invalid or duplicate layer ID')
     ids.add(layer.id)
     oneOf(layer.kind, motionKinds, 'layer.kind')
+    if ('travelOrigin' in layer) {
+      requireThat(['lightWheel','clock','evolution'].includes(layer.kind), 'Travel origin requires a moving object or clock')
+      range(layer.travelOrigin, [-1e9, 1e9], 'travelOrigin')
+    }
+    if (layer.kind === 'clock' && 'speed' in layer) range(layer.speed, [0, 4], 'simulation rate')
+    if (['lightWheel','evolution'].includes(layer.kind) && 'speed' in layer) range(layer.speed, [0, 10], 'wheel speed')
+    const params = properties.wheelProperties[layer.kind]
+    if (params) {
+      requireThat(!controls.has(layer.kind), 'Duplicate Light Wheel control ' + layer.kind)
+      controls.add(layer.kind)
+      requireThat(!layer.shutter && !layer.lockSpacing && (!layer.blend || layer.blend === 'normal'),
+        'Light Wheel controls use the shared scene blend and clock')
+    }
     if ('lockSpacing' in layer) requireThat(typeof layer.lockSpacing === 'boolean', 'Invalid lockSpacing')
     if ('environment' in layer) {
       requireThat(layer.kind === 'path', 'Only paths accept lighting probes')
@@ -125,8 +139,14 @@ export function composition(cue) {
       ? ['normal'] : ['normal', 'screen', 'multiply', 'add', 'difference'], 'layer.blend')
     bounded(layer, layerBounds, layer.id)
     for (const k of ['color', 'accent']) if (k in layer) color(layer[k], layer.id + '.' + k)
-    if ('keys' in layer) keys(layer.keys, cue.duration, layerBounds, layer.id)
+    if ('keys' in layer) {
+      const allowed = params ? Object.fromEntries(params.map(k=>[k,layerBounds[k]])) : layerBounds
+      if (layer.kind === 'clock') allowed.speed = [0, 4]
+      if (['lightWheel','evolution'].includes(layer.kind)) allowed.speed = [0, 10]
+      keys(layer.keys, cue.duration, allowed, layer.id)
+    }
   }
+  requireThat(!controls.size || (controls.has('lightWheel') !== controls.has('evolution')), 'Add a lightWheel or evolution layer to this composition, one only')
   return {seed: int('seed' in cue ? cue.seed : 0, 0, 0xffffffff, 'seed'), layers: cue.layers}
 }
 

@@ -57,8 +57,8 @@ amount and live lighting remain editable in Producer.
   before export. Degenerate normals, singular transforms and topology changes
   fail the bake.
 - Maximum input file size is 512 MiB. Clips allow 2–600 samples at 1–120 fps,
-  65,535 face corners and 100,000 triangles. The 32 MiB native limit applies
-  across distinct vertex clips in the scene. One clip requires
+  65,535 face corners and 100,000 triangles. This importer limits a bake
+  to 32 MiB. A native scene accepts 64 MiB across distinct vertex clips. One clip requires
   `16 + 12 × triangles + (4 + 16 × frames) × corners` bytes.
 - The process times out after 180 seconds. A failed bake leaves no partial
   published clip. Run `python3 -B scripts/authoring/test_blender_bake.py -v`
