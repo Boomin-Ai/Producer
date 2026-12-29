@@ -55,9 +55,9 @@ function refreshPlay() {
   play.setAttribute("aria-label", (active ? "Pause" : "Play") + " Light Wheel");
   if (!active) v.pause();
   else if (!switching) {
-    const id = token;
+    const current = sources.get(v);
     v.play().catch((error) => {
-      if (id === token && error.name !== "AbortError") {
+      if (current === sources.get(v) && error.name !== "AbortError") {
         playing = false;
         refreshPlay();
       }
