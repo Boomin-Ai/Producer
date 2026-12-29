@@ -18,8 +18,7 @@ let light = "amber",
   frame = matchMedia("(max-width:700px)").matches ? "tall" : "wide",
   moment = 128 / 30,
   playing = false,
-  tracking = false,
-  token = 0;
+  tracking = false;
 let switching = false,
   previous = null,
   lastCount = 0,
@@ -73,8 +72,59 @@ function updateStudio() {
     { wheel: "Light Wheel", score: "Hot Wax", depth: "Undertow" }[type] +
     " in Producer Dev with both formats side by side";
 }
+// A cold Pages response can ignore Range and start at frame zero.
+// Give the browser a seekable source for each short demo. Keep just the
+// current version per player and cancel unfinished transfers on switches.
+const sources = new WeakMap();
+function releasePreview(player) {
+  const current = sources.get(player);
+  if (!current) return;
+  current.controller.abort();
+  player.pause();
+  player.onloadedmetadata = null;
+  player.onerror = null;
+  player.removeAttribute("src");
+  player.load();
+  if (current.url) URL.revokeObjectURL(current.url);
+  sources.delete(player);
+}
+async function preview(player, path, onReady) {
+  releasePreview(player);
+  const source = { controller: new AbortController() };
+  sources.set(player, source);
+  const { signal } = source.controller;
+  player.setAttribute("aria-busy", "true");
+  const failed = () => {
+    if (signal.aborted) return;
+    player.removeAttribute("aria-busy");
+    if (player === v) {
+      switching = false;
+      playing = false;
+      refreshPlay();
+      $("#announce").textContent = "Preview unavailable. You can still download this project.";
+    } else {
+      $(".info p", inside).textContent = "Preview unavailable. Try another format or reopen this project.";
+    }
+  };
+  try {
+    const response = await fetch(path, { signal });
+    if (!response.ok) throw Error();
+    const file = await response.blob();
+    if (signal.aborted) return;
+    source.url = URL.createObjectURL(file);
+    player.onerror = failed;
+    player.onloadedmetadata = () => {
+      if (signal.aborted) return;
+      player.removeAttribute("aria-busy");
+      onReady();
+    };
+    player.src = source.url;
+    player.load();
+  } catch {
+    failed();
+  }
+}
 function loadScene() {
-  const id = ++token;
   switching = true;
   shot.classList.toggle("tall", frame === "tall");
   pressed(all("[data-frame]"), "frame", frame);
@@ -87,21 +137,11 @@ function loadScene() {
   v.pause();
   v.muted = true;
   v.poster = prefix + ".jpg";
-  v.onloadedmetadata = () => {
-    if (id !== token) return;
+  preview(v, prefix + ".mp4", () => {
     v.currentTime = moment;
     switching = false;
     refreshPlay();
-  };
-  v.onerror = () => {
-    if (id !== token) return;
-    switching = false;
-    playing = false;
-    refreshPlay();
-    $("#announce").textContent = "Preview unavailable. You can still download this project.";
-  };
-  v.src = prefix + ".mp4";
-  v.load();
+  });
   all(".downloadShot").forEach((a) => {
     a.href = "/assets/studio/" + light + ".zip";
     a.download = "Light Wheel - " + versions[light] + ".zip";
@@ -207,6 +247,7 @@ function show(title, body, css = "") {
   $(".exit").focus({ preventScroll: true });
 }
 sheet.addEventListener("close", () => {
+  releasePreview($("video", inside));
   inside.replaceChildren();
   refreshPlay();
   previous?.focus({ preventScroll: true });
@@ -340,20 +381,21 @@ all("[data-example]").forEach(
         resume = true;
       function switchFormat() {
         pressed(all("[data-view]"), "view", vf);
-        screen.src = "/assets/studio/" + key + (vf === "tall" ? "-v" : "") + ".mp4";
-        screen.onloadedmetadata = () => {
+        screen.poster = "/assets/studio/" + key + ".jpg";
+        preview(screen, "/assets/studio/" + key + (vf === "tall" ? "-v" : "") + ".mp4", () => {
           screen.currentTime = ts;
           if (resume) screen.play().catch(() => {});
-        };
-        screen.load();
+        });
       }
       all("[data-view]").forEach(
         (b) =>
           (b.onclick = () => {
             if (b.dataset.view === vf) return;
             vf = b.dataset.view;
-            ts = screen.currentTime;
-            resume = !screen.paused;
+            if (screen.readyState >= 1) {
+              ts = screen.currentTime;
+              resume = !screen.paused;
+            }
             switchFormat();
           }),
       );
