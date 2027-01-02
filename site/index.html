@@ -1,280 +1,238 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#0c111b" />
-    <title>Producer — Produce it all.</title>
+    <title>Producer — Go live everywhere.</title>
     <meta
       name="description"
       content="Producer is the open-source creative workspace where you create, go live, edit, and publish everywhere."
     />
+    <meta name="theme-color" content="#f6f6f1" />
     <link rel="canonical" href="https://producer.dev/" />
-    <meta property="og:title" content="Producer — Produce it all." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://producer.dev/" />
+    <meta property="og:title" content="Producer — Go live everywhere." />
     <meta
       property="og:description"
       content="Producer is the open-source creative workspace where you create, go live, edit, and publish everywhere."
     />
-    <meta property="og:image" content="https://producer.dev/assets/studio/amber.jpg" />
+    <meta property="og:image" content="https://producer.dev/assets/showtime/share.jpg" />
     <meta
       property="og:image:alt"
-      content="A golden wheel glides through water in Light Wheel, made in Producer."
+      content="Studio Sessions with a host and guest in simultaneous landscape and portrait previews."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preload" href="/fonts/inter-tight-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" as="font" href="/fonts/inter-tight-latin.woff2" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.png" />
-    <link rel="stylesheet" href="/assets/studio/home.css" />
+    <link rel="stylesheet" href="/assets/showtime/studio.css" />
   </head>
   <body>
-    <svg aria-hidden="true" style="display: none" xmlns="http://www.w3.org/2000/svg">
-      <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></symbol>
-      <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14" /></symbol>
-      <symbol id="right" viewBox="0 0 24 24"><path d="M3 12h18M14 5l7 7-7 7" /></symbol>
-      <symbol id="play" viewBox="0 0 24 24">
-        <path
-          stroke="none"
-          fill="currentColor"
-          d="M5.8 3.9Q5.8 2.1 7.6 3.1L21 11Q22.6 12 21 13L7.6 20.9Q5.8 21.9 5.8 20.1Z"
-        />
+    <svg style="display: none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></symbol>
+      <symbol id="playicon" viewBox="0 0 24 24"><path d="M5 4q0-2 2-1l14 8q2 1 0 2L7 21q-2 1-2-1z" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M5 3h5v18H5zM15 3h5v18h-5z" /></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" /></symbol>
+      <symbol id="solo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /></symbol>
+      <symbol id="duo" viewBox="0 0 24 24">
+        <rect x="2" y="5" width="20" height="14" rx="2" />
+        <path d="M11 5v14" />
       </symbol>
-      <symbol id="pause" viewBox="0 0 24 24">
-        <path stroke="currentColor" stroke-width="5.2" stroke-linecap="butt" d="M7 3v18M17 3v18" />
+      <symbol id="move" viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6M20 4l-7 7M4 20l7-7" /></symbol>
+      <symbol id="cut-icon" viewBox="0 0 24 24">
+        <path d="m9 8 11 10m-11-2 11-10" />
+        <circle cx="6" cy="6.4" r="3.2" />
+        <circle cx="6" cy="17.6" r="3.2" />
       </symbol>
-      <symbol id="wide" viewBox="0 0 24 24"><rect x="2" y="5.5" width="20" height="13" rx="2" /></symbol>
-      <symbol id="tall" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2" /></symbol>
-      <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></symbol>
-      <symbol id="menu" viewBox="0 0 24 24"><path d="M2 8h20M2 16h20" /></symbol>
-      <symbol id="close" viewBox="0 0 24 24"><path d="m4 4 16 16M4 20 20 4" /></symbol>
+      <symbol id="ext" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14" /></symbol>
     </svg>
+    <header>
+      <a class="brand" href="#demo"><img src="/favicon.png" alt="" />Producer</a>
+      <nav>
+        <a href="#demo">Live demo</a><a href="#workflow">Inside Producer</a
+        ><a href="https://github.com/Boomin-Ai/Producer"
+          >GitHub <svg><use href="#ext" /></svg
+        ></a>
+      </nav>
+      <button class="cta" data-download>
+        Download Producer <svg><use href="#down" /></svg>
+      </button>
+    </header>
     <main>
-      <section class="hero" id="home" aria-label="Producer interactive preview">
-        <div class="environment" aria-hidden="true">
-          <video
-            id="scene"
-            playsinline
-            loop
-            muted
-            preload="metadata"
-            poster="/assets/studio/amber.jpg"
-          ></video>
-        </div>
-        <header class="bound">
-          <a href="#home" class="brand"><img src="/favicon.png" alt="" />Producer</a>
-          <nav id="mainnav">
-            <a href="#studio">Studio</a><a href="#projects">Projects</a><a href="#services">Services</a>
-          </nav>
-          <div class="end">
-            <a class="git" href="https://github.com/Boomin-Ai/Producer" target="_blank" rel="noopener"
-              ><img src="/github.svg" width="19" height="19" alt="" />GitHub
-              <svg><use href="#external" /></svg></a
-            ><button class="menu" aria-controls="mainnav" aria-expanded="false" aria-label="Menu">
-              <svg><use href="#menu" /></svg>
-            </button>
-          </div>
-        </header>
-        <div class="bound intro">
-          <h1>Produce<br />it all<span>.</span></h1>
-          <p>
-            Producer is the open-source creative workspace where you create, go live, edit, and publish everywhere.
-          </p>
-          <div class="actions">
-            <button class="mainbtn" data-download>
-              <svg><use href="#download" /></svg>Download Producer</button
-            ><a class="secondary" href="#studio"
-              >See the studio <svg><use href="#right" /></svg
-            ></a>
-          </div>
-        </div>
-        <div class="transport bound">
-          <div class="toolrow">
-            <button class="play" id="playbutton" aria-label="Play Light Wheel" title="Play or pause">
-              <svg><use href="#play" /></svg>
-            </button>
-            <strong>Light Wheel</strong><span id="clock">00:04 <span>/ 00:19</span></span>
-            <div class="righttools">
-              <div class="colors" role="group" aria-label="Change wheel light">
-                <span>Light</span>
-                <button
-                  style="--color: #ffaf46"
-                  aria-pressed="true"
-                  data-color="amber"
-                  aria-label="Amber light"
-                  title="Amber"
-                ></button>
-                <button
-                  style="--color: #5de0ff"
-                  aria-pressed="false"
-                  data-color="ice"
-                  aria-label="Ice light"
-                  title="Ice"
-                ></button>
-                <button
-                  style="--color: #a28aff"
-                  aria-pressed="false"
-                  data-color="violet"
-                  aria-label="Violet light"
-                  title="Violet"
-                ></button>
-              </div>
-              <div class="modes" role="group" aria-label="Framing">
-                <button data-frame="wide" title="Landscape" aria-label="Landscape" aria-pressed="true">
-                  <svg><use href="#wide" /></svg></button
-                ><button data-frame="tall" title="Portrait" aria-label="Portrait" aria-pressed="false">
-                  <svg><use href="#tall" /></svg>
-                </button>
-              </div>
-              <a
-                class="take downloadShot"
-                href="/assets/studio/amber.zip"
-                download="Light Wheel - Amber.zip"
-                aria-label="Download editable Light Wheel project"
-                ><svg><use href="#download" /></svg><span>Get project</span></a
-              >
-            </div>
-          </div>
-          <div class="rail" id="rail">
-            <div id="frames"></div>
-            <div id="pin"></div>
-            <input
-              aria-label="Scrub Light Wheel"
-              type="range"
-              min="0"
-              max="569"
-              step="1"
-              value="128"
-              id="seek"
-            />
-          </div>
-          <span class="sr" id="announce" role="status"></span>
-        </div>
-      </section>
-      <section class="paper" id="studio">
-        <div class="bound">
-          <div class="meta">Inside Producer</div>
-          <h2>Now look behind the shot.</h2>
-          <div class="feature">
-            <div class="preview">
-              <button id="zoomin" aria-label="Enlarge editor view">
-                <img
-                  id="desk"
-                  loading="lazy"
-                  src="/assets/studio/motion-studio.jpg"
-                  alt="Light Wheel open in the Producer editor with a landscape and a portrait monitor"
-                /><span
-                  ><svg><use href="#expand" /></svg
-                ></span>
+      <section id="demo" class="hero">
+        <h1>
+          Go live <em>everywhere<span>.</span></em>
+        </h1>
+        <p class="intro">
+          Producer is the open-source creative workspace where you create, go live, edit, and publish
+          everywhere.
+        </p>
+        <article class="console" aria-label="Interactive broadcast demo">
+          <div class="line">
+            <div class="live">DEMO</div>
+            <h3>Studio Sessions</h3>
+            <div class="segments" aria-label="Switch shot" role="group">
+              <button data-lens="host" aria-pressed="false">
+                <svg><use href="#solo" /></svg>Host
               </button>
-              <span class="caption">Producer Dev on Mac</span>
-            </div>
-            <div id="lessons">
-              <details open data-img="wheel">
-                <summary>Direct both formats</summary>
-                <p>
-                  The wheel, water, spray and camera are separate layers. Frame the same shot for a widescreen
-                  show and a vertical clip, then preview both together.
-                </p>
-                <a href="/assets/studio/amber.zip" download="Light Wheel - Amber.zip" class="downloadShot"
-                  >Get Light Wheel <svg><use href="#download" /></svg
-                ></a>
-              </details>
-              <details data-img="score">
-                <summary>Cut to your own beat</summary>
-                <p>
-                  In Hot Wax, a record becomes a piano. Scrub the keys as the music starts, then retime the
-                  animation on the same timeline as the score.
-                </p>
-                <button data-example="ink">
-                  Play Hot Wax <svg><use href="#play" /></svg>
-                </button>
-              </details>
-              <details data-img="depth">
-                <summary>Build with your agent</summary>
-                <p>
-                  Give a compatible agent a starting point with Producer’s CLI or MCP tools. Have it draft a
-                  motion sequence, then adjust individual paths and keyframes yourself.
-                </p>
-                <a
-                  href="https://github.com/Boomin-Ai/Producer/blob/main/docs/MOTION-REFERENCES.md"
-                  target="_blank"
-                  rel="noopener"
-                  >Explore the authoring tools <svg><use href="#external" /></svg
-                ></a>
-              </details>
+              <button data-lens="both" aria-pressed="true">
+                <svg><use href="#duo" /></svg>Together
+              </button>
+              <button data-lens="guest" aria-pressed="false">
+                <svg><use href="#solo" /></svg>Guest
+              </button>
             </div>
           </div>
+          <div class="boards">
+            <div>
+              <div class="screen">
+                <canvas width="1280" height="720" id="wide" aria-label="Landscape show preview"></canvas>
+              </div>
+              <div class="route">
+                <b>Landscape &nbsp;·&nbsp; 16:9</b
+                ><span
+                  ><img src="/youtube.svg" alt="YouTube" title="YouTube" /><img
+                    src="/twitch.svg"
+                    alt="Twitch"
+                    title="Twitch" /><img src="/kick.svg" alt="Kick" title="Kick"
+                /></span>
+              </div>
+            </div>
+            <div>
+              <div class="screen">
+                <canvas width="720" height="1280" id="tall" aria-label="Portrait show preview"></canvas>
+              </div>
+              <div class="route">
+                <b>Portrait &nbsp;·&nbsp; 9:16</b
+                ><span
+                  ><img src="/assets/showtime/tiktok.svg" title="TikTok LIVE" alt="TikTok LIVE" /><img
+                    src="/instagram.svg"
+                    title="Instagram Live"
+                    alt="Instagram"
+                /></span>
+              </div>
+            </div>
+          </div>
+          <div class="controls">
+            <button id="play" aria-label="Pause preview">
+              <svg><use href="#pause" /></svg>
+            </button>
+            <output id="time">00:00 <span>/ 00:06</span></output>
+            <div class="track">
+              <div class="strip"></div>
+              <div id="needle"></div>
+              <input
+                id="seek"
+                disabled
+                type="range"
+                min="0"
+                max="5.96"
+                step=".04"
+                value="0"
+                aria-label="Seek the show"
+              />
+            </div>
+            <button id="cut" disabled class="cut">
+              <svg><use href="#cut-icon" /></svg>Cut a clip
+            </button>
+          </div>
+        </article>
+        <div class="caption" role="status">
+          Try switching shots. Drag the timeline and cut a clip to keep.
         </div>
       </section>
-      <section class="projects bound" id="projects">
-        <div class="meta">Made in Producer</div>
-        <h2>Start with a real project.</h2>
-        <div class="films">
-          <button data-example="mercer">
-            <span class="poster"
-              ><img loading="lazy" src="/assets/studio/mercer.jpg" alt="A record-lined loft studio" /><i
-                ><svg><use href="#play" /></svg></i></span
-            ><span class="cardname"
-              >Mercer Studio<svg><use href="#right" /></svg></span
-            ><span class="caption">Virtual set &amp; show</span>
-          </button>
-          <button data-example="ink">
-            <span class="poster"
+      <section id="workflow">
+        <h2>One studio, start to finish.</h2>
+        <div class="flow">
+          <div class="lessons">
+            <button data-demo="real" class="lesson" aria-pressed="true">
+              <strong><span class="label">01</span>Direct the show</strong
+              ><span class="words"
+                >Invite a guest with a link. Frame the conversation for YouTube and Twitch in landscape, then
+                send a vertical cut to TikTok LIVE at the same time.</span
+              >
+            </button>
+            <button data-demo="edit" class="lesson">
+              <strong><span class="label">02</span>Cut the highlight</strong
+              ><span class="words"
+                >Pull a moment from the live recording into its own timeline. Trim the take, layer in music
+                and motion, and export a vertical clip while the show keeps going.</span
+              >
+            </button>
+            <button data-demo="post" class="lesson">
+              <strong><span class="label">03</span>Publish the clip</strong
+              ><span class="words"
+                >Turn the export into a draft. Ask your assistant for captions, review the post and schedule
+                it for Instagram or Threads from a connected account.</span
+              >
+            </button>
+          </div>
+          <figure>
+            <button id="evidence" aria-label="Expand Producer preview">
+              <img
+                loading="lazy"
+                id="real"
+                src="/assets/showtime/studio.jpg"
+                alt="Studio Sessions in Producer’s set editor"
+              /><video
+                hidden
+                id="edit"
+                playsinline
+                muted
+                loop
+                preload="none"
+                data-path="/assets/showtime/timeline.mp4"
+                aria-label="Ridgeline · Native timeline recording in Producer"
+              ></video
               ><img
                 loading="lazy"
-                src="/assets/studio/ink.jpg"
-                alt="A graphic ink eye on a vermilion record sleeve" /><i
-                ><svg><use href="#play" /></svg></i></span
-            ><span class="cardname"
-              >Hot Wax<svg><use href="#right" /></svg></span
-            ><span class="caption">Motion &amp; music</span>
-          </button>
-          <button data-example="depth">
-            <span class="poster"
-              ><img loading="lazy" src="/assets/studio/depth.jpg" alt="A school of luminous jellyfish" /><i
-                ><svg><use href="#play" /></svg></i></span
-            ><span class="cardname"
-              >Undertow<svg><use href="#right" /></svg></span
-            ><span class="caption">Animated illustration</span>
-          </button>
+                hidden
+                id="post"
+                src="/assets/showtime/publishing.jpg"
+                alt="Attention Is Currency in a publishing rehearsal"
+              /><i
+                ><svg><use href="#move" /></svg
+              ></i>
+            </button>
+            <figcaption id="realcap">Studio Sessions in Producer’s set editor</figcaption>
+          </figure>
         </div>
       </section>
-      <section class="bound services" id="services">
-        <div>
-          <div class="meta">Producer Services</div>
-          <h2>Bring your show to life.</h2>
-          <p>Get a custom set, rehearse with a producer and keep the setup for your next episode.</p>
-        </div>
-        <button class="outline" id="contact" aria-haspopup="dialog">
-          Plan a show <svg><use href="#right" /></svg>
+      <div class="end">
+        <h2>Run your own show.</h2>
+        <p>Free and open source. Explore the full workflow on a Mac with Apple silicon.</p>
+        <button class="cta" data-download>
+          Download Producer <svg><use href="#down" /></svg>
         </button>
-      </section>
-      <footer class="bound">
-        <a href="#home" class="brand"><img src="/favicon.png" alt="" />Producer</a
-        ><span>Stop scrolling. Start producing.</span><a href="https://producer.dev/protocol/v1/">Protocol</a
-        ><a href="https://github.com/Boomin-Ai/Producer">GitHub</a><button data-download>Download</button>
-      </footer>
-    </main>
-    <template id="install">
-      <div class="info">
-        <h3>Get Producer</h3>
-        <p>Free and open source. The projects on this page were made on a Mac with Apple silicon.</p>
-        <div class="options">
-          <a href="/download/macos">Mac with Apple silicon <span></span></a>
-          <a href="/download/macos-intel">Intel Mac <span></span></a>
-          <a href="/download/windows">Windows <span></span></a>
-          <a href="/download/linux">Linux <span></span></a>
-        </div>
-        <a
-          class="archive"
-          href="https://github.com/Boomin-Ai/Producer/releases"
-          target="_blank"
-          rel="noopener"
-          >All releases on GitHub <svg><use href="#external" /></svg
-        ></a>
       </div>
-    </template>
-    <template id="plan">
+    </main>
+    <footer>
+      <a href="/" class="brand"><img src="/favicon.png" alt="" />Producer</a
+      ><button id="info">About this demo</button><button id="contact" aria-haspopup="dialog">Services</button
+      ><a href="/protocol/v1/">Protocol</a><a href="https://github.com/Boomin-Ai/Producer">GitHub ↗</a>
+    </footer>
+    <dialog id="install" aria-label="Download Producer">
+      <button class="close" aria-label="Close">
+        <svg><use href="#close" /></svg>
+      </button>
+      <h3>Download Producer</h3>
+      <p>The studio shown here runs on Apple silicon. Features vary by platform.</p>
+      <a href="/download/macos"
+        >Apple silicon <span></span><svg><use href="#down" /></svg></a
+      ><a href="/download/macos-intel"
+        >Intel Mac <span></span><svg><use href="#down" /></svg></a
+      ><a href="/download/windows"
+        >Windows <span></span><svg><use href="#down" /></svg></a
+      ><a href="/download/linux"
+        >Linux <span></span><svg><use href="#down" /></svg></a
+      ><a href="https://github.com/Boomin-Ai/Producer/releases" target="_blank" rel="noopener"
+        >All releases on GitHub <svg><use href="#ext" /></svg
+      ></a>
+    </dialog>
+    <dialog id="services" aria-label="Plan a show">
+      <button class="close" aria-label="Close">
+        <svg><use href="#close" /></svg>
+      </button>
       <div class="info">
         <h3>Plan a show</h3>
         <p>Tell us what you want to make. We’ll get in touch about the next steps.</p>
@@ -304,23 +262,64 @@
                 required
               ></textarea>
             </label>
-            <button type="submit" class="mainbtn">
-              Send inquiry <svg><use href="#right" /></svg>
+            <button type="submit" class="cut">
+              Send inquiry <svg><use href="#ext" /></svg>
             </button>
           </fieldset>
           <p id="result" role="status"></p>
         </form>
       </div>
-    </template>
-    <dialog id="sheet">
-      <div class="inner">
-        <button class="exit" title="Close" aria-label="Close">
-          <svg><use href="#close" /></svg>
-        </button>
-        <div id="showcase"></div>
-      </div>
     </dialog>
-    <div id="saved" role="status"></div>
-    <script src="/assets/studio/home.js"></script>
+    <dialog id="about" aria-label="About this demo">
+      <button class="close" aria-label="Close">
+        <svg><use href="#close" /></svg>
+      </button>
+      <h3>About this demo</h3>
+      <p>
+        This browser demo uses muted sample videos. The destination icons illustrate a possible setup. Nothing
+        is broadcast or posted. Live streaming requires access to each destination.
+      </p>
+      <p>
+        The app screenshots show separate Producer projects. The two speakers are from sample footage in the
+        Producer repository.
+      </p>
+      <a href="https://www.pexels.com/video/4994033/">Host · Tima Miroshnichenko ↗</a
+      ><a href="https://www.pexels.com/video/8814086/">Guest · Antoni Shkraba production ↗</a>
+    </dialog>
+    <dialog id="zoom" aria-label="Producer preview">
+      <button class="close" aria-label="Close">
+        <svg><use href="#close" /></svg>
+      </button>
+      <div class="media"></div>
+    </dialog>
+    <dialog id="cutting" aria-label="Cut a clip">
+      <button class="close" aria-label="Close">
+        <svg><use href="#close" /></svg>
+      </button>
+      <h3>Cut a clip</h3>
+      <div class="cuttools">
+        <div class="segments">
+          <button data-format="tall" aria-pressed="true">Portrait</button
+          ><button data-format="wide" aria-pressed="false">Landscape</button>
+        </div>
+        <div class="time">3.0 seconds</div>
+      </div>
+      <canvas id="film" width="720" height="1280"></canvas>
+      <p>Trim your selection. This sample has no audio.</p>
+      <div class="trim">
+        <label
+          >In <input type="range" id="start" min="0" step=".1" max="5.5" value="1" /><span>1.0</span></label
+        ><label
+          >Out <input type="range" id="end" min=".5" step=".1" max="6" value="4" /><span>4.0</span></label
+        >
+      </div>
+      <button class="cut" id="save">
+        <svg><use href="#down" /></svg>Save clip
+      </button>
+      <div id="clip-status" role="status"></div>
+    </dialog>
+    <video data-path="/shots/guest-4.mp4" id="host" muted playsinline preload="auto" hidden></video>
+    <video data-path="/shots/guest-2.mp4" id="guest" muted playsinline preload="auto" hidden></video>
+    <script src="/assets/showtime/studio.js"></script>
   </body>
 </html>
